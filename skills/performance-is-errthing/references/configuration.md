@@ -40,6 +40,7 @@ convergence:
 
 leakage:
   # First capture group = capture-session ID taken from the image filename stem.
+  # A pattern set here reports overlap even when only one session is found.
   session_pattern: '^(.+?)[_-]\d+$'
 ```
 

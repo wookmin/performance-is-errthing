@@ -31,6 +31,10 @@ REQUIRED_INPUTS = {
     "throughput": ["throughput_measurements in inspector.yaml (and throughput_baselines for a comparison)"],
     "runtime_compatibility": ["exact ultralytics or torch versions in uv.lock, poetry.lock, Pipfile.lock, or pinned requirements"],
 }
+DATA_PROFILE_INPUTS = [
+    ("a dataset YAML with train, val and names inside the project directory, referenced by the run's "
+    "args.yaml data path or the only such YAML in the project"),
+]
 
 
 def _pp(value: float) -> str:
@@ -75,8 +79,9 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
     if convergence["value"] == "NOT_MET":
         observations.append(_observation(
             "not_converged", "WARNING",
-            f"{conditions['metric_id']} improved by {_pp(conditions['max_improvement'])} over the last "
-            f"{conditions['window']} epochs (threshold {_pp(conditions['delta'])}).",
+            f"{conditions['metric_id']} improved on its previous best by {_pp(conditions['max_improvement'])} and "
+            f"rose by {_pp(conditions.get('window_rise', 0.0))} within the last {conditions['window']} epochs "
+            f"(threshold {_pp(conditions['delta'])}).",
             ["training stopped before the metric plateaued (too few epochs or early stopping)"],
             "continue training or increase epochs, then check whether the primary metric plateaus",
             ["training_convergence"],
@@ -193,7 +198,15 @@ def build_report(
     findings: list[dict[str, Any]],
     runs: dict[str, Any],
     generated_at: datetime,
+    data_profile_reason: str | None = None,
 ) -> dict[str, Any]:
+    unavailable = (
+        {"data_profile_unavailable": {
+            "reason": data_profile_reason or "the dataset could not be profiled",
+            "required_inputs": list(DATA_PROFILE_INPUTS),
+        }}
+        if data_profile is None else {}
+    )
     return {
         "schema_version": SCHEMA_VERSION,
         "tool": {"name": TOOL_NAME, "version": TOOL_VERSION},
@@ -202,6 +215,7 @@ def build_report(
         "devices": devices,
         "metrics": metrics,
         "data_profile": data_profile,
+        **unavailable,
         "leakage_findings": findings,
         "observations": build_observations(metrics, data_profile, findings, runs),
         "notes": list(NOTES),
@@ -268,9 +282,13 @@ def _metric_rows(metrics: list[dict[str, Any]]) -> list[str]:
     return rows
 
 
-def _data_rows(profile: dict[str, Any] | None, findings: list[dict[str, Any]]) -> list[str]:
+def _data_rows(
+    profile: dict[str, Any] | None, findings: list[dict[str, Any]], unavailable: dict[str, Any] | None
+) -> list[str]:
     if not profile:
-        return ["Dataset could not be profiled. See Not Computed."]
+        if not unavailable:
+            return ["Dataset could not be profiled."]
+        return [f"Dataset could not be profiled: {unavailable['reason']}. Needs: {'; '.join(unavailable['required_inputs'])}"]
     rows = [f"Source: `{profile['source']}`", "", "| Split | Images | Labels | Empty | Malformed |", "|---|---|---|---|---|"]
     for split, data in profile["splits"].items():
         rows.append(f"| {split} | {data['images']} | {data['labels']} | {data['empty_labels']} | {data['malformed_labels']} |")
@@ -287,8 +305,9 @@ def _training_rows(metrics: list[dict[str, Any]]) -> list[str]:
         return [f"Convergence: UNKNOWN ({convergence['reason'] if convergence else 'not evaluated'})"]
     c = convergence["provenance"]["conditions"]
     summary = (
-        f"Convergence: **{convergence['value']}** — max improvement {_pp(c['max_improvement'])} over the last "
-        f"{c['window']} epochs (threshold {_pp(c['delta'])}), slope {_signed(c['slope_per_epoch'] * 100, 2)}pp/epoch."
+        f"Convergence: **{convergence['value']}** — over the last {c['window']} epochs: improvement on previous best "
+        f"{_pp(c['max_improvement'])}, rise within window {_pp(c.get('window_rise', 0.0))} (threshold "
+        f"{_pp(c['delta'])} for both), slope {_signed(c['slope_per_epoch'] * 100, 2)}pp/epoch."
     )
     return [summary]
 
@@ -318,7 +337,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "",
         "## System Profile", "", *_device_rows(report["devices"]), "",
         "## Metrics", "", *_metric_rows(report["metrics"]), "",
-        "## Data Profile", "", *_data_rows(report["data_profile"], report["leakage_findings"]), "",
+        "## Data Profile", "", *_data_rows(report.get("data_profile"), report.get("leakage_findings", []), report.get("data_profile_unavailable")), "",
         "## Training", "", *_training_rows(report["metrics"]), "",
         "## Observations", "", *_observation_rows(report["observations"]),
         "## Not Computed", "",

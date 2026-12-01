@@ -26,7 +26,7 @@ When comparability is `PARTIAL` or `NOT_COMPARABLE`, the metric's `reason` field
 |---|---|---|
 | `box_map50_95` | Primary accuracy: mAP averaged over IoU 0.50–0.95, at the epoch where it peaked | Reflects both detection and box placement |
 | `box_map50` | Secondary accuracy: mAP at IoU 0.50, at the same epoch | Still requires the right class and IoU ≥ 0.50; it is not a "was it detected" metric |
-| `training_convergence` | `MET` if the primary metric improved by at most `delta` over the last `window` epochs | `NOT_MET` means it was still improving, not that the model is bad |
+| `training_convergence` | `MET` if, over the last `window` epochs, the primary metric neither beat its earlier best nor rose within the window by more than `delta` | `NOT_MET` means it was still improving, not that the model is bad |
 | `data_sufficiency` | Data saturation estimate | Always `UNKNOWN` in v0.1 |
 | `gpu_memory_used` | GPU memory in use on the analysis host now | The analysis host may not be the training or deployment device |
 | `gpu_compute_activity` | Mean `utilization.gpu` over the samples | Time with a kernel running, **not** efficiency vs peak compute |

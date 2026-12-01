@@ -6,7 +6,7 @@ Read-only, evidence-based performance diagnostics for AI projects, packaged as a
 
 ## What it does
 
-Ask Claude about your model's performance, or run `/performance-is-errthing`. The skill analyzes the project's data, training results, and execution environment, and reports the gap to a baseline **only for items backed by comparable evidence**.
+Ask Claude about your model's performance, or run the slash command (`/performance-is-errthing:performance-is-errthing` when installed as a plugin, `/performance-is-errthing` when installed as a personal skill). The skill analyzes the project's data, training results, and execution environment, and reports the gap to a baseline **only for items backed by comparable evidence**.
 
 - **Deterministic.** Python scripts collect and compute every value; Claude only explains the resulting report.
 - **Evidence attached.** Every value carries its source, measurement conditions, evaluator version, and method.
@@ -42,7 +42,9 @@ pip install PyYAML jsonschema
 /plugin install performance-is-errthing@performance-is-errthing
 ```
 
-**As a personal skill:** copy `skills/performance-is-errthing/` into `~/.claude/skills/`.
+Plugin skills are namespaced, so invoke it as `/performance-is-errthing:performance-is-errthing`.
+
+**As a personal skill:** copy `skills/performance-is-errthing/` into `~/.claude/skills/`, then invoke it as `/performance-is-errthing`.
 
 **Without Claude Code:**
 

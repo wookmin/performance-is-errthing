@@ -6,6 +6,8 @@
   "type": "object",
   "required": ["schema_version", "tool", "generated_at", "config", "devices", "metrics", "observations", "uncomputed"],
   "additionalProperties": false,
+  "if": { "required": ["data_profile"], "properties": { "data_profile": { "type": "null" } } },
+  "then": { "required": ["data_profile_unavailable"] },
   "properties": {
     "schema_version": { "const": "0.1.0" },
     "tool": {
@@ -39,6 +41,16 @@
     },
     "data_profile": {
       "oneOf": [{ "$ref": "#/$defs/data_profile" }, { "type": "null" }]
+    },
+    "data_profile_unavailable": {
+      "type": "object",
+      "description": "Why the dataset could not be profiled and what input would allow it. Present when data_profile is null.",
+      "required": ["reason", "required_inputs"],
+      "additionalProperties": false,
+      "properties": {
+        "reason": { "type": "string", "minLength": 1 },
+        "required_inputs": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+      }
     },
     "leakage_findings": {
       "type": "array",

@@ -47,6 +47,7 @@ class ProjectScan:
     config_path: Path | None
     evaluator: dict[str, Any]
     torch_version: dict[str, Any]
+    data_linked: bool = False
     version_files: tuple[Path, ...] = ()
     run_count: int = 0
 
@@ -136,8 +137,10 @@ def _choose_data_yaml(run: TrainingRun | None, yaml_files: list[Path]) -> tuple[
 
 def _load_config(root: Path) -> tuple[dict[str, Any], Path | None]:
     path = root / "inspector.yaml"
-    if not contained_file(path, root):
+    if not path.exists() and not path.is_symlink():
         return {"version": 1}, None
+    if not contained_file(path, root):
+        raise ConfigError("inspector.yaml resolves outside the project or to a protected file; it was not read")
     try:
         config = load_yaml(path)
     except ValueError as error:
@@ -261,6 +264,7 @@ def scan_project(root: Path) -> ProjectScan:
         config_path=config_path,
         evaluator=evaluator,
         torch_version=torch_version,
+        data_linked=run is not None and run.data_path is not None and data_yaml == run.data_path,
         version_files=tuple(dict.fromkeys(p for p in (evaluator_file, torch_file) if p)),
         run_count=len(results),
     )

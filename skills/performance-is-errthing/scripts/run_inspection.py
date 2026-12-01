@@ -96,7 +96,7 @@ def inspect_project(
     memory, activity = gpu_metrics(runner, samples=gpu_samples, interval=gpu_interval, now=now, sleep=sleep)
 
     metrics = [
-        *_training_metrics(scan, config["primary_metric"], dataset.val_split_hash),
+        *_training_metrics(scan, config["primary_metric"], dataset.val_split_hash if scan.data_linked else None),
         unknown("data_sufficiency", "ratio", "no multi-scale experiment results; estimation is planned for v0.2"),
         memory,
         activity,
@@ -113,6 +113,7 @@ def inspect_project(
         devices=devices,
         metrics=metrics,
         data_profile=dataset.profile,
+        data_profile_reason=dataset.reason,
         findings=dataset.findings,
         runs={"count": scan.run_count, "selected": relpath(scan.run.results_csv, scan.root) if scan.run else None},
         generated_at=now(),

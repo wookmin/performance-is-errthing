@@ -6,13 +6,15 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 import yaml
 from analyze_dataset import analyze_dataset
 from analyze_training import convergence_metric, read_results_csv
-from common import ConfigError, schema_errors
-from conftest import FakeRunner
+from common import ConfigError, contained_file, schema_errors
+from conftest import SECRET_VALUE, FakeRunner
+from generate_report import render_markdown
 from profile_hardware import training_device
 from run_inspection import inspect_project, main
 from scan_project import resolve_package_version, scan_project
@@ -182,3 +184,146 @@ def test_multiple_runs_are_reported(make_project) -> None:
     report = _inspect(root)
     observation = next(o for o in report["observations"] if o["id"] == "multiple_runs")
     assert "2 training runs" in observation["fact"]
+
+
+class TestSensitiveFiles:
+    def test_inspector_yaml_symlinked_to_env_is_refused_without_echo(self, make_project) -> None:
+        root = make_project()
+        os.symlink(root / ".env", root / "inspector.yaml")
+        with pytest.raises(ConfigError) as error:
+            scan_project(root)
+        assert SECRET_VALUE not in str(error.value)
+
+    def test_yaml_style_env_symlink_does_not_echo_values(self, make_project) -> None:
+        root = make_project()
+        (root / "secrets.txt").write_text(f"version: 1\napi_key: {SECRET_VALUE}\n")
+        os.symlink(root / "secrets.txt", root / "inspector.yaml")
+        with pytest.raises(ConfigError) as error:
+            scan_project(root)
+        assert SECRET_VALUE not in str(error.value)
+
+    def test_schema_errors_do_not_echo_instance_values(self) -> None:
+        errors = schema_errors("inspector-config.schema.json", {"version": 1, "primary_metric": SECRET_VALUE})
+        assert errors
+        assert SECRET_VALUE not in "\n".join(errors)
+        assert schema_errors("inspector-config.schema.json", SECRET_VALUE)
+        assert SECRET_VALUE not in "\n".join(schema_errors("inspector-config.schema.json", SECRET_VALUE))
+
+    @pytest.mark.parametrize("name", [".env", ".env.local", "id_rsa", "server.pem", "credentials.json"])
+    def test_sensitive_targets_are_not_contained_files(self, tmp_path: Path, name: str) -> None:
+        target = tmp_path / name
+        target.write_text("x")
+        link = tmp_path / "data.yaml"
+        os.symlink(target, link)
+        assert not contained_file(target, tmp_path)
+        assert not contained_file(link, tmp_path)
+
+
+class TestRunDatasetLink:
+    def _baseline_config(self, root: Path) -> dict:
+        split_hash = analyze_dataset(root, root / "data.yaml").val_split_hash
+        return {"version": 1, "baselines": [{
+            "metric_id": "box_map50_95", "value": 0.9, "source": "paper",
+            "evaluation": {"evaluator": {"package": "ultralytics", "version": "8.3.40"},
+                           "imgsz": 640, "split_hash": split_hash},
+        }]}
+
+    def _write_config(self, root: Path, config: dict) -> None:
+        (root / "inspector.yaml").write_text(yaml.safe_dump(config))
+
+    def test_linked_dataset_allows_same_conditions(self, make_project) -> None:
+        root = make_project()
+        self._write_config(root, self._baseline_config(root))
+        metric = next(m for m in _inspect(root)["metrics"] if m["metric_id"] == "box_map50_95")
+        assert metric["comparability"] == "SAME_CONDITIONS"
+
+    def test_unresolvable_run_data_path_refuses_gap(self, make_project) -> None:
+        root = make_project()
+        config = self._baseline_config(root)
+        args = root / "runs/detect/train/args.yaml"
+        content = yaml.safe_load(args.read_text())
+        args.write_text(yaml.safe_dump({**content, "data": "/elsewhere/other.yaml"}))
+        self._write_config(root, config)
+        report = _inspect(root)
+        metric = next(m for m in report["metrics"] if m["metric_id"] == "box_map50_95")
+        assert metric["comparability"] == "PARTIAL"
+        assert metric["gap_pp"] is None
+        assert "training run" in metric["reason"]
+        assert report["data_profile"] is not None
+
+    def test_run_without_args_refuses_gap(self, make_project) -> None:
+        root = make_project()
+        config = self._baseline_config(root)
+        (root / "runs/detect/train/args.yaml").unlink()
+        self._write_config(root, config)
+        metric = next(m for m in _inspect(root)["metrics"] if m["metric_id"] == "box_map50_95")
+        assert metric["comparability"] == "PARTIAL"
+        assert "dataset" not in metric["provenance"]["target"]
+
+
+class TestConvergenceWindow:
+    PARAMS: ClassVar[dict] = {"min_epochs": 10, "window": 10, "delta": 0.002}
+
+    def test_rising_window_below_old_peak_is_not_met(self) -> None:
+        values = [0.5, 0.95, 0.3, 0.3, 0.3] + [0.30 + 0.06 * i for i in range(10)]
+        rows = [{"metrics/mAP50-95(B)": v} for v in values]
+        metric = convergence_metric(rows, "box_map50_95", self.PARAMS, "r.csv")
+        assert metric["value"] == "NOT_MET"
+        assert metric["provenance"]["conditions"]["window_rise"] > 0.5
+
+    def test_flat_window_is_met(self) -> None:
+        values = [0.1 * i for i in range(5)] + [0.5] * 12
+        rows = [{"metrics/mAP50-95(B)": v} for v in values]
+        assert convergence_metric(rows, "box_map50_95", self.PARAMS, "r.csv")["value"] == "MET"
+
+
+class TestListFilePaths:
+    def test_dot_slash_entries_resolve_against_list_file(self, make_project) -> None:
+        root = make_project(data_yaml_text="path: datasets/robot\ntrain: lists/train.txt\nval: images/val\nnames: [person, cup]\n")
+        lists = root / "datasets/robot/lists"
+        lists.mkdir()
+        (lists / "train.txt").write_text("./../images/train/s1_0001.jpg\n./../images/train/s1_0002.jpg\n")
+        result = analyze_dataset(root, root / "data.yaml")
+        assert result.profile["splits"]["train"]["images"] == 2
+
+    def test_dot_slash_escape_is_still_refused(self, make_project, tmp_path: Path) -> None:
+        _outside(tmp_path)
+        root = make_project(data_yaml_text="path: datasets/robot\ntrain: t.txt\nval: images/val\nnames: [a]\n")
+        (root / "datasets/robot/t.txt").write_text("./../../../outside/images/train/secret_1.jpg\n")
+        assert analyze_dataset(root, root / "data.yaml").profile["splits"]["train"]["images"] == 0
+
+
+class TestDataProfileReason:
+    def test_refusal_reason_reaches_report(self, make_project, tmp_path: Path) -> None:
+        outside = _outside(tmp_path)
+        root = make_project(data_yaml_text=f"path: {outside}\ntrain: images/train\nval: images/val\nnames: [a]\n")
+        report = _inspect(root)
+        assert report["data_profile"] is None
+        assert "outside the project" in report["data_profile_unavailable"]["reason"]
+        assert report["data_profile_unavailable"]["required_inputs"]
+        assert "outside the project" in render_markdown(report)
+        assert schema_errors("report.schema.json", report) == []
+
+    def test_null_profile_requires_reason_in_schema(self, make_project) -> None:
+        report = _inspect(make_project())
+        broken = {**report, "data_profile": None}
+        broken.pop("data_profile_unavailable", None)
+        assert schema_errors("report.schema.json", broken)
+
+
+class TestExplicitSessionPattern:
+    def test_single_session_overlap_is_reported_for_user_pattern(self, make_project) -> None:
+        root = make_project(
+            train_images={"cam1-run7_0001.jpg": "0 0.5 0.5 0.2 0.2"},
+            val_images={"cam1-run7_0002.jpg": "0 0.5 0.5 0.2 0.2"},
+        )
+        finding = analyze_dataset(root, root / "data.yaml", session_pattern=r"^(cam\d+-run\d+)_\d+$").findings
+        assert [f["examples"] for f in finding if f["check"] == "session_overlap"] == [["cam1-run7"]]
+
+    def test_single_session_is_ignored_for_default_pattern(self, make_project) -> None:
+        root = make_project(
+            train_images={"cam1-run7_0001.jpg": "0 0.5 0.5 0.2 0.2"},
+            val_images={"cam1-run7_0002.jpg": "0 0.5 0.5 0.2 0.2"},
+        )
+        findings = analyze_dataset(root, root / "data.yaml").findings
+        assert not [f for f in findings if f["check"] == "session_overlap"]

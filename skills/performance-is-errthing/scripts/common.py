@@ -30,6 +30,12 @@ EXACT_VERSION_RE = re.compile(
 )
 MAX_YAML_BYTES = 1_000_000
 
+SENSITIVE_NAMES = {
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials", "credentials.json",
+    "secrets.json", "secrets.yaml", "secrets.yml", "service-account.json",
+}
+SENSITIVE_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".keystore", ".jks"}
+
 
 class ConfigError(Exception):
     """Raised when the user's inspector.yaml is invalid."""
@@ -112,10 +118,19 @@ def is_within(path: Path, root: Path) -> bool:
         return False
 
 
-def contained_file(path: Path, root: Path) -> bool:
-    """True if the path is an existing regular file that resolves inside root."""
+def is_sensitive(path: Path) -> bool:
+    """True if the path resolves to a hidden file or a file that commonly holds credentials."""
     try:
-        return Path(path).is_file() and is_within(path, root)
+        name = Path(path).resolve().name.lower()
+    except (OSError, ValueError, RuntimeError):
+        return True
+    return name.startswith(".") or name in SENSITIVE_NAMES or Path(name).suffix in SENSITIVE_SUFFIXES
+
+
+def contained_file(path: Path, root: Path) -> bool:
+    """True if the path is an existing regular file that resolves inside root and is not a sensitive file."""
+    try:
+        return Path(path).is_file() and is_within(path, root) and not is_sensitive(path)
     except (OSError, ValueError):
         return False
 
@@ -163,6 +178,20 @@ def schema_errors(schema_file: str, instance: Any) -> list[str]:
     schema = json.loads((SCHEMA_DIR / schema_file).read_text())
     validator = Draft202012Validator(schema, registry=schema_registry(), format_checker=FormatChecker())
     return [
-        f"{'/'.join(str(p) for p in error.absolute_path) or '<root>'}: {error.message}"
+        f"{'/'.join(str(p) for p in error.absolute_path) or '<root>'}: {_describe_error(error)}"
         for error in sorted(validator.iter_errors(instance), key=lambda e: list(map(str, e.absolute_path)))
     ]
+
+
+def _describe_error(error: Any) -> str:
+    """Describe a validation error from the schema side only, so input values are never echoed."""
+    keyword, expected = error.validator, error.validator_value
+    if keyword == "required":
+        missing = [name for name in expected if isinstance(error.instance, dict) and name not in error.instance]
+        return f"missing required properties: {', '.join(missing)}"
+    if keyword in {"type", "enum", "const", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+                   "minLength", "maxLength", "minItems", "maxItems", "format"}:
+        return f"must satisfy {keyword} {json.dumps(expected)}"
+    if keyword == "additionalProperties":
+        return "contains properties that are not allowed here"
+    return f"fails the '{keyword}' constraint"

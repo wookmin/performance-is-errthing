@@ -73,10 +73,10 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, epoch: int, split_
     target: dict[str, Any] = {"split": "val"}
     if "model" in args:
         target["model"] = str(args["model"])
-    if scan.data_yaml is not None:
+    if scan.data_linked and scan.data_yaml is not None:
         target["dataset"] = relpath(scan.data_yaml, scan.root)
-    if split_hash:
-        target["split_hash"] = split_hash
+        if split_hash:
+            target["split_hash"] = split_hash
     conditions: dict[str, Any] = {"epoch": epoch}
     if isinstance(args.get("imgsz"), int):
         conditions["imgsz"] = args["imgsz"]
@@ -110,8 +110,11 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any]) -> tuple[str,
         mismatched.append(f"imgsz differs ({imgsz} vs {evaluation['imgsz']})")
 
     project_hash, baseline_hash = provenance["target"].get("split_hash"), evaluation.get("split_hash")
-    if not project_hash or not baseline_hash:
-        partial.append("evaluation split hash is missing on one side")
+    if not project_hash:
+        partial.append("the evaluation split could not be tied to the training run's dataset "
+                       "(the run's args.yaml data path must resolve to a dataset YAML inside the project)")
+    elif not baseline_hash:
+        partial.append("the baseline has no evaluation split hash")
     elif project_hash != baseline_hash:
         mismatched.append("evaluation split differs")
 
@@ -218,23 +221,26 @@ def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], so
     if len(values) < required:
         return unknown("training_convergence", "state", f"only {len(values)} epochs logged; {required} required")
 
-    improvement = max(values[-window:]) - max(values[:-window])
+    tail = values[-window:]
+    improvement = max(tail) - max(values[:-window])
+    rise = max(tail) - values[-window - 1]
     overfitting, loss_min_epoch = _overfitting(rows, window)
     conditions = {
         "metric_id": primary,
         "window": window,
         "delta": delta,
         "max_improvement": round(max(improvement, 0.0), 6),
-        "slope_per_epoch": round(_slope(values[-window:]), 6),
+        "window_rise": round(max(rise, 0.0), 6),
+        "slope_per_epoch": round(_slope(tail), 6),
         "overfitting_suspected": overfitting,
         "val_loss_min_epoch": loss_min_epoch,
     }
-    state = "MET" if improvement <= delta else "NOT_MET"
+    state = "MET" if improvement <= delta and rise <= delta else "NOT_MET"
     return metric(
         "training_convergence",
         "state",
         state,
-        provenance={"source": source, "method": "window_max_improvement", "conditions": conditions},
+        provenance={"source": source, "method": "window_max_improvement_and_rise", "conditions": conditions},
     )
 
 

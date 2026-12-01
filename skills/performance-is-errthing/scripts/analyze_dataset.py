@@ -74,7 +74,10 @@ def _images_from_list(list_file: Path, base: Path, root: Path) -> list[Path]:
         if not entry or "\0" in entry:
             continue
         path = Path(entry)
-        path = path if path.is_absolute() else base / path
+        if entry.startswith("./"):
+            path = list_file.parent / entry[2:]
+        elif not path.is_absolute():
+            path = base / path
         if _is_image(path, root):
             images.append(path)
     return images
@@ -183,7 +186,8 @@ def _duplicate_finding(splits: list[Split], cache: dict[Path, str]) -> dict[str,
     return {"check": "exact_duplicate", "severity": "ERROR", "count": len(groups), "examples": examples[:MAX_EXAMPLES]}
 
 
-def _session_finding(splits: list[Split], pattern: str) -> dict[str, Any] | None:
+def _session_finding(splits: list[Split], pattern: str, explicit: bool) -> dict[str, Any] | None:
+    """Sessions found in more than one split. The default pattern needs 2+ sessions to avoid matching a shared prefix."""
     regex = re.compile(pattern)
     sessions: dict[str, set[str]] = defaultdict(set)
     for split in splits:
@@ -191,7 +195,7 @@ def _session_finding(splits: list[Split], pattern: str) -> dict[str, Any] | None
             match = regex.match(image.stem)
             if match and match.group(1):
                 sessions[match.group(1)].add(split.name)
-    if len(sessions) < 2:
+    if not explicit and len(sessions) < 2:
         return None
     overlapping = sorted(s for s, found_in in sessions.items() if len(found_in) > 1)
     if not overlapping:
@@ -245,7 +249,7 @@ def analyze_dataset(root: Path, data_yaml: Path, session_pattern: str | None = N
     findings = [
         f for f in (
             _duplicate_finding(splits, cache),
-            _session_finding(splits, session_pattern or DEFAULT_SESSION_PATTERN),
+            _session_finding(splits, session_pattern or DEFAULT_SESSION_PATTERN, explicit=session_pattern is not None),
         ) if f
     ]
     val = next((s for s in splits if s.name == "val"), None)
