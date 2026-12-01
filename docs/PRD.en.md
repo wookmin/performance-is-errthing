@@ -116,12 +116,12 @@ The v0.1 report MUST be complete without the research database or saturation est
 | Input | Extracted information |
 |---|---|
 | `data.yaml` | train / val / test paths, number of classes and class names |
-| `labels/**/*.txt` | Image and label counts per split, class distribution, empty labels, format errors, box size distribution |
-| `images/**` | File count, resolution distribution, byte hashes |
+| `labels/**/*.txt` | Image and label counts per split, class distribution, empty labels, format errors (box size distribution in a later release) |
+| `images/**` | File count, byte hashes (resolution distribution in a later release) |
 | `runs/**/args.yaml` | Training settings: model, epochs, batch, imgsz, optimizer, lr0, device, seed, etc. |
 | `runs/**/results.csv` | Per-epoch loss, precision, recall, mAP50, mAP50-95 |
 | Lock files and package metadata | Evaluator version (see [6.4](#64-evaluator-version)) |
-| `inspector.yaml` (optional) | User configuration: primary metric, device assignments, accuracy baselines, throughput baselines, convergence and leakage-check parameters ([schema](../schemas/inspector-config.schema.json)) |
+| `inspector.yaml` (optional) | User configuration: primary metric, device assignments, accuracy baselines, throughput measurements and baselines, convergence and leakage-check parameters ([schema](../skills/performance-is-errthing/assets/schemas/inspector-config.schema.json)) |
 
 For model weight files (`.pt`, `.onnx`, etc.), only existence and size are recorded. They MUST NOT be loaded.
 
@@ -164,6 +164,8 @@ The Skill MUST:
 
 - Extract only the required fields from configuration files and discard the rest.
 - Record paths in reports relative to the project root.
+- Never read paths that resolve outside the project root (absolute paths, `..`, and symlinks included). If the dataset path is outside the root, the data profile is `UNKNOWN` with a reason.
+- Save the JSON report only to a path outside the project.
 - Enforce the execution boundary with allowlists inside the scripts. `allowed-tools` in `SKILL.md` grants pre-approval; it does not restrict tool use.
 
 ---
@@ -199,7 +201,7 @@ Comparison against an accuracy baseline requires all of the following to match. 
 | Item | Example |
 |---|---|
 | `metric_id` | `box_map50_95` |
-| Evaluation dataset and split | Identical val file list (verified by hash) |
+| Evaluation dataset and split | Identical evaluation set (`split_hash`: hash of each val image's relative path, bytes, and label content) |
 | Input size | `imgsz=640` |
 | Evaluator and version | `ultralytics==8.3.40` |
 
@@ -211,7 +213,7 @@ The evaluator MUST be recorded as a package name and an **exact version**, becau
 
 The version is resolved in the following order of precedence, and the source used is recorded:
 
-1. The version recorded in the training artifacts
+1. The version recorded in the training artifacts, only when it can be read without loading a checkpoint. Ultralytics artifacts in v0.1 do not record it, so this source is not used.
 2. Lock files (`uv.lock`, `poetry.lock`, pinned `requirements.txt`, etc.)
 3. Installed package metadata (`*.dist-info/METADATA`), read as a file only and never imported
 4. `UNKNOWN` if none of the above is available
@@ -268,7 +270,7 @@ Convergence is evaluated on the primary metric. Parameters can be changed in `in
 
 ## 7. Evidence Model
 
-Every metric result MUST follow this structure. The normative definition is [`schemas/report.schema.json`](../schemas/report.schema.json); device information follows [`schemas/hardware.schema.json`](../schemas/hardware.schema.json).
+Every metric result MUST follow this structure. The normative definition is [`schemas/report.schema.json`](../skills/performance-is-errthing/assets/schemas/report.schema.json); device information follows [`schemas/hardware.schema.json`](../skills/performance-is-errthing/assets/schemas/hardware.schema.json).
 
 ```json
 {
@@ -343,7 +345,7 @@ Estimation requires a set of experiments recorded in `scaling_runs.yaml` that sa
 |---|---|
 | Number of data scales | Distinct scales ≥ `min_sizes` (default 4); ≥ `min_sizes` + 1 for prediction validation ([10.2](#102-v02)) |
 | Training conditions | Identical across all runs (see [8.4.1](#841-training-conditions-and-run-identity)) |
-| Evaluation set | The same fixed evaluation set across all runs (verified by file-list hash) |
+| Evaluation set | The same fixed evaluation set across all runs (verified by `split_hash`) |
 | Metric | Same `metric_id` and evaluator version |
 | Repetition | ≥ 2 seeds or subset draws per scale (SHOULD) |
 
@@ -382,7 +384,7 @@ Fields in `args.yaml` are split into two groups. Comparing a hash of the whole f
 
 | Output | Description |
 |---|---|
-| `inspector_report.json` | Structured results validated against a JSON Schema |
+| JSON report | Structured results validated against a JSON Schema. Printed with `--json` or saved with `--output`; never written into the project automatically. |
 | Markdown | Summary report displayed in the Claude Code chat |
 
 ### 9.2 Structure
@@ -425,7 +427,7 @@ Fields in `args.yaml` are split into two groups. Comparing a hash of the whole f
 |---|---|
 | Primary accuracy metric | **Decided**: `box_map50_95` (secondary `box_map50`) |
 | Empirical tuning of convergence defaults (`window`, `delta`) | Open |
-| Detailed `inspector.yaml` schema | **Decided**: [`schemas/inspector-config.schema.json`](../schemas/inspector-config.schema.json) |
+| Detailed `inspector.yaml` schema | **Decided**: [`schemas/inspector-config.schema.json`](../skills/performance-is-errthing/assets/schemas/inspector-config.schema.json) |
 | Minimum Python version and dependencies | **Decided**: Python ≥ 3.10. Required: PyYAML, jsonschema / optional for v0.2 (`fit`): NumPy, SciPy |
 | License | **Decided**: MIT |
 

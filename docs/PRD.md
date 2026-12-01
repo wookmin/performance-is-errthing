@@ -116,12 +116,12 @@ v0.1 리포트는 연구 데이터베이스와 포화 규모 추정 없이 완�
 | 입력 | 추출 항목 |
 |---|---|
 | `data.yaml` | train / val / test 경로, 클래스 수 및 이름 |
-| `labels/**/*.txt` | split별 이미지·라벨 수, 클래스 분포, 빈 라벨, 형식 오류, 박스 크기 분포 |
-| `images/**` | 파일 수, 해상도 분포, 바이트 해시 |
+| `labels/**/*.txt` | split별 이미지·라벨 수, 클래스 분포, 빈 라벨, 형식 오류 (박스 크기 분포는 이후 릴리스) |
+| `images/**` | 파일 수, 바이트 해시 (해상도 분포는 이후 릴리스) |
 | `runs/**/args.yaml` | model, epochs, batch, imgsz, optimizer, lr0, device, seed 등 학습 설정 |
 | `runs/**/results.csv` | epoch별 loss, precision, recall, mAP50, mAP50-95 |
 | 잠금 파일 및 패키지 메타데이터 | 평가기 버전 ([6.4](#64-평가기-버전) 참조) |
-| `inspector.yaml` (선택) | 사용자 설정: 기본 지표, 장치 지정, 기준값, 처리속도 기준값, 수렴·누수 점검 매개변수 ([스키마](../schemas/inspector-config.schema.json)) |
+| `inspector.yaml` (선택) | 사용자 설정: 기본 지표, 장치 지정, 정확도 기준값, 처리속도 측정값과 기준값, 수렴·누수 점검 매개변수 ([스키마](../skills/performance-is-errthing/assets/schemas/inspector-config.schema.json)) |
 
 모델 가중치 파일(`.pt`, `.onnx` 등)은 존재 여부와 크기만 기록하며, 로딩해서는 안 된다(MUST NOT).
 
@@ -164,6 +164,8 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 
 - 설정 파일에서는 필요한 필드만 추출하고 나머지는 보관하지 않는다.
 - 리포트의 경로는 프로젝트 루트 기준 상대 경로로 기록한다.
+- 프로젝트 루트 밖으로 해석되는 경로(절대 경로, `..`, 심볼릭 링크 포함)는 읽지 않는다. 데이터셋 경로가 루트 밖이면 데이터 프로파일을 `UNKNOWN`으로 처리하고 사유를 기록한다.
+- JSON 리포트는 프로젝트 밖의 경로에만 저장할 수 있다.
 - 실행 경계는 스크립트 내부의 허용 목록으로 강제한다. `SKILL.md`의 `allowed-tools`는 사전 승인 설정이며 도구 사용을 제한하는 경계가 아니다.
 
 ---
@@ -199,7 +201,7 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 | 항목 | 예시 |
 |---|---|
 | `metric_id` | `box_map50_95` |
-| 평가 데이터셋과 split | 동일한 val 파일 목록 (해시로 확인) |
+| 평가 데이터셋과 split | 동일한 평가 세트 (`split_hash`: val 이미지의 상대 경로·이미지 바이트·라벨 내용의 해시) |
 | 입력 크기 | `imgsz=640` |
 | 평가기와 버전 | `ultralytics==8.3.40` |
 
@@ -211,7 +213,7 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 
 버전은 다음 우선순위로 확인하며, 사용한 출처를 기록한다.
 
-1. 학습 결과물에 기록된 버전
+1. 학습 결과물에 기록된 버전 — 체크포인트를 로딩하지 않고 읽을 수 있는 경우에 한한다. v0.1의 Ultralytics 결과물에는 해당 정보가 없으므로 사용하지 않는다.
 2. 잠금 파일(`uv.lock`, `poetry.lock`, 고정된 `requirements.txt` 등)
 3. 설치된 패키지의 메타데이터(`*.dist-info/METADATA`) — 파일 읽기만 허용하며 import는 하지 않는다
 4. 위 방법으로 확인할 수 없으면 `UNKNOWN`
@@ -268,7 +270,7 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 
 ## 7. 증거 모델
 
-모든 지표 결과는 다음 구조를 따라야 한다(MUST). 정식 정의는 [`schemas/report.schema.json`](../schemas/report.schema.json)이며, 장치 정보는 [`schemas/hardware.schema.json`](../schemas/hardware.schema.json)을 따른다.
+모든 지표 결과는 다음 구조를 따라야 한다(MUST). 정식 정의는 [`schemas/report.schema.json`](../skills/performance-is-errthing/assets/schemas/report.schema.json)이며, 장치 정보는 [`schemas/hardware.schema.json`](../skills/performance-is-errthing/assets/schemas/hardware.schema.json)을 따른다.
 
 ```json
 {
@@ -343,7 +345,7 @@ $$A(2D) - A(D) \le \epsilon \quad\Longrightarrow\quad D^* = \left(\frac{a\,(1 - 
 |---|---|
 | 데이터 규모 수 | 서로 다른 규모 ≥ `min_sizes` (기본 4). 예측 검증([10.2](#102-v02))을 하려면 ≥ `min_sizes` + 1 |
 | 학습 조건 | 모든 실험에서 동일 ([8.4.1](#841-학습-조건과-실행-식별-정보) 참조) |
-| 평가 세트 | 모든 실험에서 동일한 고정 평가 세트 (파일 목록 해시로 확인) |
+| 평가 세트 | 모든 실험에서 동일한 고정 평가 세트 (`split_hash`로 확인) |
 | 지표 | 동일한 `metric_id`와 평가기 버전 |
 | 반복 | 규모당 seed 또는 부분집합 반복 ≥ 2 (권장, SHOULD) |
 
@@ -382,7 +384,7 @@ $$A(2D) - A(D) \le \epsilon \quad\Longrightarrow\quad D^* = \left(\frac{a\,(1 - 
 
 | 출력 | 설명 |
 |---|---|
-| `inspector_report.json` | JSON Schema로 검증된 구조화 결과 |
+| JSON 리포트 | JSON Schema로 검증된 구조화 결과. `--json`으로 표준 출력, `--output`으로 지정한 경로에 저장하며, 프로젝트에 자동으로 쓰지 않는다. |
 | Markdown | Claude Code 채팅 창에 표시되는 요약 리포트 |
 
 ### 9.2 구성
@@ -425,7 +427,7 @@ $$A(2D) - A(D) \le \epsilon \quad\Longrightarrow\quad D^* = \left(\frac{a\,(1 - 
 |---|---|
 | 기본 정확도 지표 | **결정**: `box_map50_95` (보조 `box_map50`) |
 | 수렴 판정 기본값(`window`, `delta`)의 실측 기반 조정 | 미결정 |
-| `inspector.yaml` 스키마 상세 | **결정**: [`schemas/inspector-config.schema.json`](../schemas/inspector-config.schema.json) |
+| `inspector.yaml` 스키마 상세 | **결정**: [`schemas/inspector-config.schema.json`](../skills/performance-is-errthing/assets/schemas/inspector-config.schema.json) |
 | 최소 Python 버전 및 의존성 | **결정**: Python ≥ 3.10. 필수 PyYAML, jsonschema / v0.2 선택(`fit`) NumPy, SciPy |
 | 라이선스 | **결정**: MIT |
 

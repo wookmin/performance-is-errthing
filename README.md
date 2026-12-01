@@ -1,18 +1,54 @@
 # performance-is-errthing
 
-Read-only, evidence-based performance diagnostics for AI projects, packaged as a [Claude Code Skill](https://code.claude.com/docs/en/skills).
+Read-only, evidence-based performance diagnostics for AI projects, packaged as a [Claude Code skill](https://code.claude.com/docs/en/skills).
 
-> **Status: pre-alpha.** The specification and schemas are in place; the analysis scripts are not yet implemented.
+> **Status: 0.1.0, unreleased.** Supports Ultralytics YOLO object detection projects.
 
 ## What it does
 
-Running `/performance-is-errthing` in Claude Code analyzes the current project's data, model, training results, and execution environment. **Only for items backed by comparable evidence**, it reports the gap to a baseline and describes how an improvement could be verified.
+Ask Claude about your model's performance, or run `/performance-is-errthing`. The skill analyzes the project's data, training results, and execution environment, and reports the gap to a baseline **only for items backed by comparable evidence**.
 
-- **Deterministic.** Python scripts collect and compute every value; Claude only explains the resulting JSON.
+- **Deterministic.** Python scripts collect and compute every value; Claude only explains the resulting report.
 - **Evidence attached.** Every value carries its source, measurement conditions, evaluator version, and method.
 - **No composite score.** Metrics with different units are reported separately.
-- **Refuses when unsure.** Missing or incomparable evidence yields `UNKNOWN` with a reason, never a guess.
-- **Read-only.** It never imports project code, loads checkpoints, installs packages, or runs training or inference.
+- **Refuses when unsure.** Missing or incomparable evidence yields `UNKNOWN` with a reason and the input it needs.
+- **Read-only.** It never imports project code, loads checkpoints, installs packages, runs training or inference, or writes into the project.
+
+### Example output
+
+```
+| Metric               | Value                                         | Status   | Comparability   |
+|----------------------|-----------------------------------------------|----------|-----------------|
+| box_map50_95         | current 82.0%, baseline 85.2%, gap −3.2pp     | MEASURED | SAME_CONDITIONS |
+| training_convergence | NOT_MET                                       | MEASURED | N/A             |
+| data_sufficiency     | —                                             | UNKNOWN  | N/A             |
+| gpu_compute_activity | 78.0%                                         | MEASURED | N/A             |
+```
+
+Plus a dataset profile, train/val leakage checks, device profiles for the analysis host, training device, and deployment device, and observations written as *fact → possible causes → how to verify*.
+
+## Installation
+
+Requires Python 3.10+ with `PyYAML` and `jsonschema`:
+
+```bash
+pip install PyYAML jsonschema
+```
+
+**As a plugin** (replace `<owner>` with the GitHub account hosting this repository):
+
+```
+/plugin marketplace add <owner>/performance-is-errthing
+/plugin install performance-is-errthing@performance-is-errthing
+```
+
+**As a personal skill:** copy `skills/performance-is-errthing/` into `~/.claude/skills/`.
+
+**Without Claude Code:**
+
+```bash
+python3 skills/performance-is-errthing/scripts/run_inspection.py --project path/to/yolo-project
+```
 
 ## Scope (v0.1)
 
@@ -21,34 +57,17 @@ Running `/performance-is-errthing` in Claude Code analyzes the current project's
 | Task | Object detection |
 | Framework | Ultralytics YOLO (`ultralytics` 8.x) |
 | Data format | YOLO (`data.yaml` + `labels/*.txt`) |
-| OS | Linux |
-| Hardware queries | CPU, NVIDIA GPU |
+| Hardware queries | Linux CPU, NVIDIA GPU via `nvidia-smi` |
 
-Primary accuracy metric: `box_map50_95` (secondary: `box_map50`). Data saturation estimation is planned for v0.2.
+Primary accuracy metric: `box_map50_95` (secondary: `box_map50`). Data saturation estimation is planned for v0.2. Baselines, throughput, and device details can be supplied in an optional [`inspector.yaml`](skills/performance-is-errthing/references/configuration.md).
 
 ## Documentation
 
-- [Product Requirements Document](docs/PRD.en.md) ([한국어](docs/PRD.md))
-- Schemas
-  - [`report.schema.json`](schemas/report.schema.json) — `inspector_report.json` output
-  - [`hardware.schema.json`](schemas/hardware.schema.json) — device profiles
-  - [`inspector-config.schema.json`](schemas/inspector-config.schema.json) — optional `inspector.yaml`
-
-## Development
-
-Requires Python 3.10 or later.
-
-```bash
-python -m venv .venv && source .venv/bin/activate
-```
-
-```bash
-pip install -e ".[dev]"
-```
-
-```bash
-pytest
-```
+- [Product requirements](docs/PRD.en.md) ([한국어](docs/PRD.md))
+- [Interpreting results](skills/performance-is-errthing/references/interpreting-results.md)
+- [Configuration](skills/performance-is-errthing/references/configuration.md)
+- Schemas: [report](skills/performance-is-errthing/assets/schemas/report.schema.json), [device](skills/performance-is-errthing/assets/schemas/hardware.schema.json), [config](skills/performance-is-errthing/assets/schemas/inspector-config.schema.json)
+- [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
 ## License
 
