@@ -1,0 +1,412 @@
+# performance-is-errthing — 제품 요구사항 문서 (PRD)
+
+[English](PRD.en.md) | **한국어**
+
+| 항목 | 내용 |
+|---|---|
+| 문서 버전 | 0.1.0-draft |
+| 대상 릴리스 | v0.1 |
+| 최종 수정 | 2026-12-01 |
+| 상태 | Draft |
+
+## 목차
+
+1. [개요](#1-개요)
+2. [용어 및 표기 규칙](#2-용어-및-표기-규칙)
+3. [지원 범위](#3-지원-범위)
+4. [입력](#4-입력)
+5. [실행 경계](#5-실행-경계)
+6. [지표 체계](#6-지표-체계)
+7. [증거 모델](#7-증거-모델)
+8. [데이터 포화 규모 추정 (v0.2)](#8-데이터-포화-규모-추정-v02)
+9. [리포트](#9-리포트)
+10. [검증 기준](#10-검증-기준)
+11. [미결정 사항](#11-미결정-사항)
+12. [참고 문헌](#12-참고-문헌)
+
+---
+
+## 1. 개요
+
+### 1.1 목적
+
+performance-is-errthing은 Claude Code Skill 형태의 읽기 전용 진단 도구이다. 사용자가 `/performance-is-errthing`을 실행하면 현재 프로젝트의 데이터, 모델, 학습 결과, 실행 환경을 분석하고, **비교 가능한 근거가 있는 항목에 한하여** 기준값과의 격차와 개선 효과를 검증할 방법을 제시한다.
+
+### 1.2 설계 원칙
+
+| 원칙 | 설명 |
+|---|---|
+| 결정적 계산 | 수집과 계산은 Python 스크립트가 수행한다. Claude는 결과 JSON을 해석하여 설명할 뿐 수치를 생성하지 않는다. 동일한 입력은 동일한 출력을 낸다. |
+| 개별 지표 | 단위와 의미가 다른 지표를 하나의 종합 점수로 합산하지 않는다. |
+| 근거 명시 | 모든 수치는 출처, 측정 조건, 계산 방법을 함께 기록한다. |
+| 계산 거절 | 근거가 부족한 항목은 `UNKNOWN`과 사유를 출력한다. 계산 거절은 오류가 아닌 정상 결과이다. |
+
+### 1.3 비목표 (Non-goals)
+
+- 시스템의 이론적 최대 성능을 정의하거나 "잠재 성능 대비 달성률"을 산출하지 않는다.
+- 코드 수정, 모델 교체, 학습 또는 추론을 수행하지 않는다.
+- 비교 조건이 일치하지 않는 외부 수치를 현재 프로젝트의 기준값으로 사용하지 않는다.
+
+---
+
+## 2. 용어 및 표기 규칙
+
+### 2.1 요구 수준
+
+이 문서의 **반드시(MUST)**, **해서는 안 된다(MUST NOT)**, **권장(SHOULD)**, **선택(MAY)**은 [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119)의 의미를 따른다.
+
+### 2.2 용어
+
+| 용어 | 정의 |
+|---|---|
+| 지표 ID (`metric_id`) | 지표를 식별하는 고정 문자열. 예: `box_map50_95` |
+| 기준값 (baseline) | 현재 값과 비교할 대상 값. 사용자 지정값 또는 비교 조건이 일치하는 벤치마크 |
+| 평가기 (evaluator) | 지표를 계산한 패키지와 그 정확한 버전. 예: `ultralytics==8.3.40` |
+| 비교 가능성 (comparability) | 두 값이 동일한 지표와 동등한 평가 조건에서 측정되었는지에 대한 판정 |
+| 분석 장치 | Skill이 실행되는 장치 |
+| 학습 장치 / 배포 장치 | 모델을 학습한 장치 / 모델을 실제 운용할 장치 |
+
+### 2.3 값과 단위
+
+- 비율형 지표(mAP, precision, recall)는 **[0, 1] 범위로 저장해야 한다(MUST).**
+- 격차는 %p 단위로 다음과 같이 계산한다.
+
+  $$\text{gap\_pp} = 100 \times (\text{current} - \text{baseline})$$
+
+- 리포트는 격차를 비율(예: "기준 대비 96.2%")로 표기해서는 안 된다(MUST NOT). 표기 형식은 `현재 82.0%, 기준 85.2%, 차이 −3.2%p`로 한다.
+
+---
+
+## 3. 지원 범위
+
+### 3.1 릴리스별 범위
+
+| 릴리스 | 범위 |
+|---|---|
+| **v0.1** | Ultralytics YOLO 객체 탐지(Detection) 프로젝트의 설정·데이터·학습 로그 정적 분석, Linux 환경의 CPU 및 NVIDIA GPU 정보 수집, 근거가 포함된 JSON 및 Markdown 리포트 |
+| v0.2 | 사용자가 제공한 데이터 규모별 실험 결과를 이용한 조건부 데이터 포화 규모 추정 및 예측 검증 |
+| 향후 | 자세 추정(Pose), Raspberry Pi·Hailo 등 엣지 장치별 검증, 연구 근거 데이터베이스 확장 |
+
+v0.1 리포트는 연구 데이터베이스와 포화 규모 추정 없이 완결되어야 한다(MUST).
+
+### 3.2 지원 환경
+
+| 항목 | v0.1 지원 |
+|---|---|
+| 작업 유형 | Object Detection |
+| 프레임워크 | `ultralytics` 8.x (YOLOv8, YOLO11) |
+| 데이터 형식 | YOLO 형식 (`data.yaml` + `labels/*.txt`) |
+| 운영체제 | Linux |
+| 하드웨어 조회 | CPU, NVIDIA GPU |
+
+`ultralytics` 8.x는 지원 범위를 나타낼 뿐이며, 지표 비교에는 정확한 평가기 버전을 사용한다([6.4](#64-평가기-버전) 참조).
+
+---
+
+## 4. 입력
+
+### 4.1 프로젝트 파일
+
+| 입력 | 추출 항목 |
+|---|---|
+| `data.yaml` | train / val / test 경로, 클래스 수 및 이름 |
+| `labels/**/*.txt` | split별 이미지·라벨 수, 클래스 분포, 빈 라벨, 형식 오류, 박스 크기 분포 |
+| `images/**` | 파일 수, 해상도 분포, 바이트 해시 |
+| `runs/**/args.yaml` | model, epochs, batch, imgsz, optimizer, lr0, device, seed 등 학습 설정 |
+| `runs/**/results.csv` | epoch별 loss, precision, recall, mAP50, mAP50-95 |
+| 잠금 파일 및 패키지 메타데이터 | 평가기 버전 ([6.4](#64-평가기-버전) 참조) |
+| `inspector.yaml` (선택) | 사용자 설정: 기본 지표, 장치 지정, 기준값, 처리속도 기준값, 수렴·누수 점검 매개변수 ([스키마](../schemas/inspector-config.schema.json)) |
+
+모델 가중치 파일(`.pt`, `.onnx` 등)은 존재 여부와 크기만 기록하며, 로딩해서는 안 된다(MUST NOT).
+
+### 4.2 시스템 조회
+
+Skill은 다음 허용 목록에 포함된 명령과 경로만 사용해야 한다(MUST).
+
+| 명령 / 경로 | 용도 |
+|---|---|
+| `nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv` | GPU 사양 |
+| `nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv` | GPU 활동률 및 메모리 사용량 |
+| `lscpu`, `/proc/cpuinfo`, `/proc/meminfo`, `/etc/os-release` | CPU, RAM, OS |
+| `nvcc --version` | CUDA 툴킷 버전 |
+
+### 4.3 장치 역할과 출처
+
+모든 장치 정보는 역할과 출처를 함께 기록해야 한다(MUST).
+
+| 역할 | 출처 |
+|---|---|
+| `analysis_host` | `DETECTED` |
+| `training_device` | `DECLARED` (`args.yaml`) 또는 `USER_SPECIFIED` |
+| `deployment_device` | `USER_SPECIFIED`. 지정되지 않으면 `UNKNOWN` |
+
+분석 장치에서 감지한 정보를 학습 장치나 배포 장치의 정보로 간주해서는 안 된다(MUST NOT).
+
+---
+
+## 5. 실행 경계
+
+Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
+
+- 프로젝트 모듈 import 또는 프로젝트 스크립트 실행
+- 모델 체크포인트 로딩
+- 패키지 설치
+- 학습 또는 추론 실행
+- `.env`, 인증 정보 파일, 사용자 홈 디렉터리 설정 파일 읽기
+
+또한 다음을 준수해야 한다(MUST).
+
+- 설정 파일에서는 필요한 필드만 추출하고 나머지는 보관하지 않는다.
+- 리포트의 경로는 프로젝트 루트 기준 상대 경로로 기록한다.
+- 실행 경계는 스크립트 내부의 허용 목록으로 강제한다. `SKILL.md`의 `allowed-tools`는 사전 승인 설정이며 도구 사용을 제한하는 경계가 아니다.
+
+---
+
+## 6. 지표 체계
+
+### 6.1 정확도 지표
+
+| `metric_id` | 정의 | 역할 |
+|---|---|---|
+| `box_map50_95` | IoU 임계값 0.50–0.95(0.05 간격)에서의 mAP 평균 | **기본 지표** |
+| `box_map50` | IoU 임계값 0.50에서의 mAP | 보조 지표 |
+| `box_recall_per_class` | 배포 신뢰도 임계값에서의 클래스별 재현율 | 근거가 있을 때만 표시 |
+
+`box_map50_95`는 탐지 성공과 박스 위치 정확도를 함께 반영하므로 범용 기본값으로 사용한다. `box_map50`은 위치 요구 조건이 완화된 관점을 제공하나, 클래스 일치와 IoU ≥ 0.50을 여전히 요구하며 정밀도–재현율 성능을 요약한다는 점에서 단순한 "탐지 여부" 지표가 아니다.
+
+누락된 객체가 주요 관심사인 경우, 배포 신뢰도 임계값에서의 클래스별 재현율을 확인하는 것이 적합하다. v0.1은 기존 평가 결과에 해당 값이 포함된 경우에만 이를 표시하며, 직접 계산하지 않는다.
+
+### 6.2 정확도 지표 규칙
+
+| 규칙 | 요구 사항 |
+|---|---|
+| 기본값 | 기본 지표는 `box_map50_95`, 보조 지표는 `box_map50`이다. |
+| 재정의 | `inspector.yaml`의 `primary_metric`으로 명시한 경우에만 기본 지표를 변경할 수 있다(MAY). 재정의 사실은 리포트에 표시해야 한다(MUST). |
+| 누락 | 지정된 지표가 없으면 `UNKNOWN`을 반환해야 한다(MUST). 다른 지표로 대체해서는 안 된다(MUST NOT). |
+| 비교 | 격차는 동일한 `metric_id`와 비교 가능한 평가 조건 사이에서만 계산한다(MUST). |
+| 단위 | [2.3](#23-값과-단위)을 따른다. |
+
+### 6.3 비교 가능 조건
+
+정확도 기준값과 비교하려면 다음 항목이 모두 일치해야 한다. 하나라도 불일치하거나 확인할 수 없으면 `comparability`를 `NOT_COMPARABLE` 또는 `PARTIAL`로 기록하고 격차를 계산하지 않는다.
+
+| 항목 | 예시 |
+|---|---|
+| `metric_id` | `box_map50_95` |
+| 평가 데이터셋과 split | 동일한 val 파일 목록 (해시로 확인) |
+| 입력 크기 | `imgsz=640` |
+| 평가기와 버전 | `ultralytics==8.3.40` |
+
+처리속도 기준값은 장치, 입력 크기, 정밀도(FP32/FP16/INT8), batch 크기, 전·후처리 포함 여부가 모두 일치해야 한다.
+
+### 6.4 평가기 버전
+
+평가기는 패키지 이름과 **정확한 버전**으로 기록해야 한다(MUST). 동일한 메이저 버전 안에서도 AP 계산 방식이 변경될 수 있기 때문이다([Ultralytics 문서](https://docs.ultralytics.com/guides/yolo-performance-metrics/#object-detection-metrics)).
+
+버전은 다음 우선순위로 확인하며, 사용한 출처를 기록한다.
+
+1. 학습 결과물에 기록된 버전
+2. 잠금 파일(`uv.lock`, `poetry.lock`, 고정된 `requirements.txt` 등)
+3. 설치된 패키지의 메타데이터(`*.dist-info/METADATA`) — 파일 읽기만 허용하며 import는 하지 않는다
+4. 위 방법으로 확인할 수 없으면 `UNKNOWN`
+
+평가기 버전이 다르거나 `UNKNOWN`인 값끼리의 비교는 `comparability: PARTIAL`로 기록한다.
+
+### 6.5 전체 지표
+
+| 지표 | 표시 방식 | 계산 조건 | `UNKNOWN` 조건 |
+|---|---|---|---|
+| Model Performance | 기본·보조 지표 값, 기준값, `gap_pp` | `results.csv`에 해당 열 존재 | 로그 또는 열 누락, 파일 손상 |
+| Training Convergence | 충족 / 미충족 / 판단 불가 | epoch 수 ≥ `min_epochs` | epoch 부족, 로그 손상 |
+| Data Profile | split별 개수, 클래스 불균형, 라벨 오류율, split 간 중복 수 | 라벨 디렉터리 존재 | 경로 해석 실패 |
+| Data Sufficiency | v0.1에서는 항상 `UNKNOWN` | — | 사유: 데이터 규모별 실험 결과 없음 |
+| Memory Utilization | 사용량 / 용량 (GiB), 측정 시각 | GPU 조회 가능 | 장치 접근 불가 |
+| Compute Activity | `utilization.gpu`, 샘플 구간 및 횟수 | GPU 조회 가능 | 장치 접근 불가 |
+| Throughput Attainment | 기준 처리속도 대비 비율 | [6.3](#63-비교-가능-조건)의 처리속도 조건 충족 | 조건 불일치 또는 미기재 |
+| Runtime Compatibility | 확인 항목별 지원 / 미지원 / 미확인 | 선언된 버전 간 대조 | 연산자 수준 호환성은 v0.1에서 항상 미확인 |
+
+리포트에는 다음 주의 문구를 포함해야 한다(MUST).
+
+> - `utilization.gpu`는 샘플 구간 중 GPU 커널이 실행된 시간의 비율이며, 최대 연산 성능 대비 효율을 나타내지 않는다([NVIDIA 문서](https://docs.nvidia.com/deploy/nvidia-smi/index.html)).
+> - 메모리 사용률이 높은 것이 성능상 바람직하다는 의미는 아니다.
+
+### 6.6 학습 수렴 판정
+
+기본 지표를 기준으로 판정하며, 매개변수는 `inspector.yaml`에서 변경할 수 있다.
+
+| 매개변수 | 기본값 | 설명 |
+|---|---|---|
+| `min_epochs` | 10 | 판정에 필요한 최소 epoch 수 |
+| `window` | 10 | 판정에 사용하는 최근 epoch 구간 |
+| `delta` | 0.002 | 구간 내 최대 향상의 임계값 ([0, 1] 단위) |
+
+- 최근 `window` epoch 동안 기본 지표의 최대 향상이 `delta` 이하이면 **충족**으로 판정한다.
+- 그 외에는 **미충족**으로 판정하고 마지막 구간의 기울기를 함께 표시한다.
+- val loss가 최저점 이후 `window` epoch 동안 지속적으로 상승하면 과적합 의심 플래그를 표시한다.
+
+### 6.7 데이터 누수 점검
+
+| 점검 | 방법 | 출력 수준 |
+|---|---|---|
+| 완전 중복 | split 간 이미지 바이트 해시 비교 | `ERROR` |
+| 세션 중복 의심 | 파일명 패턴 기반 휴리스틱 (예: 같은 촬영 세션 접두사가 train과 val에 모두 존재) | `WARNING` |
+| 근접 중복 | perceptual hash | v0.2 |
+
+---
+
+## 7. 증거 모델
+
+모든 지표 결과는 다음 구조를 따라야 한다(MUST). 정식 정의는 [`schemas/report.schema.json`](../schemas/report.schema.json)이며, 장치 정보는 [`schemas/hardware.schema.json`](../schemas/hardware.schema.json)을 따른다.
+
+```json
+{
+  "metric_id": "box_map50_95",
+  "value": 0.820,
+  "unit": "ratio",
+  "status": "MEASURED",
+  "comparability": "SAME_CONDITIONS",
+  "provenance": {
+    "source": "runs/detect/train3/results.csv",
+    "measured_at": "2026-11-28T10:12:00Z",
+    "evaluator": { "package": "ultralytics", "version": "8.3.40", "version_source": "lockfile" },
+    "target": { "model": "yolov8s", "dataset": "data.yaml", "split": "val", "split_hash": "sha256:…" },
+    "conditions": { "imgsz": 640 },
+    "method": "best_epoch"
+  },
+  "baseline": null,
+  "gap_pp": null,
+  "uncertainty": null,
+  "reason": null
+}
+```
+
+### 7.1 필드 값
+
+| 필드 | 허용 값 |
+|---|---|
+| `status` | `MEASURED` (현재 프로젝트에서 직접 측정), `BENCHMARK` (비교 조건이 일치하는 공개 실측값), `ESTIMATED` (통계 모델 추정값), `UNKNOWN` (근거 부족) |
+| `comparability` | `SAME_CONDITIONS`, `PARTIAL`, `NOT_COMPARABLE`, `N/A` |
+| `method` | `last_epoch`, `best_epoch`, `fit:power_law` 등 |
+
+### 7.2 제약
+
+- `status`가 `UNKNOWN`이면 `value`는 `null`이고 `reason`은 필수이다.
+- `gap_pp`는 `comparability`가 `SAME_CONDITIONS`일 때만 값을 가진다.
+
+---
+
+## 8. 데이터 포화 규모 추정 (v0.2)
+
+### 8.1 모델
+
+학습 데이터량 $D$에 대한 성능 $A(D)$를 다음 멱법칙으로 근사한다.
+
+$$A(D) = A_\infty - aD^{-b}, \quad a > 0,\ b > 0$$
+
+데이터를 두 배로 늘렸을 때의 예상 향상이 정책값 $\epsilon$ 이하가 되는 최소 규모를 포화 규모 $D^*$로 정의한다.
+
+$$A(2D) - A(D) \le \epsilon \quad\Longrightarrow\quad D^* = \left(\frac{a\,(1 - 2^{-b})}{\epsilon}\right)^{1/b}$$
+
+### 8.2 지표 바인딩
+
+- 모든 포화 곡선, $\epsilon$, $D^*$는 하나의 명시적 `metric_id`에 결합되어야 한다(MUST).
+- $\epsilon$은 해당 지표와 같은 [0, 1] 단위를 사용한다. 기본값은 `0.01`이다.
+- 서로 다른 `metric_id`로 측정된 실험 결과를 하나의 곡선에 함께 적합해서는 안 된다(MUST NOT).
+
+### 8.3 해석상 제약
+
+- $D^*$는 데이터 추가에 따른 **한계 효용이 $\epsilon$ 이하로 떨어지는 규모**를 의미한다. 목표 정확도 달성이나 점근 성능 $A_\infty$에 대한 근접을 의미하지 않는다. 낮은 정확도에서 정체된 모델도 이 조건을 만족할 수 있다.
+- 따라서 리포트는 $D^*$와 함께 $A_\infty$ 추정치와 목표 정확도 충족 여부를 별도로 표시해야 한다(MUST).
+- $\epsilon$은 실험으로 검증된 보편 기준이 아닌 설정 가능한 정책값이다.
+
+### 8.4 필요 입력
+
+추정에는 `scaling_runs.yaml`에 기록된 다음 조건의 실험 묶음이 필요하다.
+
+| 조건 | 요구 사항 |
+|---|---|
+| 데이터 규모 수 | 서로 다른 규모 ≥ `min_sizes` (기본 4) |
+| 학습 프로토콜 | 모든 실험에서 동일 (`args.yaml` 해시로 확인, 데이터 경로 제외) |
+| 평가 세트 | 모든 실험에서 동일한 고정 평가 세트 (파일 목록 해시로 확인) |
+| 지표 | 동일한 `metric_id`와 평가기 버전 |
+| 반복 | 규모당 seed 또는 부분집합 반복 ≥ 2 (권장, SHOULD) |
+
+단일 학습의 epoch별 성능 곡선은 데이터 규모별 성능 곡선을 대체할 수 없다.
+
+### 8.5 거절 조건
+
+| 조건 | 결과 |
+|---|---|
+| 데이터 규모 수 < `min_sizes` | `UNKNOWN` (`insufficient_scales`) |
+| 평가 세트, 프로토콜, 지표, 평가기 버전 불일치 | `UNKNOWN` (`incomparable_runs`) |
+| 적합 실패, $b \le 0$, 매개변수 신뢰구간 과대 | `UNKNOWN` (`unstable_fit`) |
+| $D^* >$ `max_extrapolation` × 관측 최대 규모 (기본 4) | 수치 대신 `> N (관측 범위 초과)` 표시 |
+
+### 8.6 출력
+
+`metric_id`, $\epsilon$, $D^*$ 점추정값과 bootstrap 구간, 관측 최대 데이터량, $A_\infty$ 추정치, 적합 잔차.
+
+---
+
+## 9. 리포트
+
+### 9.1 형식
+
+| 출력 | 설명 |
+|---|---|
+| `inspector_report.json` | JSON Schema로 검증된 구조화 결과 |
+| Markdown | Claude Code 채팅 창에 표시되는 요약 리포트 |
+
+### 9.2 구성
+
+1. **System Profile** — 장치 역할별 사양과 출처
+2. **지표 표** — 값, 상태, 비교 가능성, 출처
+3. **데이터 프로파일** — split 구성, 클래스 분포, 누수 점검 결과
+4. **학습 요약** — 학습 곡선과 수렴 판정
+5. **병목 분석** — 관측 사실 → 가능한 원인 → 확인 실험 → 예상 효과(근거가 있는 경우에만) 순서로 기술
+6. **미계산 항목** — `UNKNOWN` 항목과 계산에 필요한 입력
+
+---
+
+## 10. 검증 기준
+
+### 10.1 v0.1
+
+| 범주 | 기준 |
+|---|---|
+| 정상 동작 | 정상 YOLO 프로젝트 fixture에 대해 스키마 검증을 통과하고, 모든 수치에 `provenance`가 존재한다. |
+| 계산 거절 | 다음 각 fixture에 대해 올바른 `UNKNOWN`과 사유를 반환한다: `results.csv` 누락·열 누락·손상, 손상된 `data.yaml`, 존재하지 않는 데이터 경로, GPU 미탑재 또는 조회 불가, 비교 조건이 맞지 않는 벤치마크, 기본 지표 열이 없는 로그(보조 지표로 대체하지 않음을 확인) |
+| 누수 점검 | split 간 중복 이미지를 포함한 fixture에서 `ERROR`를 보고한다. |
+| 결정성 | 동일 입력에 대한 두 번의 실행 결과가 타임스탬프를 제외하고 동일하다. |
+| 보안 | `.env`를 포함한 fixture에서 해당 값이 출력과 로그에 나타나지 않으며, 허용 목록 외 subprocess 호출이 없다. |
+| 커버리지 | 테스트 커버리지 80% 이상 |
+
+### 10.2 v0.2
+
+| 범주 | 기준 |
+|---|---|
+| 예측 정확도 | 가장 큰 데이터 규모를 적합에서 제외하고 예측값과 실측값의 오차를 보고한다. |
+| 구간 신뢰도 | 실측값이 예측 구간에 포함되는 비율(coverage)을 보고한다. |
+| 실측 검증 | 기준 프로젝트에서 데이터 규모 4단계 이상(예: 25 / 50 / 75 / 100%) × seed 2회 이상의 실험으로 검증한다. |
+
+---
+
+## 11. 미결정 사항
+
+| 항목 | 상태 |
+|---|---|
+| 기본 정확도 지표 | **결정**: `box_map50_95` (보조 `box_map50`) |
+| 수렴 판정 기본값(`window`, `delta`)의 실측 기반 조정 | 미결정 |
+| `inspector.yaml` 스키마 상세 | **결정**: [`schemas/inspector-config.schema.json`](../schemas/inspector-config.schema.json) |
+| 최소 Python 버전 및 의존성 | **결정**: Python ≥ 3.10. 필수 PyYAML, jsonschema / v0.2 선택(`fit`) NumPy, SciPy |
+| 라이선스 | **결정**: MIT |
+
+---
+
+## 12. 참고 문헌
+
+- Ultralytics. *YOLO Performance Metrics*. https://docs.ultralytics.com/guides/yolo-performance-metrics/
+- NVIDIA. *nvidia-smi Documentation*. https://docs.nvidia.com/deploy/nvidia-smi/index.html
+- Mahmood, R. et al. *How Much More Data Do I Need? Estimating Requirements for Downstream Tasks*. CVPR 2022.
+- Anthropic. *Claude Code — Agent Skills*. https://code.claude.com/docs/en/skills
+- Bradner, S. *RFC 2119: Key words for use in RFCs to Indicate Requirement Levels*. https://www.rfc-editor.org/rfc/rfc2119
