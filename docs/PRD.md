@@ -73,7 +73,13 @@ performance-is-errthing은 Claude Code Skill 형태의 읽기 전용 진단 도�
 
   $$\text{gap\_pp} = 100 \times (\text{current} - \text{baseline})$$
 
-- 리포트는 격차를 비율(예: "기준 대비 96.2%")로 표기해서는 안 된다(MUST NOT). 표기 형식은 `현재 82.0%, 기준 85.2%, 차이 −3.2%p`로 한다.
+- 처리속도 격차는 fps 단위로 계산하며 `gap_fps`에 기록한다. `gap_pp`와 `gap_fps`는 서로 대체할 수 없다.
+
+  $$\text{gap\_fps} = \text{current\_fps} - \text{baseline\_fps}$$
+
+- 리포트는 격차를 비율(예: "기준 대비 96.2%", "기준 처리속도의 85%")로 표기해서는 안 된다(MUST NOT). 표기 형식은 다음과 같다.
+  - 정확도: `현재 82.0%, 기준 85.2%, 차이 −3.2%p`
+  - 처리속도: `현재 25.5 fps, 기준 30.0 fps, 차이 −4.5 fps`
 
 ---
 
@@ -214,16 +220,22 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 
 ### 6.5 전체 지표
 
-| 지표 | 표시 방식 | 계산 조건 | `UNKNOWN` 조건 |
-|---|---|---|---|
-| Model Performance | 기본·보조 지표 값, 기준값, `gap_pp` | `results.csv`에 해당 열 존재 | 로그 또는 열 누락, 파일 손상 |
-| Training Convergence | 충족 / 미충족 / 판단 불가 | epoch 수 ≥ `min_epochs` | epoch 부족, 로그 손상 |
-| Data Profile | split별 개수, 클래스 불균형, 라벨 오류율, split 간 중복 수 | 라벨 디렉터리 존재 | 경로 해석 실패 |
-| Data Sufficiency | v0.1에서는 항상 `UNKNOWN` | — | 사유: 데이터 규모별 실험 결과 없음 |
-| Memory Utilization | 사용량 / 용량 (GiB), 측정 시각 | GPU 조회 가능 | 장치 접근 불가 |
-| Compute Activity | `utilization.gpu`, 샘플 구간 및 횟수 | GPU 조회 가능 | 장치 접근 불가 |
-| Throughput Attainment | 기준 처리속도 대비 비율 | [6.3](#63-비교-가능-조건)의 처리속도 조건 충족 | 조건 불일치 또는 미기재 |
-| Runtime Compatibility | 확인 항목별 지원 / 미지원 / 미확인 | 선언된 버전 간 대조 | 연산자 수준 호환성은 v0.1에서 항상 미확인 |
+리포트에 출력할 수 있는 지표는 아래 `metric_id`로 한정되며, 각 지표의 허용 단위·값·상태는 스키마에서 고정한다.
+
+| 지표 | `metric_id` | 단위 | 허용 상태 | 표시 방식 | 계산 조건 | `UNKNOWN` 조건 |
+|---|---|---|---|---|---|---|
+| Model Performance | `box_map50_95`, `box_map50` | ratio | MEASURED, BENCHMARK, UNKNOWN | 값, 기준값, `gap_pp` | `results.csv`에 해당 열 존재 | 로그 또는 열 누락, 파일 손상 |
+| Per-class Recall | `box_recall_per_class` | ratio_by_class | MEASURED, UNKNOWN | 클래스별 재현율과 신뢰도 임계값 | 기존 평가 결과에 포함 | 근거 없음 |
+| Training Convergence | `training_convergence` | state (`MET` / `NOT_MET`) | MEASURED, UNKNOWN | 충족 / 미충족 / 판단 불가(`UNKNOWN`) | epoch 수 ≥ `min_epochs` | epoch 부족, 로그 손상 |
+| Data Sufficiency | `data_sufficiency` | ratio | UNKNOWN (v0.1) | v0.1에서는 항상 `UNKNOWN` | — | 사유: 데이터 규모별 실험 결과 없음 |
+| Memory Utilization | `gpu_memory_used` | GiB | MEASURED, UNKNOWN | 사용량과 측정 시각. 용량은 장치 정보에 기록 | GPU 조회 가능 | 장치 접근 불가 |
+| Compute Activity | `gpu_compute_activity` | ratio | MEASURED, UNKNOWN | `utilization.gpu`, 샘플 횟수 및 간격 | GPU 조회 가능 | 장치 접근 불가 |
+| Throughput | `throughput` | fps | MEASURED, BENCHMARK, UNKNOWN | 현재 fps, 기준 fps, `gap_fps` | [6.3](#63-비교-가능-조건)의 처리속도 조건 충족 | 조건 불일치 또는 미기재 |
+| Runtime Compatibility | `runtime_compatibility` | state_by_check | MEASURED, UNKNOWN | 확인 항목별 `SUPPORTED` / `UNSUPPORTED` / `UNVERIFIED` | 선언된 버전 간 대조 | 연산자 수준 호환성은 v0.1에서 항상 `UNVERIFIED` |
+
+데이터 프로파일(split별 개수, 클래스 분포, 라벨 오류)은 지표가 아니며 리포트의 `data_profile` 섹션에 기록한다. split 간 중복은 `leakage_findings`에 기록한다([6.7](#67-데이터-누수-점검)).
+
+기준값과의 비교(`SAME_CONDITIONS`)는 정확도와 처리속도 지표에만 허용된다. 나머지 지표의 `comparability`는 `N/A`이다.
 
 리포트에는 다음 주의 문구를 포함해야 한다(MUST).
 
@@ -275,6 +287,7 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
   },
   "baseline": null,
   "gap_pp": null,
+  "gap_fps": null,
   "uncertainty": null,
   "reason": null
 }
@@ -291,7 +304,10 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 ### 7.2 제약
 
 - `status`가 `UNKNOWN`이면 `value`는 `null`이고 `reason`은 필수이다.
-- `gap_pp`는 `comparability`가 `SAME_CONDITIONS`일 때만 값을 가진다.
+- `gap_pp`와 `gap_fps`는 `comparability`가 `SAME_CONDITIONS`이고 `baseline`이 있을 때만 값을 가진다. `gap_pp`는 정확도 지표에만, `gap_fps`는 `throughput`에만 사용한다.
+- 정확도 지표가 `SAME_CONDITIONS`를 주장하려면 `provenance`에 정확한 평가기 버전, 평가 세트 해시(`split_hash`), 입력 크기(`imgsz`)가 있어야 하며, `baseline.evaluation`에도 같은 항목이 있어야 한다.
+- `throughput`이 `SAME_CONDITIONS`를 주장하려면 `provenance.conditions`와 `baseline.conditions` 모두에 [6.3](#63-비교-가능-조건)의 처리속도 조건 다섯 항목이 있어야 한다.
+- 두 조건 값이 실제로 일치하는지는 JSON Schema로 표현할 수 없으므로 스크립트가 검사한다. 스키마는 비교 근거가 존재하는지를 강제한다.
 
 ---
 
@@ -325,13 +341,25 @@ $$A(2D) - A(D) \le \epsilon \quad\Longrightarrow\quad D^* = \left(\frac{a\,(1 - 
 
 | 조건 | 요구 사항 |
 |---|---|
-| 데이터 규모 수 | 서로 다른 규모 ≥ `min_sizes` (기본 4) |
-| 학습 프로토콜 | 모든 실험에서 동일 (`args.yaml` 해시로 확인, 데이터 경로 제외) |
+| 데이터 규모 수 | 서로 다른 규모 ≥ `min_sizes` (기본 4). 예측 검증([10.2](#102-v02))을 하려면 ≥ `min_sizes` + 1 |
+| 학습 조건 | 모든 실험에서 동일 ([8.4.1](#841-학습-조건과-실행-식별-정보) 참조) |
 | 평가 세트 | 모든 실험에서 동일한 고정 평가 세트 (파일 목록 해시로 확인) |
 | 지표 | 동일한 `metric_id`와 평가기 버전 |
 | 반복 | 규모당 seed 또는 부분집합 반복 ≥ 2 (권장, SHOULD) |
 
 단일 학습의 epoch별 성능 곡선은 데이터 규모별 성능 곡선을 대체할 수 없다.
+
+#### 8.4.1 학습 조건과 실행 식별 정보
+
+`args.yaml`의 필드는 두 종류로 나누어 다룬다. 전체 파일 해시를 비교하면 seed만 다른 정상적인 반복 실험까지 거부되기 때문이다.
+
+| 분류 | 필드 예시 | 처리 |
+|---|---|---|
+| 학습 조건 | `model`, `epochs`, `imgsz`, `batch`, `optimizer`, `lr0`, `lrf`, `momentum`, `weight_decay`, `warmup_epochs`, 증강 매개변수, `pretrained`, `amp` | 정규화한 값의 해시가 모든 실험에서 일치해야 한다(MUST). |
+| 실행 식별 정보 | `seed`, `data`, `name`, `project`, `save_dir`, `exist_ok`, `resume`, `device` | 비교에서 제외하고 실험별로 기록한다. |
+
+- 비교 대상 필드는 허용 목록으로 관리한다. 목록에 없는 필드가 나타나면 해당 실험 묶음을 `incomparable_runs`로 거부하고 필드 이름을 사유에 포함한다.
+- 같은 데이터 규모 안의 반복 실험은 서로 다른 `seed` 또는 서로 다른 데이터 부분집합을 가져야 한다(MUST). 둘 다 같으면 중복 실험으로 간주한다.
 
 ### 8.5 거절 조건
 
@@ -385,9 +413,9 @@ $$A(2D) - A(D) \le \epsilon \quad\Longrightarrow\quad D^* = \left(\frac{a\,(1 - 
 
 | 범주 | 기준 |
 |---|---|
-| 예측 정확도 | 가장 큰 데이터 규모를 적합에서 제외하고 예측값과 실측값의 오차를 보고한다. |
+| 예측 정확도 | 가장 큰 데이터 규모를 적합에서 제외하고 예측값과 실측값의 오차를 보고한다. 제외 후에도 `min_sizes` 이상의 규모가 남아야 하므로, 기본 정책에서는 최소 `min_sizes` + 1(= 5)개 규모가 필요하다. |
 | 구간 신뢰도 | 실측값이 예측 구간에 포함되는 비율(coverage)을 보고한다. |
-| 실측 검증 | 기준 프로젝트에서 데이터 규모 4단계 이상(예: 25 / 50 / 75 / 100%) × seed 2회 이상의 실험으로 검증한다. |
+| 실측 검증 | 기준 프로젝트에서 데이터 규모 5단계 이상(예: 20 / 40 / 60 / 80 / 100%) × seed 2회 이상의 실험으로 검증한다. |
 
 ---
 

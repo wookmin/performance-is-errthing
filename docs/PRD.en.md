@@ -73,7 +73,13 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 
   $$\text{gap\_pp} = 100 \times (\text{current} - \text{baseline})$$
 
-- Reports MUST NOT express a gap as a ratio (e.g. "96.2% of baseline"). Use the form `current 82.0%, baseline 85.2%, gap −3.2pp`.
+- Throughput gaps are computed in fps and recorded in `gap_fps`. `gap_pp` and `gap_fps` are not interchangeable.
+
+  $$\text{gap\_fps} = \text{current\_fps} - \text{baseline\_fps}$$
+
+- Reports MUST NOT express a gap as a ratio (e.g. "96.2% of baseline", "85% of baseline throughput"). Use these forms:
+  - Accuracy: `current 82.0%, baseline 85.2%, gap −3.2pp`
+  - Throughput: `current 25.5 fps, baseline 30.0 fps, gap −4.5 fps`
 
 ---
 
@@ -214,16 +220,22 @@ Comparisons between values with different evaluator versions, or where either ve
 
 ### 6.5 Metric Summary
 
-| Metric | Presentation | Computed when | `UNKNOWN` when |
-|---|---|---|---|
-| Model Performance | Primary and secondary values, baseline, `gap_pp` | The column exists in `results.csv` | Log or column missing, file corrupted |
-| Training Convergence | Met / Not met / Undetermined | Epoch count ≥ `min_epochs` | Too few epochs, corrupted log |
-| Data Profile | Counts per split, class imbalance, label error rate, cross-split duplicates | Label directory exists | Path resolution fails |
-| Data Sufficiency | Always `UNKNOWN` in v0.1 | — | Reason: no multi-scale experiment results |
-| Memory Utilization | Used / total (GiB), timestamp | GPU query available | Device inaccessible |
-| Compute Activity | `utilization.gpu`, sampling window and count | GPU query available | Device inaccessible |
-| Throughput Attainment | Ratio to baseline throughput | Throughput conditions in [6.3](#63-comparability-conditions) are met | Conditions mismatched or not stated |
-| Runtime Compatibility | Supported / Unsupported / Unverified per check | Declared versions cross-checked | Operator-level compatibility is always Unverified in v0.1 |
+A report may contain only the `metric_id`s below. The allowed unit, values, and statuses for each metric are fixed in the schema.
+
+| Metric | `metric_id` | Unit | Allowed statuses | Presentation | Computed when | `UNKNOWN` when |
+|---|---|---|---|---|---|---|
+| Model Performance | `box_map50_95`, `box_map50` | ratio | MEASURED, BENCHMARK, UNKNOWN | Value, baseline, `gap_pp` | The column exists in `results.csv` | Log or column missing, file corrupted |
+| Per-class Recall | `box_recall_per_class` | ratio_by_class | MEASURED, UNKNOWN | Recall per class with the confidence threshold | Included in existing evaluation results | No evidence |
+| Training Convergence | `training_convergence` | state (`MET` / `NOT_MET`) | MEASURED, UNKNOWN | Met / Not met / Undetermined (`UNKNOWN`) | Epoch count ≥ `min_epochs` | Too few epochs, corrupted log |
+| Data Sufficiency | `data_sufficiency` | ratio | UNKNOWN (v0.1) | Always `UNKNOWN` in v0.1 | — | Reason: no multi-scale experiment results |
+| Memory Utilization | `gpu_memory_used` | GiB | MEASURED, UNKNOWN | Used memory and timestamp; capacity is recorded in the device profile | GPU query available | Device inaccessible |
+| Compute Activity | `gpu_compute_activity` | ratio | MEASURED, UNKNOWN | `utilization.gpu`, sample count and interval | GPU query available | Device inaccessible |
+| Throughput | `throughput` | fps | MEASURED, BENCHMARK, UNKNOWN | Current fps, baseline fps, `gap_fps` | Throughput conditions in [6.3](#63-comparability-conditions) are met | Conditions mismatched or not stated |
+| Runtime Compatibility | `runtime_compatibility` | state_by_check | MEASURED, UNKNOWN | `SUPPORTED` / `UNSUPPORTED` / `UNVERIFIED` per check | Declared versions cross-checked | Operator-level compatibility is always `UNVERIFIED` in v0.1 |
+
+The data profile (counts per split, class distribution, label errors) is not a metric; it is recorded in the report's `data_profile` section. Cross-split duplicates are recorded in `leakage_findings` ([6.7](#67-data-leakage-checks)).
+
+Comparison against a baseline (`SAME_CONDITIONS`) is allowed only for accuracy and throughput metrics. For all other metrics, `comparability` is `N/A`.
 
 The report MUST include the following notes:
 
@@ -275,6 +287,7 @@ Every metric result MUST follow this structure. The normative definition is [`sc
   },
   "baseline": null,
   "gap_pp": null,
+  "gap_fps": null,
   "uncertainty": null,
   "reason": null
 }
@@ -291,7 +304,10 @@ Every metric result MUST follow this structure. The normative definition is [`sc
 ### 7.2 Constraints
 
 - If `status` is `UNKNOWN`, `value` is `null` and `reason` is required.
-- `gap_pp` has a value only when `comparability` is `SAME_CONDITIONS`.
+- `gap_pp` and `gap_fps` have values only when `comparability` is `SAME_CONDITIONS` and a `baseline` is present. `gap_pp` is used only for accuracy metrics; `gap_fps` only for `throughput`.
+- An accuracy metric claiming `SAME_CONDITIONS` MUST include in `provenance` the exact evaluator version, the evaluation-set hash (`split_hash`), and the input size (`imgsz`), and `baseline.evaluation` MUST include the same items.
+- `throughput` claiming `SAME_CONDITIONS` MUST include all five throughput conditions from [6.3](#63-comparability-conditions) in both `provenance.conditions` and `baseline.conditions`.
+- JSON Schema cannot express that two sets of conditions are equal, so the scripts check equality. The schema enforces that the evidence for the comparison is present.
 
 ---
 
@@ -325,13 +341,25 @@ Estimation requires a set of experiments recorded in `scaling_runs.yaml` that sa
 
 | Condition | Requirement |
 |---|---|
-| Number of data scales | Distinct scales ≥ `min_sizes` (default 4) |
-| Training protocol | Identical across all runs (verified by `args.yaml` hash, excluding data paths) |
+| Number of data scales | Distinct scales ≥ `min_sizes` (default 4); ≥ `min_sizes` + 1 for prediction validation ([10.2](#102-v02)) |
+| Training conditions | Identical across all runs (see [8.4.1](#841-training-conditions-and-run-identity)) |
 | Evaluation set | The same fixed evaluation set across all runs (verified by file-list hash) |
 | Metric | Same `metric_id` and evaluator version |
 | Repetition | ≥ 2 seeds or subset draws per scale (SHOULD) |
 
 A per-epoch performance curve from a single training run cannot substitute for a performance curve across data scales.
+
+#### 8.4.1 Training Conditions and Run Identity
+
+Fields in `args.yaml` are split into two groups. Comparing a hash of the whole file would reject legitimate repeated runs that differ only in seed.
+
+| Group | Example fields | Handling |
+|---|---|---|
+| Training conditions | `model`, `epochs`, `imgsz`, `batch`, `optimizer`, `lr0`, `lrf`, `momentum`, `weight_decay`, `warmup_epochs`, augmentation parameters, `pretrained`, `amp` | The hash of the normalized values MUST match across all runs. |
+| Run identity | `seed`, `data`, `name`, `project`, `save_dir`, `exist_ok`, `resume`, `device` | Excluded from comparison and recorded per run. |
+
+- Compared fields are managed as an allowlist. If a field not on the list appears, the run set is refused as `incomparable_runs`, and the field name is included in the reason.
+- Repeated runs at the same data scale MUST differ in `seed` or in data subset. If both are identical, the runs are treated as duplicates.
 
 ### 8.5 Refusal Conditions
 
@@ -385,9 +413,9 @@ A per-epoch performance curve from a single training run cannot substitute for a
 
 | Category | Criterion |
 |---|---|
-| Prediction accuracy | Exclude the largest data scale from the fit and report the error between predicted and measured values. |
+| Prediction accuracy | Exclude the largest data scale from the fit and report the error between predicted and measured values. At least `min_sizes` scales must remain after exclusion, so the default policy requires at least `min_sizes` + 1 (= 5) scales. |
 | Interval reliability | Report the fraction of measured values that fall within the prediction interval (coverage). |
-| Empirical validation | Validate on a reference project with at least 4 data scales (e.g. 25 / 50 / 75 / 100%) × at least 2 seeds. |
+| Empirical validation | Validate on a reference project with at least 5 data scales (e.g. 20 / 40 / 60 / 80 / 100%) × at least 2 seeds. |
 
 ---
 
