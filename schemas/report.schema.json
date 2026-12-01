@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://performance-is-errthing.local/schemas/report.schema.json",
   "title": "inspector_report.json",
-  "description": "Structured diagnostic report. See PRD §7 and §9.",
+  "description": "Structured diagnostic report. See PRD §6, §7 and §9. Equality between a value's evaluation conditions and its baseline's cannot be expressed in JSON Schema and is enforced by the scripts; this schema enforces that the evidence for that comparison is present.",
   "type": "object",
   "required": ["schema_version", "tool", "generated_at", "config", "devices", "metrics", "uncomputed"],
   "additionalProperties": false,
@@ -37,6 +37,9 @@
       "type": "array",
       "items": { "$ref": "#/$defs/metric_result" }
     },
+    "data_profile": {
+      "oneOf": [{ "$ref": "#/$defs/data_profile" }, { "type": "null" }]
+    },
     "leakage_findings": {
       "type": "array",
       "items": { "$ref": "#/$defs/finding" }
@@ -53,7 +56,7 @@
         "required": ["metric_id", "reason", "required_inputs"],
         "additionalProperties": false,
         "properties": {
-          "metric_id": { "type": "string" },
+          "metric_id": { "$ref": "#/$defs/metric_id" },
           "reason": { "type": "string", "minLength": 1 },
           "required_inputs": { "type": "array", "items": { "type": "string" } }
         }
@@ -62,25 +65,78 @@
   },
   "$defs": {
     "ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+    "exact_version": {
+      "type": "string",
+      "description": "An exact PEP 440 release with at least major.minor.patch. Ranges, wildcards and partial versions are rejected.",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)*((a|b|rc)[0-9]+)?(\\.post[0-9]+)?(\\.dev[0-9]+)?(\\+[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*)?$"
+    },
     "accuracy_metric_id": { "enum": ["box_map50_95", "box_map50"] },
+    "metric_id": {
+      "enum": [
+        "box_map50_95",
+        "box_map50",
+        "box_recall_per_class",
+        "training_convergence",
+        "data_sufficiency",
+        "gpu_memory_used",
+        "gpu_compute_activity",
+        "throughput",
+        "runtime_compatibility"
+      ]
+    },
     "status": { "enum": ["MEASURED", "BENCHMARK", "ESTIMATED", "UNKNOWN"] },
     "comparability": { "enum": ["SAME_CONDITIONS", "PARTIAL", "NOT_COMPARABLE", "N/A"] },
+
     "evaluator": {
       "type": "object",
       "required": ["package", "version", "version_source"],
       "additionalProperties": false,
       "properties": {
-        "package": { "type": "string" },
-        "version": { "type": ["string", "null"] },
+        "package": { "type": "string", "minLength": 1 },
+        "version": { "oneOf": [{ "$ref": "#/$defs/exact_version" }, { "type": "null" }] },
         "version_source": { "enum": ["training_artifact", "lockfile", "package_metadata", "UNKNOWN"] }
+      },
+      "if": { "properties": { "version_source": { "const": "UNKNOWN" } } },
+      "then": { "properties": { "version": { "type": "null" } } },
+      "else": { "properties": { "version": { "$ref": "#/$defs/exact_version" } } }
+    },
+    "resolved_evaluator": {
+      "description": "An evaluator whose exact version is known. Required for any comparison.",
+      "allOf": [
+        { "$ref": "#/$defs/evaluator" },
+        { "properties": { "version_source": { "not": { "const": "UNKNOWN" } } } }
+      ]
+    },
+    "accuracy_evaluation": {
+      "type": "object",
+      "required": ["evaluator", "split_hash", "imgsz"],
+      "additionalProperties": false,
+      "properties": {
+        "evaluator": { "$ref": "#/$defs/resolved_evaluator" },
+        "split_hash": { "$ref": "#/$defs/sha256" },
+        "imgsz": { "type": "integer", "minimum": 1 }
       }
     },
+    "throughput_conditions": {
+      "type": "object",
+      "required": ["device", "imgsz", "precision", "batch", "includes_pre_post"],
+      "additionalProperties": false,
+      "properties": {
+        "device": { "type": "string", "minLength": 1 },
+        "imgsz": { "type": "integer", "minimum": 1 },
+        "precision": { "enum": ["FP32", "FP16", "INT8"] },
+        "batch": { "type": "integer", "minimum": 1 },
+        "includes_pre_post": { "type": "boolean" }
+      }
+    },
+    "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+
     "provenance": {
       "type": "object",
       "required": ["source", "method"],
       "additionalProperties": false,
       "properties": {
-        "source": { "type": "string", "description": "Path relative to the project root, or a command name." },
+        "source": { "type": "string", "minLength": 1, "description": "Path relative to the project root, or a command name." },
         "measured_at": { "type": ["string", "null"], "format": "date-time" },
         "evaluator": { "$ref": "#/$defs/evaluator" },
         "target": {
@@ -90,11 +146,11 @@
             "model": { "type": "string" },
             "dataset": { "type": "string" },
             "split": { "enum": ["train", "val", "test"] },
-            "split_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+            "split_hash": { "$ref": "#/$defs/sha256" }
           }
         },
         "conditions": { "type": "object" },
-        "method": { "type": "string", "examples": ["last_epoch", "best_epoch", "fit:power_law", "nvidia-smi"] }
+        "method": { "type": "string", "minLength": 1 }
       }
     },
     "baseline": {
@@ -103,75 +159,299 @@
       "additionalProperties": false,
       "properties": {
         "value": { "type": "number" },
-        "source": { "type": "string" }
+        "source": { "type": "string", "minLength": 1 },
+        "evaluation": { "$ref": "#/$defs/accuracy_evaluation" },
+        "conditions": { "$ref": "#/$defs/throughput_conditions" }
       }
     },
-    "metric_result": {
+    "uncertainty": {
       "type": "object",
-      "required": ["metric_id", "value", "unit", "status", "comparability", "provenance", "baseline", "gap_pp", "uncertainty", "reason"],
+      "required": ["kind", "lower", "upper"],
       "additionalProperties": false,
       "properties": {
-        "metric_id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+        "kind": { "enum": ["bootstrap_interval", "seed_range", "std"] },
+        "level": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+        "lower": { "type": "number" },
+        "upper": { "type": "number" }
+      }
+    },
+
+    "metric_result": {
+      "type": "object",
+      "required": ["metric_id", "value", "unit", "status", "comparability", "provenance", "baseline", "gap_pp", "gap_fps", "uncertainty", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "metric_id": { "$ref": "#/$defs/metric_id" },
         "value": {},
-        "unit": { "enum": ["ratio", "GiB", "fps", "count", "state", "none"] },
+        "unit": { "enum": ["ratio", "ratio_by_class", "GiB", "fps", "state", "state_by_check"] },
         "status": { "$ref": "#/$defs/status" },
         "comparability": { "$ref": "#/$defs/comparability" },
-        "provenance": {
-          "oneOf": [{ "$ref": "#/$defs/provenance" }, { "type": "null" }]
-        },
-        "baseline": {
-          "oneOf": [{ "$ref": "#/$defs/baseline" }, { "type": "null" }]
-        },
-        "gap_pp": { "type": ["number", "null"] },
-        "uncertainty": {
-          "oneOf": [
-            {
-              "type": "object",
-              "required": ["kind", "lower", "upper"],
-              "additionalProperties": false,
-              "properties": {
-                "kind": { "enum": ["bootstrap_interval", "seed_range", "std"] },
-                "level": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
-                "lower": { "type": "number" },
-                "upper": { "type": "number" }
-              }
-            },
-            { "type": "null" }
-          ]
-        },
+        "provenance": { "oneOf": [{ "$ref": "#/$defs/provenance" }, { "type": "null" }] },
+        "baseline": { "oneOf": [{ "$ref": "#/$defs/baseline" }, { "type": "null" }] },
+        "gap_pp": { "type": ["number", "null"], "description": "100 × (current − baseline), ratio metrics only." },
+        "gap_fps": { "type": ["number", "null"], "description": "current − baseline in fps, throughput only." },
+        "uncertainty": { "oneOf": [{ "$ref": "#/$defs/uncertainty" }, { "type": "null" }] },
         "reason": { "type": ["string", "null"] }
       },
       "allOf": [
-        {
-          "if": { "properties": { "status": { "const": "UNKNOWN" } } },
-          "then": {
-            "properties": {
-              "value": { "type": "null" },
-              "gap_pp": { "type": "null" },
-              "reason": { "type": "string", "minLength": 1 }
-            }
-          },
-          "else": {
-            "properties": {
-              "provenance": { "$ref": "#/$defs/provenance" }
+        { "$ref": "#/$defs/rule_unknown" },
+        { "$ref": "#/$defs/rule_gap_requires_same_conditions" },
+        { "$ref": "#/$defs/rule_gap_requires_baseline" },
+        { "$ref": "#/$defs/metric_accuracy" },
+        { "$ref": "#/$defs/metric_box_recall_per_class" },
+        { "$ref": "#/$defs/metric_training_convergence" },
+        { "$ref": "#/$defs/metric_data_sufficiency" },
+        { "$ref": "#/$defs/metric_gpu_memory_used" },
+        { "$ref": "#/$defs/metric_gpu_compute_activity" },
+        { "$ref": "#/$defs/metric_throughput" },
+        { "$ref": "#/$defs/metric_runtime_compatibility" }
+      ]
+    },
+
+    "rule_unknown": {
+      "if": { "properties": { "status": { "const": "UNKNOWN" } } },
+      "then": {
+        "properties": {
+          "value": { "type": "null" },
+          "gap_pp": { "type": "null" },
+          "gap_fps": { "type": "null" },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      },
+      "else": {
+        "properties": {
+          "value": { "not": { "type": "null" } },
+          "provenance": { "$ref": "#/$defs/provenance" }
+        }
+      }
+    },
+    "rule_gap_requires_same_conditions": {
+      "if": { "not": { "properties": { "comparability": { "const": "SAME_CONDITIONS" } } } },
+      "then": { "properties": { "gap_pp": { "type": "null" }, "gap_fps": { "type": "null" } } }
+    },
+    "rule_gap_requires_baseline": {
+      "if": {
+        "anyOf": [
+          { "properties": { "gap_pp": { "type": "number" } } },
+          { "properties": { "gap_fps": { "type": "number" } } }
+        ]
+      },
+      "then": { "properties": { "baseline": { "$ref": "#/$defs/baseline" } } }
+    },
+    "no_comparison": {
+      "properties": {
+        "comparability": { "const": "N/A" },
+        "baseline": { "type": "null" },
+        "gap_pp": { "type": "null" },
+        "gap_fps": { "type": "null" }
+      }
+    },
+
+    "metric_accuracy": {
+      "if": { "properties": { "metric_id": { "$ref": "#/$defs/accuracy_metric_id" } } },
+      "then": {
+        "properties": {
+          "unit": { "const": "ratio" },
+          "status": { "enum": ["MEASURED", "BENCHMARK", "UNKNOWN"] },
+          "value": { "oneOf": [{ "$ref": "#/$defs/ratio" }, { "type": "null" }] },
+          "gap_fps": { "type": "null" }
+        },
+        "if": { "properties": { "comparability": { "const": "SAME_CONDITIONS" } } },
+        "then": {
+          "properties": {
+            "provenance": {
+              "$ref": "#/$defs/provenance",
+              "required": ["evaluator", "target", "conditions"],
+              "properties": {
+                "evaluator": { "$ref": "#/$defs/resolved_evaluator" },
+                "target": { "required": ["split_hash"] },
+                "conditions": {
+                  "required": ["imgsz"],
+                  "properties": { "imgsz": { "type": "integer", "minimum": 1 } }
+                }
+              }
+            },
+            "baseline": {
+              "$ref": "#/$defs/baseline",
+              "required": ["evaluation"],
+              "properties": { "value": { "$ref": "#/$defs/ratio" } }
             }
           }
-        },
-        {
-          "if": {
-            "not": { "properties": { "comparability": { "const": "SAME_CONDITIONS" } } }
-          },
-          "then": { "properties": { "gap_pp": { "type": "null" } } }
-        },
-        {
-          "if": { "properties": { "gap_pp": { "type": "number" } } },
-          "then": { "properties": { "baseline": { "$ref": "#/$defs/baseline" } } }
-        },
-        {
-          "if": { "properties": { "unit": { "const": "ratio" }, "status": { "not": { "const": "UNKNOWN" } } } },
-          "then": { "properties": { "value": { "$ref": "#/$defs/ratio" } } }
         }
-      ]
+      }
+    },
+    "metric_box_recall_per_class": {
+      "if": { "properties": { "metric_id": { "const": "box_recall_per_class" } } },
+      "then": {
+        "allOf": [{ "$ref": "#/$defs/no_comparison" }],
+        "properties": {
+          "unit": { "const": "ratio_by_class" },
+          "status": { "enum": ["MEASURED", "UNKNOWN"] },
+          "value": {
+            "oneOf": [
+              { "type": "object", "minProperties": 1, "additionalProperties": { "$ref": "#/$defs/ratio" } },
+              { "type": "null" }
+            ]
+          }
+        },
+        "if": { "properties": { "status": { "const": "MEASURED" } } },
+        "then": {
+          "properties": {
+            "provenance": {
+              "required": ["conditions"],
+              "properties": {
+                "conditions": {
+                  "required": ["conf"],
+                  "properties": { "conf": { "$ref": "#/$defs/ratio" } }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "metric_training_convergence": {
+      "if": { "properties": { "metric_id": { "const": "training_convergence" } } },
+      "then": {
+        "allOf": [{ "$ref": "#/$defs/no_comparison" }],
+        "properties": {
+          "unit": { "const": "state" },
+          "status": { "enum": ["MEASURED", "UNKNOWN"] },
+          "value": { "enum": ["MET", "NOT_MET", null] }
+        }
+      }
+    },
+    "metric_data_sufficiency": {
+      "if": { "properties": { "metric_id": { "const": "data_sufficiency" } } },
+      "then": {
+        "allOf": [{ "$ref": "#/$defs/no_comparison" }],
+        "description": "v0.1 never computes data sufficiency (PRD §6.5).",
+        "properties": {
+          "unit": { "const": "ratio" },
+          "status": { "const": "UNKNOWN" }
+        }
+      }
+    },
+    "metric_gpu_memory_used": {
+      "if": { "properties": { "metric_id": { "const": "gpu_memory_used" } } },
+      "then": {
+        "allOf": [{ "$ref": "#/$defs/no_comparison" }],
+        "properties": {
+          "unit": { "const": "GiB" },
+          "status": { "enum": ["MEASURED", "UNKNOWN"] },
+          "value": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] }
+        },
+        "if": { "properties": { "status": { "const": "MEASURED" } } },
+        "then": {
+          "properties": {
+            "provenance": { "required": ["measured_at"], "properties": { "measured_at": { "type": "string" } } }
+          }
+        }
+      }
+    },
+    "metric_gpu_compute_activity": {
+      "if": { "properties": { "metric_id": { "const": "gpu_compute_activity" } } },
+      "then": {
+        "allOf": [{ "$ref": "#/$defs/no_comparison" }],
+        "properties": {
+          "unit": { "const": "ratio" },
+          "status": { "enum": ["MEASURED", "UNKNOWN"] },
+          "value": { "oneOf": [{ "$ref": "#/$defs/ratio" }, { "type": "null" }] }
+        },
+        "if": { "properties": { "status": { "const": "MEASURED" } } },
+        "then": {
+          "properties": {
+            "provenance": {
+              "required": ["measured_at", "conditions"],
+              "properties": {
+                "measured_at": { "type": "string" },
+                "conditions": {
+                  "required": ["sample_count", "sample_interval_s"],
+                  "properties": {
+                    "sample_count": { "type": "integer", "minimum": 1 },
+                    "sample_interval_s": { "type": "number", "exclusiveMinimum": 0 }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "metric_throughput": {
+      "if": { "properties": { "metric_id": { "const": "throughput" } } },
+      "then": {
+        "properties": {
+          "unit": { "const": "fps" },
+          "status": { "enum": ["MEASURED", "BENCHMARK", "UNKNOWN"] },
+          "value": { "oneOf": [{ "type": "number", "exclusiveMinimum": 0 }, { "type": "null" }] },
+          "gap_pp": { "type": "null" }
+        },
+        "if": { "properties": { "comparability": { "const": "SAME_CONDITIONS" } } },
+        "then": {
+          "properties": {
+            "provenance": {
+              "$ref": "#/$defs/provenance",
+              "required": ["conditions"],
+              "properties": { "conditions": { "$ref": "#/$defs/throughput_conditions" } }
+            },
+            "baseline": {
+              "$ref": "#/$defs/baseline",
+              "required": ["conditions"],
+              "properties": { "value": { "type": "number", "exclusiveMinimum": 0 } }
+            }
+          }
+        }
+      }
+    },
+    "metric_runtime_compatibility": {
+      "if": { "properties": { "metric_id": { "const": "runtime_compatibility" } } },
+      "then": {
+        "allOf": [{ "$ref": "#/$defs/no_comparison" }],
+        "properties": {
+          "unit": { "const": "state_by_check" },
+          "status": { "enum": ["MEASURED", "UNKNOWN"] },
+          "value": {
+            "oneOf": [
+              { "type": "object", "minProperties": 1, "additionalProperties": { "enum": ["SUPPORTED", "UNSUPPORTED", "UNVERIFIED"] } },
+              { "type": "null" }
+            ]
+          }
+        }
+      }
+    },
+
+    "data_profile": {
+      "type": "object",
+      "required": ["source", "splits", "class_counts"],
+      "additionalProperties": false,
+      "properties": {
+        "source": { "type": "string", "minLength": 1 },
+        "splits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "train": { "$ref": "#/$defs/split_profile" },
+            "val": { "$ref": "#/$defs/split_profile" },
+            "test": { "$ref": "#/$defs/split_profile" }
+          }
+        },
+        "class_counts": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "split_profile": {
+      "type": "object",
+      "required": ["images", "labels", "empty_labels", "malformed_labels"],
+      "additionalProperties": false,
+      "properties": {
+        "images": { "type": "integer", "minimum": 0 },
+        "labels": { "type": "integer", "minimum": 0 },
+        "empty_labels": { "type": "integer", "minimum": 0 },
+        "malformed_labels": { "type": "integer", "minimum": 0 }
+      }
     },
     "finding": {
       "type": "object",

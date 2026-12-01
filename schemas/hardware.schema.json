@@ -4,53 +4,98 @@
   "title": "Device profile",
   "description": "Hardware information for one device role. See PRD §4.3.",
   "type": "object",
-  "required": ["role", "source", "accessible"],
+  "required": [
+    "role",
+    "source",
+    "accessible"
+  ],
   "additionalProperties": false,
   "properties": {
     "role": {
-      "enum": ["analysis_host", "training_device", "deployment_device"]
+      "enum": [
+        "analysis_host",
+        "training_device",
+        "deployment_device"
+      ]
     },
     "source": {
-      "enum": ["DETECTED", "DECLARED", "USER_SPECIFIED", "UNKNOWN"]
+      "enum": [
+        "DETECTED",
+        "DECLARED",
+        "USER_SPECIFIED",
+        "UNKNOWN"
+      ]
     },
     "accessible": {
       "type": "boolean",
       "description": "Whether the device could be queried from the analysis host."
     },
     "label": {
-      "type": ["string", "null"],
+      "type": [
+        "string",
+        "null"
+      ],
       "description": "Free-form device name as declared or specified, e.g. \"RPi 5 + Hailo-8L\"."
     },
     "os": {
-      "type": ["object", "null"],
+      "type": [
+        "object",
+        "null"
+      ],
       "additionalProperties": false,
       "properties": {
-        "name": { "type": "string" },
-        "version": { "type": "string" }
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
       }
     },
     "cpu": {
-      "type": ["object", "null"],
+      "type": [
+        "object",
+        "null"
+      ],
       "additionalProperties": false,
       "properties": {
-        "model": { "type": "string" },
-        "cores": { "type": "integer", "minimum": 1 },
-        "threads": { "type": "integer", "minimum": 1 }
+        "model": {
+          "type": "string"
+        },
+        "cores": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "threads": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
     "ram_gib": {
-      "type": ["number", "null"],
+      "type": [
+        "number",
+        "null"
+      ],
       "minimum": 0
     },
     "gpus": {
       "type": "array",
-      "items": { "$ref": "#/$defs/gpu" }
+      "items": {
+        "$ref": "#/$defs/gpu"
+      }
     },
     "cuda_toolkit_version": {
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "reason": {
-      "type": ["string", "null"],
+      "type": [
+        "string",
+        "null"
+      ],
       "description": "Required when source is UNKNOWN or the device is not accessible."
     }
   },
@@ -58,34 +103,133 @@
     {
       "if": {
         "anyOf": [
-          { "properties": { "source": { "const": "UNKNOWN" } }, "required": ["source"] },
-          { "properties": { "accessible": { "const": false } }, "required": ["accessible"] }
+          {
+            "properties": {
+              "source": {
+                "const": "UNKNOWN"
+              }
+            },
+            "required": [
+              "source"
+            ]
+          },
+          {
+            "properties": {
+              "accessible": {
+                "const": false
+              }
+            },
+            "required": [
+              "accessible"
+            ]
+          }
         ]
       },
       "then": {
-        "required": ["reason"],
-        "properties": { "reason": { "type": "string", "minLength": 1 } }
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
       }
     },
     {
-      "if": { "properties": { "role": { "const": "analysis_host" } }, "required": ["role"] },
-      "then": { "properties": { "source": { "const": "DETECTED" } } }
+      "if": {
+        "properties": {
+          "role": {
+            "const": "analysis_host"
+          }
+        },
+        "required": [
+          "role"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "const": "DETECTED"
+          }
+        }
+      }
     },
     {
-      "if": { "properties": { "role": { "const": "deployment_device" } }, "required": ["role"] },
-      "then": { "properties": { "source": { "enum": ["USER_SPECIFIED", "UNKNOWN"] } } }
+      "if": {
+        "properties": {
+          "role": {
+            "const": "training_device"
+          }
+        },
+        "required": [
+          "role"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "enum": [
+              "DECLARED",
+              "USER_SPECIFIED",
+              "UNKNOWN"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "role": {
+            "const": "deployment_device"
+          }
+        },
+        "required": [
+          "role"
+        ]
+      },
+      "then": {
+        "properties": {
+          "source": {
+            "enum": [
+              "USER_SPECIFIED",
+              "UNKNOWN"
+            ]
+          }
+        }
+      }
     }
   ],
   "$defs": {
     "gpu": {
       "type": "object",
-      "required": ["name"],
+      "required": [
+        "name"
+      ],
       "additionalProperties": false,
       "properties": {
-        "index": { "type": "integer", "minimum": 0 },
-        "name": { "type": "string" },
-        "memory_total_gib": { "type": ["number", "null"], "minimum": 0 },
-        "driver_version": { "type": ["string", "null"] }
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "memory_total_gib": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "driver_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
       }
     }
   }

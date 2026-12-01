@@ -4,7 +4,9 @@
   "title": "inspector.yaml",
   "description": "Optional user configuration placed at the project root. Every field is optional; omitted fields use PRD defaults.",
   "type": "object",
-  "required": ["version"],
+  "required": [
+    "version"
+  ],
   "additionalProperties": false,
   "properties": {
     "version": {
@@ -18,25 +20,46 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "training_device": { "$ref": "#/$defs/device_spec" },
-        "deployment_device": { "$ref": "#/$defs/device_spec" }
+        "training_device": {
+          "$ref": "#/$defs/device_spec"
+        },
+        "deployment_device": {
+          "$ref": "#/$defs/device_spec"
+        }
       }
     },
     "baselines": {
       "type": "array",
-      "items": { "$ref": "#/$defs/accuracy_baseline" }
+      "items": {
+        "$ref": "#/$defs/accuracy_baseline"
+      }
     },
     "throughput_baselines": {
       "type": "array",
-      "items": { "$ref": "#/$defs/throughput_baseline" }
+      "items": {
+        "$ref": "#/$defs/throughput_baseline"
+      }
     },
     "convergence": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "min_epochs": { "type": "integer", "minimum": 1, "default": 10 },
-        "window": { "type": "integer", "minimum": 1, "default": 10 },
-        "delta": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.002 }
+        "min_epochs": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 10
+        },
+        "window": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 10
+        },
+        "delta": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.002
+        }
       }
     },
     "leakage": {
@@ -46,7 +69,9 @@
         "session_pattern": {
           "type": "string",
           "description": "Regular expression whose first capture group extracts a capture-session ID from an image filename.",
-          "examples": ["^(.+?)_\\d+$"]
+          "examples": [
+            "^(.+?)_\\d+$"
+          ]
         }
       }
     }
@@ -54,56 +79,135 @@
   "$defs": {
     "device_spec": {
       "type": "object",
-      "required": ["label"],
+      "required": [
+        "label"
+      ],
       "additionalProperties": false,
       "properties": {
-        "label": { "type": "string", "minLength": 1 },
-        "accelerator": { "type": "string" },
-        "runtime": { "type": "string", "examples": ["TensorRT", "HailoRT", "ONNX Runtime"] }
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "accelerator": {
+          "type": "string"
+        },
+        "runtime": {
+          "type": "string",
+          "examples": [
+            "TensorRT",
+            "HailoRT",
+            "ONNX Runtime"
+          ]
+        }
       }
     },
     "evaluator": {
       "type": "object",
-      "required": ["package", "version"],
+      "required": [
+        "package",
+        "version"
+      ],
       "additionalProperties": false,
       "properties": {
-        "package": { "type": "string", "minLength": 1 },
-        "version": { "type": "string", "minLength": 1 }
+        "package": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "$ref": "report.schema.json#/$defs/exact_version"
+        }
       }
     },
     "accuracy_baseline": {
       "type": "object",
-      "required": ["metric_id", "value", "source", "evaluation"],
+      "required": [
+        "metric_id",
+        "value",
+        "source",
+        "evaluation"
+      ],
       "additionalProperties": false,
       "properties": {
-        "metric_id": { "$ref": "report.schema.json#/$defs/accuracy_metric_id" },
-        "value": { "$ref": "report.schema.json#/$defs/ratio" },
-        "source": { "type": "string", "minLength": 1, "description": "Where the baseline comes from: a run path, URL, or citation." },
+        "metric_id": {
+          "$ref": "report.schema.json#/$defs/accuracy_metric_id"
+        },
+        "value": {
+          "$ref": "report.schema.json#/$defs/ratio"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Where the baseline comes from: a run path, URL, or citation."
+        },
         "evaluation": {
           "type": "object",
-          "required": ["evaluator", "imgsz"],
+          "required": [
+            "evaluator",
+            "imgsz"
+          ],
           "additionalProperties": false,
           "properties": {
-            "evaluator": { "$ref": "#/$defs/evaluator" },
-            "imgsz": { "type": "integer", "minimum": 1 },
-            "split_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-            "dataset": { "type": "string" }
+            "evaluator": {
+              "$ref": "#/$defs/evaluator"
+            },
+            "imgsz": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "split_hash": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "dataset": {
+              "type": "string"
+            }
           }
         }
       }
     },
     "throughput_baseline": {
       "type": "object",
-      "required": ["device", "fps", "imgsz", "precision", "batch", "includes_pre_post", "source"],
+      "required": [
+        "device",
+        "fps",
+        "imgsz",
+        "precision",
+        "batch",
+        "includes_pre_post",
+        "source"
+      ],
       "additionalProperties": false,
       "properties": {
-        "device": { "type": "string", "minLength": 1 },
-        "fps": { "type": "number", "exclusiveMinimum": 0 },
-        "imgsz": { "type": "integer", "minimum": 1 },
-        "precision": { "enum": ["FP32", "FP16", "INT8"] },
-        "batch": { "type": "integer", "minimum": 1 },
-        "includes_pre_post": { "type": "boolean" },
-        "source": { "type": "string", "minLength": 1 }
+        "device": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fps": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "imgsz": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "precision": {
+          "enum": [
+            "FP32",
+            "FP16",
+            "INT8"
+          ]
+        },
+        "batch": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "includes_pre_post": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     }
   }
