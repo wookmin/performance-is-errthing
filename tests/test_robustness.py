@@ -220,26 +220,50 @@ class TestSensitiveFiles:
 
 
 class TestRunDatasetLink:
-    def _baseline_config(self, root: Path) -> dict:
+    def _baseline_config(self, root: Path, record_run: bool = True) -> dict:
         split_hash = analyze_dataset(root, root / "data.yaml").val_split_hash
-        return {"version": 1, "baselines": [{
+        config: dict = {"version": 1, "baselines": [{
             "metric_id": "box_map50_95", "value": 0.9, "source": "paper",
             "evaluation": {"evaluator": {"package": "ultralytics", "version": "8.3.40"},
                            "imgsz": 640, "split_hash": split_hash},
         }]}
+        if record_run:
+            config["training_runs"] = [{"results": "runs/detect/train/results.csv", "split_hash": split_hash}]
+        return config
 
     def _write_config(self, root: Path, config: dict) -> None:
         (root / "inspector.yaml").write_text(yaml.safe_dump(config))
 
-    def test_linked_dataset_allows_same_conditions(self, make_project) -> None:
+    def _accuracy(self, root: Path) -> dict:
+        return next(m for m in _inspect(root)["metrics"] if m["metric_id"] == "box_map50_95")
+
+    def test_recorded_training_split_allows_same_conditions(self, make_project) -> None:
         root = make_project()
         self._write_config(root, self._baseline_config(root))
-        metric = next(m for m in _inspect(root)["metrics"] if m["metric_id"] == "box_map50_95")
+        metric = self._accuracy(root)
         assert metric["comparability"] == "SAME_CONDITIONS"
+        assert metric["provenance"]["target"]["split_hash_source"] == "USER_SPECIFIED"
 
-    def test_unresolvable_run_data_path_refuses_gap(self, make_project) -> None:
+    def test_current_hash_alone_is_not_evidence_for_past_run(self, make_project) -> None:
+        root = make_project()
+        (root / "datasets/robot/labels/val/s3_0001.txt").write_text("1 0.5 0.5 0.2 0.2")
+        self._write_config(root, self._baseline_config(root, record_run=False))
+        metric = self._accuracy(root)
+        assert metric["comparability"] == "PARTIAL"
+        assert metric["gap_pp"] is None
+        assert "training_runs" in metric["reason"]
+        assert "split_hash" not in metric["provenance"]["target"]
+
+    def test_record_for_another_run_is_ignored(self, make_project) -> None:
         root = make_project()
         config = self._baseline_config(root)
+        config["training_runs"][0]["results"] = "runs/detect/other/results.csv"
+        self._write_config(root, config)
+        assert self._accuracy(root)["comparability"] == "PARTIAL"
+
+    def test_unresolvable_run_data_path_omits_dataset(self, make_project) -> None:
+        root = make_project()
+        config = self._baseline_config(root, record_run=False)
         args = root / "runs/detect/train/args.yaml"
         content = yaml.safe_load(args.read_text())
         args.write_text(yaml.safe_dump({**content, "data": "/elsewhere/other.yaml"}))
@@ -247,18 +271,8 @@ class TestRunDatasetLink:
         report = _inspect(root)
         metric = next(m for m in report["metrics"] if m["metric_id"] == "box_map50_95")
         assert metric["comparability"] == "PARTIAL"
-        assert metric["gap_pp"] is None
-        assert "training run" in metric["reason"]
-        assert report["data_profile"] is not None
-
-    def test_run_without_args_refuses_gap(self, make_project) -> None:
-        root = make_project()
-        config = self._baseline_config(root)
-        (root / "runs/detect/train/args.yaml").unlink()
-        self._write_config(root, config)
-        metric = next(m for m in _inspect(root)["metrics"] if m["metric_id"] == "box_map50_95")
-        assert metric["comparability"] == "PARTIAL"
         assert "dataset" not in metric["provenance"]["target"]
+        assert report["data_profile"] is not None
 
 
 class TestConvergenceWindow:
@@ -269,7 +283,7 @@ class TestConvergenceWindow:
         rows = [{"metrics/mAP50-95(B)": v} for v in values]
         metric = convergence_metric(rows, "box_map50_95", self.PARAMS, "r.csv")
         assert metric["value"] == "NOT_MET"
-        assert metric["provenance"]["conditions"]["window_rise"] > 0.5
+        assert metric["provenance"]["conditions"]["window_rise"] > 0.2
 
     def test_flat_window_is_met(self) -> None:
         values = [0.1 * i for i in range(5)] + [0.5] * 12
@@ -327,3 +341,75 @@ class TestExplicitSessionPattern:
         )
         findings = analyze_dataset(root, root / "data.yaml").findings
         assert not [f for f in findings if f["check"] == "session_overlap"]
+
+
+class TestHiddenAndListContainment:
+    def test_list_file_symlinked_to_env_is_not_read(self, make_project, monkeypatch) -> None:
+        root = make_project(data_yaml_text="path: datasets/robot\ntrain: train.txt\nval: images/val\nnames: [a]\n")
+        os.symlink(root / ".env", root / "datasets/robot/train.txt")
+        import analyze_dataset as module
+        read: list[Path] = []
+        original = module.read_text
+        monkeypatch.setattr(module, "read_text", lambda path: (read.append(Path(path).resolve()), original(path))[1])
+        result = analyze_dataset(root, root / "data.yaml")
+        assert (root / ".env").resolve() not in read
+        assert result.profile is None
+        assert "train" in result.reason
+
+    @pytest.mark.parametrize("target", [".aws/config", ".kube/config", ".ssh/known_hosts", "sub/.secret/data.yaml"])
+    def test_files_in_hidden_directories_are_not_contained(self, tmp_path: Path, target: str) -> None:
+        path = tmp_path / target
+        path.parent.mkdir(parents=True)
+        path.write_text("version: 1\n")
+        link = tmp_path / "inspector.yaml"
+        os.symlink(path, link)
+        assert not contained_file(path, tmp_path)
+        assert not contained_file(link, tmp_path)
+
+    def test_inspector_yaml_symlinked_to_aws_config_is_refused(self, make_project) -> None:
+        root = make_project()
+        (root / ".aws").mkdir()
+        (root / ".aws/config").write_text(f"version: 1\nkey: {SECRET_VALUE}\n")
+        os.symlink(root / ".aws/config", root / "inspector.yaml")
+        with pytest.raises(ConfigError, match="protected"):
+            scan_project(root)
+
+    def test_project_under_hidden_parent_still_works(self, tmp_path: Path) -> None:
+        from conftest import ProjectSpec, build_project
+        root = build_project(tmp_path / ".cache" / "project", ProjectSpec())
+        assert scan_project(root).run is not None
+
+    def test_venv_metadata_is_still_read(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        meta = root / ".venv/lib/python3.11/site-packages/ultralytics-8.3.40.dist-info/METADATA"
+        meta.parent.mkdir(parents=True)
+        meta.write_text("Name: ultralytics\nVersion: 8.3.40\n")
+        assert resolve_package_version(root, "ultralytics")["version_source"] == "package_metadata"
+
+
+class TestTrendDetection:
+    PARAMS: ClassVar[dict] = {"min_epochs": 10, "window": 10, "delta": 0.002}
+
+    def test_peak_right_before_window_then_rising_is_not_met(self) -> None:
+        values = [0.5, 0.6, 0.95] + [0.30 + 0.06 * i for i in range(10)]
+        rows = [{"metrics/mAP50-95(B)": v} for v in values]
+        metric = convergence_metric(rows, "box_map50_95", self.PARAMS, "r.csv")
+        assert metric["value"] == "NOT_MET"
+        assert metric["provenance"]["conditions"]["window_rise"] > 0.2
+
+    def test_noisy_plateau_is_met(self) -> None:
+        values = [0.1 * i for i in range(5)] + [0.5 + (0.001 if i % 2 else -0.001) for i in range(12)]
+        rows = [{"metrics/mAP50-95(B)": v} for v in values]
+        assert convergence_metric(rows, "box_map50_95", self.PARAMS, "r.csv")["value"] == "MET"
+
+    def test_flat_validation_loss_is_not_overfitting(self) -> None:
+        losses = [0.1] + [1.0] * 29
+        rows = [{"metrics/mAP50-95(B)": 0.5, "val/box_loss": v, "val/cls_loss": 0.0, "val/dfl_loss": 0.0} for v in losses]
+        metric = convergence_metric(rows, "box_map50_95", self.PARAMS, "r.csv")
+        assert metric["provenance"]["conditions"]["overfitting_suspected"] is False
+
+    def test_rising_validation_loss_is_overfitting(self) -> None:
+        losses = [0.5, 0.1] + [0.1 + 0.01 * i for i in range(1, 29)]
+        rows = [{"metrics/mAP50-95(B)": 0.5, "val/box_loss": v, "val/cls_loss": 0.0, "val/dfl_loss": 0.0} for v in losses]
+        metric = convergence_metric(rows, "box_map50_95", self.PARAMS, "r.csv")
+        assert metric["provenance"]["conditions"]["overfitting_suspected"] is True

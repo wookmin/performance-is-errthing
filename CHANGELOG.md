@@ -15,8 +15,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Device profiles for the analysis host, training device, and deployment device, with an enforced command allowlist.
 - Rule-based observations written as fact, possible causes, and verification step.
 - JSON report validated against `report.schema.json`, and a Markdown rendering.
-- Containment: paths resolving outside the project root (absolute, `..`, symlinks) are never read, and `--output` cannot point inside the project. Hidden and credential files (e.g. `.env`, private keys) are never read, even through an in-project symlink, and validation errors never echo input values.
-- Accuracy gaps require the training run's `args.yaml` data path to resolve to the analyzed dataset; otherwise the comparison is `PARTIAL`.
+- Containment: paths resolving outside the project root (absolute, `..`, symlinks) are never read, and `--output` cannot point inside the project. Hidden files, files under hidden directories (e.g. `.env`, `.aws/config`), and credential files are never read, including as image list files, even through an in-project symlink, and validation errors never echo input values.
+- Accuracy gaps require the validation split hash recorded for the run under `training_runs` in `inspector.yaml`; a hash computed later is not treated as evidence, and the comparison stays `PARTIAL`. The current hash is reported as `data_profile.val_split_hash`.
 - `data_profile_unavailable` in the report records why the dataset could not be profiled.
 
 ### Not yet implemented

@@ -118,19 +118,35 @@ def is_within(path: Path, root: Path) -> bool:
         return False
 
 
-def is_sensitive(path: Path) -> bool:
-    """True if the path resolves to a hidden file or a file that commonly holds credentials."""
+VENV_METADATA_DIRS = {".venv"}
+
+
+def _is_venv_metadata(parts: tuple[str, ...]) -> bool:
+    return (
+        len(parts) >= 3 and parts[0] in VENV_METADATA_DIRS
+        and parts[-1] == "METADATA" and parts[-2].endswith(".dist-info") and "site-packages" in parts
+    )
+
+
+def is_sensitive(path: Path, root: Path) -> bool:
+    """True if the path resolves to a hidden file, a file under a hidden directory of the project, or a file
+    that commonly holds credentials. A project virtualenv's package METADATA is the only hidden-path exception."""
     try:
-        name = Path(path).resolve().name.lower()
+        parts = Path(path).resolve().relative_to(Path(root).resolve()).parts
     except (OSError, ValueError, RuntimeError):
         return True
-    return name.startswith(".") or name in SENSITIVE_NAMES or Path(name).suffix in SENSITIVE_SUFFIXES
+    if not parts:
+        return True
+    name = parts[-1].lower()
+    if name in SENSITIVE_NAMES or Path(name).suffix in SENSITIVE_SUFFIXES:
+        return True
+    return any(part.startswith(".") for part in parts) and not _is_venv_metadata(parts)
 
 
 def contained_file(path: Path, root: Path) -> bool:
     """True if the path is an existing regular file that resolves inside root and is not a sensitive file."""
     try:
-        return Path(path).is_file() and is_within(path, root) and not is_sensitive(path)
+        return Path(path).is_file() and is_within(path, root) and not is_sensitive(path, root)
     except (OSError, ValueError):
         return False
 

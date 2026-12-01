@@ -163,7 +163,11 @@
             "model": { "type": "string" },
             "dataset": { "type": "string" },
             "split": { "enum": ["train", "val", "test"] },
-            "split_hash": { "$ref": "#/$defs/sha256" }
+            "split_hash": { "$ref": "#/$defs/sha256" },
+            "split_hash_source": {
+              "enum": ["USER_SPECIFIED"],
+              "description": "Origin of the training-time split hash: inspector.yaml training_runs."
+            }
           }
         },
         "conditions": { "type": "object" },
@@ -444,6 +448,10 @@
       "additionalProperties": false,
       "properties": {
         "source": { "type": "string", "minLength": 1 },
+        "val_split_hash": {
+          "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }],
+          "description": "Hash of the current validation split. Record it under training_runs right after training, and use it for baselines."
+        },
         "splits": {
           "type": "object",
           "additionalProperties": false,

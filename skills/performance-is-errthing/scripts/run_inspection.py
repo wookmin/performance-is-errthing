@@ -23,6 +23,7 @@ from analyze_training import (
     accuracy_metrics,
     convergence_metric,
     read_results_csv,
+    recorded_split_hash,
     runtime_compatibility_metric,
     throughput_metric,
 )
@@ -60,7 +61,7 @@ def _dataset(scan: ProjectScan) -> DatasetAnalysis:
     return analyze_dataset(scan.root, scan.data_yaml, session_pattern=pattern)
 
 
-def _training_metrics(scan: ProjectScan, primary: str, split_hash: str | None) -> list[dict[str, Any]]:
+def _training_metrics(scan: ProjectScan, primary: str) -> list[dict[str, Any]]:
     if scan.run is None:
         reason = "no results.csv from a training run found in the project"
         return [unknown("box_map50_95", "ratio", reason), unknown("box_map50", "ratio", reason),
@@ -74,7 +75,7 @@ def _training_metrics(scan: ProjectScan, primary: str, split_hash: str | None) -
     params = {**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})}
     source = relpath(scan.run.results_csv, scan.root)
     return [
-        *accuracy_metrics(scan, rows, primary, split_hash, scan.config.get("baselines", [])),
+        *accuracy_metrics(scan, rows, primary, recorded_split_hash(scan), scan.config.get("baselines", [])),
         convergence_metric(rows, primary, params, source),
     ]
 
@@ -96,7 +97,7 @@ def inspect_project(
     memory, activity = gpu_metrics(runner, samples=gpu_samples, interval=gpu_interval, now=now, sleep=sleep)
 
     metrics = [
-        *_training_metrics(scan, config["primary_metric"], dataset.val_split_hash if scan.data_linked else None),
+        *_training_metrics(scan, config["primary_metric"]),
         unknown("data_sufficiency", "ratio", "no multi-scale experiment results; estimation is planned for v0.2"),
         memory,
         activity,

@@ -165,7 +165,7 @@ The Skill MUST:
 - Extract only the required fields from configuration files and discard the rest.
 - Record paths in reports relative to the project root.
 - Never read paths that resolve outside the project root (absolute paths, `..`, and symlinks included). If the dataset path is outside the root, the data profile is `UNKNOWN`, and the reason and required input are recorded in `data_profile_unavailable`.
-- Never read a file that resolves to a hidden file (e.g. `.env`) or a common credential file (private keys, `credentials.json`, etc.), even through a symlink inside the project. Validation errors describe the violated rule and never echo input values.
+- Never read a file that resolves to a hidden file (e.g. `.env`), a file under a hidden directory of the project (e.g. `.aws/`, `.kube/`, `.ssh/`), or a common credential file (private keys, `credentials.json`, etc.), even through a symlink inside the project; this includes image list files. The only exception is package `METADATA` under the project's `.venv/`. Validation errors describe the violated rule and never echo input values.
 - In image list files, entries starting with `./` are resolved against the list file's directory; other relative entries against the dataset root.
 - Save the JSON report only to a path outside the project.
 - Enforce the execution boundary with allowlists inside the scripts. `allowed-tools` in `SKILL.md` grants pre-approval; it does not restrict tool use.
@@ -203,7 +203,7 @@ Comparison against an accuracy baseline requires all of the following to match. 
 | Item | Example |
 |---|---|
 | `metric_id` | `box_map50_95` |
-| Evaluation dataset and split | Identical evaluation set (`split_hash`: hash of each val image's relative path, bytes, and label content). The hash is attached to a training run's metrics only when the run's `args.yaml` `data` path resolves to the analyzed dataset YAML; otherwise the comparison is `PARTIAL` |
+| Evaluation dataset and split | Identical evaluation set (`split_hash`: hash of each val image's relative path, bytes, and label content). A hash computed now does not prove which files a past run was evaluated on, so a training run's metrics carry a split hash only when one was recorded for that run under `training_runs` in `inspector.yaml` (`split_hash_source: USER_SPECIFIED`); otherwise the comparison is `PARTIAL`. The current hash is reported as `data_profile.val_split_hash` |
 | Input size | `imgsz=640` |
 | Evaluator and version | `ultralytics==8.3.40` |
 
@@ -256,9 +256,9 @@ Convergence is evaluated on the primary metric. Parameters can be changed in `in
 | `window` | 10 | Number of most recent epochs considered |
 | `delta` | 0.002 | Threshold for both improvement measures below (in [0, 1] units) |
 
-- Convergence is **met** only if both hold for the last `window` epochs: the best value in the window exceeds the best value before it by at most `delta` (`max_improvement`), and the best value in the window exceeds the value just before the window by at most `delta` (`window_rise`). The second condition prevents a rising curve that is still below an earlier peak from counting as converged.
+- Convergence is **met** only if both hold for the last `window` epochs: the best value in the window exceeds the best value before it by at most `delta` (`max_improvement`), and the mean of the window's later half exceeds the mean of its earlier half by at most `delta` (`window_rise`; the middle value is skipped when `window` is odd). The second condition prevents a curve that is still rising inside the window, but below an earlier peak, from counting as converged.
 - Otherwise it is **not met**, and the slope over the last window is shown.
-- If val loss rises continuously for `window` epochs after its minimum, a possible-overfitting flag is shown.
+- A possible-overfitting flag is shown if, after its minimum, val loss never decreases over the last `window` epochs and ends higher than it started. Staying flat above the minimum does not count as rising.
 
 ### 6.7 Data Leakage Checks
 

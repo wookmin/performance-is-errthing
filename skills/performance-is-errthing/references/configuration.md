@@ -25,7 +25,13 @@ baselines:
     evaluation:
       evaluator: { package: ultralytics, version: 8.3.40 }   # exact version; ranges are rejected
       imgsz: 640
-      split_hash: "sha256:…" # copy from a previous report's provenance.target.split_hash
+      split_hash: "sha256:…" # data_profile.val_split_hash from the report of the baseline's evaluation set
+
+# Validation split hash recorded right after each training run. A hash computed later cannot prove
+# which files the run was evaluated on, so without this record accuracy comparisons stay PARTIAL.
+training_runs:
+  - results: runs/detect/train/results.csv
+    split_hash: "sha256:…"   # data_profile.val_split_hash from a report generated right after training
 
 # Current throughput measured outside this tool, and the baseline to compare with.
 throughput_measurements:
@@ -46,4 +52,4 @@ leakage:
 
 ## Getting the split hash
 
-Run the skill once with `--json` and copy `metrics[].provenance.target.split_hash` from `box_map50_95`. The hash covers every validation image's path relative to the dataset root, its bytes, and its label content, so it changes whenever an image or label is added, removed, renamed, or edited.
+Run the skill with `--json` and copy `data_profile.val_split_hash` (also shown in the Markdown Data Profile). Record it under `training_runs` right after each training run, before the dataset changes. The hash covers every validation image's path relative to the dataset root, its bytes, and its label content, so it changes whenever an image or label is added, removed, renamed, or edited.

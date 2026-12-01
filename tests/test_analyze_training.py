@@ -58,6 +58,7 @@ class TestAccuracy:
         assert metric["provenance"]["conditions"]["imgsz"] == 640
         assert metric["provenance"]["target"] == {
             "model": "yolov8s.pt", "dataset": "data.yaml", "split": "val", "split_hash": SPLIT_HASH,
+            "split_hash_source": "USER_SPECIFIED",
         }
         assert metric["provenance"]["evaluator"] == EVALUATOR
 

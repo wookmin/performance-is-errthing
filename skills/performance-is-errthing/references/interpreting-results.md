@@ -14,7 +14,7 @@
 | Value | Meaning |
 |---|---|
 | `SAME_CONDITIONS` | Same metric, evaluator version, evaluation split, and conditions. A gap is shown. |
-| `PARTIAL` | Something could not be verified (e.g. different evaluator version, missing split hash). No gap. |
+| `PARTIAL` | Something could not be verified (e.g. different evaluator version, no split hash recorded for the training run under `training_runs`). No gap. |
 | `NOT_COMPARABLE` | A known condition differs (e.g. imgsz, evaluation split, precision). No gap. |
 | `N/A` | No baseline, or the metric is not comparable by nature. |
 
@@ -26,7 +26,7 @@ When comparability is `PARTIAL` or `NOT_COMPARABLE`, the metric's `reason` field
 |---|---|---|
 | `box_map50_95` | Primary accuracy: mAP averaged over IoU 0.50–0.95, at the epoch where it peaked | Reflects both detection and box placement |
 | `box_map50` | Secondary accuracy: mAP at IoU 0.50, at the same epoch | Still requires the right class and IoU ≥ 0.50; it is not a "was it detected" metric |
-| `training_convergence` | `MET` if, over the last `window` epochs, the primary metric neither beat its earlier best nor rose within the window by more than `delta` | `NOT_MET` means it was still improving, not that the model is bad |
+| `training_convergence` | `MET` if, over the last `window` epochs, the primary metric neither beat its earlier best nor rose within the window (later-half mean minus earlier-half mean) by more than `delta` | `NOT_MET` means it was still improving, not that the model is bad |
 | `data_sufficiency` | Data saturation estimate | Always `UNKNOWN` in v0.1 |
 | `gpu_memory_used` | GPU memory in use on the analysis host now | The analysis host may not be the training or deployment device |
 | `gpu_compute_activity` | Mean `utilization.gpu` over the samples | Time with a kernel running, **not** efficiency vs peak compute |

@@ -152,7 +152,9 @@ class TestMarkdown:
                 "evaluator": {"package": "ultralytics", "version": "8.3.40"}, "imgsz": 640, "split_hash": split_hash,
             },
         }
-        (root / "inspector.yaml").write_text(yaml.safe_dump({"version": 1, "baselines": [baseline]}))
+        record = {"results": "runs/detect/train/results.csv", "split_hash": split_hash}
+        config = {"version": 1, "baselines": [baseline], "training_runs": [record]}
+        (root / "inspector.yaml").write_text(yaml.safe_dump(config))
         report = _inspect(root)
         assert _metric(report, "box_map50_95")["comparability"] == "SAME_CONDITIONS"
         markdown = render_markdown(report)

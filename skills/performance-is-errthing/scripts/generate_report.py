@@ -89,8 +89,8 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
     if conditions.get("overfitting_suspected"):
         observations.append(_observation(
             "overfitting_suspected", "WARNING",
-            f"Validation loss rose for at least {conditions['window']} epochs after its minimum at epoch "
-            f"{conditions['val_loss_min_epoch']}.",
+            f"After its minimum at epoch {conditions['val_loss_min_epoch']}, validation loss did not decrease over "
+            f"the last {conditions['window']} epochs and ended higher than it started.",
             ["overfitting to the training set"],
             "compare validation results of best.pt and last.pt; try stronger augmentation or earlier stopping",
             ["training_convergence"],
@@ -289,7 +289,7 @@ def _data_rows(
         if not unavailable:
             return ["Dataset could not be profiled."]
         return [f"Dataset could not be profiled: {unavailable['reason']}. Needs: {'; '.join(unavailable['required_inputs'])}"]
-    rows = [f"Source: `{profile['source']}`", "", "| Split | Images | Labels | Empty | Malformed |", "|---|---|---|---|---|"]
+    rows = [f"Source: `{profile['source']}`", f"Validation split hash: `{profile.get('val_split_hash') or '—'}`", "", "| Split | Images | Labels | Empty | Malformed |", "|---|---|---|---|---|"]
     for split, data in profile["splits"].items():
         rows.append(f"| {split} | {data['images']} | {data['labels']} | {data['empty_labels']} | {data['malformed_labels']} |")
     counts = ", ".join(f"{name}: {count}" for name, count in profile["class_counts"].items())

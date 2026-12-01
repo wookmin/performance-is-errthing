@@ -92,8 +92,10 @@ def _resolve_split(root: Path, base: Path, name: str, entry: Any, source: str) -
             raise DatasetRefused(f"{name} split path in {source} is outside the project root")
         if path.is_dir():
             images += _images_in(path, root)
-        elif path.is_file() and path.suffix == ".txt":
+        elif path.suffix == ".txt" and contained_file(path, root):
             images += _images_from_list(path, base, root)
+        elif path.is_file():
+            raise DatasetRefused(f"{name} split path in {source} is not a readable image list inside the project")
         else:
             raise DatasetRefused(f"{name} split path in {source} does not exist")
         if len(images) > MAX_IMAGES:
@@ -254,4 +256,4 @@ def analyze_dataset(root: Path, data_yaml: Path, session_pattern: str | None = N
     ]
     val = next((s for s in splits if s.name == "val"), None)
     val_hash = _split_hash(val, root, cache) if val else None
-    return DatasetAnalysis(profile=profile, findings=findings, val_split_hash=val_hash)
+    return DatasetAnalysis(profile={**profile, "val_split_hash": val_hash}, findings=findings, val_split_hash=val_hash)

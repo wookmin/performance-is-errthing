@@ -75,8 +75,9 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, epoch: int, split_
         target["model"] = str(args["model"])
     if scan.data_linked and scan.data_yaml is not None:
         target["dataset"] = relpath(scan.data_yaml, scan.root)
-        if split_hash:
-            target["split_hash"] = split_hash
+    if split_hash:
+        target["split_hash"] = split_hash
+        target["split_hash_source"] = "USER_SPECIFIED"
     conditions: dict[str, Any] = {"epoch": epoch}
     if isinstance(args.get("imgsz"), int):
         conditions["imgsz"] = args["imgsz"]
@@ -111,8 +112,8 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any]) -> tuple[str,
 
     project_hash, baseline_hash = provenance["target"].get("split_hash"), evaluation.get("split_hash")
     if not project_hash:
-        partial.append("the evaluation split could not be tied to the training run's dataset "
-                       "(the run's args.yaml data path must resolve to a dataset YAML inside the project)")
+        partial.append("the evaluation split used by the training run is not recorded; the current dataset files "
+                       "may differ from those at training time (record it under training_runs in inspector.yaml)")
     elif not baseline_hash:
         partial.append("the baseline has no evaluation split hash")
     elif project_hash != baseline_hash:
@@ -135,6 +136,15 @@ def _baseline_record(baseline: dict[str, Any]) -> dict[str, Any]:
             "imgsz": evaluation["imgsz"],
         }
     return record
+
+
+def recorded_split_hash(scan: ProjectScan) -> str | None:
+    """The split hash the user recorded for the selected run when it was trained, if any."""
+    if scan.run is None:
+        return None
+    selected = relpath(scan.run.results_csv, scan.root)
+    record = next((r for r in scan.config.get("training_runs", []) if r["results"] == selected), None)
+    return record["split_hash"] if record else None
 
 
 def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]]) -> dict[str, Any]:
@@ -190,6 +200,12 @@ def _slope(values: list[float]) -> float:
     return numerator / denominator
 
 
+def _window_rise(tail: list[float]) -> float:
+    """Mean of the window's later half minus the mean of its earlier half (middle value skipped if odd)."""
+    half = len(tail) // 2
+    return sum(tail[-half:]) / half - sum(tail[:half]) / half
+
+
 def _overfitting(rows: list[Row], window: int) -> tuple[bool, int | None]:
     losses: list[float] = []
     for row in rows:
@@ -205,7 +221,7 @@ def _overfitting(rows: list[Row], window: int) -> tuple[bool, int | None]:
     rising = (
         len(losses) - 1 - minimum >= window
         and all(b >= a for a, b in pairwise(tail))
-        and tail[-1] > losses[minimum]
+        and tail[-1] > tail[0]
     )
     return rising, _epoch(rows[minimum], minimum)
 
@@ -223,7 +239,7 @@ def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], so
 
     tail = values[-window:]
     improvement = max(tail) - max(values[:-window])
-    rise = max(tail) - values[-window - 1]
+    rise = _window_rise(tail)
     overfitting, loss_min_epoch = _overfitting(rows, window)
     conditions = {
         "metric_id": primary,

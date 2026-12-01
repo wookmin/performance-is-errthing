@@ -34,6 +34,29 @@
         "$ref": "#/$defs/accuracy_baseline"
       }
     },
+    "training_runs": {
+      "type": "array",
+      "description": "Evaluation split hash recorded when a training run was made. Without it, the current dataset files cannot be assumed to match the ones the run was evaluated on, and accuracy comparisons stay PARTIAL.",
+      "items": {
+        "type": "object",
+        "required": [
+          "results",
+          "split_hash"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "results": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Project-relative path of the run's results.csv."
+          },
+          "split_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
     "throughput_baselines": {
       "type": "array",
       "items": {
