@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import ClassVar
+
+import pytest
+from analyze_training import (
+    accuracy_metrics,
+    convergence_metric,
+    read_results_csv,
+    runtime_compatibility_metric,
+    throughput_metric,
+)
+from conftest import rising_curve
+from scan_project import scan_project
+
+SPLIT_HASH = "sha256:" + "a" * 64
+EVALUATOR = {"package": "ultralytics", "version": "8.3.40", "version_source": "lockfile"}
+
+
+def _accuracy(root: Path, primary: str = "box_map50_95", baselines: list | None = None, split_hash: str | None = SPLIT_HASH):
+    scan = scan_project(root)
+    rows = read_results_csv(scan.run.results_csv)
+    return {m["metric_id"]: m for m in accuracy_metrics(scan, rows, primary, split_hash, baselines or [])}
+
+
+def _baseline(**evaluation: object) -> dict:
+    base = {"evaluator": {"package": "ultralytics", "version": "8.3.40"}, "imgsz": 640, "split_hash": SPLIT_HASH}
+    return {"metric_id": "box_map50_95", "value": 0.852, "source": "paper", "evaluation": {**base, **evaluation}}
+
+
+class TestResultsCsv:
+    def test_strips_padded_headers(self, make_project) -> None:
+        rows = read_results_csv(scan_project(make_project()).run.results_csv)
+        assert len(rows) == 30
+        assert rows[0]["metrics/mAP50-95(B)"] == pytest.approx(0.30)
+
+    def test_corrupted_csv_raises(self, tmp_path: Path) -> None:
+        path = tmp_path / "results.csv"
+        path.write_text("epoch,metrics/mAP50-95(B)\n1,abc\n")
+        with pytest.raises(ValueError):
+            read_results_csv(path)
+
+    def test_empty_csv_raises(self, tmp_path: Path) -> None:
+        path = tmp_path / "results.csv"
+        path.write_text("")
+        with pytest.raises(ValueError):
+            read_results_csv(path)
+
+
+class TestAccuracy:
+    def test_reports_best_epoch_of_primary_metric(self, make_project) -> None:
+        metric = _accuracy(make_project())["box_map50_95"]
+        assert metric["status"] == "MEASURED"
+        assert metric["value"] == pytest.approx(0.82)
+        assert metric["provenance"]["method"] == "best_epoch"
+        assert metric["provenance"]["conditions"]["epoch"] == 14
+        assert metric["provenance"]["conditions"]["imgsz"] == 640
+        assert metric["provenance"]["target"] == {
+            "model": "yolov8s.pt", "dataset": "data.yaml", "split": "val", "split_hash": SPLIT_HASH,
+        }
+        assert metric["provenance"]["evaluator"] == EVALUATOR
+
+    def test_secondary_metric_taken_at_primary_best_epoch(self, make_project) -> None:
+        metric = _accuracy(make_project())["box_map50"]
+        assert metric["provenance"]["conditions"]["epoch"] == 14
+        assert metric["value"] == pytest.approx(0.95)
+
+    def test_missing_primary_column_is_unknown_without_substitution(self, make_project) -> None:
+        metrics = _accuracy(make_project(include_map50_95_column=False))
+        assert metrics["box_map50_95"]["status"] == "UNKNOWN"
+        assert "metrics/mAP50-95(B)" in metrics["box_map50_95"]["reason"]
+        assert metrics["box_map50"]["status"] == "UNKNOWN"
+
+    def test_primary_override(self, make_project) -> None:
+        metrics = _accuracy(make_project(include_map50_95_column=False), primary="box_map50")
+        assert metrics["box_map50"]["status"] == "MEASURED"
+        assert metrics["box_map50_95"]["status"] == "UNKNOWN"
+
+    def test_no_baseline_means_no_comparison(self, make_project) -> None:
+        metric = _accuracy(make_project())["box_map50_95"]
+        assert (metric["comparability"], metric["baseline"], metric["gap_pp"]) == ("N/A", None, None)
+
+
+class TestBaselineComparison:
+    def test_same_conditions_produce_gap(self, make_project) -> None:
+        metric = _accuracy(make_project(), baselines=[_baseline()])["box_map50_95"]
+        assert metric["comparability"] == "SAME_CONDITIONS"
+        assert metric["gap_pp"] == pytest.approx(-3.2)
+        assert metric["baseline"]["evaluation"]["evaluator"]["version_source"] == "USER_SPECIFIED"
+
+    def test_different_evaluator_version_is_partial(self, make_project) -> None:
+        baseline = _baseline(evaluator={"package": "ultralytics", "version": "8.0.0"})
+        metric = _accuracy(make_project(), baselines=[baseline])["box_map50_95"]
+        assert metric["comparability"] == "PARTIAL"
+        assert metric["gap_pp"] is None
+        assert "evaluator" in metric["reason"]
+
+    def test_different_imgsz_is_not_comparable(self, make_project) -> None:
+        metric = _accuracy(make_project(), baselines=[_baseline(imgsz=320)])["box_map50_95"]
+        assert metric["comparability"] == "NOT_COMPARABLE"
+        assert metric["gap_pp"] is None
+
+    def test_different_split_is_not_comparable(self, make_project) -> None:
+        metric = _accuracy(make_project(), baselines=[_baseline(split_hash="sha256:" + "b" * 64)])["box_map50_95"]
+        assert metric["comparability"] == "NOT_COMPARABLE"
+
+    def test_missing_split_hash_is_partial(self, make_project) -> None:
+        baseline = _baseline()
+        del baseline["evaluation"]["split_hash"]
+        metric = _accuracy(make_project(), baselines=[baseline])["box_map50_95"]
+        assert metric["comparability"] == "PARTIAL"
+
+    def test_unknown_project_evaluator_is_partial(self, make_project) -> None:
+        metric = _accuracy(make_project(lockfile=None), baselines=[_baseline()])["box_map50_95"]
+        assert metric["comparability"] == "PARTIAL"
+        assert metric["gap_pp"] is None
+
+    def test_baseline_for_other_metric_is_ignored(self, make_project) -> None:
+        baseline = {**_baseline(), "metric_id": "box_map50"}
+        metric = _accuracy(make_project(), baselines=[baseline])["box_map50_95"]
+        assert metric["comparability"] == "N/A"
+
+
+class TestConvergence:
+    PARAMS: ClassVar[dict] = {"min_epochs": 10, "window": 10, "delta": 0.002}
+
+    def _rows(self, values: list[float], val_loss: list[float] | None = None) -> list[dict]:
+        losses = val_loss or [1.0] * len(values)
+        return [
+            {"metrics/mAP50-95(B)": v, "val/box_loss": loss, "val/cls_loss": 0.0, "val/dfl_loss": 0.0}
+            for v, loss in zip(values, losses)
+        ]
+
+    def test_plateau_is_met(self) -> None:
+        values = [min(0.82, 0.3 + 0.04 * e) for e in range(30)]
+        metric = convergence_metric(self._rows(values), "box_map50_95", self.PARAMS, "runs/results.csv")
+        assert metric["value"] == "MET"
+        assert metric["provenance"]["conditions"]["max_improvement"] == pytest.approx(0.0)
+
+    def test_rising_curve_is_not_met(self) -> None:
+        metric = convergence_metric(self._rows(rising_curve()), "box_map50_95", self.PARAMS, "runs/results.csv")
+        assert metric["value"] == "NOT_MET"
+        assert metric["provenance"]["conditions"]["slope_per_epoch"] == pytest.approx(0.02)
+
+    def test_too_few_epochs_is_unknown(self) -> None:
+        metric = convergence_metric(self._rows([0.1] * 5), "box_map50_95", self.PARAMS, "runs/results.csv")
+        assert metric["status"] == "UNKNOWN"
+        assert "5 epochs" in metric["reason"]
+
+    def test_missing_primary_column_is_unknown(self) -> None:
+        rows = [{"metrics/mAP50(B)": 0.5}] * 30
+        assert convergence_metric(rows, "box_map50_95", self.PARAMS, "r.csv")["status"] == "UNKNOWN"
+
+    def test_overfitting_flag(self) -> None:
+        values = [0.5] * 30
+        losses = [1.0 - 0.05 * e for e in range(15)] + [0.3 + 0.02 * e for e in range(15)]
+        metric = convergence_metric(self._rows(values, losses), "box_map50_95", self.PARAMS, "r.csv")
+        assert metric["provenance"]["conditions"]["overfitting_suspected"] is True
+        assert metric["provenance"]["conditions"]["val_loss_min_epoch"] == 15
+
+    def test_no_overfitting_flag_on_decreasing_loss(self) -> None:
+        values = [0.5] * 30
+        losses = [1.0 - 0.01 * e for e in range(30)]
+        metric = convergence_metric(self._rows(values, losses), "box_map50_95", self.PARAMS, "r.csv")
+        assert metric["provenance"]["conditions"]["overfitting_suspected"] is False
+
+
+class TestRuntimeCompatibility:
+    def test_supported_versions(self, make_project) -> None:
+        metric = runtime_compatibility_metric(scan_project(make_project()))
+        assert metric["value"] == {
+            "ultralytics_supported_range": "SUPPORTED",
+            "torch_meets_ultralytics_minimum": "SUPPORTED",
+            "operators": "UNVERIFIED",
+        }
+        assert metric["provenance"]["source"] == "uv.lock"
+
+    def test_no_declared_versions_is_unknown(self, make_project) -> None:
+        metric = runtime_compatibility_metric(scan_project(make_project(lockfile=None)))
+        assert metric["status"] == "UNKNOWN"
+
+    def test_unsupported_major(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        (root / "requirements.txt").write_text("ultralytics==9.0.0\n")
+        metric = runtime_compatibility_metric(scan_project(root))
+        assert metric["value"]["ultralytics_supported_range"] == "UNSUPPORTED"
+        assert metric["value"]["torch_meets_ultralytics_minimum"] == "UNVERIFIED"
+
+
+class TestThroughput:
+    MEASUREMENT: ClassVar[dict] = {
+        "device": "RPi 5 + Hailo-8L", "fps": 25.5, "imgsz": 640, "precision": "INT8",
+        "batch": 1, "includes_pre_post": True, "source": "benchmarks/run.csv",
+    }
+
+    def test_no_measurement_is_unknown(self) -> None:
+        assert throughput_metric({"version": 1})["status"] == "UNKNOWN"
+
+    def test_measurement_without_baseline(self) -> None:
+        metric = throughput_metric({"version": 1, "throughput_measurements": [self.MEASUREMENT]})
+        assert metric["status"] == "MEASURED"
+        assert metric["value"] == 25.5
+        assert metric["comparability"] == "N/A"
+
+    def test_matching_baseline_gives_gap_fps(self) -> None:
+        baseline = {**self.MEASUREMENT, "fps": 30.0, "source": "vendor"}
+        config = {"version": 1, "throughput_measurements": [self.MEASUREMENT], "throughput_baselines": [baseline]}
+        metric = throughput_metric(config)
+        assert metric["comparability"] == "SAME_CONDITIONS"
+        assert metric["gap_fps"] == pytest.approx(-4.5)
+        assert metric["gap_pp"] is None
+
+    def test_mismatched_precision_is_not_comparable(self) -> None:
+        baseline = {**self.MEASUREMENT, "fps": 60.0, "precision": "FP16"}
+        config = {"version": 1, "throughput_measurements": [self.MEASUREMENT], "throughput_baselines": [baseline]}
+        metric = throughput_metric(config)
+        assert metric["comparability"] == "NOT_COMPARABLE"
+        assert metric["gap_fps"] is None
+        assert "precision" in metric["reason"]

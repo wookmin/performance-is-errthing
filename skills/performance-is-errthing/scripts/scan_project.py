@@ -1,0 +1,266 @@
+"""Locate the dataset definition, the training run, the user config, and declared package versions.
+
+Reads files only. Never imports project code, loads checkpoints, follows paths that resolve outside the
+project root, or enters hidden directories (except a project-local virtualenv's package METADATA).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from common import ConfigError, contained_file, is_exact_version, load_yaml, read_text, schema_errors
+
+PRUNED_DIRS = {"node_modules", "__pycache__", "venv", "env", "site-packages", "images", "labels", "weights"}
+MAX_DEPTH = 6
+MAX_CANDIDATE_YAML_BYTES = 64_000
+
+ARGS_ALLOWLIST = (
+    "task", "mode", "model", "data", "epochs", "batch", "imgsz", "device", "seed", "optimizer",
+    "lr0", "lrf", "momentum", "weight_decay", "warmup_epochs", "patience", "pretrained", "amp",
+)
+PATH_ARGS = {"model", "data"}
+LOCKFILES = ("uv.lock", "poetry.lock")
+VENV_DIRS = (".venv", "venv", "env")
+
+
+@dataclass(frozen=True)
+class TrainingRun:
+    directory: Path
+    results_csv: Path
+    args_yaml: Path | None
+    args: dict[str, Any]
+    data_path: Path | None
+
+
+@dataclass(frozen=True)
+class ProjectScan:
+    root: Path
+    data_yaml: Path | None
+    data_yaml_reason: str | None
+    run: TrainingRun | None
+    config: dict[str, Any]
+    config_path: Path | None
+    evaluator: dict[str, Any]
+    torch_version: dict[str, Any]
+    version_files: tuple[Path, ...] = ()
+    run_count: int = 0
+
+
+def _walk(root: Path):
+    root_depth = len(root.parts)
+    for current, dirs, files in os.walk(root):
+        current_path = Path(current)
+        depth = len(current_path.parts) - root_depth
+        dirs[:] = sorted(
+            d for d in dirs
+            if not d.startswith(".") and d not in PRUNED_DIRS and depth < MAX_DEPTH
+        )
+        yield current_path, sorted(f for f in files if contained_file(current_path / f, root))
+
+
+def _sanitize_args(raw: dict[str, Any]) -> dict[str, Any]:
+    args = {}
+    for key in ARGS_ALLOWLIST:
+        if key not in raw or raw[key] is None:
+            continue
+        value = raw[key]
+        args[key] = Path(str(value)).name if key in PATH_ARGS else value
+    return args
+
+
+def _resolve_inside(root: Path, value: Any, base: Path) -> Path | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        candidate = Path(value)
+        candidate = (candidate if candidate.is_absolute() else base / candidate).resolve()
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return candidate if contained_file(candidate, root) else None
+
+
+def _load_run(root: Path, results_csv: Path) -> TrainingRun:
+    directory = results_csv.parent
+    args_yaml = directory / "args.yaml"
+    has_args = contained_file(args_yaml, root)
+    raw: dict[str, Any] = {}
+    if has_args:
+        try:
+            loaded = load_yaml(args_yaml)
+            raw = loaded if isinstance(loaded, dict) else {}
+        except ValueError:
+            raw = {}
+    return TrainingRun(
+        directory=directory,
+        results_csv=results_csv,
+        args_yaml=args_yaml if has_args else None,
+        args=_sanitize_args(raw),
+        data_path=_resolve_inside(root, raw.get("data"), root),
+    )
+
+
+def _is_dataset_yaml(path: Path) -> bool | None:
+    """True if the file looks like an Ultralytics dataset definition, None if it cannot be parsed."""
+    try:
+        if path.stat().st_size > MAX_CANDIDATE_YAML_BYTES:
+            return False
+        content = load_yaml(path)
+    except (OSError, ValueError):
+        return None
+    return isinstance(content, dict) and {"train", "val", "names"} <= content.keys()
+
+
+def _choose_data_yaml(run: TrainingRun | None, yaml_files: list[Path]) -> tuple[Path | None, str | None]:
+    if run is not None and run.data_path is not None:
+        return run.data_path, None
+    candidates, corrupted = [], []
+    for path in yaml_files:
+        verdict = _is_dataset_yaml(path)
+        if verdict:
+            candidates.append(path)
+        elif verdict is None and path.name in {"data.yaml", "dataset.yaml"}:
+            corrupted.append(path)
+    if len(candidates) == 1:
+        return candidates[0], None
+    if candidates:
+        return None, f"{len(candidates)} candidate dataset YAML files found; set the run's data path to disambiguate"
+    if corrupted:
+        return None, f"{corrupted[0].name} could not be parsed"
+    return None, "no dataset YAML with train, val and names keys found"
+
+
+def _load_config(root: Path) -> tuple[dict[str, Any], Path | None]:
+    path = root / "inspector.yaml"
+    if not contained_file(path, root):
+        return {"version": 1}, None
+    try:
+        config = load_yaml(path)
+    except ValueError as error:
+        raise ConfigError(f"inspector.yaml: {error}") from error
+    errors = schema_errors("inspector-config.schema.json", config)
+    if errors:
+        raise ConfigError("inspector.yaml is invalid:\n  " + "\n  ".join(errors))
+    _check_session_pattern(config.get("leakage", {}).get("session_pattern"))
+    return config, path
+
+
+def _check_session_pattern(pattern: str | None) -> None:
+    if pattern is None:
+        return
+    try:
+        compiled = re.compile(pattern)
+    except re.error as error:
+        raise ConfigError(f"inspector.yaml: leakage.session_pattern is not a valid regular expression ({error})") from error
+    if compiled.groups < 1:
+        raise ConfigError("inspector.yaml: leakage.session_pattern needs a capture group for the session ID")
+
+
+def _version_from_lockfile(text: str, package: str) -> str | None:
+    pattern = rf'\[\[package\]\]\s*\nname\s*=\s*"{re.escape(package)}"\s*\nversion\s*=\s*"([^"]+)"'
+    match = re.search(pattern, text)
+    return match.group(1) if match else None
+
+
+def _version_from_requirements(text: str, package: str) -> str | None:
+    for line in text.splitlines():
+        match = re.match(rf"^\s*{re.escape(package)}\s*==\s*([^\s;#]+)", line, flags=re.IGNORECASE)
+        if match:
+            return match.group(1)
+    return None
+
+
+def _version_from_pipfile_lock(text: str, package: str) -> str | None:
+    try:
+        lock = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(lock, dict):
+        return None
+    for section in ("default", "develop"):
+        packages = lock.get(section)
+        entry = packages.get(package) if isinstance(packages, dict) else None
+        spec = entry.get("version") if isinstance(entry, dict) else None
+        if isinstance(spec, str) and spec.startswith("=="):
+            return spec[2:]
+    return None
+
+
+def _lockfile_version(root: Path, package: str) -> tuple[str, Path] | None:
+    readers = [(root / name, _version_from_lockfile) for name in LOCKFILES]
+    readers.append((root / "Pipfile.lock", _version_from_pipfile_lock))
+    readers += [(path, _version_from_requirements) for path in sorted(root.glob("requirements*.txt"))]
+    for path, reader in readers:
+        if not contained_file(path, root):
+            continue
+        try:
+            version = reader(read_text(path), package)
+        except ValueError:
+            continue
+        if version is not None and is_exact_version(version):
+            return version, path
+    return None
+
+
+def _metadata_version(root: Path, package: str) -> tuple[str, Path] | None:
+    for venv in VENV_DIRS:
+        for meta in sorted(root.glob(f"{venv}/lib/python*/site-packages/{package}-*.dist-info/METADATA")):
+            if not contained_file(meta, root):
+                continue
+            try:
+                text = read_text(meta)
+            except ValueError:
+                continue
+            match = re.search(r"^Version:\s*(\S+)", text, flags=re.MULTILINE)
+            if match and is_exact_version(match.group(1)):
+                return match.group(1), meta
+    return None
+
+
+def find_package_version(root: Path, package: str) -> tuple[dict[str, Any], Path | None]:
+    """Return the evaluator record for a package and the file the version was read from."""
+    for source, finder in (("lockfile", _lockfile_version), ("package_metadata", _metadata_version)):
+        found = finder(root, package)
+        if found:
+            version, path = found
+            return {"package": package, "version": version, "version_source": source}, path
+    return {"package": package, "version": None, "version_source": "UNKNOWN"}, None
+
+
+def resolve_package_version(root: Path, package: str) -> dict[str, Any]:
+    return find_package_version(root, package)[0]
+
+
+def scan_project(root: Path) -> ProjectScan:
+    root = Path(root).resolve()
+    config, config_path = _load_config(root)
+
+    results, yaml_files = [], []
+    for directory, files in _walk(root):
+        if "results.csv" in files:
+            results.append(directory / "results.csv")
+        yaml_files += [directory / f for f in files if f.endswith((".yaml", ".yml")) and f != "args.yaml"]
+    yaml_files = [p for p in yaml_files if p.name != "inspector.yaml"]
+
+    latest = max(results, key=lambda p: (p.stat().st_mtime, str(p)), default=None)
+    run = _load_run(root, latest) if latest else None
+    data_yaml, reason = _choose_data_yaml(run, yaml_files)
+
+    evaluator, evaluator_file = find_package_version(root, "ultralytics")
+    torch_version, torch_file = find_package_version(root, "torch")
+    return ProjectScan(
+        root=root,
+        data_yaml=data_yaml,
+        data_yaml_reason=reason,
+        run=run,
+        config=config,
+        config_path=config_path,
+        evaluator=evaluator,
+        torch_version=torch_version,
+        version_files=tuple(dict.fromkeys(p for p in (evaluator_file, torch_file) if p)),
+        run_count=len(results),
+    )

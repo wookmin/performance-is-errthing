@@ -1,0 +1,316 @@
+"""Accuracy, convergence, runtime-compatibility, and throughput metrics from existing evidence."""
+
+from __future__ import annotations
+
+import csv
+import math
+from itertools import pairwise
+from pathlib import Path
+from typing import Any
+
+from common import metric, relpath, unknown
+from scan_project import ProjectScan, TrainingRun
+
+ACCURACY_COLUMNS = {
+    "box_map50_95": "metrics/mAP50-95(B)",
+    "box_map50": "metrics/mAP50(B)",
+}
+VAL_LOSS_COLUMNS = ("val/box_loss", "val/cls_loss", "val/dfl_loss")
+THROUGHPUT_CONDITIONS = ("device", "imgsz", "precision", "batch", "includes_pre_post")
+SUPPORTED_ULTRALYTICS_MAJOR = 8
+TORCH_MINIMUM = (1, 8)
+
+Row = dict[str, float | None]
+
+
+def read_results_csv(path: Path) -> list[Row]:
+    """Parse an Ultralytics results.csv. Raises ValueError if the file is empty or non-numeric."""
+    with path.open(newline="", encoding="utf-8-sig", errors="replace") as handle:
+        reader = csv.reader(handle)
+        header = next(reader, None)
+        if not header:
+            raise ValueError(f"{path.name} is empty")
+        columns = [h.strip() for h in header]
+        rows: list[Row] = []
+        for line_number, values in enumerate(reader, start=2):
+            if not any(v.strip() for v in values):
+                continue
+            if len(values) != len(columns):
+                raise ValueError(f"{path.name} line {line_number} has {len(values)} fields, expected {len(columns)}")
+            rows.append({c: _to_float(v, path, line_number) for c, v in zip(columns, values)})
+    if not rows:
+        raise ValueError(f"{path.name} has no epochs")
+    return rows
+
+
+def _to_float(value: str, path: Path, line_number: int) -> float | None:
+    text = value.strip()
+    if text == "":
+        return None
+    try:
+        number = float(text)
+    except ValueError as error:
+        raise ValueError(f"{path.name} line {line_number} has a non-numeric value") from error
+    return number if math.isfinite(number) else None
+
+
+def _epoch(row: Row, index: int) -> int:
+    value = row.get("epoch")
+    return int(value) if value is not None else index + 1
+
+
+def _best_index(rows: list[Row], column: str) -> int | None:
+    values = [(r.get(column), i) for i, r in enumerate(rows)]
+    present = [(v, i) for v, i in values if v is not None]
+    if not present:
+        return None
+    best = max(v for v, _ in present)
+    return min(i for v, i in present if v == best)
+
+
+def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, epoch: int, split_hash: str | None) -> dict[str, Any]:
+    args = run.args
+    target: dict[str, Any] = {"split": "val"}
+    if "model" in args:
+        target["model"] = str(args["model"])
+    if scan.data_yaml is not None:
+        target["dataset"] = relpath(scan.data_yaml, scan.root)
+    if split_hash:
+        target["split_hash"] = split_hash
+    conditions: dict[str, Any] = {"epoch": epoch}
+    if isinstance(args.get("imgsz"), int):
+        conditions["imgsz"] = args["imgsz"]
+    return {
+        "source": relpath(run.results_csv, scan.root),
+        "evaluator": scan.evaluator,
+        "target": target,
+        "conditions": conditions,
+        "method": "best_epoch",
+    }
+
+
+def _compare(provenance: dict[str, Any], baseline: dict[str, Any]) -> tuple[str, list[str]]:
+    evaluation = baseline["evaluation"]
+    evaluator = provenance["evaluator"]
+    partial, mismatched = [], []
+
+    if evaluator["version_source"] == "UNKNOWN":
+        partial.append("project evaluator version is unknown")
+    elif evaluation["evaluator"]["package"] != evaluator["package"]:
+        mismatched.append("evaluator package differs")
+    elif evaluation["evaluator"]["version"] != evaluator["version"]:
+        partial.append(
+            f"evaluator version differs ({evaluator['version']} vs {evaluation['evaluator']['version']})"
+        )
+
+    imgsz = provenance["conditions"].get("imgsz")
+    if imgsz is None:
+        partial.append("project imgsz is unknown")
+    elif imgsz != evaluation["imgsz"]:
+        mismatched.append(f"imgsz differs ({imgsz} vs {evaluation['imgsz']})")
+
+    project_hash, baseline_hash = provenance["target"].get("split_hash"), evaluation.get("split_hash")
+    if not project_hash or not baseline_hash:
+        partial.append("evaluation split hash is missing on one side")
+    elif project_hash != baseline_hash:
+        mismatched.append("evaluation split differs")
+
+    if mismatched:
+        return "NOT_COMPARABLE", mismatched + partial
+    if partial:
+        return "PARTIAL", partial
+    return "SAME_CONDITIONS", []
+
+
+def _baseline_record(baseline: dict[str, Any]) -> dict[str, Any]:
+    record: dict[str, Any] = {"value": baseline["value"], "source": baseline["source"]}
+    evaluation = baseline["evaluation"]
+    if evaluation.get("split_hash"):
+        record["evaluation"] = {
+            "evaluator": {**evaluation["evaluator"], "version_source": "USER_SPECIFIED"},
+            "split_hash": evaluation["split_hash"],
+            "imgsz": evaluation["imgsz"],
+        }
+    return record
+
+
+def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]]) -> dict[str, Any]:
+    baseline = next((b for b in baselines if b["metric_id"] == result["metric_id"]), None)
+    if baseline is None:
+        return result
+    comparability, issues = _compare(result["provenance"], baseline)
+    gap = round(100 * (result["value"] - baseline["value"]), 4) if comparability == "SAME_CONDITIONS" else None
+    return {
+        **result,
+        "comparability": comparability,
+        "baseline": _baseline_record(baseline),
+        "gap_pp": gap,
+        "reason": "; ".join(issues) or None,
+    }
+
+
+def accuracy_metrics(
+    scan: ProjectScan,
+    rows: list[Row],
+    primary: str,
+    split_hash: str | None,
+    baselines: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    run = scan.run
+    if run is None:
+        return [unknown(metric_id, "ratio", "no training run found") for metric_id in ACCURACY_COLUMNS]
+    primary_column = ACCURACY_COLUMNS[primary]
+    best = _best_index(rows, primary_column)
+    if best is None:
+        reason = f"primary metric column '{primary_column}' is missing or empty in results.csv"
+        return [unknown(metric_id, "ratio", reason) for metric_id in ACCURACY_COLUMNS]
+
+    epoch = _epoch(rows[best], best)
+    results = []
+    for metric_id, column in ACCURACY_COLUMNS.items():
+        value = rows[best].get(column)
+        if value is None:
+            results.append(unknown(metric_id, "ratio", f"column '{column}' is missing or empty at epoch {epoch}"))
+            continue
+        measured = metric(metric_id, "ratio", value, provenance=_accuracy_provenance(scan, run, epoch, split_hash))
+        results.append(_with_baseline(measured, baselines))
+    return results
+
+
+def _slope(values: list[float]) -> float:
+    count = len(values)
+    if count < 2:
+        return 0.0
+    mean_x, mean_y = (count - 1) / 2, sum(values) / count
+    numerator = sum((x - mean_x) * (y - mean_y) for x, y in enumerate(values))
+    denominator = sum((x - mean_x) ** 2 for x in range(count))
+    return numerator / denominator
+
+
+def _overfitting(rows: list[Row], window: int) -> tuple[bool, int | None]:
+    losses: list[float] = []
+    for row in rows:
+        parts = [row.get(c) for c in VAL_LOSS_COLUMNS if c in row]
+        present = [p for p in parts if p is not None]
+        if not parts or len(present) != len(parts):
+            return False, None
+        losses.append(sum(present))
+    if not losses:
+        return False, None
+    minimum = min(range(len(losses)), key=lambda i: (losses[i], i))
+    tail = losses[-window:]
+    rising = (
+        len(losses) - 1 - minimum >= window
+        and all(b >= a for a, b in pairwise(tail))
+        and tail[-1] > losses[minimum]
+    )
+    return rising, _epoch(rows[minimum], minimum)
+
+
+def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], source: str) -> dict[str, Any]:
+    window, delta, min_epochs = params["window"], params["delta"], params["min_epochs"]
+    column = ACCURACY_COLUMNS[primary]
+    raw = [r.get(column) for r in rows]
+    values = [v for v in raw if v is not None]
+    if len(values) != len(raw):
+        return unknown("training_convergence", "state", f"primary metric column '{column}' is missing or incomplete")
+    required = max(min_epochs, window + 1)
+    if len(values) < required:
+        return unknown("training_convergence", "state", f"only {len(values)} epochs logged; {required} required")
+
+    improvement = max(values[-window:]) - max(values[:-window])
+    overfitting, loss_min_epoch = _overfitting(rows, window)
+    conditions = {
+        "metric_id": primary,
+        "window": window,
+        "delta": delta,
+        "max_improvement": round(max(improvement, 0.0), 6),
+        "slope_per_epoch": round(_slope(values[-window:]), 6),
+        "overfitting_suspected": overfitting,
+        "val_loss_min_epoch": loss_min_epoch,
+    }
+    state = "MET" if improvement <= delta else "NOT_MET"
+    return metric(
+        "training_convergence",
+        "state",
+        state,
+        provenance={"source": source, "method": "window_max_improvement", "conditions": conditions},
+    )
+
+
+def _version_tuple(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("+")[0].split(".")[:3] if part.isdigit())
+
+
+def runtime_compatibility_metric(scan: ProjectScan) -> dict[str, Any]:
+    ultralytics, torch = scan.evaluator.get("version"), scan.torch_version.get("version")
+    if not ultralytics and not torch:
+        return unknown(
+            "runtime_compatibility",
+            "state_by_check",
+            "no exact ultralytics or torch version declared in a lockfile, pinned requirements, or project virtualenv",
+        )
+    checks = {
+        "ultralytics_supported_range": "UNVERIFIED",
+        "torch_meets_ultralytics_minimum": "UNVERIFIED",
+        "operators": "UNVERIFIED",
+    }
+    if ultralytics:
+        major = _version_tuple(ultralytics)[0]
+        checks["ultralytics_supported_range"] = "SUPPORTED" if major == SUPPORTED_ULTRALYTICS_MAJOR else "UNSUPPORTED"
+    if torch:
+        checks["torch_meets_ultralytics_minimum"] = (
+            "SUPPORTED" if _version_tuple(torch)[:2] >= TORCH_MINIMUM else "UNSUPPORTED"
+        )
+    sources = ", ".join(relpath(p, scan.root) for p in scan.version_files)
+    return metric(
+        "runtime_compatibility",
+        "state_by_check",
+        checks,
+        provenance={
+            "source": sources,
+            "method": "declared_version_check",
+            "conditions": {"ultralytics": ultralytics, "torch": torch},
+        },
+    )
+
+
+def _pick_baseline(measurement: dict[str, Any], baselines: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not baselines:
+        return None
+    exact = [b for b in baselines if all(b[k] == measurement[k] for k in THROUGHPUT_CONDITIONS)]
+    same_device = [b for b in baselines if b["device"] == measurement["device"]]
+    return (exact or same_device or baselines)[0]
+
+
+def throughput_metric(config: dict[str, Any]) -> dict[str, Any]:
+    measurements = config.get("throughput_measurements") or []
+    if not measurements:
+        return unknown("throughput", "fps", "no throughput_measurements in inspector.yaml")
+    measurement = measurements[0]
+    conditions = {k: measurement[k] for k in THROUGHPUT_CONDITIONS}
+    result = metric(
+        "throughput",
+        "fps",
+        measurement["fps"],
+        provenance={"source": measurement["source"], "method": "user_reported", "conditions": conditions},
+    )
+    baseline = _pick_baseline(measurement, config.get("throughput_baselines") or [])
+    if baseline is None:
+        return result
+
+    differing = [k for k in THROUGHPUT_CONDITIONS if baseline[k] != measurement[k]]
+    record = {
+        "value": baseline["fps"],
+        "source": baseline["source"],
+        "conditions": {k: baseline[k] for k in THROUGHPUT_CONDITIONS},
+    }
+    if differing:
+        return {
+            **result,
+            "comparability": "NOT_COMPARABLE",
+            "baseline": record,
+            "reason": "conditions differ: " + ", ".join(differing),
+        }
+    gap = round(measurement["fps"] - baseline["fps"], 4)
+    return {**result, "comparability": "SAME_CONDITIONS", "baseline": record, "gap_fps": gap}

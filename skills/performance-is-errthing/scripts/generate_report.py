@@ -1,0 +1,328 @@
+"""Assemble the report, derive rule-based observations, and render Markdown."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from common import SCHEMA_VERSION, TOOL_NAME, TOOL_VERSION
+
+IMBALANCE_RATIO = 10
+
+NOTES = (
+    (
+        "utilization.gpu is the fraction of the sampling period during which one or more GPU kernels were "
+        "executing. It does not represent efficiency relative to peak compute."
+    ),
+    "High memory utilization does not by itself indicate good performance.",
+    (
+        "Gaps are reported in percentage points (accuracy) or fps (throughput) and only when evaluation "
+        "conditions match. They are never expressed as a ratio of the baseline."
+    ),
+)
+
+REQUIRED_INPUTS = {
+    "box_map50_95": ["results.csv from an Ultralytics detection training run containing this metric"],
+    "box_map50": ["results.csv from an Ultralytics detection training run containing this metric"],
+    "training_convergence": ["results.csv with at least max(min_epochs, window + 1) epochs of the primary metric"],
+    "data_sufficiency": ["results at 4 or more data scales under one fixed evaluation set (planned for v0.2)"],
+    "gpu_memory_used": ["an NVIDIA GPU on the analysis host with nvidia-smi available"],
+    "gpu_compute_activity": ["an NVIDIA GPU on the analysis host with nvidia-smi available"],
+    "throughput": ["throughput_measurements in inspector.yaml (and throughput_baselines for a comparison)"],
+    "runtime_compatibility": ["exact ultralytics or torch versions in uv.lock, poetry.lock, Pipfile.lock, or pinned requirements"],
+}
+
+
+def _pp(value: float) -> str:
+    return f"{value * 100:.1f}pp"
+
+
+def _observation(id_: str, severity: str, fact: str, causes: list[str], verification: str, evidence: list[str]) -> dict:
+    return {
+        "id": id_, "severity": severity, "fact": fact,
+        "possible_causes": causes, "verification": verification, "evidence": evidence,
+    }
+
+
+def _leakage_observations(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    observations = []
+    for finding in findings:
+        if finding["check"] == "exact_duplicate":
+            observations.append(_observation(
+                "exact_duplicate", "ERROR",
+                f"{finding['count']} identical image(s) appear in more than one split.",
+                ["validation or test scores may be inflated because the model has seen these images during training"],
+                "remove the duplicates from val/test, re-run validation, and compare the primary metric",
+                ["leakage_findings"],
+            ))
+        elif finding["check"] == "session_overlap":
+            observations.append(_observation(
+                "session_overlap", "WARNING",
+                f"{finding['count']} capture session(s) have images in more than one split.",
+                ["adjacent frames from the same session are near-duplicates, which can inflate validation scores"],
+                "split by session instead of by frame, re-train, and compare the primary metric",
+                ["leakage_findings"],
+            ))
+    return observations
+
+
+def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    convergence = metrics.get("training_convergence")
+    if not convergence or convergence["status"] == "UNKNOWN":
+        return []
+    conditions = convergence["provenance"]["conditions"]
+    observations = []
+    if convergence["value"] == "NOT_MET":
+        observations.append(_observation(
+            "not_converged", "WARNING",
+            f"{conditions['metric_id']} improved by {_pp(conditions['max_improvement'])} over the last "
+            f"{conditions['window']} epochs (threshold {_pp(conditions['delta'])}).",
+            ["training stopped before the metric plateaued (too few epochs or early stopping)"],
+            "continue training or increase epochs, then check whether the primary metric plateaus",
+            ["training_convergence"],
+        ))
+    if conditions.get("overfitting_suspected"):
+        observations.append(_observation(
+            "overfitting_suspected", "WARNING",
+            f"Validation loss rose for at least {conditions['window']} epochs after its minimum at epoch "
+            f"{conditions['val_loss_min_epoch']}.",
+            ["overfitting to the training set"],
+            "compare validation results of best.pt and last.pt; try stronger augmentation or earlier stopping",
+            ["training_convergence"],
+        ))
+    return observations
+
+
+def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not profile:
+        return []
+    observations = []
+    splits = profile["splits"]
+    malformed = sum(s["malformed_labels"] for s in splits.values())
+    missing = sum(s["images"] - s["labels"] for s in splits.values())
+    empty = sum(s["empty_labels"] for s in splits.values())
+    if malformed:
+        observations.append(_observation(
+            "malformed_labels", "WARNING", f"{malformed} label file(s) contain invalid lines.",
+            ["annotation export errors", "class indices outside the names list", "coordinates outside [0, 1]"],
+            "inspect the label files and fix or remove invalid lines", ["data_profile"],
+        ))
+    if missing:
+        observations.append(_observation(
+            "missing_labels", "INFO", f"{missing} image(s) have no label file.",
+            ["intentional background images", "annotations missing for these images"],
+            "confirm that unlabeled images are intended as background", ["data_profile"],
+        ))
+    if empty:
+        observations.append(_observation(
+            "empty_labels", "INFO", f"{empty} label file(s) are empty.",
+            ["intentional background images", "annotations missing for these images"],
+            "confirm that empty label files are intended as background", ["data_profile"],
+        ))
+    counts = profile["class_counts"]
+    zero = sorted(name for name, count in counts.items() if count == 0)
+    if zero:
+        observations.append(_observation(
+            "empty_class", "WARNING", f"{len(zero)} class(es) have no instances: {', '.join(zero[:10])}.",
+            ["unused classes in data.yaml", "annotations missing for these classes"],
+            "remove unused classes or collect examples for them", ["data_profile"],
+        ))
+    present = {name: count for name, count in counts.items() if count > 0}
+    if len(present) >= 2:
+        most, least = max(present, key=lambda n: present[n]), min(present, key=lambda n: present[n])
+        ratio = present[most] / present[least]
+        if ratio >= IMBALANCE_RATIO:
+            observations.append(_observation(
+                "class_imbalance", "WARNING",
+                f"'{most}' has {present[most]} instances and '{least}' has {present[least]} ({ratio:.1f}x).",
+                ["minority classes may be under-learned"],
+                "check per-class AP in Ultralytics validation output for the minority classes",
+                ["data_profile"],
+            ))
+    return observations
+
+
+def _comparison_observations(metrics: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    observations = []
+    for item in metrics:
+        if item["comparability"] in {"PARTIAL", "NOT_COMPARABLE"}:
+            observations.append(_observation(
+                f"baseline_{item['comparability'].lower()}_{item['metric_id']}", "INFO",
+                f"The {item['metric_id']} baseline was not compared: {item['reason']}.",
+                ["the baseline was measured under different or unverified conditions"],
+                "measure the baseline with the same evaluator version, evaluation split, and conditions",
+                [item["metric_id"]],
+            ))
+    return observations
+
+
+def _run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:
+    if runs["count"] < 2:
+        return []
+    return [_observation(
+        "multiple_runs", "INFO",
+        f"{runs['count']} training runs were found; the most recently modified one was analyzed: {runs['selected']}.",
+        ["several experiments in the project; file modification times can change when the project is copied"],
+        "confirm the analyzed run is the one you meant, or remove or move older runs",
+        ["box_map50_95", "training_convergence"],
+    )]
+
+
+def build_observations(
+    metrics: list[dict[str, Any]],
+    profile: dict[str, Any] | None,
+    findings: list[dict[str, Any]],
+    runs: dict[str, Any],
+) -> list[dict[str, Any]]:
+    by_id = {m["metric_id"]: m for m in metrics}
+    return (
+        _run_observations(runs)
+        + _leakage_observations(findings)
+        + _training_observations(by_id)
+        + _data_observations(profile)
+        + _comparison_observations(metrics)
+    )
+
+
+def build_report(
+    *,
+    config: dict[str, Any],
+    devices: list[dict[str, Any]],
+    metrics: list[dict[str, Any]],
+    data_profile: dict[str, Any] | None,
+    findings: list[dict[str, Any]],
+    runs: dict[str, Any],
+    generated_at: datetime,
+) -> dict[str, Any]:
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "tool": {"name": TOOL_NAME, "version": TOOL_VERSION},
+        "generated_at": generated_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "config": config,
+        "devices": devices,
+        "metrics": metrics,
+        "data_profile": data_profile,
+        "leakage_findings": findings,
+        "observations": build_observations(metrics, data_profile, findings, runs),
+        "notes": list(NOTES),
+        "uncomputed": [
+            {"metric_id": m["metric_id"], "reason": m["reason"], "required_inputs": REQUIRED_INPUTS[m["metric_id"]]}
+            for m in metrics if m["status"] == "UNKNOWN"
+        ],
+    }
+
+
+def _signed(value: float, digits: int = 1) -> str:
+    sign = "−" if value < 0 else "+"
+    return f"{sign}{abs(value):.{digits}f}"
+
+
+def _format_value(value: Any, unit: str) -> str:
+    if value is None:
+        return "—"
+    if unit == "ratio":
+        return f"{value * 100:.1f}%"
+    if unit == "GiB":
+        return f"{value:.2f} GiB"
+    if unit == "fps":
+        return f"{value:.1f} fps"
+    if unit == "state_by_check":
+        return ", ".join(f"{k}: {v}" for k, v in value.items())
+    return str(value)
+
+
+def _comparison(item: dict[str, Any]) -> str:
+    current = _format_value(item["value"], item["unit"])
+    if item["gap_pp"] is not None:
+        baseline = _format_value(item["baseline"]["value"], "ratio")
+        return f"current {current}, baseline {baseline}, gap {_signed(item['gap_pp'])}pp"
+    if item["gap_fps"] is not None:
+        baseline = _format_value(item["baseline"]["value"], "fps")
+        return f"current {current}, baseline {baseline}, gap {_signed(item['gap_fps'])} fps"
+    return current
+
+
+def _device_rows(devices: list[dict[str, Any]]) -> list[str]:
+    rows = ["| Role | Source | Details |", "|---|---|---|"]
+    for device in devices:
+        if device["role"] == "analysis_host":
+            cpu = device.get("cpu") or {}
+            gpus = ", ".join(g["name"] for g in device.get("gpus", [])) or "no NVIDIA GPU detected"
+            parts = [f"{device['os']['name']} {device['os']['version']}".strip(), cpu.get("model", ""), gpus]
+            if device.get("ram_gib"):
+                parts.append(f"{device['ram_gib']} GiB RAM")
+            details = "; ".join(p for p in parts if p)
+        else:
+            details = device.get("label") or device.get("reason", "")
+        rows.append(f"| {device['role']} | {device['source']} | {details} |")
+    return rows
+
+
+def _metric_rows(metrics: list[dict[str, Any]]) -> list[str]:
+    rows = ["| Metric | Value | Status | Comparability | Source |", "|---|---|---|---|---|"]
+    for item in metrics:
+        source = item["provenance"]["source"] if item["provenance"] else (item["reason"] or "")
+        rows.append(
+            f"| {item['metric_id']} | {_comparison(item)} | {item['status']} | {item['comparability']} | {source} |"
+        )
+    return rows
+
+
+def _data_rows(profile: dict[str, Any] | None, findings: list[dict[str, Any]]) -> list[str]:
+    if not profile:
+        return ["Dataset could not be profiled. See Not Computed."]
+    rows = [f"Source: `{profile['source']}`", "", "| Split | Images | Labels | Empty | Malformed |", "|---|---|---|---|---|"]
+    for split, data in profile["splits"].items():
+        rows.append(f"| {split} | {data['images']} | {data['labels']} | {data['empty_labels']} | {data['malformed_labels']} |")
+    counts = ", ".join(f"{name}: {count}" for name, count in profile["class_counts"].items())
+    rows += ["", f"Instances per class: {counts}"]
+    for finding in findings:
+        rows.append(f"- **{finding['severity']}** {finding['check']}: {finding['count']} ({', '.join(finding['examples'][:3])})")
+    return rows
+
+
+def _training_rows(metrics: list[dict[str, Any]]) -> list[str]:
+    convergence = next((m for m in metrics if m["metric_id"] == "training_convergence"), None)
+    if not convergence or convergence["status"] == "UNKNOWN":
+        return [f"Convergence: UNKNOWN ({convergence['reason'] if convergence else 'not evaluated'})"]
+    c = convergence["provenance"]["conditions"]
+    summary = (
+        f"Convergence: **{convergence['value']}** — max improvement {_pp(c['max_improvement'])} over the last "
+        f"{c['window']} epochs (threshold {_pp(c['delta'])}), slope {_signed(c['slope_per_epoch'] * 100, 2)}pp/epoch."
+    )
+    return [summary]
+
+
+def _observation_rows(observations: list[dict[str, Any]]) -> list[str]:
+    if not observations:
+        return ["No rule-based observations."]
+    rows = []
+    for o in observations:
+        rows += [
+            f"### [{o['severity']}] {o['id']}",
+            f"- Observed: {o['fact']}",
+            f"- Possible causes: {'; '.join(o['possible_causes'])}",
+            f"- Verify by: {o['verification']}",
+            "",
+        ]
+    return rows
+
+
+def render_markdown(report: dict[str, Any]) -> str:
+    config = report["config"]
+    override = " (overridden in inspector.yaml)" if config["primary_metric_overridden"] else ""
+    lines = [
+        f"# {report['tool']['name']} {report['tool']['version']} report",
+        "",
+        f"Primary metric: `{config['primary_metric']}`{override}; secondary: `{config['secondary_metric']}`.",
+        "",
+        "## System Profile", "", *_device_rows(report["devices"]), "",
+        "## Metrics", "", *_metric_rows(report["metrics"]), "",
+        "## Data Profile", "", *_data_rows(report["data_profile"], report["leakage_findings"]), "",
+        "## Training", "", *_training_rows(report["metrics"]), "",
+        "## Observations", "", *_observation_rows(report["observations"]),
+        "## Not Computed", "",
+    ]
+    lines += [f"- `{u['metric_id']}`: {u['reason']}. Needs: {'; '.join(u['required_inputs'])}" for u in report["uncomputed"]]
+    lines += ["", "## Notes", ""] + [f"- {note}" for note in report["notes"]]
+    return "\n".join(lines) + "\n"

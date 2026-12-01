@@ -40,6 +40,13 @@
         "$ref": "#/$defs/throughput_baseline"
       }
     },
+    "throughput_measurements": {
+      "type": "array",
+      "description": "Current throughput measured outside this tool, compared with throughput_baselines on the same device.",
+      "items": {
+        "$ref": "#/$defs/throughput_baseline"
+      }
+    },
     "convergence": {
       "type": "object",
       "additionalProperties": false,
@@ -51,7 +58,7 @@
         },
         "window": {
           "type": "integer",
-          "minimum": 1,
+          "minimum": 2,
           "default": 10
         },
         "delta": {
@@ -68,7 +75,8 @@
       "properties": {
         "session_pattern": {
           "type": "string",
-          "description": "Regular expression whose first capture group extracts a capture-session ID from an image filename.",
+          "maxLength": 200,
+          "description": "Regular expression whose first capture group extracts a capture-session ID from an image filename stem.",
           "examples": [
             "^(.+?)_\\d+$"
           ]

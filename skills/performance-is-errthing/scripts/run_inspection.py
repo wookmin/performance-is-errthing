@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Entry point: inspect a project and print a Markdown or JSON report.
+
+Usage:
+    python3 run_inspection.py [--project DIR] [--json] [--output FILE] [--gpu-samples N] [--gpu-interval S]
+
+The project is never modified. --output writes the JSON report to the given path.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from collections.abc import Callable
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from analyze_dataset import DatasetAnalysis, analyze_dataset
+from analyze_training import (
+    accuracy_metrics,
+    convergence_metric,
+    read_results_csv,
+    runtime_compatibility_metric,
+    throughput_metric,
+)
+from common import (
+    PRIMARY_METRIC_DEFAULT,
+    SECONDARY_METRIC_DEFAULT,
+    ConfigError,
+    is_within,
+    relpath,
+    schema_errors,
+    unknown,
+)
+from generate_report import build_report, render_markdown
+from profile_hardware import analysis_host, deployment_device, gpu_metrics, read_allowed, run_allowed, training_device
+from scan_project import ProjectScan, scan_project
+
+CONVERGENCE_DEFAULTS = {"min_epochs": 10, "window": 10, "delta": 0.002}
+
+
+def _metric_config(scan: ProjectScan) -> dict[str, Any]:
+    primary = scan.config.get("primary_metric", PRIMARY_METRIC_DEFAULT)
+    secondary = SECONDARY_METRIC_DEFAULT if primary == PRIMARY_METRIC_DEFAULT else PRIMARY_METRIC_DEFAULT
+    return {
+        "primary_metric": primary,
+        "secondary_metric": secondary,
+        "primary_metric_overridden": "primary_metric" in scan.config,
+        "config_file": relpath(scan.config_path, scan.root) if scan.config_path else None,
+    }
+
+
+def _dataset(scan: ProjectScan) -> DatasetAnalysis:
+    if scan.data_yaml is None:
+        return DatasetAnalysis(profile=None, reason=scan.data_yaml_reason)
+    pattern = scan.config.get("leakage", {}).get("session_pattern")
+    return analyze_dataset(scan.root, scan.data_yaml, session_pattern=pattern)
+
+
+def _training_metrics(scan: ProjectScan, primary: str, split_hash: str | None) -> list[dict[str, Any]]:
+    if scan.run is None:
+        reason = "no results.csv from a training run found in the project"
+        return [unknown("box_map50_95", "ratio", reason), unknown("box_map50", "ratio", reason),
+                unknown("training_convergence", "state", reason)]
+    try:
+        rows = read_results_csv(scan.run.results_csv)
+    except ValueError as error:
+        reason = str(error)
+        return [unknown("box_map50_95", "ratio", reason), unknown("box_map50", "ratio", reason),
+                unknown("training_convergence", "state", reason)]
+    params = {**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})}
+    source = relpath(scan.run.results_csv, scan.root)
+    return [
+        *accuracy_metrics(scan, rows, primary, split_hash, scan.config.get("baselines", [])),
+        convergence_metric(rows, primary, params, source),
+    ]
+
+
+def inspect_project(
+    root: Path,
+    *,
+    runner: Callable[[tuple[str, ...]], str | None] = run_allowed,
+    reader: Callable[[str], str | None] = read_allowed,
+    now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    sleep: Callable[[float], None] = time.sleep,
+    system: str | None = None,
+    gpu_samples: int = 3,
+    gpu_interval: float = 1.0,
+) -> dict[str, Any]:
+    scan = scan_project(root)
+    config = _metric_config(scan)
+    dataset = _dataset(scan)
+    memory, activity = gpu_metrics(runner, samples=gpu_samples, interval=gpu_interval, now=now, sleep=sleep)
+
+    metrics = [
+        *_training_metrics(scan, config["primary_metric"], dataset.val_split_hash),
+        unknown("data_sufficiency", "ratio", "no multi-scale experiment results; estimation is planned for v0.2"),
+        memory,
+        activity,
+        throughput_metric(scan.config),
+        runtime_compatibility_metric(scan),
+    ]
+    devices = [
+        analysis_host(runner, reader, system=system),
+        training_device(scan.run.args if scan.run else {}, scan.config),
+        deployment_device(scan.config),
+    ]
+    return build_report(
+        config=config,
+        devices=devices,
+        metrics=metrics,
+        data_profile=dataset.profile,
+        findings=dataset.findings,
+        runs={"count": scan.run_count, "selected": relpath(scan.run.results_csv, scan.root) if scan.run else None},
+        generated_at=now(),
+    )
+
+
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Read-only, evidence-based performance diagnostics.")
+    parser.add_argument("--project", type=Path, default=Path.cwd(), help="project root (default: current directory)")
+    parser.add_argument("--json", action="store_true", help="print the JSON report instead of Markdown")
+    parser.add_argument("--output", type=Path, help="also write the JSON report to this file (outside the project)")
+    parser.add_argument("--gpu-samples", type=int, default=3, help="number of nvidia-smi samples (default: 3)")
+    parser.add_argument("--gpu-interval", type=float, default=1.0, help="seconds between samples (default: 1.0)")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parse_args(argv)
+    if not args.project.is_dir():
+        print(f"error: {args.project} is not a directory", file=sys.stderr)
+        return 2
+    if args.output and is_within(args.output, args.project):
+        print("error: --output must not point inside the project; this tool never writes into it", file=sys.stderr)
+        return 2
+    if args.gpu_samples < 1 or args.gpu_interval < 0:
+        print("error: --gpu-samples must be >= 1 and --gpu-interval >= 0", file=sys.stderr)
+        return 2
+    try:
+        report = inspect_project(args.project, gpu_samples=args.gpu_samples, gpu_interval=args.gpu_interval)
+    except ConfigError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+    errors = schema_errors("report.schema.json", report)
+    if errors:
+        print("internal error: report failed schema validation:\n  " + "\n  ".join(errors), file=sys.stderr)
+        return 3
+
+    serialized = json.dumps(report, indent=2, ensure_ascii=False)
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(serialized + "\n")
+    print(serialized if args.json else render_markdown(report))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

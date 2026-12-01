@@ -4,7 +4,7 @@
   "title": "inspector_report.json",
   "description": "Structured diagnostic report. See PRD §6, §7 and §9. Equality between a value's evaluation conditions and its baseline's cannot be expressed in JSON Schema and is enforced by the scripts; this schema enforces that the evidence for that comparison is present.",
   "type": "object",
-  "required": ["schema_version", "tool", "generated_at", "config", "devices", "metrics", "uncomputed"],
+  "required": ["schema_version", "tool", "generated_at", "config", "devices", "metrics", "observations", "uncomputed"],
   "additionalProperties": false,
   "properties": {
     "schema_version": { "const": "0.1.0" },
@@ -43,6 +43,11 @@
     "leakage_findings": {
       "type": "array",
       "items": { "$ref": "#/$defs/finding" }
+    },
+    "observations": {
+      "type": "array",
+      "description": "Rule-based findings, each written as observed fact, possible causes, and a verification step. Expected effects are deliberately absent (PRD §9.2).",
+      "items": { "$ref": "#/$defs/observation" }
     },
     "notes": {
       "type": "array",
@@ -94,7 +99,7 @@
       "properties": {
         "package": { "type": "string", "minLength": 1 },
         "version": { "oneOf": [{ "$ref": "#/$defs/exact_version" }, { "type": "null" }] },
-        "version_source": { "enum": ["training_artifact", "lockfile", "package_metadata", "UNKNOWN"] }
+        "version_source": { "enum": ["training_artifact", "lockfile", "package_metadata", "USER_SPECIFIED", "UNKNOWN"] }
       },
       "if": { "properties": { "version_source": { "const": "UNKNOWN" } } },
       "then": { "properties": { "version": { "type": "null" } } },
@@ -451,6 +456,19 @@
         "labels": { "type": "integer", "minimum": 0 },
         "empty_labels": { "type": "integer", "minimum": 0 },
         "malformed_labels": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "observation": {
+      "type": "object",
+      "required": ["id", "severity", "fact", "possible_causes", "verification", "evidence"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+        "severity": { "enum": ["INFO", "WARNING", "ERROR"] },
+        "fact": { "type": "string", "minLength": 1 },
+        "possible_causes": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "verification": { "type": "string", "minLength": 1 },
+        "evidence": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
       }
     },
     "finding": {

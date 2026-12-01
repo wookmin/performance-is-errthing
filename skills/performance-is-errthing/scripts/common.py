@@ -1,0 +1,168 @@
+"""Shared constants, evidence constructors, and safe file helpers."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Iterable
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+try:
+    import yaml
+except ImportError as error:  # pragma: no cover - exercised only without dependencies
+    raise SystemExit("performance-is-errthing requires PyYAML: pip install -r scripts/requirements.txt") from error
+
+TOOL_NAME = "performance-is-errthing"
+TOOL_VERSION = "0.1.0"
+SCHEMA_VERSION = "0.1.0"
+
+PRIMARY_METRIC_DEFAULT = "box_map50_95"
+SECONDARY_METRIC_DEFAULT = "box_map50"
+
+SKILL_DIR = Path(__file__).resolve().parent.parent
+SCHEMA_DIR = SKILL_DIR / "assets" / "schemas"
+
+EXACT_VERSION_RE = re.compile(
+    r"^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?(\+[A-Za-z0-9]+(\.[A-Za-z0-9]+)*)?$"
+)
+MAX_YAML_BYTES = 1_000_000
+
+
+class ConfigError(Exception):
+    """Raised when the user's inspector.yaml is invalid."""
+
+
+def metric(
+    metric_id: str,
+    unit: str,
+    value: Any,
+    *,
+    provenance: dict[str, Any],
+    status: str = "MEASURED",
+    comparability: str = "N/A",
+    baseline: dict[str, Any] | None = None,
+    gap_pp: float | None = None,
+    gap_fps: float | None = None,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "metric_id": metric_id,
+        "value": value,
+        "unit": unit,
+        "status": status,
+        "comparability": comparability,
+        "provenance": provenance,
+        "baseline": baseline,
+        "gap_pp": gap_pp,
+        "gap_fps": gap_fps,
+        "uncertainty": None,
+        "reason": reason,
+    }
+
+
+def unknown(metric_id: str, unit: str, reason: str) -> dict[str, Any]:
+    return {
+        "metric_id": metric_id,
+        "value": None,
+        "unit": unit,
+        "status": "UNKNOWN",
+        "comparability": "N/A",
+        "provenance": None,
+        "baseline": None,
+        "gap_pp": None,
+        "gap_fps": None,
+        "uncertainty": None,
+        "reason": reason,
+    }
+
+
+def relpath(path: Path, root: Path) -> str:
+    """Return a project-relative POSIX path; paths outside the project are redacted to their name."""
+    try:
+        return Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        return f"<outside-project>/{Path(path).name}"
+
+
+def sha256_lines(lines: Iterable[str]) -> str:
+    digest = hashlib.sha256()
+    for line in lines:
+        digest.update(line.encode())
+        digest.update(b"\n")
+    return f"sha256:{digest.hexdigest()}"
+
+
+def sha256_file(path: Path) -> str:
+    """Hex digest of a file's bytes."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def is_within(path: Path, root: Path) -> bool:
+    """True if the path resolves to a location inside root (symlinks are followed before checking)."""
+    try:
+        return Path(path).resolve().is_relative_to(Path(root).resolve())
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def contained_file(path: Path, root: Path) -> bool:
+    """True if the path is an existing regular file that resolves inside root."""
+    try:
+        return Path(path).is_file() and is_within(path, root)
+    except (OSError, ValueError):
+        return False
+
+
+def read_text(path: Path) -> str:
+    """Read UTF-8 text (BOM stripped, undecodable bytes replaced). Raises ValueError on I/O errors."""
+    try:
+        return Path(path).read_text(encoding="utf-8-sig", errors="replace")
+    except OSError as error:
+        raise ValueError(f"{Path(path).name} could not be read") from error
+
+
+def load_yaml(path: Path) -> Any:
+    """Parse a YAML file safely. Raises ValueError on unreadable, oversize, or malformed content."""
+    try:
+        size = path.stat().st_size
+    except OSError as error:
+        raise ValueError(f"{path.name} could not be read") from error
+    if size > MAX_YAML_BYTES:
+        raise ValueError(f"{path.name} is larger than {MAX_YAML_BYTES} bytes")
+    try:
+        return yaml.safe_load(read_text(path))
+    except (yaml.YAMLError, RecursionError) as error:
+        raise ValueError(f"{path.name} is not valid YAML") from error
+
+
+def is_exact_version(version: str | None) -> bool:
+    return version is not None and EXACT_VERSION_RE.match(version) is not None
+
+
+@lru_cache(maxsize=1)
+def schema_registry() -> Any:
+    from referencing import Registry, Resource
+
+    schemas = [json.loads(p.read_text()) for p in sorted(SCHEMA_DIR.glob("*.schema.json"))]
+    return Registry().with_resources((s["$id"], Resource.from_contents(s)) for s in schemas)
+
+
+def schema_errors(schema_file: str, instance: Any) -> list[str]:
+    try:
+        from jsonschema import Draft202012Validator, FormatChecker
+    except ImportError as error:  # pragma: no cover - exercised only without dependencies
+        raise SystemExit("performance-is-errthing requires jsonschema: pip install -r scripts/requirements.txt") from error
+
+    schema = json.loads((SCHEMA_DIR / schema_file).read_text())
+    validator = Draft202012Validator(schema, registry=schema_registry(), format_checker=FormatChecker())
+    return [
+        f"{'/'.join(str(p) for p in error.absolute_path) or '<root>'}: {error.message}"
+        for error in sorted(validator.iter_errors(instance), key=lambda e: list(map(str, e.absolute_path)))
+    ]

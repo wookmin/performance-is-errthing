@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import yaml
+from common import TOOL_VERSION
+
+REPO = Path(__file__).resolve().parent.parent
+SKILL_DIR = REPO / "skills" / "performance-is-errthing"
+
+
+def _frontmatter() -> dict:
+    text = (SKILL_DIR / "SKILL.md").read_text()
+    match = re.match(r"^---\n(.*?)\n---\n", text, flags=re.DOTALL)
+    assert match, "SKILL.md must start with YAML frontmatter"
+    return yaml.safe_load(match.group(1))
+
+
+def test_skill_name_follows_agent_skills_spec() -> None:
+    name = _frontmatter()["name"]
+    assert name == SKILL_DIR.name
+    assert re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name)
+    assert len(name) <= 64
+
+
+def test_skill_description_within_limits() -> None:
+    frontmatter = _frontmatter()
+    assert 0 < len(frontmatter["description"]) <= 1024
+    assert len(frontmatter["compatibility"]) <= 500
+
+
+def test_versions_are_consistent() -> None:
+    plugin = json.loads((REPO / ".claude-plugin" / "plugin.json").read_text())
+    marketplace = json.loads((REPO / ".claude-plugin" / "marketplace.json").read_text())
+    versions = {
+        "plugin.json": plugin["version"],
+        "marketplace.json metadata": marketplace["metadata"]["version"],
+        "marketplace.json plugin": marketplace["plugins"][0]["version"],
+        "SKILL.md metadata": _frontmatter()["metadata"]["version"],
+        "common.TOOL_VERSION": TOOL_VERSION,
+    }
+    assert len(set(versions.values())) == 1, versions
+
+
+def test_changelog_has_entry_for_current_version() -> None:
+    assert f"## [{TOOL_VERSION}]" in (REPO / "CHANGELOG.md").read_text()
+
+
+def test_marketplace_points_at_skill_directory() -> None:
+    marketplace = json.loads((REPO / ".claude-plugin" / "marketplace.json").read_text())
+    for skill in marketplace["plugins"][0]["skills"]:
+        assert (REPO / skill / "SKILL.md").is_file()
+
+
+def test_skill_references_exist() -> None:
+    text = (SKILL_DIR / "SKILL.md").read_text()
+    for link in re.findall(r"\]\(((?:references|assets)/[^)]+)\)", text):
+        assert (SKILL_DIR / link).is_file(), link

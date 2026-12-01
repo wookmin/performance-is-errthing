@@ -1,0 +1,211 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+import yaml
+from analyze_dataset import analyze_dataset
+from common import schema_errors
+from conftest import SECRET_VALUE, FakeRunner, rising_curve
+from generate_report import render_markdown
+from profile_hardware import GPU_SPEC_COMMAND, GPU_USAGE_COMMAND
+from run_inspection import inspect_project, main
+
+NOW = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
+NO_GPU = FakeRunner({})
+
+
+def _inspect(root: Path, runner: FakeRunner = NO_GPU) -> dict:
+    return inspect_project(root, runner=runner, reader=lambda _: None, now=lambda: NOW, sleep=lambda _: None, system="Linux")
+
+
+def _metric(report: dict, metric_id: str) -> dict:
+    return next(m for m in report["metrics"] if m["metric_id"] == metric_id)
+
+
+def _observation_ids(report: dict) -> set[str]:
+    return {o["id"] for o in report["observations"]}
+
+
+class TestEndToEnd:
+    def test_valid_project_produces_schema_valid_report(self, make_project) -> None:
+        report = _inspect(make_project())
+        assert schema_errors("report.schema.json", report) == []
+        assert _metric(report, "box_map50_95")["value"] == pytest.approx(0.82)
+        assert _metric(report, "training_convergence")["value"] == "MET"
+
+    def test_every_known_metric_has_provenance(self, make_project) -> None:
+        report = _inspect(make_project())
+        for item in report["metrics"]:
+            assert (item["status"] == "UNKNOWN") == (item["provenance"] is None)
+
+    def test_devices_cover_all_roles(self, make_project) -> None:
+        report = _inspect(make_project())
+        assert [d["role"] for d in report["devices"]] == ["analysis_host", "training_device", "deployment_device"]
+
+    def test_unknown_metrics_listed_with_required_inputs(self, make_project) -> None:
+        report = _inspect(make_project())
+        uncomputed = {u["metric_id"]: u for u in report["uncomputed"]}
+        assert set(uncomputed) == {m["metric_id"] for m in report["metrics"] if m["status"] == "UNKNOWN"}
+        assert uncomputed["data_sufficiency"]["required_inputs"]
+        assert "gpu_memory_used" in uncomputed
+
+    def test_required_notes_present(self, make_project) -> None:
+        notes = " ".join(_inspect(make_project())["notes"])
+        assert "utilization.gpu" in notes
+        assert "memory" in notes.lower()
+
+    def test_with_gpu(self, make_project) -> None:
+        runner = FakeRunner({
+            GPU_SPEC_COMMAND: "0, NVIDIA GeForce RTX 4090, 24564, 550.54.14\n",
+            GPU_USAGE_COMMAND: "78, 10342\n",
+        })
+        report = _inspect(make_project(), runner)
+        assert schema_errors("report.schema.json", report) == []
+        assert _metric(report, "gpu_compute_activity")["value"] == pytest.approx(0.78)
+
+    def test_primary_override_is_recorded(self, make_project) -> None:
+        report = _inspect(make_project(inspector_config={"version": 1, "primary_metric": "box_map50"}))
+        assert report["config"]["primary_metric"] == "box_map50"
+        assert report["config"]["secondary_metric"] == "box_map50_95"
+        assert report["config"]["primary_metric_overridden"] is True
+        assert report["config"]["config_file"] == "inspector.yaml"
+
+
+class TestRefusalFixtures:
+    @pytest.mark.parametrize("overrides", [
+        {"include_results": False},
+        {"include_map50_95_column": False},
+        {"data_yaml_text": "train: [unclosed\n"},
+        {"data_yaml_text": "path: datasets/robot\ntrain: images/train\nval: images/nope\nnames: [a]\n"},
+        {"lockfile": None},
+        {"include_args": False},
+        {"map50_95": [0.5] * 3},
+    ])
+    def test_degraded_projects_still_validate(self, make_project, overrides: dict) -> None:
+        assert schema_errors("report.schema.json", _inspect(make_project(**overrides))) == []
+
+    def test_missing_results_marks_accuracy_unknown(self, make_project) -> None:
+        report = _inspect(make_project(include_results=False))
+        assert _metric(report, "box_map50_95")["status"] == "UNKNOWN"
+        assert "results.csv" in _metric(report, "box_map50_95")["reason"]
+
+    def test_missing_primary_column_does_not_substitute(self, make_project) -> None:
+        report = _inspect(make_project(include_map50_95_column=False))
+        assert _metric(report, "box_map50_95")["status"] == "UNKNOWN"
+        assert _metric(report, "box_map50")["status"] == "UNKNOWN"
+
+    def test_corrupted_results_csv(self, make_project) -> None:
+        root = make_project()
+        (root / "runs/detect/train/results.csv").write_text("epoch,metrics/mAP50-95(B)\n1,broken\n")
+        report = _inspect(root)
+        assert schema_errors("report.schema.json", report) == []
+        assert "non-numeric" in _metric(report, "box_map50_95")["reason"]
+
+    def test_corrupted_data_yaml_sets_profile_null(self, make_project) -> None:
+        report = _inspect(make_project(data_yaml_text="train: [unclosed\n"))
+        assert report["data_profile"] is None
+
+    def test_mismatched_baseline_produces_no_gap(self, make_project) -> None:
+        baseline = {
+            "metric_id": "box_map50_95", "value": 0.85, "source": "paper",
+            "evaluation": {"evaluator": {"package": "ultralytics", "version": "8.3.40"}, "imgsz": 320},
+        }
+        report = _inspect(make_project(inspector_config={"version": 1, "baselines": [baseline]}))
+        metric = _metric(report, "box_map50_95")
+        assert metric["comparability"] == "NOT_COMPARABLE"
+        assert metric["gap_pp"] is None
+
+
+class TestObservations:
+    def test_duplicate_leakage(self, make_project) -> None:
+        root = make_project()
+        source = root / "datasets/robot/images/train/s1_0001.jpg"
+        (root / "datasets/robot/images/val/copy.jpg").write_bytes(source.read_bytes())
+        report = _inspect(root)
+        assert report["leakage_findings"][0]["severity"] == "ERROR"
+        assert "exact_duplicate" in _observation_ids(report)
+
+    def test_not_converged(self, make_project) -> None:
+        assert "not_converged" in _observation_ids(_inspect(make_project(map50_95=rising_curve())))
+
+    def test_class_imbalance(self, make_project) -> None:
+        train = {f"s1_{i:04d}.jpg": "0 0.5 0.5 0.2 0.2" for i in range(20)}
+        train["s2_0001.jpg"] = "1 0.5 0.5 0.2 0.2"
+        assert "class_imbalance" in _observation_ids(_inspect(make_project(train_images=train)))
+
+    def test_observations_have_no_expected_effect_claims(self, make_project) -> None:
+        report = _inspect(make_project(map50_95=rising_curve()))
+        for observation in report["observations"]:
+            assert set(observation) == {"id", "severity", "fact", "possible_causes", "verification", "evidence"}
+
+
+class TestMarkdown:
+    def test_gap_is_shown_in_pp_never_as_ratio(self, make_project) -> None:
+        root = make_project()
+        split_hash = analyze_dataset(root, root / "data.yaml").val_split_hash
+        baseline = {
+            "metric_id": "box_map50_95", "value": 0.852, "source": "paper",
+            "evaluation": {
+                "evaluator": {"package": "ultralytics", "version": "8.3.40"}, "imgsz": 640, "split_hash": split_hash,
+            },
+        }
+        (root / "inspector.yaml").write_text(yaml.safe_dump({"version": 1, "baselines": [baseline]}))
+        report = _inspect(root)
+        assert _metric(report, "box_map50_95")["comparability"] == "SAME_CONDITIONS"
+        markdown = render_markdown(report)
+        assert "current 82.0%, baseline 85.2%, gap −3.2pp" in markdown
+        assert "96." not in markdown
+
+    def test_contains_all_sections(self, make_project) -> None:
+        markdown = render_markdown(_inspect(make_project()))
+        for heading in ("System Profile", "Metrics", "Data Profile", "Training", "Observations", "Not Computed"):
+            assert f"## {heading}" in markdown
+
+
+class TestSafety:
+    def test_secret_never_appears(self, make_project, capsys) -> None:
+        root = make_project()
+        main(["--project", str(root), "--json", "--gpu-samples", "1"])
+        main(["--project", str(root), "--gpu-samples", "1"])
+        output = capsys.readouterr()
+        assert SECRET_VALUE not in output.out + output.err
+
+    def test_no_absolute_paths_in_report(self, make_project) -> None:
+        root = make_project()
+        serialized = json.dumps(_inspect(root))
+        assert str(root) not in serialized
+        assert "/home/someone" not in serialized
+
+    def test_project_is_not_modified(self, make_project) -> None:
+        root = make_project()
+        before = sorted((p.relative_to(root), p.stat().st_mtime_ns) for p in root.rglob("*"))
+        _inspect(root)
+        after = sorted((p.relative_to(root), p.stat().st_mtime_ns) for p in root.rglob("*"))
+        assert before == after
+
+    def test_deterministic_except_timestamps(self, make_project) -> None:
+        root = make_project()
+        assert _inspect(root) == _inspect(root)
+
+
+class TestCli:
+    def test_json_output_validates(self, make_project, capsys) -> None:
+        assert main(["--project", str(make_project()), "--json", "--gpu-samples", "1"]) == 0
+        assert schema_errors("report.schema.json", json.loads(capsys.readouterr().out)) == []
+
+    def test_writes_output_file(self, make_project, tmp_path: Path) -> None:
+        output = tmp_path / "out" / "report.json"
+        assert main(["--project", str(make_project()), "--output", str(output), "--gpu-samples", "1"]) == 0
+        assert schema_errors("report.schema.json", json.loads(output.read_text())) == []
+
+    def test_invalid_config_exits_with_error(self, make_project, capsys) -> None:
+        root = make_project(inspector_config={"version": 1, "unknown": True})
+        assert main(["--project", str(root)]) == 2
+        assert "inspector.yaml" in capsys.readouterr().err
+
+    def test_missing_project_exits_with_error(self, tmp_path: Path, capsys) -> None:
+        assert main(["--project", str(tmp_path / "nope")]) == 2
+        assert "not a directory" in capsys.readouterr().err

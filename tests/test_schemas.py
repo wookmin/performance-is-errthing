@@ -3,13 +3,13 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
 
-SCHEMA_DIR = Path(__file__).resolve().parent.parent / "schemas"
+SCHEMA_DIR = Path(__file__).resolve().parent.parent / "skills/performance-is-errthing/assets/schemas"
 SPLIT_HASH = "sha256:" + "0" * 64
 REPORT = "report.schema.json"
 HARDWARE = "hardware.schema.json"
@@ -160,6 +160,14 @@ def _report(metrics: list[dict[str, Any]] | None = None) -> dict[str, Any]:
             "splits": {"train": {"images": 4200, "labels": 4200, "empty_labels": 12, "malformed_labels": 0}},
             "class_counts": {"person": 9000},
         },
+        "observations": [{
+            "id": "not_converged",
+            "severity": "WARNING",
+            "fact": "box_map50_95 improved by 2.0pp over the last 10 epochs.",
+            "possible_causes": ["training stopped before convergence"],
+            "verification": "continue training and check whether the metric plateaus",
+            "evidence": ["training_convergence"],
+        }],
         "uncomputed": [],
     }
 
@@ -352,7 +360,7 @@ class TestHardwareSchema:
 
 
 class TestConfigSchema:
-    VALID = {
+    VALID: ClassVar[dict] = {
         "version": 1,
         "primary_metric": "box_map50",
         "devices": {"deployment_device": {"label": "RPi 5 + Hailo-8L", "runtime": "HailoRT"}},

@@ -1,0 +1,10 @@
+{
+  "name": "performance-is-errthing",
+  "description": "Read-only, evidence-based performance diagnostics for AI projects. Reports gaps to baselines only when the evidence is comparable.",
+  "version": "0.1.0",
+  "author": {
+    "name": "wookmin"
+  },
+  "license": "MIT",
+  "keywords": ["performance", "diagnostics", "yolo", "ultralytics", "computer-vision", "mlops"]
+}

@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - Unreleased
+
+### Added
+
+- `performance-is-errthing` skill for Ultralytics YOLO detection projects, installable as a Claude Code plugin or a personal skill.
+- Project scanner: dataset YAML, latest training run (`results.csv`, `args.yaml`), `inspector.yaml`, and exact `ultralytics`/`torch` versions from lockfiles, pinned requirements, or a project virtualenv.
+- Dataset profile: images, labels, empty and malformed labels per split, instances per class; split hash over validation image paths, bytes, and labels.
+- Leakage checks: identical images across splits (`ERROR`) and capture-session overlap by filename pattern (`WARNING`).
+- Metrics: `box_map50_95` (primary), `box_map50`, `training_convergence` with an overfitting flag, `gpu_memory_used`, `gpu_compute_activity`, `throughput`, `runtime_compatibility`; `data_sufficiency` is always `UNKNOWN`.
+- Baseline comparison with `SAME_CONDITIONS` / `PARTIAL` / `NOT_COMPARABLE` and gaps in pp (`gap_pp`) or fps (`gap_fps`).
+- Device profiles for the analysis host, training device, and deployment device, with an enforced command allowlist.
+- Rule-based observations written as fact, possible causes, and verification step.
+- JSON report validated against `report.schema.json`, and a Markdown rendering.
+- Containment: paths resolving outside the project root (absolute, `..`, symlinks) are never read, and `--output` cannot point inside the project.
+
+### Not yet implemented
+
+- Image resolution and box-size distributions.
+- Reading the evaluator version from training artifacts (checkpoints are never loaded).
+- Per-class recall import, near-duplicate detection, data saturation estimation (v0.2).
