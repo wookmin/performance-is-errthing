@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://performance-is-errthing.local/schemas/inspector-config.schema.json",
+  "title": "inspector.yaml",
+  "description": "Optional user configuration placed at the project root. Every field is optional; omitted fields use PRD defaults.",
+  "type": "object",
+  "required": ["version"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "primary_metric": {
+      "$ref": "report.schema.json#/$defs/accuracy_metric_id",
+      "description": "Overrides the default primary metric (box_map50_95). See PRD §6.2."
+    },
+    "devices": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "training_device": { "$ref": "#/$defs/device_spec" },
+        "deployment_device": { "$ref": "#/$defs/device_spec" }
+      }
+    },
+    "baselines": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/accuracy_baseline" }
+    },
+    "throughput_baselines": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/throughput_baseline" }
+    },
+    "convergence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "min_epochs": { "type": "integer", "minimum": 1, "default": 10 },
+        "window": { "type": "integer", "minimum": 1, "default": 10 },
+        "delta": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.002 }
+      }
+    },
+    "leakage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "session_pattern": {
+          "type": "string",
+          "description": "Regular expression whose first capture group extracts a capture-session ID from an image filename.",
+          "examples": ["^(.+?)_\\d+$"]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "device_spec": {
+      "type": "object",
+      "required": ["label"],
+      "additionalProperties": false,
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "accelerator": { "type": "string" },
+        "runtime": { "type": "string", "examples": ["TensorRT", "HailoRT", "ONNX Runtime"] }
+      }
+    },
+    "evaluator": {
+      "type": "object",
+      "required": ["package", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "package": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 }
+      }
+    },
+    "accuracy_baseline": {
+      "type": "object",
+      "required": ["metric_id", "value", "source", "evaluation"],
+      "additionalProperties": false,
+      "properties": {
+        "metric_id": { "$ref": "report.schema.json#/$defs/accuracy_metric_id" },
+        "value": { "$ref": "report.schema.json#/$defs/ratio" },
+        "source": { "type": "string", "minLength": 1, "description": "Where the baseline comes from: a run path, URL, or citation." },
+        "evaluation": {
+          "type": "object",
+          "required": ["evaluator", "imgsz"],
+          "additionalProperties": false,
+          "properties": {
+            "evaluator": { "$ref": "#/$defs/evaluator" },
+            "imgsz": { "type": "integer", "minimum": 1 },
+            "split_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+            "dataset": { "type": "string" }
+          }
+        }
+      }
+    },
+    "throughput_baseline": {
+      "type": "object",
+      "required": ["device", "fps", "imgsz", "precision", "batch", "includes_pre_post", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "device": { "type": "string", "minLength": 1 },
+        "fps": { "type": "number", "exclusiveMinimum": 0 },
+        "imgsz": { "type": "integer", "minimum": 1 },
+        "precision": { "enum": ["FP32", "FP16", "INT8"] },
+        "batch": { "type": "integer", "minimum": 1 },
+        "includes_pre_post": { "type": "boolean" },
+        "source": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
