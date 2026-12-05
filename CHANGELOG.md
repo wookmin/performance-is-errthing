@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-06
+
+### Fixed
+
+- With jsonschema older than 4.18 (for example Ubuntu 24.04's `python3-jsonschema`), the analysis crashed with a traceback. It now exits with a one-line message asking for `jsonschema>=4.18`, and the installation instructions state that minimum.
+
 ## [0.2.1] - 2026-12-05
 
 ### Fixed
