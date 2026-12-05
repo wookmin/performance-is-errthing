@@ -12,9 +12,7 @@
       "name": "performance-is-errthing",
       "description": "Read-only, evidence-based performance diagnostics for AI projects. Reports gaps to baselines only when the evidence is comparable.",
       "version": "0.2.0",
-      "source": "./",
-      "strict": false,
-      "skills": ["./skills/performance-is-errthing"]
+      "source": "./"
     }
   ]
 }

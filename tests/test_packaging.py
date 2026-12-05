@@ -48,10 +48,16 @@ def test_changelog_has_entry_for_current_version() -> None:
     assert f"## [{TOOL_VERSION}]" in (REPO / "CHANGELOG.md").read_text()
 
 
-def test_marketplace_points_at_skill_directory() -> None:
-    marketplace = json.loads((REPO / ".claude-plugin" / "marketplace.json").read_text())
-    for skill in marketplace["plugins"][0]["skills"]:
-        assert (REPO / skill / "SKILL.md").is_file()
+def test_skill_is_in_default_plugin_skills_directory() -> None:
+    assert (SKILL_DIR / "SKILL.md").is_file()
+
+
+def test_marketplace_entry_does_not_conflict_with_plugin_manifest() -> None:
+    entry = json.loads((REPO / ".claude-plugin" / "marketplace.json").read_text())["plugins"][0]
+    assert (REPO / ".claude-plugin" / "plugin.json").is_file()
+    assert entry.get("strict", True) is True
+    component_keys = {"skills", "commands", "agents", "hooks", "mcpServers"}
+    assert not component_keys & entry.keys(), component_keys & entry.keys()
 
 
 def test_skill_references_exist() -> None:
