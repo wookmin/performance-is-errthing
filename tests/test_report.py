@@ -128,6 +128,30 @@ class TestObservations:
         assert report["leakage_findings"][0]["severity"] == "ERROR"
         assert "exact_duplicate" in _observation_ids(report)
 
+    @staticmethod
+    def _record_split(root: Path, split_hash: str) -> None:
+        record = {"results": "runs/detect/train/results.csv", "split_hash": split_hash}
+        (root / "inspector.yaml").write_text(yaml.safe_dump({"version": 1, "training_runs": [record]}))
+
+    def test_changed_validation_split_is_warned(self, make_project) -> None:
+        root = make_project()
+        self._record_split(root, analyze_dataset(root, root / "data.yaml").val_split_hash)
+        next((root / "datasets/robot/images/val").glob("*.jpg")).unlink()
+        report = _inspect(root)
+        observation = next(o for o in report["observations"] if o["id"] == "validation_split_changed")
+        assert observation["severity"] == "WARNING"
+        assert set(observation["evidence"]) == {"box_map50_95", "box_map50"}
+        assert schema_errors("report.schema.json", report) == []
+        assert "validation_split_changed" in render_markdown(report)
+
+    def test_unchanged_validation_split_is_not_warned(self, make_project) -> None:
+        root = make_project()
+        self._record_split(root, analyze_dataset(root, root / "data.yaml").val_split_hash)
+        assert "validation_split_changed" not in _observation_ids(_inspect(root))
+
+    def test_unrecorded_validation_split_is_not_warned(self, make_project) -> None:
+        assert "validation_split_changed" not in _observation_ids(_inspect(make_project()))
+
     def test_not_converged(self, make_project) -> None:
         assert "not_converged" in _observation_ids(_inspect(make_project(map50_95=rising_curve())))
 

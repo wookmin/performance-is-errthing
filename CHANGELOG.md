@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `validation_split_changed` warning: the validation split hash recorded for the analyzed run under `training_runs` differs from the current validation split, so the reported accuracy and gaps describe the recorded split, not the current one.
+
 ## [0.2.2] - 2026-12-06
 
 ### Fixed

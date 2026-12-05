@@ -164,6 +164,27 @@ def _comparison_observations(metrics: list[dict[str, Any]]) -> list[dict[str, An
     return observations
 
 
+def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] | None) -> list[dict[str, Any]]:
+    current = (profile or {}).get("val_split_hash")
+    if not current:
+        return []
+    stale = [
+        m["metric_id"] for m in metrics
+        if m["status"] == "MEASURED"
+        and m["provenance"].get("target", {}).get("split_hash") not in {None, current}
+    ]
+    if not stale:
+        return []
+    return [_observation(
+        "validation_split_changed", "WARNING",
+        f"The validation split recorded for the analyzed run differs from the current one; "
+        f"{', '.join(stale)} were computed on the recorded split, not the current split.",
+        ["validation images or labels were added, removed, or edited after training"],
+        "re-run validation or training on the current split and record its split hash under training_runs",
+        stale,
+    )]
+
+
 def _run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:
     if runs["count"] < 2:
         return []
@@ -186,6 +207,7 @@ def build_observations(
     return (
         _run_observations(runs)
         + _leakage_observations(findings)
+        + _split_observations(metrics, profile)
         + _training_observations(by_id)
         + _data_observations(profile)
         + _comparison_observations(metrics)

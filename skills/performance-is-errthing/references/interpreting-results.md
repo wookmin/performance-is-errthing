@@ -20,6 +20,8 @@
 
 When comparability is `PARTIAL` or `NOT_COMPARABLE`, the metric's `reason` field lists what differed. Relay it; do not estimate what the gap "would be".
 
+Accuracy comes from the run's `results.csv`, so it was computed on the split recorded under `training_runs`. If that recorded split hash differs from the current validation split (for example after removing duplicates), the `validation_split_changed` warning says so: the reported accuracy and any gap describe the recorded split, not the current one. Fixing the dataset does not change these numbers until validation or training is re-run.
+
 ## Metrics
 
 | `metric_id` | What it is | Caution |
