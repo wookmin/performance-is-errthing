@@ -2,13 +2,14 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-05
 
 ### Added
 
 - Data saturation estimate (`data_sufficiency`, PRD §8): a power-law fit $A(D) = A_\infty - aD^{-b}$ over runs listed in `scaling_runs.yaml`, reporting $D^*$ in training images with a 90% residual-bootstrap interval, `> N` beyond `max_extrapolation` × the largest observed scale, or `< N` below the smallest observed scale.
 - `data_scaling` report section: fitted points, parameters, A∞ interval, residual RMSE, holdout prediction of the largest scale (error in pp and interval coverage), optional `target_value` check, and runs whose best epoch is their last.
 - Refusals with reason codes: `insufficient_scales`, `incomparable_runs` (missing required training conditions or per-run evaluator version, different evaluator versions, evaluation split hashes, or training conditions, unrecognized `args.yaml` fields, duplicate subset and seed), `unstable_fit` (including a fitted A∞ above 100%, beyond a 1e-9 rounding tolerance), `unreadable_run`.
+- Empirical validation on PASCAL VOC2007 (5 data scales × 2 seeds, PRD §10.2): holdout error +0.35pp, 90% interval coverage 2/2.
 - `scaling-runs.schema.json`: input format of `scaling_runs.yaml`, including a per-run `evaluator` and optional `target_value`.
 
 ### Changed
