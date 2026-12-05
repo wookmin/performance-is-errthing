@@ -52,6 +52,10 @@
         "required_inputs": { "type": "array", "minItems": 1, "items": { "type": "string" } }
       }
     },
+    "data_scaling": {
+      "description": "Power-law fit behind data_sufficiency (PRD §8.6). Null when the project has no scaling_runs.yaml.",
+      "oneOf": [{ "$ref": "#/$defs/data_scaling" }, { "type": "null" }]
+    },
     "leakage_findings": {
       "type": "array",
       "items": { "$ref": "#/$defs/finding" }
@@ -204,7 +208,7 @@
       "properties": {
         "metric_id": { "$ref": "#/$defs/metric_id" },
         "value": {},
-        "unit": { "enum": ["ratio", "ratio_by_class", "GiB", "fps", "state", "state_by_check"] },
+        "unit": { "enum": ["ratio", "ratio_by_class", "GiB", "fps", "state", "state_by_check", "images"] },
         "status": { "$ref": "#/$defs/status" },
         "comparability": { "$ref": "#/$defs/comparability" },
         "provenance": { "oneOf": [{ "$ref": "#/$defs/provenance" }, { "type": "null" }] },
@@ -346,10 +350,22 @@
       "if": { "properties": { "metric_id": { "const": "data_sufficiency" } } },
       "then": {
         "allOf": [{ "$ref": "#/$defs/no_comparison" }],
-        "description": "v0.1 never computes data sufficiency (PRD §6.5).",
+        "description": "Data saturation scale D* in training images (PRD §8). Beyond max_extrapolation x the largest observed scale only a lower bound is reported.",
         "properties": {
-          "unit": { "const": "ratio" },
-          "status": { "const": "UNKNOWN" }
+          "unit": { "const": "images" },
+          "status": { "enum": ["ESTIMATED", "UNKNOWN"] },
+          "value": {
+            "oneOf": [
+              { "type": "null" },
+              { "type": "integer", "minimum": 1 },
+              {
+                "type": "object",
+                "required": ["greater_than"],
+                "additionalProperties": false,
+                "properties": { "greater_than": { "type": "integer", "minimum": 1 } }
+              }
+            ]
+          }
         }
       }
     },
@@ -442,6 +458,105 @@
       }
     },
 
+    "interval": {
+      "type": "object",
+      "required": ["level", "lower", "upper"],
+      "additionalProperties": false,
+      "properties": {
+        "level": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+        "lower": { "type": "number" },
+        "upper": { "type": "number" }
+      }
+    },
+    "data_scaling": {
+      "type": "object",
+      "required": ["metric_id", "epsilon", "min_sizes", "max_extrapolation", "points", "distinct_scales",
+                   "max_observed_images", "unconverged_runs", "fit", "d_star_out_of_range", "target", "holdout",
+                   "holdout_unavailable", "reason_code"],
+      "additionalProperties": false,
+      "properties": {
+        "metric_id": { "$ref": "#/$defs/accuracy_metric_id" },
+        "epsilon": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "min_sizes": { "type": "integer", "minimum": 4 },
+        "max_extrapolation": { "type": "number", "minimum": 1 },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["results", "images", "seed", "value", "best_epoch", "last_epoch"],
+            "additionalProperties": false,
+            "properties": {
+              "results": { "type": "string", "minLength": 1 },
+              "images": { "type": "integer", "minimum": 1 },
+              "seed": { "type": ["integer", "string", "null"] },
+              "value": { "type": "number" },
+              "best_epoch": { "type": "integer" },
+              "last_epoch": { "type": "integer" }
+            }
+          }
+        },
+        "distinct_scales": { "type": "integer", "minimum": 0 },
+        "max_observed_images": { "type": ["integer", "null"] },
+        "unconverged_runs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Runs whose best epoch is their last epoch; their accuracy may still have been rising."
+        },
+        "fit": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["a_inf", "a", "b", "residual_rmse", "a_inf_interval"],
+              "additionalProperties": false,
+              "properties": {
+                "a_inf": { "type": "number" },
+                "a": { "type": "number", "exclusiveMinimum": 0 },
+                "b": { "type": "number", "exclusiveMinimum": 0 },
+                "residual_rmse": { "type": "number", "minimum": 0 },
+                "a_inf_interval": { "$ref": "#/$defs/interval" }
+              }
+            }
+          ]
+        },
+        "d_star_out_of_range": { "type": ["boolean", "null"] },
+        "target": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["value", "observed_met", "asymptote_met"],
+              "additionalProperties": false,
+              "properties": {
+                "value": { "$ref": "#/$defs/ratio" },
+                "observed_met": { "type": "boolean" },
+                "asymptote_met": { "type": "boolean" }
+              }
+            }
+          ]
+        },
+        "holdout": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["held_out_images", "predicted", "actual", "error_pp", "interval", "coverage"],
+              "additionalProperties": false,
+              "properties": {
+                "held_out_images": { "type": "integer", "minimum": 1 },
+                "predicted": { "type": "number" },
+                "actual": { "type": "number" },
+                "error_pp": { "type": "number" },
+                "interval": { "$ref": "#/$defs/interval" },
+                "coverage": { "$ref": "#/$defs/ratio" }
+              }
+            }
+          ]
+        },
+        "holdout_unavailable": { "type": ["string", "null"] },
+        "reason_code": { "enum": [null, "insufficient_scales", "incomparable_runs", "unstable_fit", "unreadable_run"] }
+      }
+    },
     "data_profile": {
       "type": "object",
       "required": ["source", "splits", "class_counts"],

@@ -234,6 +234,15 @@ def _load_splits(root: Path, data_yaml: Path) -> tuple[list[str], list[Split]]:
     return names, splits
 
 
+def train_split(root: Path, data_yaml: Path) -> Split:
+    """The resolved train split of a dataset YAML. Raises DatasetRefused if it cannot be read or has none."""
+    _, splits = _load_splits(Path(root).resolve(), data_yaml)
+    train = next((s for s in splits if s.name == "train"), None)
+    if train is None:
+        raise DatasetRefused(f"{data_yaml.name} has no train split")
+    return train
+
+
 def analyze_dataset(root: Path, data_yaml: Path, session_pattern: str | None = None) -> DatasetAnalysis:
     root = Path(root).resolve()
     try:

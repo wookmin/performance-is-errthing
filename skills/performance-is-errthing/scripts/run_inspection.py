@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from analyze_dataset import DatasetAnalysis, analyze_dataset
+from analyze_scaling import analyze_scaling
 from analyze_training import (
     accuracy_metrics,
     convergence_metric,
@@ -94,11 +95,12 @@ def inspect_project(
     scan = scan_project(root)
     config = _metric_config(scan)
     dataset = _dataset(scan)
+    scaling = analyze_scaling(scan.root)
     memory, activity = gpu_metrics(runner, samples=gpu_samples, interval=gpu_interval, now=now, sleep=sleep)
 
     metrics = [
         *_training_metrics(scan, config["primary_metric"]),
-        unknown("data_sufficiency", "ratio", "no multi-scale experiment results; estimation is planned for v0.2"),
+        scaling.metric,
         memory,
         activity,
         throughput_metric(scan.config),
@@ -116,6 +118,7 @@ def inspect_project(
         data_profile=dataset.profile,
         data_profile_reason=dataset.reason,
         findings=dataset.findings,
+        data_scaling=scaling.details,
         runs={"count": scan.run_count, "selected": relpath(scan.run.results_csv, scan.root) if scan.run else None},
         generated_at=now(),
     )

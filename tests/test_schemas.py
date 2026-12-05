@@ -14,13 +14,14 @@ SPLIT_HASH = "sha256:" + "0" * 64
 REPORT = "report.schema.json"
 HARDWARE = "hardware.schema.json"
 CONFIG = "inspector-config.schema.json"
+SCALING = "scaling-runs.schema.json"
 
 
 def _load(name: str) -> dict[str, Any]:
     return json.loads((SCHEMA_DIR / name).read_text())
 
 
-SCHEMAS = {name: _load(name) for name in (REPORT, HARDWARE, CONFIG)}
+SCHEMAS = {name: _load(name) for name in (REPORT, HARDWARE, CONFIG, SCALING)}
 
 REGISTRY = Registry().with_resources(
     (schema["$id"], Resource.from_contents(schema)) for schema in SCHEMAS.values()
@@ -115,7 +116,7 @@ def _valid_metrics() -> list[dict[str, Any]]:
             provenance={"source": "runs/detect/val/recall.json", "method": "import", "conditions": {"conf": 0.25}},
         ),
         _metric(metric_id="training_convergence", unit="state", value="NOT_MET"),
-        _unknown("data_sufficiency", reason="no multi-scale experiment results"),
+        _unknown("data_sufficiency", unit="images", reason="no multi-scale experiment results"),
         _metric(
             metric_id="gpu_memory_used",
             unit="GiB",
@@ -218,8 +219,18 @@ class TestReportPerMetricRules:
     def test_rejects_unregistered_metric_id(self) -> None:
         assert _report_errors(_metric(metric_id="overall_score", value=0.9))
 
-    def test_data_sufficiency_cannot_be_measured_in_v0_1(self) -> None:
+    def test_data_sufficiency_rejects_ratio_value(self) -> None:
         assert _report_errors(_metric(metric_id="data_sufficiency", value=0.7))
+
+    def test_data_sufficiency_accepts_estimated_image_count(self) -> None:
+        assert not _report_errors(_metric(metric_id="data_sufficiency", unit="images", status="ESTIMATED", value=6513))
+
+    def test_data_sufficiency_accepts_lower_bound_beyond_range(self) -> None:
+        value = {"greater_than": 20044}
+        assert not _report_errors(_metric(metric_id="data_sufficiency", unit="images", status="ESTIMATED", value=value))
+
+    def test_data_sufficiency_cannot_be_measured(self) -> None:
+        assert _report_errors(_metric(metric_id="data_sufficiency", unit="images", status="MEASURED", value=6513))
 
     def test_accuracy_metric_rejects_non_ratio_unit(self) -> None:
         assert _report_errors(_metric(metric_id="box_map50_95", unit="fps", value=82))
@@ -410,3 +421,55 @@ class TestConfigSchema:
 
     def test_rejects_unknown_field(self) -> None:
         assert _errors(CONFIG, {"version": 1, "api_key": "secret"})
+
+
+def _scaling_runs() -> dict[str, Any]:
+    return {
+        "version": 1,
+        "metric_id": "box_map50_95",
+        "runs": [
+            {"results": f"runs/scale/p{p}_s{seed}/results.csv", "split_hash": SPLIT_HASH}
+            for p in (20, 40, 60, 80, 100) for seed in (0, 1)
+        ],
+    }
+
+
+class TestScalingRunsSchema:
+    def test_minimal_file_is_valid(self) -> None:
+        assert _errors(SCALING, _scaling_runs()) == []
+
+    def test_policy_overrides_are_valid(self) -> None:
+        doc = {**_scaling_runs(), "epsilon": 0.005, "min_sizes": 5, "max_extrapolation": 2, "target_value": 0.6}
+        assert _errors(SCALING, doc) == []
+
+    @pytest.mark.parametrize("field", ["version", "metric_id", "runs"])
+    def test_required_fields(self, field: str) -> None:
+        doc = _scaling_runs()
+        del doc[field]
+        assert _errors(SCALING, doc)
+
+    def test_run_requires_training_time_split_hash(self) -> None:
+        doc = _scaling_runs()
+        del doc["runs"][0]["split_hash"]
+        assert _errors(SCALING, doc)
+
+    @pytest.mark.parametrize("metric_id", ["box_recall_per_class", "throughput", "overall_score"])
+    def test_only_accuracy_metrics_can_be_fitted(self, metric_id: str) -> None:
+        assert _errors(SCALING, {**_scaling_runs(), "metric_id": metric_id})
+
+    @pytest.mark.parametrize(("field", "value"), [
+        ("epsilon", 0), ("epsilon", 1.5), ("min_sizes", 3), ("max_extrapolation", 0.5), ("target_value", 1.2),
+    ])
+    def test_policy_bounds(self, field: str, value: float) -> None:
+        assert _errors(SCALING, {**_scaling_runs(), field: value})
+
+    def test_unknown_fields_are_rejected(self) -> None:
+        doc = _scaling_runs()
+        doc["runs"][0]["train_images"] = 100
+        assert _errors(SCALING, doc)
+        assert _errors(SCALING, {**_scaling_runs(), "notes": "x"})
+
+    def test_duplicate_results_are_rejected(self) -> None:
+        doc = _scaling_runs()
+        doc["runs"].append(dict(doc["runs"][0]))
+        assert _errors(SCALING, doc)

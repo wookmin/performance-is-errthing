@@ -44,4 +44,4 @@ Diagnose an AI project's performance from the evidence it already contains. A Py
 
 ## Scope (v0.1)
 
-Supported: Ultralytics YOLO detection (`ultralytics` 8.x), YOLO-format datasets inside the project directory, Linux CPU and NVIDIA GPU queries. A dataset outside the project directory is not read; the data profile is then `UNKNOWN`. Data saturation (`data_sufficiency`) is always `UNKNOWN` in v0.1. If the project is outside this scope, say so plainly instead of interpreting partial results as a diagnosis.
+Supported: Ultralytics YOLO detection (`ultralytics` 8.x), YOLO-format datasets inside the project directory, Linux CPU and NVIDIA GPU queries. A dataset outside the project directory is not read; the data profile is then `UNKNOWN`. Data saturation (`data_sufficiency`) is estimated only from a `scaling_runs.yaml` listing runs at several data scales; otherwise it is `UNKNOWN`. Interpret it with `references/interpreting-results.md` (Data saturation). If the project is outside this scope, say so plainly instead of interpreting partial results as a diagnosis.

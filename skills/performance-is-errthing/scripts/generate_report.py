@@ -25,7 +25,10 @@ REQUIRED_INPUTS = {
     "box_map50_95": ["results.csv from an Ultralytics detection training run containing this metric"],
     "box_map50": ["results.csv from an Ultralytics detection training run containing this metric"],
     "training_convergence": ["results.csv with at least max(min_epochs, window + 1) epochs of the primary metric"],
-    "data_sufficiency": ["results at 4 or more data scales under one fixed evaluation set (planned for v0.2)"],
+    "data_sufficiency": [
+        ("scaling_runs.yaml listing training runs at min_sizes (default 4) or more data scales, trained under "
+        "identical conditions and evaluated on one fixed evaluation split")
+    ],
     "gpu_memory_used": ["an NVIDIA GPU on the analysis host with nvidia-smi available"],
     "gpu_compute_activity": ["an NVIDIA GPU on the analysis host with nvidia-smi available"],
     "throughput": ["throughput_measurements in inspector.yaml (and throughput_baselines for a comparison)"],
@@ -199,6 +202,7 @@ def build_report(
     runs: dict[str, Any],
     generated_at: datetime,
     data_profile_reason: str | None = None,
+    data_scaling: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     unavailable = (
         {"data_profile_unavailable": {
@@ -216,6 +220,7 @@ def build_report(
         "metrics": metrics,
         "data_profile": data_profile,
         **unavailable,
+        "data_scaling": data_scaling,
         "leakage_findings": findings,
         "observations": build_observations(metrics, data_profile, findings, runs),
         "notes": list(NOTES),
@@ -240,6 +245,8 @@ def _format_value(value: Any, unit: str) -> str:
         return f"{value:.2f} GiB"
     if unit == "fps":
         return f"{value:.1f} fps"
+    if unit == "images":
+        return f"> {value['greater_than']} images" if isinstance(value, dict) else f"{value} images"
     if unit == "state_by_check":
         return ", ".join(f"{k}: {v}" for k, v in value.items())
     return str(value)
@@ -312,6 +319,42 @@ def _training_rows(metrics: list[dict[str, Any]]) -> list[str]:
     return [summary]
 
 
+def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> list[str]:
+    sufficiency = next(m for m in metrics if m["metric_id"] == "data_sufficiency")
+    scales = f"{len(scaling['points'])} runs at {scaling['distinct_scales']} data scales"
+    if sufficiency["status"] == "UNKNOWN":
+        return [f"D*: UNKNOWN ({sufficiency['reason']}). Input: {scales}."]
+    fit, interval = scaling["fit"], sufficiency["uncertainty"]
+    rows = [
+        f"D* (`{scaling['metric_id']}`, epsilon {_pp(scaling['epsilon'])} per doubling): "
+        f"**{_format_value(sufficiency['value'], 'images')}**"
+        + ("" if scaling["d_star_out_of_range"] or interval is None else
+           f", {interval['level']:.0%} bootstrap interval {interval['lower']}–{interval['upper']} images"),
+        (f"- Fit: A(D) = {fit['a_inf']:.4f} − {fit['a']:.4g}·D^−{fit['b']:.3f}, residual RMSE {_pp(fit['residual_rmse'])}, "
+        f"{scales}, largest {scaling['max_observed_images']} images"),
+        (f"- Asymptote A∞ {fit['a_inf'] * 100:.1f}% ({fit['a_inf_interval']['lower'] * 100:.1f}–"
+        f"{fit['a_inf_interval']['upper'] * 100:.1f}%). D* is where doubling the data stops paying off, "
+        "not where a target accuracy is reached."),
+    ]
+    target = scaling["target"]
+    if target:
+        rows.append(f"- target {target['value'] * 100:.1f}%: best observed run "
+                    f"{'reaches' if target['observed_met'] else 'does not reach'} it; the fitted asymptote "
+                    f"{'reaches' if target['asymptote_met'] else 'does not reach'} it")
+    holdout = scaling["holdout"]
+    if holdout:
+        rows.append(f"- Holdout: fitted without {holdout['held_out_images']} images, predicted "
+                    f"{holdout['predicted'] * 100:.2f}% vs actual {holdout['actual'] * 100:.2f}% "
+                    f"({_signed(holdout['error_pp'], 2)}pp); coverage of the "
+                    f"{holdout['interval']['level']:.0%} prediction interval {holdout['coverage']:.0%}")
+    else:
+        rows.append(f"- Holdout: not run ({scaling['holdout_unavailable']})")
+    if scaling["unconverged_runs"]:
+        rows.append(f"- **WARNING** best epoch is the last epoch in {len(scaling['unconverged_runs'])} run(s); their "
+                    f"accuracy may still have been rising, which biases D* low: {', '.join(scaling['unconverged_runs'])}")
+    return rows
+
+
 def _observation_rows(observations: list[dict[str, Any]]) -> list[str]:
     if not observations:
         return ["No rule-based observations."]
@@ -339,6 +382,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         "## Metrics", "", *_metric_rows(report["metrics"]), "",
         "## Data Profile", "", *_data_rows(report.get("data_profile"), report.get("leakage_findings", []), report.get("data_profile_unavailable")), "",
         "## Training", "", *_training_rows(report["metrics"]), "",
+        *(["## Data Saturation", "", *_scaling_rows(report["metrics"], report["data_scaling"]), ""]
+          if report.get("data_scaling") else []),
         "## Observations", "", *_observation_rows(report["observations"]),
         "## Not Computed", "",
     ]

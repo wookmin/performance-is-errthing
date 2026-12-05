@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - Unreleased
+
+### Added
+
+- Data saturation estimate (`data_sufficiency`, PRD §8): a power-law fit $A(D) = A_\infty - aD^{-b}$ over runs listed in `scaling_runs.yaml`, reporting $D^*$ in training images with a 90% residual-bootstrap interval, or `> N` beyond `max_extrapolation` × the largest observed scale.
+- `data_scaling` report section: fitted points, parameters, A∞ interval, residual RMSE, holdout prediction of the largest scale (error in pp and interval coverage), optional `target_value` check, and runs whose best epoch is their last.
+- Refusals with reason codes: `insufficient_scales`, `incomparable_runs` (different evaluation split hashes, training conditions, unrecognized `args.yaml` fields, duplicate subset and seed), `unstable_fit`, `unreadable_run`.
+- `scaling-runs.schema.json`: input format of `scaling_runs.yaml`, including optional `target_value`.
+
+### Changed
+
+- `data_sufficiency` now uses the unit `images` and status `ESTIMATED`.
+
 ## [0.1.0] - Unreleased
 
 ### Added
@@ -10,7 +23,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Project scanner: dataset YAML, latest training run (`results.csv`, `args.yaml`), `inspector.yaml`, and exact `ultralytics`/`torch` versions from lockfiles, pinned requirements, or a project virtualenv.
 - Dataset profile: images, labels, empty and malformed labels per split, instances per class; split hash over validation image paths, bytes, and labels.
 - Leakage checks: identical images across splits (`ERROR`) and capture-session overlap by filename pattern (`WARNING`).
-- Metrics: `box_map50_95` (primary), `box_map50`, `training_convergence` with an overfitting flag, `gpu_memory_used`, `gpu_compute_activity`, `throughput`, `runtime_compatibility`; `data_sufficiency` is always `UNKNOWN`.
+- Metrics: `box_map50_95` (primary), `box_map50`, `training_convergence` with an overfitting flag, `gpu_memory_used`, `gpu_compute_activity`, `throughput`, `runtime_compatibility`; `data_sufficiency` is always `UNKNOWN` in 0.1.0.
 - Baseline comparison with `SAME_CONDITIONS` / `PARTIAL` / `NOT_COMPARABLE` and gaps in pp (`gap_pp`) or fps (`gap_fps`).
 - Device profiles for the analysis host, training device, and deployment device, with an enforced command allowlist.
 - Rule-based observations written as fact, possible causes, and verification step.
@@ -23,4 +36,4 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Image resolution and box-size distributions.
 - Reading the evaluator version from training artifacts (checkpoints are never loaded).
-- Per-class recall import, near-duplicate detection, data saturation estimation (v0.2).
+- Per-class recall import, near-duplicate detection.

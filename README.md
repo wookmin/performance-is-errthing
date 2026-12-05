@@ -35,10 +35,10 @@ Requires Python 3.10+ with `PyYAML` and `jsonschema`:
 pip install PyYAML jsonschema
 ```
 
-**As a plugin** (replace `<owner>` with the GitHub account hosting this repository):
+**As a plugin:**
 
 ```
-/plugin marketplace add <owner>/performance-is-errthing
+/plugin marketplace add wookmin/performance-is-errthing
 /plugin install performance-is-errthing@performance-is-errthing
 ```
 
@@ -61,7 +61,7 @@ python3 skills/performance-is-errthing/scripts/run_inspection.py --project path/
 | Data format | YOLO (`data.yaml` + `labels/*.txt`) |
 | Hardware queries | Linux CPU, NVIDIA GPU via `nvidia-smi` |
 
-Primary accuracy metric: `box_map50_95` (secondary: `box_map50`). Data saturation estimation is planned for v0.2. Baselines, throughput, and device details can be supplied in an optional [`inspector.yaml`](skills/performance-is-errthing/references/configuration.md).
+Primary accuracy metric: `box_map50_95` (secondary: `box_map50`). Data saturation ($D^*$, the training-set size past which doubling the data adds less than a set gain) is estimated from runs at several data scales listed in [`scaling_runs.yaml`](skills/performance-is-errthing/references/configuration.md#scaling_runsyaml). Baselines, throughput, and device details can be supplied in an optional [`inspector.yaml`](skills/performance-is-errthing/references/configuration.md).
 
 ## Documentation
 

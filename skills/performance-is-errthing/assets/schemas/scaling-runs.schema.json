@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://performance-is-errthing.local/schemas/scaling-runs.schema.json",
+  "title": "scaling_runs.yaml",
+  "description": "Training runs at different data scales used to estimate data saturation (PRD §8). Placed at the project root. The training-set size of each run is counted by the tool from the dataset YAML in the run's args.yaml, never declared here. Run counts, grouping and comparability are checked by the scripts, which return UNKNOWN with a reason instead of rejecting the file.",
+  "type": "object",
+  "required": ["version", "metric_id", "runs"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "metric_id": {
+      "$ref": "report.schema.json#/$defs/accuracy_metric_id",
+      "description": "The single metric every run is fitted on. Runs are never mixed across metrics."
+    },
+    "epsilon": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1,
+      "default": 0.01,
+      "description": "Policy threshold for the gain from doubling the data, in the metric's [0, 1] units."
+    },
+    "min_sizes": {
+      "type": "integer",
+      "minimum": 4,
+      "default": 4,
+      "description": "Minimum number of distinct data scales required to fit. Holdout validation needs min_sizes + 1."
+    },
+    "max_extrapolation": {
+      "type": "number",
+      "minimum": 1,
+      "default": 4,
+      "description": "D* larger than this multiple of the largest observed scale is reported as out of range instead of a number."
+    },
+    "target_value": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Optional target accuracy in the metric's [0, 1] units. The report says whether the best observed run and the fitted asymptote reach it (PRD §8.3)."
+    },
+    "runs": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "required": ["results", "split_hash"],
+        "additionalProperties": false,
+        "properties": {
+          "results": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Project-relative path of the run's results.csv. Its args.yaml must sit next to it."
+          },
+          "split_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "description": "data_profile.val_split_hash recorded right after the run was trained."
+          }
+        }
+      }
+    }
+  }
+}

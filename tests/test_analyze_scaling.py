@@ -1,0 +1,434 @@
+from __future__ import annotations
+
+import csv
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+import yaml
+from analyze_scaling import analyze_scaling, fit_power_law
+from common import ConfigError, schema_errors
+from conftest import FakeRunner
+from generate_report import render_markdown
+from run_inspection import inspect_project
+
+SPLIT_HASH = "sha256:" + "a" * 64
+OTHER_HASH = "sha256:" + "b" * 64
+A_INF, A_COEF, B_EXP = 0.60, 2.0, 0.5
+SIZES = (40, 80, 120, 160, 200)
+POOL = 200
+BASE_ARGS = {
+    "task": "detect", "mode": "train", "model": "yolo11n.pt", "epochs": 30, "batch": 16, "imgsz": 320,
+    "optimizer": "auto", "lr0": 0.01, "pretrained": True, "amp": True, "fraction": 1.0,
+    "workers": 2, "plots": False, "device": "mps", "exist_ok": False,
+}
+
+
+def power_law(images: float) -> float:
+    return A_INF - A_COEF * images ** -B_EXP
+
+
+def _write_results(path: Path, curve: list[float], include_metric: bool = True) -> None:
+    header = ["epoch", "metrics/mAP50(B)"] + (["metrics/mAP50-95(B)"] if include_metric else [])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow([f"{h:>20}" for h in header])
+        for epoch, value in enumerate(curve, start=1):
+            writer.writerow([epoch, round(value + 0.2, 6)] + ([round(value, 6)] if include_metric else []))
+
+
+class ScalingProject:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        images = root / "datasets" / "pool" / "images" / "train"
+        images.mkdir(parents=True)
+        for index in range(POOL):
+            (images / f"img_{index:04d}.jpg").write_bytes(f"img-{index}".encode())
+        val = root / "datasets" / "pool" / "images" / "val"
+        val.mkdir(parents=True)
+        (val / "v_0001.jpg").write_bytes(b"val")
+        self.entries: list[dict] = []
+        self.options: dict = {}
+
+    def add_run(
+        self,
+        size: int,
+        seed: int = 0,
+        *,
+        value: float | None = None,
+        offset: int = 0,
+        args: dict | None = None,
+        split_hash: str = SPLIT_HASH,
+        curve: list[float] | None = None,
+        include_metric: bool = True,
+        tag: str = "",
+    ) -> str:
+        list_name = f"train_{size}_{offset}.txt"
+        lines = [f"./images/train/img_{(offset + i) % POOL:04d}.jpg" for i in range(size)]
+        (self.root / "datasets" / "pool" / list_name).write_text("\n".join(lines) + "\n")
+        data_yaml = self.root / "scaling" / f"data_{size}_{offset}.yaml"
+        data_yaml.parent.mkdir(exist_ok=True)
+        data_yaml.write_text(yaml.safe_dump({
+            "path": "../datasets/pool", "train": list_name, "val": "images/val", "names": {0: "obj"},
+        }))
+        run = self.root / "runs" / f"n{size}_o{offset}_s{seed}{tag}"
+        target = power_law(size) if value is None else value
+        _write_results(run / "results.csv", curve or [target * 0.8, target, target - 0.001], include_metric)
+        run_args = {**BASE_ARGS, "data": f"scaling/data_{size}_{offset}.yaml", "seed": seed,
+                    "name": run.name, "project": str(self.root / "runs"), "save_dir": str(run), **(args or {})}
+        (run / "args.yaml").write_text(yaml.safe_dump(run_args))
+        results = f"runs/{run.name}/results.csv"
+        self.entries.append({"results": results, "split_hash": split_hash})
+        return results
+
+    def write_config(self, **options) -> None:
+        config = {"version": 1, "metric_id": "box_map50_95", **self.options, **options, "runs": self.entries}
+        (self.root / "scaling_runs.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
+
+    def analyze(self, **options):
+        self.write_config(**options)
+        return analyze_scaling(self.root)
+
+
+@pytest.fixture
+def scaling_project(tmp_path: Path) -> Callable[[], ScalingProject]:
+    return lambda: ScalingProject(tmp_path / "project")
+
+
+def _full(project: ScalingProject, sizes: tuple[int, ...] = SIZES) -> ScalingProject:
+    for size in sizes:
+        project.add_run(size)
+    return project
+
+
+def _expected_d_star(epsilon: float) -> float:
+    return (A_COEF * (1 - 2 ** -B_EXP) / epsilon) ** (1 / B_EXP)
+
+
+class TestFitPowerLaw:
+    def test_recovers_known_parameters(self) -> None:
+        fit = fit_power_law([(d, power_law(d)) for d in (100, 200, 400, 800, 1600)])
+        assert fit is not None
+        assert fit.a_inf == pytest.approx(A_INF, abs=1e-4)
+        assert fit.a == pytest.approx(A_COEF, rel=1e-2)
+        assert fit.b == pytest.approx(B_EXP, rel=1e-2)
+
+    def test_d_star_matches_closed_form(self) -> None:
+        fit = fit_power_law([(d, power_law(d)) for d in (100, 200, 400, 800, 1600)])
+        assert fit is not None
+        assert fit.d_star(0.01) == pytest.approx(_expected_d_star(0.01), rel=1e-2)
+
+    def test_decreasing_accuracy_is_not_a_saturation_curve(self) -> None:
+        assert fit_power_law([(d, 0.9 - d / 10_000) for d in (100, 200, 400, 800)]) is None
+
+    def test_flat_accuracy_cannot_be_fitted(self) -> None:
+        assert fit_power_law([(d, 0.5) for d in (100, 200, 400, 800)]) is None
+
+    def test_needs_two_distinct_sizes(self) -> None:
+        assert fit_power_law([(100, 0.4), (100, 0.41), (100, 0.42)]) is None
+
+
+class TestMissingInput:
+    def test_without_scaling_runs_file_is_unknown(self, scaling_project) -> None:
+        result = analyze_scaling(scaling_project().root)
+        assert result.metric["status"] == "UNKNOWN"
+        assert "scaling_runs.yaml" in result.metric["reason"]
+        assert result.details is None
+
+    def test_schema_invalid_file_raises_config_error(self, scaling_project) -> None:
+        project = scaling_project()
+        (project.root / "scaling_runs.yaml").write_text("version: 2\nmetric_id: box_map50_95\nruns: []\n")
+        with pytest.raises(ConfigError, match="scaling_runs.yaml"):
+            analyze_scaling(project.root)
+
+    def test_symlink_outside_project_is_refused(self, scaling_project, tmp_path: Path) -> None:
+        project = scaling_project()
+        outside = tmp_path / "outside.yaml"
+        outside.write_text("version: 1\nmetric_id: box_map50_95\nruns: []\n")
+        (project.root / "scaling_runs.yaml").symlink_to(outside)
+        with pytest.raises(ConfigError, match="outside the project"):
+            analyze_scaling(project.root)
+
+
+class TestEstimate:
+    def test_recovers_saturation_scale(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        result = project.analyze(epsilon=0.05, max_extrapolation=10)
+        metric = result.metric
+        assert metric["status"] == "ESTIMATED"
+        assert metric["unit"] == "images"
+        assert metric["value"] == pytest.approx(_expected_d_star(0.05), rel=0.05)
+        assert metric["uncertainty"]["kind"] == "bootstrap_interval"
+        assert metric["uncertainty"]["lower"] <= metric["value"] <= metric["uncertainty"]["upper"]
+        assert metric["provenance"]["source"] == "scaling_runs.yaml"
+        assert metric["provenance"]["conditions"]["metric_id"] == "box_map50_95"
+
+    def test_details_report_fit_and_observed_range(self, scaling_project) -> None:
+        details = _full(scaling_project()).analyze().details
+        assert details["metric_id"] == "box_map50_95"
+        assert details["epsilon"] == 0.01
+        assert details["max_observed_images"] == 200
+        assert details["distinct_scales"] == 5
+        assert details["fit"]["a_inf"] == pytest.approx(A_INF, abs=0.01)
+        assert details["fit"]["residual_rmse"] < 0.001
+        assert [p["images"] for p in details["points"]] == list(SIZES)
+        assert details["points"][0]["value"] == pytest.approx(power_law(40), abs=1e-5)
+
+    def test_d_star_beyond_range_is_not_a_number(self, scaling_project) -> None:
+        result = _full(scaling_project()).analyze(epsilon=0.001)
+        assert result.metric["status"] == "ESTIMATED"
+        assert result.metric["value"] == {"greater_than": 800}
+        assert result.details["d_star_out_of_range"] is True
+        assert "4" in result.metric["reason"]
+
+    def test_repeated_seeds_at_one_scale_are_accepted(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        project.add_run(200, seed=1, value=power_law(200) + 0.002)
+        result = project.analyze()
+        assert result.metric["status"] == "ESTIMATED"
+        assert result.details["distinct_scales"] == 5
+        assert len(result.details["points"]) == 6
+
+    def test_different_subsets_of_the_same_size_are_repeats(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        project.add_run(160, offset=7, value=power_law(160) - 0.002)
+        assert project.analyze().metric["status"] == "ESTIMATED"
+
+    def test_fraction_scales_the_counted_images(self, scaling_project) -> None:
+        project = scaling_project()
+        for fraction in (0.2, 0.4, 0.6, 0.8, 1.0):
+            project.add_run(200, offset=0, value=power_law(200 * fraction), args={"fraction": fraction},
+                            seed=int(fraction * 10))
+        details = project.analyze().details
+        assert [p["images"] for p in details["points"]] == [40, 80, 120, 160, 200]
+
+    def test_is_deterministic(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        assert project.analyze() == project.analyze()
+
+    def test_unconverged_runs_are_listed(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:-1])
+        rising = project.add_run(200, curve=[0.3, 0.35, power_law(200)])
+        assert project.analyze().details["unconverged_runs"] == [rising]
+
+
+class TestHoldout:
+    def test_largest_scale_is_predicted_from_the_rest(self, scaling_project) -> None:
+        holdout = _full(scaling_project()).analyze().details["holdout"]
+        assert holdout["held_out_images"] == 200
+        assert holdout["actual"] == pytest.approx(power_law(200), abs=1e-5)
+        assert abs(holdout["error_pp"]) < 0.1
+        assert holdout["interval"]["lower"] <= holdout["predicted"] <= holdout["interval"]["upper"]
+        assert holdout["coverage"] == 1.0
+
+    def test_needs_one_more_scale_than_min_sizes(self, scaling_project) -> None:
+        details = _full(scaling_project(), SIZES[:4]).analyze().details
+        assert details["holdout"] is None
+        assert "5" in details["holdout_unavailable"]
+
+
+class TestTarget:
+    def test_target_compared_with_observed_and_asymptote(self, scaling_project) -> None:
+        target = _full(scaling_project()).analyze(target_value=0.55).details["target"]
+        assert target == {"value": 0.55, "observed_met": False, "asymptote_met": True}
+
+    def test_no_target_configured(self, scaling_project) -> None:
+        assert _full(scaling_project()).analyze().details["target"] is None
+
+
+class TestRefusals:
+    def _assert_unknown(self, result, code: str, *fragments: str) -> None:
+        assert result.metric["status"] == "UNKNOWN"
+        assert result.metric["reason"].startswith(code)
+        for fragment in fragments:
+            assert fragment in result.metric["reason"]
+        assert result.details["reason_code"] == code
+
+    def test_too_few_scales(self, scaling_project) -> None:
+        result = _full(scaling_project(), SIZES[:3]).analyze()
+        self._assert_unknown(result, "insufficient_scales", "3", "4")
+
+    def test_min_sizes_is_configurable(self, scaling_project) -> None:
+        result = _full(scaling_project(), SIZES[:4]).analyze(min_sizes=5)
+        self._assert_unknown(result, "insufficient_scales")
+
+    def test_different_split_hash(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        project.add_run(200, split_hash=OTHER_HASH)
+        self._assert_unknown(project.analyze(), "incomparable_runs", "evaluation split")
+
+    def test_different_training_condition(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        project.add_run(200, args={"imgsz": 640})
+        self._assert_unknown(project.analyze(), "incomparable_runs", "imgsz")
+
+    def test_unrecognized_argument(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        project.add_run(200, args={"mystery_knob": 3})
+        self._assert_unknown(project.analyze(), "incomparable_runs", "mystery_knob")
+
+    def test_duplicate_run(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        project.add_run(200, seed=0, value=power_law(200) + 0.001, tag="_again")
+        self._assert_unknown(project.analyze(), "incomparable_runs", "same training subset and seed")
+
+    def test_missing_results(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        project.entries.append({"results": "runs/ghost/results.csv", "split_hash": SPLIT_HASH})
+        self._assert_unknown(project.analyze(), "unreadable_run", "runs/ghost/results.csv")
+
+    def test_hidden_results_path_is_refused(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        hidden = project.root / ".secret" / "results.csv"
+        _write_results(hidden, [0.5])
+        project.entries.append({"results": ".secret/results.csv", "split_hash": SPLIT_HASH})
+        self._assert_unknown(project.analyze(), "unreadable_run")
+
+    def test_missing_args_yaml(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        (project.root / "runs" / "n200_o0_s0" / "args.yaml").unlink()
+        self._assert_unknown(project.analyze(), "unreadable_run", "args.yaml")
+
+    def test_metric_column_missing(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        project.add_run(200, include_metric=False)
+        self._assert_unknown(project.analyze(), "unreadable_run", "mAP50-95")
+
+    def test_data_yaml_outside_project(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        project.add_run(200, args={"data": "/etc/data.yaml"})
+        self._assert_unknown(project.analyze(), "unreadable_run", "data")
+
+    def test_accuracy_falling_with_more_data_is_unstable(self, scaling_project) -> None:
+        project = scaling_project()
+        for size in SIZES:
+            project.add_run(size, value=0.7 - size / 1000)
+        self._assert_unknown(project.analyze(), "unstable_fit")
+
+
+def _inspect(root: Path) -> dict:
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 5, tzinfo=timezone.utc)
+    return inspect_project(root, runner=FakeRunner({}), reader=lambda _: None, now=lambda: now,
+                           sleep=lambda _: None, system="Linux")
+
+
+def _sufficiency(report: dict) -> dict:
+    return next(m for m in report["metrics"] if m["metric_id"] == "data_sufficiency")
+
+
+class TestReportIntegration:
+    def test_estimate_is_schema_valid_and_rendered(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        project.write_config(target_value=0.55, epsilon=0.05, max_extrapolation=10)
+        report = _inspect(project.root)
+        assert schema_errors("report.schema.json", report) == []
+        assert _sufficiency(report)["status"] == "ESTIMATED"
+        assert report["data_scaling"]["holdout"]["held_out_images"] == 200
+        markdown = render_markdown(report)
+        assert "## Data Saturation" in markdown
+        assert f"{_sufficiency(report)['value']} images" in markdown
+        assert "holdout" in markdown.lower()
+        assert "target 55.0%" in markdown
+
+    def test_out_of_range_is_schema_valid_and_rendered(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        project.write_config(epsilon=0.001)
+        report = _inspect(project.root)
+        assert schema_errors("report.schema.json", report) == []
+        assert "> 800 images" in render_markdown(report)
+
+    def test_refusal_is_schema_valid_and_listed_as_uncomputed(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:3])
+        project.write_config()
+        report = _inspect(project.root)
+        assert schema_errors("report.schema.json", report) == []
+        assert report["data_scaling"]["reason_code"] == "insufficient_scales"
+        uncomputed = {u["metric_id"]: u for u in report["uncomputed"]}
+        assert "insufficient_scales" in uncomputed["data_sufficiency"]["reason"]
+
+    def test_without_scaling_file_the_section_is_null(self, scaling_project) -> None:
+        report = _inspect(scaling_project().root)
+        assert schema_errors("report.schema.json", report) == []
+        assert report["data_scaling"] is None
+        uncomputed = {u["metric_id"]: u for u in report["uncomputed"]}
+        assert "scaling_runs.yaml" in " ".join(uncomputed["data_sufficiency"]["required_inputs"])
+        assert "## Data Saturation" not in render_markdown(report)
+
+    def test_ratio_valued_sufficiency_is_rejected_by_schema(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        project.write_config()
+        report = _inspect(project.root)
+        _sufficiency(report)["unit"] = "ratio"
+        assert schema_errors("report.schema.json", report)
+
+
+
+class TestHostileInput:
+    def test_date_seed_is_refused_not_crashed(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        path = project.add_run(200)
+        args_file = project.root / Path(path).parent / "args.yaml"
+        args_file.write_text(args_file.read_text().replace("seed: 0", "seed: 2024-01-01"))
+        result = project.analyze()
+        assert result.details["reason_code"] == "unreadable_run"
+        assert "seed" in result.metric["reason"]
+
+    def test_nan_seed_is_refused(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        path = project.add_run(200)
+        args_file = project.root / Path(path).parent / "args.yaml"
+        args_file.write_text(args_file.read_text().replace("seed: 0", "seed: .nan"))
+        assert project.analyze().details["reason_code"] == "unreadable_run"
+
+    def test_mixed_key_condition_values_are_compared_without_crash(self, scaling_project) -> None:
+        project = scaling_project()
+        for size in SIZES:
+            project.add_run(size, args={"freeze": {1: "a", "b": 2}})
+        assert project.analyze().metric["status"] == "ESTIMATED"
+
+    def test_tiny_epsilon_does_not_overflow(self, scaling_project) -> None:
+        result = _full(scaling_project()).analyze(epsilon=1e-9)
+        assert result.metric["value"] == {"greater_than": 800}
+
+    def test_runs_read_before_a_refusal_are_kept(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        project.entries.append({"results": "runs/ghost/results.csv", "split_hash": SPLIT_HASH})
+        details = project.analyze().details
+        assert details["distinct_scales"] == 5
+        assert len(details["points"]) == 5
+
+    def test_unsafe_argument_names_are_not_echoed(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        project.add_run(200, args={"sk-live-SECRET value": 1})
+        result = project.analyze()
+        assert result.details["reason_code"] == "incomparable_runs"
+        assert "SECRET" not in result.metric["reason"]
+        assert "1 unrecognized" in result.metric["reason"]
+
+    def test_holdout_requires_enough_bootstrap_refits(self, scaling_project, monkeypatch) -> None:
+        import analyze_scaling
+
+        project = _full(scaling_project())
+        original = analyze_scaling._bootstrap
+        calls = {"n": 0}
+
+        def flaky(points, fit):
+            calls["n"] += 1
+            fits, noise = original(points, fit)
+            return (fits, noise) if calls["n"] == 1 else (fits[:5], noise[:5])
+
+        monkeypatch.setattr(analyze_scaling, "_bootstrap", flaky)
+        details = project.analyze().details
+        assert details["holdout"] is None
+        assert "bootstrap" in details["holdout_unavailable"]
+
+    def test_estimate_without_interval_renders(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        project.write_config(epsilon=0.05, max_extrapolation=10)
+        report = _inspect(project.root)
+        _sufficiency(report)["uncertainty"] = None
+        assert schema_errors("report.schema.json", report) == []
+        assert "bootstrap interval" not in render_markdown(report)

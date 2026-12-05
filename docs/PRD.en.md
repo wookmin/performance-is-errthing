@@ -360,10 +360,35 @@ Fields in `args.yaml` are split into two groups. Comparing a hash of the whole f
 | Group | Example fields | Handling |
 |---|---|---|
 | Training conditions | `model`, `epochs`, `imgsz`, `batch`, `optimizer`, `lr0`, `lrf`, `momentum`, `weight_decay`, `warmup_epochs`, augmentation parameters, `pretrained`, `amp` | The hash of the normalized values MUST match across all runs. |
-| Run identity | `seed`, `data`, `name`, `project`, `save_dir`, `exist_ok`, `resume`, `device` | Excluded from comparison and recorded per run. |
+| Run identity | `seed`, `data`, `fraction`, `name`, `project`, `save_dir`, `exist_ok`, `resume`, `device` | Excluded from comparison and recorded per run. `data` and `fraction` determine the run's $D$. |
+| Output only | `workers`, `cache`, `plots`, `verbose`, `save*`, `show*`, and export or prediction settings | Excluded from comparison; they do not change training results. |
 
 - Compared fields are managed as an allowlist. If a field not on the list appears, the run set is refused as `incomparable_runs`, and the field name is included in the reason.
 - Repeated runs at the same data scale MUST differ in `seed` or in data subset. If both are identical, the runs are treated as duplicates.
+
+#### 8.4.2 `scaling_runs.yaml`
+
+Placed at the project root. The normative definition is [`schemas/scaling-runs.schema.json`](../skills/performance-is-errthing/assets/schemas/scaling-runs.schema.json).
+
+```yaml
+version: 1
+metric_id: box_map50_95      # every run is fitted on this one metric
+epsilon: 0.01                # optional, default 0.01
+min_sizes: 4                 # optional, default 4 (at least 4)
+max_extrapolation: 4         # optional, default 4
+target_value: 0.6            # optional target accuracy (§8.3)
+runs:
+  - results: runs/scale/p20_s0/results.csv
+    split_hash: "sha256:…"   # data_profile.val_split_hash from a report generated right after training
+  - results: runs/scale/p20_s1/results.csv
+    split_hash: "sha256:…"
+  # … repeat for each scale
+```
+
+- The training-set size $D$ of each run is not declared. The tool counts train images in the dataset YAML referenced by the run's `args.yaml` `data` and multiplies by `fraction`, so per-scale data YAMLs and subset list files must be inside the project.
+- Each run's performance is the best-epoch value of `metric_id` in its `results.csv`.
+- `split_hash` is the training-time evidence for the evaluation set and must be identical across runs.
+- Run counts, scale counts, and training-condition equality are checked by the scripts. When they fail, the file is not rejected; the result is `UNKNOWN` with a reason from [8.5](#85-refusal-conditions).
 
 ### 8.5 Refusal Conditions
 
@@ -371,12 +396,18 @@ Fields in `args.yaml` are split into two groups. Comparing a hash of the whole f
 |---|---|
 | Number of data scales < `min_sizes` | `UNKNOWN` (`insufficient_scales`) |
 | Mismatch in evaluation set, protocol, metric, or evaluator version | `UNKNOWN` (`incomparable_runs`) |
-| Fit fails, $b \le 0$, or parameter confidence intervals are excessively wide | `UNKNOWN` (`unstable_fit`) |
+| No least-squares minimum with $a > 0$ and $b$ strictly inside $[0.01, 5]$, or more than 20% of bootstrap refits fail | `UNKNOWN` (`unstable_fit`) |
+| A listed `results.csv`, its `args.yaml`, or the dataset YAML is missing, outside the project, or lacks the metric | `UNKNOWN` (`unreadable_run`) |
 | $D^* >$ `max_extrapolation` × largest observed size (default 4) | Show `> N (beyond observed range)` instead of a value |
 
 ### 8.6 Output
 
-`metric_id`, $\epsilon$, point estimate of $D^*$ with a bootstrap interval, largest observed data size, estimate of $A_\infty$, and fit residuals.
+`metric_id`, $\epsilon$, point estimate of $D^*$ with a bootstrap interval, largest observed data size, estimate of $A_\infty$ with an interval, and fit residuals. The report's `data_scaling` section holds these together with every fitted point.
+
+- Intervals come from a residual bootstrap (400 resamples, fixed seed, residuals inflated by $\sqrt{n/(n-3)}$), reported as 90% percentile intervals. The output is deterministic.
+- With `min_sizes` + 1 or more scales, the largest scale is held out, predicted from the rest, and the error (pp) and the coverage of the 90% prediction interval are reported ([10.2](#102-v02)).
+- Runs whose best epoch is their last epoch are listed as possibly unconverged, because their accuracy, and therefore $D^*$, may be underestimated.
+- When `target_value` is set, the report says whether the best observed run and $A_\infty$ reach it.
 
 ---
 

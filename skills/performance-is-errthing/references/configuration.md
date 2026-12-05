@@ -53,3 +53,26 @@ leakage:
 ## Getting the split hash
 
 Run the skill with `--json` and copy `data_profile.val_split_hash` (also shown in the Markdown Data Profile). Record it under `training_runs` right after each training run, before the dataset changes. The hash covers every validation image's path relative to the dataset root, its bytes, and its label content, so it changes whenever an image or label is added, removed, renamed, or edited.
+
+## scaling_runs.yaml
+
+A separate file at the project root lists training runs at several data scales for the data saturation estimate (`data_sufficiency`). The normative definition is `assets/schemas/scaling-runs.schema.json`.
+
+```yaml
+version: 1
+metric_id: box_map50_95      # every run is fitted on this one metric
+epsilon: 0.01                # optional: gain per doubling of the data, in [0, 1] units
+min_sizes: 4                 # optional: distinct data scales required (holdout needs one more)
+max_extrapolation: 4         # optional: D* beyond this multiple of the largest scale is shown as "> N"
+target_value: 0.6            # optional: report whether the best run and the asymptote reach it
+runs:
+  - results: runs/scale/p20_s0/results.csv
+    split_hash: "sha256:…"   # val_split_hash recorded right after this run was trained
+  - results: runs/scale/p40_s0/results.csv
+    split_hash: "sha256:…"
+```
+
+- Do not declare the data size. The tool counts train images in the dataset YAML named by each run's `args.yaml` `data` (relative paths resolve from the project root; an absolute path from another machine or outside the project is not read, so train with a relative `data=` path or run the skill where the paths match), multiplied by `fraction`. Keep per-scale data YAMLs and subset list files inside the project and unchanged after training.
+- Train every run with identical arguments except `seed`, `data`, `fraction`, run naming, `device`, and output-only settings. Any other difference, or an `args.yaml` field the tool does not recognize, makes the result `UNKNOWN` (`incomparable_runs`) with the field names.
+- Repeats at one scale must differ in seed or subset.
+- Give each run the best-epoch value enough epochs to plateau; runs whose best epoch is their last are flagged.

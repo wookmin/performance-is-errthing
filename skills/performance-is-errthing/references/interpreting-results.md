@@ -27,13 +27,25 @@ When comparability is `PARTIAL` or `NOT_COMPARABLE`, the metric's `reason` field
 | `box_map50_95` | Primary accuracy: mAP averaged over IoU 0.50–0.95, at the epoch where it peaked | Reflects both detection and box placement |
 | `box_map50` | Secondary accuracy: mAP at IoU 0.50, at the same epoch | Still requires the right class and IoU ≥ 0.50; it is not a "was it detected" metric |
 | `training_convergence` | `MET` if, over the last `window` epochs, the primary metric neither beat its earlier best nor rose within the window (later-half mean minus earlier-half mean) by more than `delta` | `NOT_MET` means it was still improving, not that the model is bad |
-| `data_sufficiency` | Data saturation estimate | Always `UNKNOWN` in v0.1 |
+| `data_sufficiency` | $D^*$: training images at which doubling the data adds at most `epsilon` to the metric, from a power-law fit over `scaling_runs.yaml` (`ESTIMATED`) | Not a target-accuracy point; read it with A∞, the interval, and the holdout error (see Data saturation) |
 | `gpu_memory_used` | GPU memory in use on the analysis host now | The analysis host may not be the training or deployment device |
 | `gpu_compute_activity` | Mean `utilization.gpu` over the samples | Time with a kernel running, **not** efficiency vs peak compute |
 | `throughput` | User-reported fps from `inspector.yaml` | Compared only when device, imgsz, precision, batch, and pre/post-processing all match |
 | `runtime_compatibility` | Checks on declared package versions | `operators` is always `UNVERIFIED` in v0.1 |
 
 If the primary metric was overridden in `inspector.yaml`, the report says so; mention it.
+
+## Data saturation
+
+The `data_scaling` section (Markdown: Data Saturation) explains `data_sufficiency`. Relay, in this order:
+
+1. $D^*$ and its bootstrap interval. A wide interval means the scales observed so far do not pin $D^*$ down; say so instead of quoting the point estimate alone.
+2. A∞, the fitted asymptote. A model can saturate at low accuracy; $D^*$ never means "the target will be reached".
+3. The holdout error: the largest scale predicted from the smaller ones. A small error supports extrapolating a little; it does not validate far extrapolation.
+4. `unconverged_runs`. Runs still improving at their last epoch understate accuracy at that scale, which pulls $D^*$ down. Suggest more epochs before trusting the estimate.
+5. With one run per scale, run-to-run noise is not separated from the trend. Suggest a second seed per scale.
+
+A value `{"greater_than": N}` (Markdown `> N images`) means $D^*$ lies beyond `max_extrapolation` × the largest observed scale. Do not quote a number. `UNKNOWN` reasons start with a code: `insufficient_scales`, `incomparable_runs` (evaluation split or training conditions differ, unrecognized `args.yaml` fields, duplicate runs), `unstable_fit` (no saturating curve), `unreadable_run`.
 
 ## Devices
 
@@ -50,4 +62,5 @@ The report separates three roles. Never assume one is another.
 | "Your model reaches 96.2% of its potential." | "box_map50_95 is 82.0%; the baseline is 85.2%; the gap is −3.2pp." |
 | "GPU utilization is 78%, so the GPU is 78% efficient." | "A kernel was running 78% of the sampled time. That does not measure efficiency." |
 | "Data sufficiency is low." | "Data sufficiency could not be computed; it needs results at several data scales." |
+| "You need 6,507 images to reach the best accuracy." | "Past about 6,500 images (90% interval 3,500–51,500), doubling the data is estimated to add under 1pp of box_map50_95; the fitted ceiling is 55.3%." |
 | "Fixing the leakage will improve accuracy." | "Duplicates across splits can inflate validation scores. Remove them and re-run validation to check." |
