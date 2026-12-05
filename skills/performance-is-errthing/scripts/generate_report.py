@@ -246,7 +246,9 @@ def _format_value(value: Any, unit: str) -> str:
     if unit == "fps":
         return f"{value:.1f} fps"
     if unit == "images":
-        return f"> {value['greater_than']} images" if isinstance(value, dict) else f"{value} images"
+        if isinstance(value, dict):
+            return f"> {value['greater_than']} images" if "greater_than" in value else f"< {value['less_than']} images"
+        return f"{value} images"
     if unit == "state_by_check":
         return ", ".join(f"{k}: {v}" for k, v in value.items())
     return str(value)
@@ -351,7 +353,7 @@ def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> lis
         rows.append(f"- Holdout: not run ({scaling['holdout_unavailable']})")
     if scaling["unconverged_runs"]:
         rows.append(f"- **WARNING** best epoch is the last epoch in {len(scaling['unconverged_runs'])} run(s); their "
-                    f"accuracy may still have been rising, which biases D* low: {', '.join(scaling['unconverged_runs'])}")
+                    f"accuracy may still have been rising, which may distort D*: {', '.join(scaling['unconverged_runs'])}")
     return rows
 
 

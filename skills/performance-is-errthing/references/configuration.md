@@ -68,11 +68,14 @@ target_value: 0.6            # optional: report whether the best run and the asy
 runs:
   - results: runs/scale/p20_s0/results.csv
     split_hash: "sha256:…"   # val_split_hash recorded right after this run was trained
+    evaluator: { package: ultralytics, version: 8.4.226 }   # exact version that produced the metrics
   - results: runs/scale/p40_s0/results.csv
     split_hash: "sha256:…"
+    evaluator: { package: ultralytics, version: 8.4.226 }
 ```
 
 - Do not declare the data size. The tool counts train images in the dataset YAML named by each run's `args.yaml` `data` (relative paths resolve from the project root; an absolute path from another machine or outside the project is not read, so train with a relative `data=` path or run the skill where the paths match), multiplied by `fraction`. Keep per-scale data YAMLs and subset list files inside the project and unchanged after training.
 - Train every run with identical arguments except `seed`, `data`, `fraction`, run naming, `device`, and output-only settings. Any other difference, or an `args.yaml` field the tool does not recognize, makes the result `UNKNOWN` (`incomparable_runs`) with the field names.
+- Each run's `args.yaml` must contain `task`, `model`, `epochs`, `batch`, `imgsz`, `pretrained`, `optimizer`, `lr0`, and `seed`. Record every run's `evaluator` here; `args.yaml` does not contain it. A missing value or a different evaluator version makes the result `UNKNOWN` (`incomparable_runs`).
 - Repeats at one scale must differ in seed or subset.
 - Give each run the best-epoch value enough epochs to plateau; runs whose best epoch is their last are flagged.

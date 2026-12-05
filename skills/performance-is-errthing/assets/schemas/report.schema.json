@@ -9,7 +9,7 @@
   "if": { "required": ["data_profile"], "properties": { "data_profile": { "type": "null" } } },
   "then": { "required": ["data_profile_unavailable"] },
   "properties": {
-    "schema_version": { "const": "0.1.0" },
+    "schema_version": { "const": "0.2.0" },
     "tool": {
       "type": "object",
       "required": ["name", "version"],
@@ -350,7 +350,7 @@
       "if": { "properties": { "metric_id": { "const": "data_sufficiency" } } },
       "then": {
         "allOf": [{ "$ref": "#/$defs/no_comparison" }],
-        "description": "Data saturation scale D* in training images (PRD §8). Beyond max_extrapolation x the largest observed scale only a lower bound is reported.",
+        "description": "Data saturation scale D* in training images (PRD §8). Beyond max_extrapolation x the largest observed scale only a lower bound is reported; below the smallest observed scale only an upper bound.",
         "properties": {
           "unit": { "const": "images" },
           "status": { "enum": ["ESTIMATED", "UNKNOWN"] },
@@ -363,6 +363,12 @@
                 "required": ["greater_than"],
                 "additionalProperties": false,
                 "properties": { "greater_than": { "type": "integer", "minimum": 1 } }
+              },
+              {
+                "type": "object",
+                "required": ["less_than"],
+                "additionalProperties": false,
+                "properties": { "less_than": { "type": "integer", "minimum": 1 } }
               }
             ]
           }
@@ -510,7 +516,7 @@
               "required": ["a_inf", "a", "b", "residual_rmse", "a_inf_interval"],
               "additionalProperties": false,
               "properties": {
-                "a_inf": { "type": "number" },
+                "a_inf": { "type": "number", "maximum": 1 },
                 "a": { "type": "number", "exclusiveMinimum": 0 },
                 "b": { "type": "number", "exclusiveMinimum": 0 },
                 "residual_rmse": { "type": "number", "minimum": 0 },

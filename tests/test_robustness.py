@@ -12,7 +12,7 @@ import pytest
 import yaml
 from analyze_dataset import analyze_dataset
 from analyze_training import convergence_metric, read_results_csv
-from common import ConfigError, contained_file, schema_errors
+from common import ConfigError, contained_file, load_yaml, schema_errors
 from conftest import SECRET_VALUE, FakeRunner
 from generate_report import render_markdown
 from profile_hardware import training_device
@@ -106,6 +106,25 @@ class TestMalformedProjectFiles:
         result = analyze_dataset(root, root / "data.yaml")
         assert result.profile is None
         assert "names" in result.reason
+
+    def test_recursive_alias_is_rejected(self, tmp_path: Path) -> None:
+        path = tmp_path / "loop.yaml"
+        path.write_text("a: &loop [*loop]\n")
+        with pytest.raises(ValueError, match="recursive"):
+            load_yaml(path)
+
+    def test_alias_expansion_bomb_is_rejected(self, tmp_path: Path) -> None:
+        lines = ["l0: &l0 [x, x, x, x, x, x, x, x, x, x]"]
+        lines += [f"l{i}: &l{i} [{', '.join([f'*l{i - 1}'] * 10)}]" for i in range(1, 9)]
+        path = tmp_path / "bomb.yaml"
+        path.write_text("\n".join(lines) + "\n")
+        with pytest.raises(ValueError, match="expands"):
+            load_yaml(path)
+
+    def test_shared_alias_without_cycle_is_accepted(self, tmp_path: Path) -> None:
+        path = tmp_path / "shared.yaml"
+        path.write_text("a: &shared [1, 2]\nb: *shared\n")
+        assert load_yaml(path) == {"a": [1, 2], "b": [1, 2]}
 
     @pytest.mark.parametrize("token", ["inf", "-inf", "-nan", "NaN"])
     def test_non_finite_values_become_none(self, tmp_path: Path, token: str) -> None:

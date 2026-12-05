@@ -24,6 +24,8 @@ BOOTSTRAP_SEED = 0
 INTERVAL_LEVEL = 0.9
 MAX_BOOTSTRAP_FAILURES = 0.2
 SAFE_FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+MAX_ACCURACY = 1.0
+REQUIRED_FIELDS = ("task", "model", "epochs", "batch", "imgsz", "pretrained", "optimizer", "lr0", "seed")
 
 IDENTITY_FIELDS = frozenset({"seed", "data", "fraction", "name", "project", "save_dir", "exist_ok", "resume", "device"})
 OUTPUT_FIELDS = frozenset({
@@ -78,6 +80,8 @@ class ScalingRun:
     best_epoch: int
     last_epoch: int
     split_hash: str
+    evaluator: tuple[str, str] | None
+    missing: tuple[str, ...]
     conditions: dict[str, Any]
 
 
@@ -108,7 +112,7 @@ def _sse(points: Sequence[tuple[float, float]], b: float) -> float:
 
 
 def fit_power_law(points: Sequence[tuple[float, float]]) -> PowerLaw | None:
-    """Least-squares fit with a > 0 and b inside B_BOUNDS. None if no interior minimum exists."""
+    """Least-squares fit with a > 0, b inside B_BOUNDS and A_inf <= 1. None if no such interior minimum exists."""
     if len({d for d, _ in points}) < 2:
         return None
     low, high = math.log(B_BOUNDS[0]), math.log(B_BOUNDS[1])
@@ -125,7 +129,8 @@ def fit_power_law(points: Sequence[tuple[float, float]]) -> PowerLaw | None:
             right = d
         else:
             left = c
-    return _fit_fixed_b(points, (left + right) / 2)
+    fit = _fit_fixed_b(points, (left + right) / 2)
+    return fit if fit is not None and fit.a_inf <= MAX_ACCURACY else None
 
 
 def _load_config(root: Path) -> dict[str, Any] | None:
@@ -172,9 +177,13 @@ def _read_run(root: Path, entry: dict[str, Any], metric_id: str) -> ScalingRun:
         raise ScalingUnavailable("unreadable_run", f"the seed in args.yaml for {results} is not an integer or string")
     images, subset = _count_images(root, args, results)
     conditions = {k: v for k, v in args.items() if k not in IDENTITY_FIELDS | OUTPUT_FIELDS}
+    evaluator = entry.get("evaluator")
     return ScalingRun(results=results, images=images, subset=subset, seed=seed, value=value,
                       best_epoch=_epoch(rows, best), last_epoch=_epoch(rows, len(rows) - 1),
-                      split_hash=entry["split_hash"], conditions=conditions)
+                      split_hash=entry["split_hash"],
+                      evaluator=(evaluator["package"], evaluator["version"]) if evaluator else None,
+                      missing=tuple(k for k in REQUIRED_FIELDS if args.get(k) is None),
+                      conditions=conditions)
 
 
 def _epoch(rows: list[dict[str, float | None]], index: int) -> int:
@@ -220,6 +229,16 @@ def _unrecognized(fields: set[Any]) -> str:
 
 
 def _check_comparable(runs: list[ScalingRun]) -> None:
+    missing = sorted({k for r in runs for k in r.missing}, key=REQUIRED_FIELDS.index)
+    if missing:
+        raise ScalingUnavailable(
+            "incomparable_runs", f"required training argument(s) missing from args.yaml: {', '.join(missing)}")
+    unversioned = sum(r.evaluator is None for r in runs)
+    if unversioned:
+        raise ScalingUnavailable(
+            "incomparable_runs", f"the evaluator version is not recorded for {unversioned} run(s) in {SCALING_FILE}")
+    if len({r.evaluator for r in runs}) > 1:
+        raise ScalingUnavailable("incomparable_runs", "the runs were evaluated with different evaluator versions")
     if len({r.split_hash for r in runs}) > 1:
         raise ScalingUnavailable("incomparable_runs", "the runs were evaluated on different evaluation splits")
     unknown_fields = {k for r in runs for k in r.conditions} - COMPARED_FIELDS
@@ -345,16 +364,19 @@ def _estimate(config: dict[str, Any], runs: list[ScalingRun]) -> ScalingAnalysis
     points = [(float(r.images), r.value) for r in runs]
     fit = fit_power_law(points)
     if fit is None:
-        raise ScalingUnavailable("unstable_fit", "accuracy does not follow a saturating power law over the data scales")
+        raise ScalingUnavailable(
+            "unstable_fit", "accuracy does not follow a saturating power law with a ceiling at or below 100% "
+            "over the data scales")
     fits, _ = _bootstrap(points, fit)
     if not _enough(fits):
         raise ScalingUnavailable("unstable_fit", f"{BOOTSTRAP_SAMPLES - len(fits)} of {BOOTSTRAP_SAMPLES} bootstrap refits failed")
 
-    epsilon, limit = config["epsilon"], config["max_extrapolation"] * details["max_observed_images"]
+    epsilon = config["epsilon"]
     d_star = fit.d_star(epsilon)
     samples = [f.d_star(epsilon) for f in fits]
     interval = _interval(samples) if all(math.isfinite(v) for v in samples) else None
-    out_of_range = d_star > limit
+    value, reason = _d_star_value(
+        d_star, min(r.images for r in runs), details["max_observed_images"], config["max_extrapolation"])
     holdout, holdout_reason = _holdout(runs, config["min_sizes"])
     details.update({
         "fit": {
@@ -362,19 +384,18 @@ def _estimate(config: dict[str, Any], runs: list[ScalingRun]) -> ScalingAnalysis
             "residual_rmse": round(math.sqrt(fit.sse / len(points)), 6),
             "a_inf_interval": _rounded(_interval([f.a_inf for f in fits])),
         },
-        "d_star_out_of_range": out_of_range,
+        "d_star_out_of_range": reason is not None,
         "target": _target(config, runs, fit),
         "holdout": holdout,
         "holdout_unavailable": holdout_reason,
     })
-    value: Any = {"greater_than": round(limit)} if out_of_range else round(d_star)
-    reason = (f"D* exceeds {config['max_extrapolation']} x the largest observed scale ({details['max_observed_images']} "
-              "images); the estimate is outside the observed range") if out_of_range else None
+    package, version = runs[0].evaluator or ("", "")
     result = metric(
         "data_sufficiency", "images", value, status="ESTIMATED", reason=reason,
         provenance={
             "source": SCALING_FILE,
             "method": "power_law_fit",
+            "evaluator": {"package": package, "version": version, "version_source": "USER_SPECIFIED"},
             "conditions": {"metric_id": config["metric_id"], "epsilon": epsilon, "runs": len(runs)},
         },
     )
@@ -382,6 +403,19 @@ def _estimate(config: dict[str, Any], runs: list[ScalingRun]) -> ScalingAnalysis
         result["uncertainty"] = {"kind": "bootstrap_interval", "level": INTERVAL_LEVEL,
                                  "lower": round(interval["lower"]), "upper": round(interval["upper"])}
     return ScalingAnalysis(metric=result, details=details)
+
+
+def _d_star_value(d_star: float, smallest: int, largest: int, max_extrapolation: float) -> tuple[Any, str | None]:
+    """D* as a number inside the supported range, or as a bound with the reason when it falls outside."""
+    if d_star > max_extrapolation * largest:
+        return {"greater_than": round(max_extrapolation * largest)}, (
+            f"D* exceeds {max_extrapolation} x the largest observed scale ({largest} images); "
+            "the estimate is outside the observed range")
+    if d_star < smallest:
+        return {"less_than": smallest}, (
+            f"D* is below the smallest observed scale ({smallest} images); doubling the data gains less than "
+            "epsilon already at the smallest observed scale")
+    return round(d_star), None
 
 
 def analyze_scaling(root: Path) -> ScalingAnalysis:

@@ -145,7 +145,7 @@ def _valid_metrics() -> list[dict[str, Any]]:
 
 def _report(metrics: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     return {
-        "schema_version": "0.1.0",
+        "schema_version": "0.2.0",
         "tool": {"name": "performance-is-errthing", "version": "0.1.0.dev0"},
         "generated_at": "2026-12-01T07:00:00Z",
         "config": {

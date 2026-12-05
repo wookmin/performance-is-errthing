@@ -6,14 +6,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
-- Data saturation estimate (`data_sufficiency`, PRD §8): a power-law fit $A(D) = A_\infty - aD^{-b}$ over runs listed in `scaling_runs.yaml`, reporting $D^*$ in training images with a 90% residual-bootstrap interval, or `> N` beyond `max_extrapolation` × the largest observed scale.
+- Data saturation estimate (`data_sufficiency`, PRD §8): a power-law fit $A(D) = A_\infty - aD^{-b}$ over runs listed in `scaling_runs.yaml`, reporting $D^*$ in training images with a 90% residual-bootstrap interval, `> N` beyond `max_extrapolation` × the largest observed scale, or `< N` below the smallest observed scale.
 - `data_scaling` report section: fitted points, parameters, A∞ interval, residual RMSE, holdout prediction of the largest scale (error in pp and interval coverage), optional `target_value` check, and runs whose best epoch is their last.
-- Refusals with reason codes: `insufficient_scales`, `incomparable_runs` (different evaluation split hashes, training conditions, unrecognized `args.yaml` fields, duplicate subset and seed), `unstable_fit`, `unreadable_run`.
-- `scaling-runs.schema.json`: input format of `scaling_runs.yaml`, including optional `target_value`.
+- Refusals with reason codes: `insufficient_scales`, `incomparable_runs` (missing required training conditions or per-run evaluator version, different evaluator versions, evaluation split hashes, or training conditions, unrecognized `args.yaml` fields, duplicate subset and seed), `unstable_fit` (including a fitted A∞ above 100%), `unreadable_run`.
+- `scaling-runs.schema.json`: input format of `scaling_runs.yaml`, including a per-run `evaluator` and optional `target_value`.
 
 ### Changed
 
-- `data_sufficiency` now uses the unit `images` and status `ESTIMATED`.
+- **Breaking:** `data_sufficiency` now uses the unit `images` and status `ESTIMATED`; reports written by 0.1.0 do not validate against the new schema. `schema_version` and the tool version are now `0.2.0`.
+- YAML files with a self-referencing alias, or aliases that expand to more than 1,000,000 values, are refused as unreadable instead of crashing the analysis.
 
 ## [0.1.0] - Unreleased
 

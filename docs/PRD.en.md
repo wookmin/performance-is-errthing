@@ -4,7 +4,7 @@
 
 | Field | Value |
 |---|---|
-| Document version | 0.1.0-draft |
+| Document version | 0.2.0-draft |
 | Target release | v0.1 |
 | Last updated | 2026-12-01 |
 | Status | Draft |
@@ -348,7 +348,7 @@ Estimation requires a set of experiments recorded in `scaling_runs.yaml` that sa
 | Number of data scales | Distinct scales ≥ `min_sizes` (default 4); ≥ `min_sizes` + 1 for prediction validation ([10.2](#102-v02)) |
 | Training conditions | Identical across all runs (see [8.4.1](#841-training-conditions-and-run-identity)) |
 | Evaluation set | The same fixed evaluation set across all runs (verified by `split_hash`) |
-| Metric | Same `metric_id` and evaluator version |
+| Metric | Same `metric_id` and evaluator version (recorded per run as `evaluator`, required) |
 | Repetition | ≥ 2 seeds or subset draws per scale (SHOULD) |
 
 A per-epoch performance curve from a single training run cannot substitute for a performance curve across data scales.
@@ -363,6 +363,7 @@ Fields in `args.yaml` are split into two groups. Comparing a hash of the whole f
 | Run identity | `seed`, `data`, `fraction`, `name`, `project`, `save_dir`, `exist_ok`, `resume`, `device` | Excluded from comparison and recorded per run. `data` and `fraction` determine the run's $D$. |
 | Output only | `workers`, `cache`, `plots`, `verbose`, `save*`, `show*`, and export or prediction settings | Excluded from comparison; they do not change training results. |
 
+- If any run lacks one of the required training conditions `task`, `model`, `epochs`, `batch`, `imgsz`, `pretrained`, `optimizer`, `lr0`, `seed`, or has it as null, the run set is refused as `incomparable_runs`. Comparing only the fields that remain would produce an estimate whose conditions were never checked.
 - Compared fields are managed as an allowlist. If a field not on the list appears, the run set is refused as `incomparable_runs`, and the field name is included in the reason.
 - Repeated runs at the same data scale MUST differ in `seed` or in data subset. If both are identical, the runs are treated as duplicates.
 
@@ -380,14 +381,17 @@ target_value: 0.6            # optional target accuracy (§8.3)
 runs:
   - results: runs/scale/p20_s0/results.csv
     split_hash: "sha256:…"   # data_profile.val_split_hash from a report generated right after training
+    evaluator: { package: ultralytics, version: 8.4.226 }   # exact version; ranges are rejected
   - results: runs/scale/p20_s1/results.csv
     split_hash: "sha256:…"
+    evaluator: { package: ultralytics, version: 8.4.226 }
   # … repeat for each scale
 ```
 
 - The training-set size $D$ of each run is not declared. The tool counts train images in the dataset YAML referenced by the run's `args.yaml` `data` and multiplies by `fraction`, so per-scale data YAMLs and subset list files must be inside the project.
 - Each run's performance is the best-epoch value of `metric_id` in its `results.csv`.
 - `split_hash` is the training-time evidence for the evaluation set and must be identical across runs.
+- `evaluator` is the package and exact version that produced the run's validation metrics. `args.yaml` does not record it, so it is written here. If any run lacks it, or the versions differ, the result is `incomparable_runs`.
 - Run counts, scale counts, and training-condition equality are checked by the scripts. When they fail, the file is not rejected; the result is `UNKNOWN` with a reason from [8.5](#85-refusal-conditions).
 
 ### 8.5 Refusal Conditions
@@ -395,10 +399,11 @@ runs:
 | Condition | Result |
 |---|---|
 | Number of data scales < `min_sizes` | `UNKNOWN` (`insufficient_scales`) |
-| Mismatch in evaluation set, protocol, metric, or evaluator version | `UNKNOWN` (`incomparable_runs`) |
-| No least-squares minimum with $a > 0$ and $b$ strictly inside $[0.01, 5]$, or more than 20% of bootstrap refits fail | `UNKNOWN` (`unstable_fit`) |
+| A required training condition or a run's evaluator version is missing, or the evaluation set, protocol, metric, or evaluator version differs | `UNKNOWN` (`incomparable_runs`) |
+| No least-squares minimum with $a > 0$, $A_\infty \le 1$, and $b$ strictly inside $[0.01, 5]$, or more than 20% of bootstrap refits fail | `UNKNOWN` (`unstable_fit`) |
 | A listed `results.csv`, its `args.yaml`, or the dataset YAML is missing, outside the project, or lacks the metric | `UNKNOWN` (`unreadable_run`) |
 | $D^* >$ `max_extrapolation` × largest observed size (default 4) | Show `> N (beyond observed range)` instead of a value |
+| $D^* <$ smallest observed size | Show `< N` instead of a value (doubling the data already gains less than $\epsilon$ at the smallest observed size) |
 
 ### 8.6 Output
 
@@ -406,7 +411,7 @@ runs:
 
 - Intervals come from a residual bootstrap (400 resamples, fixed seed, residuals inflated by $\sqrt{n/(n-3)}$), reported as 90% percentile intervals. The output is deterministic.
 - With `min_sizes` + 1 or more scales, the largest scale is held out, predicted from the rest, and the error (pp) and the coverage of the 90% prediction interval are reported ([10.2](#102-v02)).
-- Runs whose best epoch is their last epoch are listed as possibly unconverged, because their accuracy, and therefore $D^*$, may be underestimated.
+- Runs whose best epoch is their last epoch are listed as possibly unconverged. Their accuracy may be underestimated, which can distort $D^*$ in either direction depending on which scales are unconverged.
 - When `target_value` is set, the report says whether the best observed run and $A_\infty$ reach it.
 
 ---

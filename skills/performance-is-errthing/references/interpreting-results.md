@@ -42,10 +42,10 @@ The `data_scaling` section (Markdown: Data Saturation) explains `data_sufficienc
 1. $D^*$ and its bootstrap interval. A wide interval means the scales observed so far do not pin $D^*$ down; say so instead of quoting the point estimate alone.
 2. A∞, the fitted asymptote. A model can saturate at low accuracy; $D^*$ never means "the target will be reached".
 3. The holdout error: the largest scale predicted from the smaller ones. A small error supports extrapolating a little; it does not validate far extrapolation.
-4. `unconverged_runs`. Runs still improving at their last epoch understate accuracy at that scale, which pulls $D^*$ down. Suggest more epochs before trusting the estimate.
+4. `unconverged_runs`. Runs still improving at their last epoch understate accuracy at that scale, which can distort $D^*$ in either direction. Suggest more epochs before trusting the estimate.
 5. With one run per scale, run-to-run noise is not separated from the trend. Suggest a second seed per scale.
 
-A value `{"greater_than": N}` (Markdown `> N images`) means $D^*$ lies beyond `max_extrapolation` × the largest observed scale. Do not quote a number. `UNKNOWN` reasons start with a code: `insufficient_scales`, `incomparable_runs` (evaluation split or training conditions differ, unrecognized `args.yaml` fields, duplicate runs), `unstable_fit` (no saturating curve), `unreadable_run`.
+A value `{"greater_than": N}` (Markdown `> N images`) means $D^*$ lies beyond `max_extrapolation` × the largest observed scale. A value `{"less_than": N}` (Markdown `< N images`) means doubling the data already gains less than `epsilon` at the smallest observed scale. In both cases, do not quote a number. `UNKNOWN` reasons start with a code: `insufficient_scales`, `incomparable_runs` (required training conditions or a run's evaluator version missing, evaluation split, evaluator version or training conditions differ, unrecognized `args.yaml` fields, duplicate runs), `unstable_fit` (no saturating curve with A∞ ≤ 100%), `unreadable_run`.
 
 ## Devices
 

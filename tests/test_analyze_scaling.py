@@ -14,6 +14,7 @@ from run_inspection import inspect_project
 
 SPLIT_HASH = "sha256:" + "a" * 64
 OTHER_HASH = "sha256:" + "b" * 64
+EVALUATOR = {"package": "ultralytics", "version": "8.4.226"}
 A_INF, A_COEF, B_EXP = 0.60, 2.0, 0.5
 SIZES = (40, 80, 120, 160, 200)
 POOL = 200
@@ -63,6 +64,7 @@ class ScalingProject:
         curve: list[float] | None = None,
         include_metric: bool = True,
         tag: str = "",
+        evaluator: dict | None = EVALUATOR,
     ) -> str:
         list_name = f"train_{size}_{offset}.txt"
         lines = [f"./images/train/img_{(offset + i) % POOL:04d}.jpg" for i in range(size)]
@@ -79,7 +81,8 @@ class ScalingProject:
                     "name": run.name, "project": str(self.root / "runs"), "save_dir": str(run), **(args or {})}
         (run / "args.yaml").write_text(yaml.safe_dump(run_args))
         results = f"runs/{run.name}/results.csv"
-        self.entries.append({"results": results, "split_hash": split_hash})
+        entry = {"results": results, "split_hash": split_hash}
+        self.entries.append(entry if evaluator is None else {**entry, "evaluator": evaluator})
         return results
 
     def write_config(self, **options) -> None:
@@ -163,6 +166,7 @@ class TestEstimate:
         assert metric["uncertainty"]["lower"] <= metric["value"] <= metric["uncertainty"]["upper"]
         assert metric["provenance"]["source"] == "scaling_runs.yaml"
         assert metric["provenance"]["conditions"]["metric_id"] == "box_map50_95"
+        assert metric["provenance"]["evaluator"] == {**EVALUATOR, "version_source": "USER_SPECIFIED"}
 
     def test_details_report_fit_and_observed_range(self, scaling_project) -> None:
         details = _full(scaling_project()).analyze().details
@@ -202,6 +206,16 @@ class TestEstimate:
                             seed=int(fraction * 10))
         details = project.analyze().details
         assert [p["images"] for p in details["points"]] == [40, 80, 120, 160, 200]
+
+    def test_d_star_below_smallest_scale_is_a_bound_not_zero(self, scaling_project) -> None:
+        project = scaling_project()
+        for size in SIZES:
+            project.add_run(size, value=0.6 - 0.02 * size ** -0.5)
+        result = project.analyze()
+        assert result.metric["status"] == "ESTIMATED"
+        assert result.metric["value"] == {"less_than": 40}
+        assert result.details["d_star_out_of_range"] is True
+        assert "smallest" in result.metric["reason"]
 
     def test_is_deterministic(self, scaling_project) -> None:
         project = _full(scaling_project())
@@ -300,6 +314,43 @@ class TestRefusals:
         project.add_run(200, args={"data": "/etc/data.yaml"})
         self._assert_unknown(project.analyze(), "unreadable_run", "data")
 
+    def test_args_without_training_conditions_are_refused(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        for entry in project.entries:
+            args_file = project.root / Path(entry["results"]).parent / "args.yaml"
+            args = yaml.safe_load(args_file.read_text())
+            args_file.write_text(yaml.safe_dump({"data": args["data"], "seed": args["seed"]}))
+        self._assert_unknown(project.analyze(), "incomparable_runs", "missing", "epochs", "imgsz")
+
+    def test_required_condition_missing_in_one_run(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        project.add_run(200, args={"lr0": None})
+        self._assert_unknown(project.analyze(), "incomparable_runs", "lr0")
+
+    def test_missing_evaluator_version(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        project.add_run(200, evaluator=None)
+        self._assert_unknown(project.analyze(), "incomparable_runs", "evaluator", "1 run")
+
+    def test_different_evaluator_versions(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        project.add_run(200, evaluator={"package": "ultralytics", "version": "8.3.40"})
+        self._assert_unknown(project.analyze(), "incomparable_runs", "evaluator")
+
+    def test_evaluator_version_range_is_rejected_by_schema(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        project.add_run(200, evaluator={"package": "ultralytics", "version": ">=8.3"})
+        with pytest.raises(ConfigError):
+            project.analyze()
+
+    def test_asymptote_above_one_is_refused(self, scaling_project) -> None:
+        project = scaling_project()
+        for size in SIZES:
+            project.add_run(size, value=1.4 - 8 * size ** -0.5)
+        result = project.analyze()
+        self._assert_unknown(result, "unstable_fit", "100%")
+        assert result.details["fit"] is None
+
     def test_accuracy_falling_with_more_data_is_unstable(self, scaling_project) -> None:
         project = scaling_project()
         for size in SIZES:
@@ -339,6 +390,30 @@ class TestReportIntegration:
         report = _inspect(project.root)
         assert schema_errors("report.schema.json", report) == []
         assert "> 800 images" in render_markdown(report)
+
+    def test_below_smallest_scale_is_schema_valid_and_rendered(self, scaling_project) -> None:
+        project = scaling_project()
+        for size in SIZES:
+            project.add_run(size, value=0.6 - 0.02 * size ** -0.5)
+        project.write_config()
+        report = _inspect(project.root)
+        assert schema_errors("report.schema.json", report) == []
+        assert "< 40 images" in render_markdown(report)
+
+    def test_unconverged_warning_does_not_claim_a_direction(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:-1])
+        project.add_run(200, curve=[0.3, 0.35, power_law(200)])
+        project.write_config()
+        markdown = render_markdown(_inspect(project.root))
+        assert "may distort D*" in markdown
+        assert "biases D* low" not in markdown
+
+    def test_asymptote_above_one_is_rejected_by_schema(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        project.write_config()
+        report = _inspect(project.root)
+        report["data_scaling"]["fit"]["a_inf"] = 1.4
+        assert schema_errors("report.schema.json", report)
 
     def test_refusal_is_schema_valid_and_listed_as_uncomputed(self, scaling_project) -> None:
         project = _full(scaling_project(), SIZES[:3])
@@ -388,6 +463,15 @@ class TestHostileInput:
         for size in SIZES:
             project.add_run(size, args={"freeze": {1: "a", "b": 2}})
         assert project.analyze().metric["status"] == "ESTIMATED"
+
+    def test_recursive_yaml_alias_is_refused_not_crashed(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        path = project.add_run(200)
+        args_file = project.root / Path(path).parent / "args.yaml"
+        args_file.write_text(args_file.read_text() + "freeze: &loop [*loop]\n")
+        result = project.analyze()
+        assert result.details["reason_code"] == "unreadable_run"
+        assert "recursive" in result.metric["reason"]
 
     def test_tiny_epsilon_does_not_overflow(self, scaling_project) -> None:
         result = _full(scaling_project()).analyze(epsilon=1e-9)

@@ -4,7 +4,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 문서 버전 | 0.1.0-draft |
+| 문서 버전 | 0.2.0-draft |
 | 대상 릴리스 | v0.1 |
 | 최종 수정 | 2026-12-01 |
 | 상태 | Draft |
@@ -348,7 +348,7 @@ $$A(2D) - A(D) \le \epsilon \quad\Longrightarrow\quad D^* = \left(\frac{a\,(1 - 
 | 데이터 규모 수 | 서로 다른 규모 ≥ `min_sizes` (기본 4). 예측 검증([10.2](#102-v02))을 하려면 ≥ `min_sizes` + 1 |
 | 학습 조건 | 모든 실험에서 동일 ([8.4.1](#841-학습-조건과-실행-식별-정보) 참조) |
 | 평가 세트 | 모든 실험에서 동일한 고정 평가 세트 (`split_hash`로 확인) |
-| 지표 | 동일한 `metric_id`와 평가기 버전 |
+| 지표 | 동일한 `metric_id`와 평가기 버전 (실험별 `evaluator`로 기록, 필수) |
 | 반복 | 규모당 seed 또는 부분집합 반복 ≥ 2 (권장, SHOULD) |
 
 단일 학습의 epoch별 성능 곡선은 데이터 규모별 성능 곡선을 대체할 수 없다.
@@ -363,6 +363,7 @@ $$A(2D) - A(D) \le \epsilon \quad\Longrightarrow\quad D^* = \left(\frac{a\,(1 - 
 | 실행 식별 정보 | `seed`, `data`, `fraction`, `name`, `project`, `save_dir`, `exist_ok`, `resume`, `device` | 비교에서 제외하고 실험별로 기록한다. `data`와 `fraction`이 실험의 $D$를 결정한다. |
 | 출력 전용 | `workers`, `cache`, `plots`, `verbose`, `save*`, `show*`, 내보내기·추론 설정 | 학습 결과에 영향을 주지 않으므로 비교에서 제외한다. |
 
+- 필수 학습 조건 `task`, `model`, `epochs`, `batch`, `imgsz`, `pretrained`, `optimizer`, `lr0`, `seed`가 하나라도 없거나 null인 실험이 있으면 `incomparable_runs`로 거부한다. 남아 있는 필드끼리만 비교하면 조건을 확인하지 못한 채 추정하게 되기 때문이다.
 - 비교 대상 필드는 허용 목록으로 관리한다. 목록에 없는 필드가 나타나면 해당 실험 묶음을 `incomparable_runs`로 거부하고 필드 이름을 사유에 포함한다.
 - 같은 데이터 규모 안의 반복 실험은 서로 다른 `seed` 또는 서로 다른 데이터 부분집합을 가져야 한다(MUST). 둘 다 같으면 중복 실험으로 간주한다.
 
@@ -380,14 +381,17 @@ target_value: 0.6            # 선택, 목표 정확도 (§8.3)
 runs:
   - results: runs/scale/p20_s0/results.csv
     split_hash: "sha256:…"   # 학습 직후 리포트의 data_profile.val_split_hash
+    evaluator: { package: ultralytics, version: 8.4.226 }   # 정확한 버전, 범위 불가
   - results: runs/scale/p20_s1/results.csv
     split_hash: "sha256:…"
+    evaluator: { package: ultralytics, version: 8.4.226 }
   # … 규모마다 반복
 ```
 
 - 각 실험의 학습 데이터량 $D$는 파일에 적지 않는다. 도구가 실험의 `args.yaml` `data`가 가리키는 데이터셋 YAML에서 train 이미지 수를 직접 세고 `fraction`을 곱한다. 따라서 규모별 data YAML과 부분집합 목록 파일은 프로젝트 안에 있어야 한다.
 - 각 실험의 성능은 `results.csv`에서 `metric_id`의 최고 epoch 값을 사용한다.
 - `split_hash`는 학습 시점의 평가 세트 근거이며, 모든 실험에서 같아야 한다.
+- `evaluator`는 그 실험의 검증 지표를 만든 패키지와 정확한 버전이다. `args.yaml`에는 기록되지 않으므로 직접 적는다. 하나라도 없거나 서로 다르면 `incomparable_runs`다.
 - 실험 수, 규모 수, 학습 조건 일치 여부는 스크립트가 검사하며, 조건을 만족하지 않으면 파일을 거부하지 않고 [8.5](#85-거절-조건)의 `UNKNOWN`과 사유를 반환한다.
 
 ### 8.5 거절 조건
@@ -395,10 +399,11 @@ runs:
 | 조건 | 결과 |
 |---|---|
 | 데이터 규모 수 < `min_sizes` | `UNKNOWN` (`insufficient_scales`) |
-| 평가 세트, 프로토콜, 지표, 평가기 버전 불일치 | `UNKNOWN` (`incomparable_runs`) |
-| $a > 0$이고 $b$가 $[0.01, 5]$ 내부에 있는 최소제곱 해가 없거나, bootstrap 재적합의 20% 초과가 실패 | `UNKNOWN` (`unstable_fit`) |
+| 필수 학습 조건 또는 실험별 평가기 버전 누락, 평가 세트·프로토콜·지표·평가기 버전 불일치 | `UNKNOWN` (`incomparable_runs`) |
+| $a > 0$, $A_\infty \le 1$이고 $b$가 $[0.01, 5]$ 내부에 있는 최소제곱 해가 없거나, bootstrap 재적합의 20% 초과가 실패 | `UNKNOWN` (`unstable_fit`) |
 | 나열된 `results.csv`, 그 `args.yaml`, 데이터셋 YAML이 없거나 프로젝트 밖에 있거나 지표 열이 없음 | `UNKNOWN` (`unreadable_run`) |
 | $D^* >$ `max_extrapolation` × 관측 최대 규모 (기본 4) | 수치 대신 `> N (관측 범위 초과)` 표시 |
+| $D^* <$ 관측 최소 규모 | 수치 대신 `< N` 표시 (관측한 가장 작은 규모에서 이미 데이터를 두 배로 늘려도 이득이 $\epsilon$ 미만) |
 
 ### 8.6 출력
 
@@ -406,7 +411,7 @@ runs:
 
 - 구간은 잔차 bootstrap(재표본 400회, 고정 seed, 잔차에 $\sqrt{n/(n-3)}$ 보정)으로 구한 90% 백분위 구간이다. 출력은 결정적이다.
 - 규모가 `min_sizes` + 1 이상이면 가장 큰 규모를 제외하고 적합해 예측하고, 오차(pp)와 90% 예측 구간의 coverage를 보고한다([10.2](#102-v02)).
-- 최고 epoch가 마지막 epoch인 실험은 미수렴 가능성으로 표시한다. 해당 실험의 정확도, 따라서 $D^*$가 과소추정될 수 있기 때문이다.
+- 최고 epoch가 마지막 epoch인 실험은 미수렴 가능성으로 표시한다. 해당 실험의 정확도가 과소추정될 수 있고, 그 영향으로 $D^*$가 왜곡될 수 있다. 어느 규모가 미수렴인지에 따라 $D^*$는 커질 수도 작아질 수도 있다.
 - `target_value`가 있으면 관측 최고 실험과 $A_\infty$가 이를 충족하는지 표시한다.
 
 ---

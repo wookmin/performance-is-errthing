@@ -16,8 +16,8 @@ except ImportError as error:  # pragma: no cover - exercised only without depend
     raise SystemExit("performance-is-errthing requires PyYAML: pip install -r scripts/requirements.txt") from error
 
 TOOL_NAME = "performance-is-errthing"
-TOOL_VERSION = "0.1.0"
-SCHEMA_VERSION = "0.1.0"
+TOOL_VERSION = "0.2.0"
+SCHEMA_VERSION = "0.2.0"
 
 PRIMARY_METRIC_DEFAULT = "box_map50_95"
 SECONDARY_METRIC_DEFAULT = "box_map50"
@@ -28,6 +28,7 @@ SCHEMA_DIR = SKILL_DIR / "assets" / "schemas"
 EXACT_VERSION_RE = re.compile(
     r"^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?(\+[A-Za-z0-9]+(\.[A-Za-z0-9]+)*)?$"
 )
+MAX_YAML_NODES = 1_000_000
 MAX_YAML_BYTES = 1_000_000
 
 SENSITIVE_NAMES = {
@@ -168,9 +169,37 @@ def load_yaml(path: Path) -> Any:
     if size > MAX_YAML_BYTES:
         raise ValueError(f"{path.name} is larger than {MAX_YAML_BYTES} bytes")
     try:
-        return yaml.safe_load(read_text(path))
+        content = yaml.safe_load(read_text(path))
     except (yaml.YAMLError, RecursionError) as error:
         raise ValueError(f"{path.name} is not valid YAML") from error
+    _check_structure(path.name, content)
+    return content
+
+
+def _children(node: Any) -> list[Any]:
+    return list(node.values()) if isinstance(node, dict) else node
+
+
+def _check_structure(name: str, content: Any) -> None:
+    """Reject self-referencing aliases, and aliases that expand to more than MAX_YAML_NODES values."""
+    sizes: dict[int, int] = {}
+    active: set[int] = set()
+    stack: list[tuple[Any, bool]] = [(content, False)]
+    while stack:
+        node, leaving = stack.pop()
+        if not isinstance(node, (dict, list)) or id(node) in sizes:
+            continue
+        if leaving:
+            active.discard(id(node))
+            sizes[id(node)] = 1 + sum(sizes.get(id(c), 1) for c in _children(node))
+            if sizes[id(node)] > MAX_YAML_NODES:
+                raise ValueError(f"{name} expands to more than {MAX_YAML_NODES} values")
+            continue
+        if id(node) in active:
+            raise ValueError(f"{name} contains a recursive YAML alias")
+        active.add(id(node))
+        stack.append((node, True))
+        stack.extend((child, False) for child in _children(node))
 
 
 def is_exact_version(version: str | None) -> bool:
