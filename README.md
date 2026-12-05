@@ -52,7 +52,7 @@ Plugin skills are namespaced, so invoke it as `/performance-is-errthing:performa
 python3 skills/performance-is-errthing/scripts/run_inspection.py --project path/to/yolo-project
 ```
 
-## Scope (v0.1)
+## Scope (v0.2)
 
 | Item | Support |
 |---|---|

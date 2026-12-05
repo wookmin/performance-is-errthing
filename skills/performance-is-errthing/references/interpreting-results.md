@@ -6,7 +6,7 @@
 |---|---|---|
 | `MEASURED` | Read or measured directly from this project | "Your training log shows…" |
 | `BENCHMARK` | A public measurement under matching conditions | "A published benchmark under the same conditions reports…" |
-| `ESTIMATED` | A statistical estimate (not produced in v0.1) | "Estimated, with the stated interval…" |
+| `ESTIMATED` | A statistical estimate (only `data_sufficiency`) | "Estimated, with the stated interval…" |
 | `UNKNOWN` | Not enough evidence to compute | "This could not be computed because… It needs…" |
 
 ## Comparability
@@ -31,7 +31,7 @@ When comparability is `PARTIAL` or `NOT_COMPARABLE`, the metric's `reason` field
 | `gpu_memory_used` | GPU memory in use on the analysis host now | The analysis host may not be the training or deployment device |
 | `gpu_compute_activity` | Mean `utilization.gpu` over the samples | Time with a kernel running, **not** efficiency vs peak compute |
 | `throughput` | User-reported fps from `inspector.yaml` | Compared only when device, imgsz, precision, batch, and pre/post-processing all match |
-| `runtime_compatibility` | Checks on declared package versions | `operators` is always `UNVERIFIED` in v0.1 |
+| `runtime_compatibility` | Checks on declared package versions | `operators` is always `UNVERIFIED` |
 
 If the primary metric was overridden in `inspector.yaml`, the report says so; mention it.
 

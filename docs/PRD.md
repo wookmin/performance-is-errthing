@@ -5,7 +5,7 @@
 | 항목 | 내용 |
 |---|---|
 | 문서 버전 | 0.2.0-draft |
-| 대상 릴리스 | v0.1 |
+| 대상 릴리스 | v0.2 |
 | 최종 수정 | 2026-12-01 |
 | 상태 | Draft |
 
@@ -97,7 +97,7 @@ v0.1 리포트는 연구 데이터베이스와 포화 규모 추정 없이 완�
 
 ### 3.2 지원 환경
 
-| 항목 | v0.1 지원 |
+| 항목 | v0.2 지원 (v0.1과 동일) |
 |---|---|
 | 작업 유형 | Object Detection |
 | 프레임워크 | `ultralytics` 8.x (YOLOv8, YOLO11) |
@@ -184,7 +184,7 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 
 `box_map50_95`는 탐지 성공과 박스 위치 정확도를 함께 반영하므로 범용 기본값으로 사용한다. `box_map50`은 위치 요구 조건이 완화된 관점을 제공하나, 클래스 일치와 IoU ≥ 0.50을 여전히 요구하며 정밀도–재현율 성능을 요약한다는 점에서 단순한 "탐지 여부" 지표가 아니다.
 
-누락된 객체가 주요 관심사인 경우, 배포 신뢰도 임계값에서의 클래스별 재현율을 확인하는 것이 적합하다. v0.1은 기존 평가 결과에 해당 값이 포함된 경우에만 이를 표시하며, 직접 계산하지 않는다.
+누락된 객체가 주요 관심사인 경우, 배포 신뢰도 임계값에서의 클래스별 재현율을 확인하는 것이 적합하다. v0.2까지는 기존 평가 결과에 해당 값이 포함된 경우에만 이를 표시하며, 직접 계산하지 않는다.
 
 ### 6.2 정확도 지표 규칙
 
@@ -215,7 +215,7 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 
 버전은 다음 우선순위로 확인하며, 사용한 출처를 기록한다.
 
-1. 학습 결과물에 기록된 버전 — 체크포인트를 로딩하지 않고 읽을 수 있는 경우에 한한다. v0.1의 Ultralytics 결과물에는 해당 정보가 없으므로 사용하지 않는다.
+1. 학습 결과물에 기록된 버전 — 체크포인트를 로딩하지 않고 읽을 수 있는 경우에 한한다. Ultralytics 결과물에는 해당 정보가 없으므로 사용하지 않는다.
 2. 잠금 파일(`uv.lock`, `poetry.lock`, 고정된 `requirements.txt` 등)
 3. 설치된 패키지의 메타데이터(`*.dist-info/METADATA`) — 파일 읽기만 허용하며 import는 하지 않는다
 4. 위 방법으로 확인할 수 없으면 `UNKNOWN`
@@ -231,11 +231,11 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 | Model Performance | `box_map50_95`, `box_map50` | ratio | MEASURED, BENCHMARK, UNKNOWN | 값, 기준값, `gap_pp` | `results.csv`에 해당 열 존재 | 로그 또는 열 누락, 파일 손상 |
 | Per-class Recall | `box_recall_per_class` | ratio_by_class | MEASURED, UNKNOWN | 클래스별 재현율과 신뢰도 임계값 | 기존 평가 결과에 포함 | 근거 없음 |
 | Training Convergence | `training_convergence` | state (`MET` / `NOT_MET`) | MEASURED, UNKNOWN | 충족 / 미충족 / 판단 불가(`UNKNOWN`) | epoch 수 ≥ `min_epochs` | epoch 부족, 로그 손상 |
-| Data Sufficiency | `data_sufficiency` | ratio | UNKNOWN (v0.1) | v0.1에서는 항상 `UNKNOWN` | — | 사유: 데이터 규모별 실험 결과 없음 |
+| Data Sufficiency | `data_sufficiency` | images | ESTIMATED, UNKNOWN | $D^*$ 학습 이미지 수와 bootstrap 구간, 관측 범위 밖이면 `> N` / `< N` | `scaling_runs.yaml`의 비교 가능한 다중 규모 실험 ([8](#8-데이터-포화-규모-추정-v02)) | [8.5](#85-거절-조건)의 거절 조건 (v0.1에서는 항상 `UNKNOWN`) |
 | Memory Utilization | `gpu_memory_used` | GiB | MEASURED, UNKNOWN | 사용량과 측정 시각. 용량은 장치 정보에 기록 | GPU 조회 가능 | 장치 접근 불가 |
 | Compute Activity | `gpu_compute_activity` | ratio | MEASURED, UNKNOWN | `utilization.gpu`, 샘플 횟수 및 간격 | GPU 조회 가능 | 장치 접근 불가 |
 | Throughput | `throughput` | fps | MEASURED, BENCHMARK, UNKNOWN | 현재 fps, 기준 fps, `gap_fps` | [6.3](#63-비교-가능-조건)의 처리속도 조건 충족 | 조건 불일치 또는 미기재 |
-| Runtime Compatibility | `runtime_compatibility` | state_by_check | MEASURED, UNKNOWN | 확인 항목별 `SUPPORTED` / `UNSUPPORTED` / `UNVERIFIED` | 선언된 버전 간 대조 | 연산자 수준 호환성은 v0.1에서 항상 `UNVERIFIED` |
+| Runtime Compatibility | `runtime_compatibility` | state_by_check | MEASURED, UNKNOWN | 확인 항목별 `SUPPORTED` / `UNSUPPORTED` / `UNVERIFIED` | 선언된 버전 간 대조 | 연산자 수준 호환성은 v0.2까지 항상 `UNVERIFIED` |
 
 데이터 프로파일(split별 개수, 클래스 분포, 라벨 오류)은 지표가 아니며 리포트의 `data_profile` 섹션에 기록한다. split 간 중복은 `leakage_findings`에 기록한다([6.7](#67-데이터-누수-점검)).
 
@@ -457,6 +457,17 @@ runs:
 | 구간 신뢰도 | 실측값이 예측 구간에 포함되는 비율(coverage)을 보고한다. |
 | 실측 검증 | 기준 프로젝트에서 데이터 규모 5단계 이상(예: 20 / 40 / 60 / 80 / 100%) × seed 2회 이상의 실험으로 검증한다. |
 
+**실측 결과 (2026-12-05).** PASCAL VOC2007 trainval의 학습 5,011장을 20 / 40 / 60 / 80 / 100%로 나누고, 고정 검증 1,000장에서 seed 0과 1로 학습했다(10회. yolo11n 사전학습, 30 epoch, imgsz 320, batch 16, Ultralytics 8.4.226, MPS).
+
+| 항목 | seed 0 (5회) | seed 0·1 (10회) |
+|---|---|---|
+| D* (90% 구간) | 6,507장 (3,501–49,653) | 5,228장 (3,036–20,002) |
+| A∞ (`box_map50_95`) | 55.3% | 54.8% (52.8–59.9%) |
+| 5,011장 제외 예측 오차 | +0.42pp | +0.35pp (예측 52.71%, 실측 평균 52.36%) |
+| 90% 예측 구간 coverage | 1/1 | 2/2 |
+
+한계: 10회 중 6회는 마지막 epoch가 최고 epoch여서 더 학습하면 정확도가 오를 수 있다(보고서가 경고로 표시). 데이터셋 하나, 제외 규모 하나에 대한 결과이므로 일반적인 정확도를 보장하지 않는다.
+
 ---
 
 ## 11. 미결정 사항
@@ -466,7 +477,7 @@ runs:
 | 기본 정확도 지표 | **결정**: `box_map50_95` (보조 `box_map50`) |
 | 수렴 판정 기본값(`window`, `delta`)의 실측 기반 조정 | 미결정 |
 | `inspector.yaml` 스키마 상세 | **결정**: [`schemas/inspector-config.schema.json`](../skills/performance-is-errthing/assets/schemas/inspector-config.schema.json) |
-| 최소 Python 버전 및 의존성 | **결정**: Python ≥ 3.10. 필수 PyYAML, jsonschema / v0.2 선택(`fit`) NumPy, SciPy |
+| 최소 Python 버전 및 의존성 | **결정**: Python ≥ 3.10. 필수 PyYAML, jsonschema. v0.2 포화 추정은 표준 라이브러리만 사용 (NumPy, SciPy 불필요) |
 | 라이선스 | **결정**: MIT |
 
 ---

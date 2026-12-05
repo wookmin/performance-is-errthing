@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Document version | 0.2.0-draft |
-| Target release | v0.1 |
+| Target release | v0.2 |
 | Last updated | 2026-12-01 |
 | Status | Draft |
 
@@ -97,7 +97,7 @@ The v0.1 report MUST be complete without the research database or saturation est
 
 ### 3.2 Supported Environment
 
-| Item | v0.1 support |
+| Item | v0.2 support (same as v0.1) |
 |---|---|
 | Task | Object Detection |
 | Framework | `ultralytics` 8.x (YOLOv8, YOLO11) |
@@ -184,7 +184,7 @@ The Skill MUST:
 
 `box_map50_95` reflects both detection and box localization, which makes it a suitable general-purpose default. `box_map50` offers a view under a more lenient localization requirement. It is not simply a "was the object detected" metric: it still requires a matching class and IoU ≥ 0.50, and it summarizes precision–recall performance.
 
-When missed objects are the main concern, per-class recall at the deployed confidence threshold is the appropriate measure. v0.1 reports this value only when existing evaluation results include it, and does not compute it.
+When missed objects are the main concern, per-class recall at the deployed confidence threshold is the appropriate measure. Through v0.2, the tool reports this value only when existing evaluation results include it, and does not compute it.
 
 ### 6.2 Accuracy Metric Rules
 
@@ -215,7 +215,7 @@ The evaluator MUST be recorded as a package name and an **exact version**, becau
 
 The version is resolved in the following order of precedence, and the source used is recorded:
 
-1. The version recorded in the training artifacts, only when it can be read without loading a checkpoint. Ultralytics artifacts in v0.1 do not record it, so this source is not used.
+1. The version recorded in the training artifacts, only when it can be read without loading a checkpoint. Ultralytics artifacts do not record it, so this source is not used.
 2. Lock files (`uv.lock`, `poetry.lock`, pinned `requirements.txt`, etc.)
 3. Installed package metadata (`*.dist-info/METADATA`), read as a file only and never imported
 4. `UNKNOWN` if none of the above is available
@@ -231,11 +231,11 @@ A report may contain only the `metric_id`s below. The allowed unit, values, and 
 | Model Performance | `box_map50_95`, `box_map50` | ratio | MEASURED, BENCHMARK, UNKNOWN | Value, baseline, `gap_pp` | The column exists in `results.csv` | Log or column missing, file corrupted |
 | Per-class Recall | `box_recall_per_class` | ratio_by_class | MEASURED, UNKNOWN | Recall per class with the confidence threshold | Included in existing evaluation results | No evidence |
 | Training Convergence | `training_convergence` | state (`MET` / `NOT_MET`) | MEASURED, UNKNOWN | Met / Not met / Undetermined (`UNKNOWN`) | Epoch count ≥ `min_epochs` | Too few epochs, corrupted log |
-| Data Sufficiency | `data_sufficiency` | ratio | UNKNOWN (v0.1) | Always `UNKNOWN` in v0.1 | — | Reason: no multi-scale experiment results |
+| Data Sufficiency | `data_sufficiency` | images | ESTIMATED, UNKNOWN | $D^*$ in training images with a bootstrap interval; `> N` / `< N` outside the observed range | Comparable multi-scale runs in `scaling_runs.yaml` ([8](#8-data-saturation-estimation-v02)) | Refusal conditions in [8.5](#85-refusal-conditions) (always `UNKNOWN` in v0.1) |
 | Memory Utilization | `gpu_memory_used` | GiB | MEASURED, UNKNOWN | Used memory and timestamp; capacity is recorded in the device profile | GPU query available | Device inaccessible |
 | Compute Activity | `gpu_compute_activity` | ratio | MEASURED, UNKNOWN | `utilization.gpu`, sample count and interval | GPU query available | Device inaccessible |
 | Throughput | `throughput` | fps | MEASURED, BENCHMARK, UNKNOWN | Current fps, baseline fps, `gap_fps` | Throughput conditions in [6.3](#63-comparability-conditions) are met | Conditions mismatched or not stated |
-| Runtime Compatibility | `runtime_compatibility` | state_by_check | MEASURED, UNKNOWN | `SUPPORTED` / `UNSUPPORTED` / `UNVERIFIED` per check | Declared versions cross-checked | Operator-level compatibility is always `UNVERIFIED` in v0.1 |
+| Runtime Compatibility | `runtime_compatibility` | state_by_check | MEASURED, UNKNOWN | `SUPPORTED` / `UNSUPPORTED` / `UNVERIFIED` per check | Declared versions cross-checked | Operator-level compatibility is always `UNVERIFIED` through v0.2 |
 
 The data profile (counts per split, class distribution, label errors) is not a metric; it is recorded in the report's `data_profile` section. Cross-split duplicates are recorded in `leakage_findings` ([6.7](#67-data-leakage-checks)).
 
@@ -457,6 +457,17 @@ runs:
 | Interval reliability | Report the fraction of measured values that fall within the prediction interval (coverage). |
 | Empirical validation | Validate on a reference project with at least 5 data scales (e.g. 20 / 40 / 60 / 80 / 100%) × at least 2 seeds. |
 
+**Empirical result (2026-12-05).** The 5,011 training images of PASCAL VOC2007 trainval were subset to 20 / 40 / 60 / 80 / 100% and trained with seeds 0 and 1 against a fixed 1,000-image validation set (10 runs; pretrained yolo11n, 30 epochs, imgsz 320, batch 16, Ultralytics 8.4.226, MPS).
+
+| Item | Seed 0 (5 runs) | Seeds 0 and 1 (10 runs) |
+|---|---|---|
+| D* (90% interval) | 6,507 images (3,501–49,653) | 5,228 images (3,036–20,002) |
+| A∞ (`box_map50_95`) | 55.3% | 54.8% (52.8–59.9%) |
+| Error predicting 5,011 images with it held out | +0.42pp | +0.35pp (predicted 52.71%, measured mean 52.36%) |
+| 90% prediction interval coverage | 1/1 | 2/2 |
+
+Limits: in 6 of the 10 runs the best epoch was the last, so longer training could raise their accuracy (the report flags this). This is one dataset and one held-out scale; it does not establish accuracy in general.
+
 ---
 
 ## 11. Open Questions
@@ -466,7 +477,7 @@ runs:
 | Primary accuracy metric | **Decided**: `box_map50_95` (secondary `box_map50`) |
 | Empirical tuning of convergence defaults (`window`, `delta`) | Open |
 | Detailed `inspector.yaml` schema | **Decided**: [`schemas/inspector-config.schema.json`](../skills/performance-is-errthing/assets/schemas/inspector-config.schema.json) |
-| Minimum Python version and dependencies | **Decided**: Python ≥ 3.10. Required: PyYAML, jsonschema / optional for v0.2 (`fit`): NumPy, SciPy |
+| Minimum Python version and dependencies | **Decided**: Python ≥ 3.10. Required: PyYAML, jsonschema. The v0.2 saturation fit uses only the standard library (no NumPy or SciPy) |
 | License | **Decided**: MIT |
 
 ---
