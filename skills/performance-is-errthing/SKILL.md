@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires Python 3.10+ with PyYAML and jsonschema. Full hardware detection requires Linux and nvidia-smi.
 argument-hint: "[project-dir]"
 metadata:
-  version: "0.2.0"
+  version: "0.2.1"
 ---
 
 # performance-is-errthing

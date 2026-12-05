@@ -2,7 +2,7 @@
 
 Read-only, evidence-based performance diagnostics for AI projects, packaged as a [Claude Code skill](https://code.claude.com/docs/en/skills).
 
-> **Status: 0.2.0 (released 2026-12-05).** Supports Ultralytics YOLO object detection projects.
+> **Status: 0.2.1 (released 2026-12-05).** Supports Ultralytics YOLO object detection projects.
 
 ## What it does
 

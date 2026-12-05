@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-05
+
+### Fixed
+
+- The plugin failed to load after `/plugin install` because both `plugin.json` and the marketplace entry declared its components. The marketplace entry no longer lists `skills` or sets `strict: false`; the skill is found in the default `skills/` directory. The report `schema_version` stays `0.2.0`.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added
