@@ -128,6 +128,11 @@ class TestFitPowerLaw:
     def test_flat_accuracy_cannot_be_fitted(self) -> None:
         assert fit_power_law([(d, 0.5) for d in (100, 200, 400, 800)]) is None
 
+    def test_asymptote_of_exactly_one_is_accepted(self) -> None:
+        fit = fit_power_law([(d, 1 - 0.8 / d) for d in (40, 80, 120, 160, 200)])
+        assert fit is not None
+        assert fit.a_inf == 1.0
+
     def test_needs_two_distinct_sizes(self) -> None:
         assert fit_power_law([(100, 0.4), (100, 0.41), (100, 0.42)]) is None
 
@@ -472,6 +477,17 @@ class TestHostileInput:
         result = project.analyze()
         assert result.details["reason_code"] == "unreadable_run"
         assert "recursive" in result.metric["reason"]
+
+    def test_deeply_nested_argument_is_refused_not_crashed(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        path = project.add_run(200)
+        args_file = project.root / Path(path).parent / "args.yaml"
+        chain = ["a0: &a0 [x]"] + [f"a{i}: &a{i} [*a{i - 1}]" for i in range(1, 600)]
+        text = args_file.read_text() + "\n".join(f"_{line}" for line in chain[:-1]) + "\n"
+        args_file.write_text(text + "freeze: [*a598]\n")
+        result = project.analyze()
+        assert result.details["reason_code"] == "unreadable_run"
+        assert "nested" in result.metric["reason"]
 
     def test_tiny_epsilon_does_not_overflow(self, scaling_project) -> None:
         result = _full(scaling_project()).analyze(epsilon=1e-9)

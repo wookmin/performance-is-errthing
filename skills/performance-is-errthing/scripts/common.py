@@ -29,6 +29,7 @@ EXACT_VERSION_RE = re.compile(
     r"^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?(\+[A-Za-z0-9]+(\.[A-Za-z0-9]+)*)?$"
 )
 MAX_YAML_NODES = 1_000_000
+MAX_YAML_DEPTH = 100
 MAX_YAML_BYTES = 1_000_000
 
 SENSITIVE_NAMES = {
@@ -181,8 +182,9 @@ def _children(node: Any) -> list[Any]:
 
 
 def _check_structure(name: str, content: Any) -> None:
-    """Reject self-referencing aliases, and aliases that expand to more than MAX_YAML_NODES values."""
+    """Reject self-referencing aliases, and content that expands beyond MAX_YAML_NODES values or MAX_YAML_DEPTH levels."""
     sizes: dict[int, int] = {}
+    depths: dict[int, int] = {}
     active: set[int] = set()
     stack: list[tuple[Any, bool]] = [(content, False)]
     while stack:
@@ -191,9 +193,13 @@ def _check_structure(name: str, content: Any) -> None:
             continue
         if leaving:
             active.discard(id(node))
-            sizes[id(node)] = 1 + sum(sizes.get(id(c), 1) for c in _children(node))
+            children = _children(node)
+            sizes[id(node)] = 1 + sum(sizes.get(id(c), 1) for c in children)
+            depths[id(node)] = 1 + max((depths.get(id(c), 0) for c in children), default=0)
             if sizes[id(node)] > MAX_YAML_NODES:
                 raise ValueError(f"{name} expands to more than {MAX_YAML_NODES} values")
+            if depths[id(node)] > MAX_YAML_DEPTH:
+                raise ValueError(f"{name} is nested more than {MAX_YAML_DEPTH} levels deep")
             continue
         if id(node) in active:
             raise ValueError(f"{name} contains a recursive YAML alias")

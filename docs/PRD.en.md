@@ -400,7 +400,7 @@ runs:
 |---|---|
 | Number of data scales < `min_sizes` | `UNKNOWN` (`insufficient_scales`) |
 | A required training condition or a run's evaluator version is missing, or the evaluation set, protocol, metric, or evaluator version differs | `UNKNOWN` (`incomparable_runs`) |
-| No least-squares minimum with $a > 0$, $A_\infty \le 1$, and $b$ strictly inside $[0.01, 5]$, or more than 20% of bootstrap refits fail | `UNKNOWN` (`unstable_fit`) |
+| No least-squares minimum with $a > 0$, $A_\infty \le 1$ (floating-point tolerance $10^{-9}$; accepted values are clamped to 1), and $b$ strictly inside $[0.01, 5]$, or more than 20% of bootstrap refits fail | `UNKNOWN` (`unstable_fit`) |
 | A listed `results.csv`, its `args.yaml`, or the dataset YAML is missing, outside the project, or lacks the metric | `UNKNOWN` (`unreadable_run`) |
 | $D^* >$ `max_extrapolation` × largest observed size (default 4) | Show `> N (beyond observed range)` instead of a value |
 | $D^* <$ smallest observed size | Show `< N` instead of a value (doubling the data already gains less than $\epsilon$ at the smallest observed size) |

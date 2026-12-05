@@ -6,7 +6,7 @@ import math
 import random
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,7 @@ INTERVAL_LEVEL = 0.9
 MAX_BOOTSTRAP_FAILURES = 0.2
 SAFE_FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 MAX_ACCURACY = 1.0
+ACCURACY_TOLERANCE = 1e-9
 REQUIRED_FIELDS = ("task", "model", "epochs", "batch", "imgsz", "pretrained", "optimizer", "lr0", "seed")
 
 IDENTITY_FIELDS = frozenset({"seed", "data", "fraction", "name", "project", "save_dir", "exist_ok", "resume", "device"})
@@ -130,7 +131,9 @@ def fit_power_law(points: Sequence[tuple[float, float]]) -> PowerLaw | None:
         else:
             left = c
     fit = _fit_fixed_b(points, (left + right) / 2)
-    return fit if fit is not None and fit.a_inf <= MAX_ACCURACY else None
+    if fit is None or fit.a_inf > MAX_ACCURACY + ACCURACY_TOLERANCE:
+        return None
+    return replace(fit, a_inf=min(fit.a_inf, MAX_ACCURACY))
 
 
 def _load_config(root: Path) -> dict[str, Any] | None:

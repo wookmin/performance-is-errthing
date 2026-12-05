@@ -121,6 +121,13 @@ class TestMalformedProjectFiles:
         with pytest.raises(ValueError, match="expands"):
             load_yaml(path)
 
+    def test_deeply_chained_aliases_are_rejected(self, tmp_path: Path) -> None:
+        lines = ["l0: &l0 [x]"] + [f"l{i}: &l{i} [*l{i - 1}]" for i in range(1, 600)]
+        path = tmp_path / "deep.yaml"
+        path.write_text("\n".join(lines) + "\n")
+        with pytest.raises(ValueError, match="nested"):
+            load_yaml(path)
+
     def test_shared_alias_without_cycle_is_accepted(self, tmp_path: Path) -> None:
         path = tmp_path / "shared.yaml"
         path.write_text("a: &shared [1, 2]\nb: *shared\n")

@@ -400,7 +400,7 @@ runs:
 |---|---|
 | 데이터 규모 수 < `min_sizes` | `UNKNOWN` (`insufficient_scales`) |
 | 필수 학습 조건 또는 실험별 평가기 버전 누락, 평가 세트·프로토콜·지표·평가기 버전 불일치 | `UNKNOWN` (`incomparable_runs`) |
-| $a > 0$, $A_\infty \le 1$이고 $b$가 $[0.01, 5]$ 내부에 있는 최소제곱 해가 없거나, bootstrap 재적합의 20% 초과가 실패 | `UNKNOWN` (`unstable_fit`) |
+| $a > 0$, $A_\infty \le 1$(부동소수점 허용 오차 $10^{-9}$, 허용 시 1로 정규화)이고 $b$가 $[0.01, 5]$ 내부에 있는 최소제곱 해가 없거나, bootstrap 재적합의 20% 초과가 실패 | `UNKNOWN` (`unstable_fit`) |
 | 나열된 `results.csv`, 그 `args.yaml`, 데이터셋 YAML이 없거나 프로젝트 밖에 있거나 지표 열이 없음 | `UNKNOWN` (`unreadable_run`) |
 | $D^* >$ `max_extrapolation` × 관측 최대 규모 (기본 4) | 수치 대신 `> N (관측 범위 초과)` 표시 |
 | $D^* <$ 관측 최소 규모 | 수치 대신 `< N` 표시 (관측한 가장 작은 규모에서 이미 데이터를 두 배로 늘려도 이득이 $\epsilon$ 미만) |
