@@ -439,3 +439,15 @@ class TestTrendDetection:
         rows = [{"metrics/mAP50-95(B)": 0.5, "val/box_loss": v, "val/cls_loss": 0.0, "val/dfl_loss": 0.0} for v in losses]
         metric = convergence_metric(rows, "box_map50_95", self.PARAMS, "r.csv")
         assert metric["provenance"]["conditions"]["overfitting_suspected"] is True
+
+
+def test_jsonschema_without_referencing_exits_with_install_hint(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    from common import schema_errors, schema_registry
+
+    schema_registry.cache_clear()
+    monkeypatch.setitem(sys.modules, "referencing", None)
+    with pytest.raises(SystemExit, match=r"jsonschema>=4\.18"):
+        schema_errors("inspector-config.schema.json", {})
+    schema_registry.cache_clear()

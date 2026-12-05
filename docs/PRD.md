@@ -477,7 +477,7 @@ runs:
 | 기본 정확도 지표 | **결정**: `box_map50_95` (보조 `box_map50`) |
 | 수렴 판정 기본값(`window`, `delta`)의 실측 기반 조정 | 미결정 |
 | `inspector.yaml` 스키마 상세 | **결정**: [`schemas/inspector-config.schema.json`](../skills/performance-is-errthing/assets/schemas/inspector-config.schema.json) |
-| 최소 Python 버전 및 의존성 | **결정**: Python ≥ 3.10. 필수 PyYAML, jsonschema. v0.2 포화 추정은 표준 라이브러리만 사용 (NumPy, SciPy 불필요) |
+| 최소 Python 버전 및 의존성 | **결정**: Python ≥ 3.10. 필수 PyYAML, jsonschema ≥ 4.18. v0.2 포화 추정은 표준 라이브러리만 사용 (NumPy, SciPy 불필요) |
 | 라이선스 | **결정**: MIT |
 
 ---

@@ -477,7 +477,7 @@ Limits: in 6 of the 10 runs the best epoch was the last, so longer training coul
 | Primary accuracy metric | **Decided**: `box_map50_95` (secondary `box_map50`) |
 | Empirical tuning of convergence defaults (`window`, `delta`) | Open |
 | Detailed `inspector.yaml` schema | **Decided**: [`schemas/inspector-config.schema.json`](../skills/performance-is-errthing/assets/schemas/inspector-config.schema.json) |
-| Minimum Python version and dependencies | **Decided**: Python ≥ 3.10. Required: PyYAML, jsonschema. The v0.2 saturation fit uses only the standard library (no NumPy or SciPy) |
+| Minimum Python version and dependencies | **Decided**: Python ≥ 3.10. Required: PyYAML, jsonschema ≥ 4.18. The v0.2 saturation fit uses only the standard library (no NumPy or SciPy) |
 | License | **Decided**: MIT |
 
 ---

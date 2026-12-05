@@ -29,10 +29,10 @@ Plus a dataset profile, train/val leakage checks, device profiles for the analys
 
 ## Installation
 
-Requires Python 3.10+ with `PyYAML` and `jsonschema`:
+Requires Python 3.10+ with `PyYAML` and `jsonschema` 4.18 or later (older distribution packages such as Ubuntu 24.04's `python3-jsonschema` are too old):
 
 ```bash
-pip install PyYAML jsonschema
+pip install PyYAML "jsonschema>=4.18"
 ```
 
 **As a plugin:**

@@ -222,9 +222,10 @@ def schema_registry() -> Any:
 
 def schema_errors(schema_file: str, instance: Any) -> list[str]:
     try:
+        import referencing  # noqa: F401  # shipped with jsonschema 4.18+
         from jsonschema import Draft202012Validator, FormatChecker
-    except ImportError as error:  # pragma: no cover - exercised only without dependencies
-        raise SystemExit("performance-is-errthing requires jsonschema: pip install -r scripts/requirements.txt") from error
+    except ImportError as error:
+        raise SystemExit("performance-is-errthing requires jsonschema>=4.18: pip install -r scripts/requirements.txt") from error
 
     schema = json.loads((SCHEMA_DIR / schema_file).read_text())
     validator = Draft202012Validator(schema, registry=schema_registry(), format_checker=FormatChecker())
