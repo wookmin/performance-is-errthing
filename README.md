@@ -1,76 +1,215 @@
-# performance-is-errthing
+<h1 align="center">performance-is-errthing</h1>
 
-Read-only, evidence-based performance diagnostics for AI projects, packaged as a [Claude Code skill](https://code.claude.com/docs/en/skills).
+<p align="center">
+  Read-only, evidence-based performance diagnostics for Ultralytics YOLO projects, packaged as a <a href="https://code.claude.com/docs/en/skills">Claude Code skill</a>.
+</p>
 
-> **Status: 0.2.3 (released 2026-12-06).** Supports Ultralytics YOLO object detection projects.
+<p align="center">
+  <a href="https://github.com/wookmin/performance-is-errthing/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/wookmin/performance-is-errthing/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/wookmin/performance-is-errthing/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/wookmin/performance-is-errthing"></a>
+  <img alt="Python" src="https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
+</p>
 
-## What it does
+---
 
-Ask Claude about your model's performance, or run the slash command (`/performance-is-errthing:performance-is-errthing` when installed as a plugin, `/performance-is-errthing` when installed as a personal skill). The skill analyzes the project's data, training results, and execution environment, and reports the gap to a baseline **only for items backed by comparable evidence**.
+**performance-is-errthing** answers *"how well is my model doing, and what is holding it back?"* with numbers you can trace. It inspects a YOLO project's dataset, training logs, and hardware, and compares against a baseline only when the evaluation conditions provably match. When the evidence is missing or incomparable, it says so instead of guessing.
 
-- **Deterministic.** Python scripts collect and compute every value; Claude only explains the resulting report.
-- **Evidence attached.** Every value carries its source, measurement conditions, evaluator version, and method.
-- **No composite score.** Metrics with different units are reported separately.
-- **Refuses when unsure.** Missing or incomparable evidence yields `UNKNOWN` with a reason and the input it needs.
-- **Read-only.** It never imports project code, loads checkpoints, installs packages, runs training or inference, or writes into the project.
+> **Current release:** 0.2.3 (2026-12-06). See the [changelog](CHANGELOG.md).
 
-### Example output
+## Contents
 
-```
-| Metric               | Value                                         | Status   | Comparability   |
-|----------------------|-----------------------------------------------|----------|-----------------|
-| box_map50_95         | current 82.0%, baseline 85.2%, gap −3.2pp     | MEASURED | SAME_CONDITIONS |
-| training_convergence | NOT_MET                                       | MEASURED | N/A             |
-| data_sufficiency     | —                                             | UNKNOWN  | N/A             |
-| gpu_compute_activity | 78.0%                                         | MEASURED | N/A             |
-```
+- [Principles](#principles)
+- [Quick start](#quick-start)
+- [Installation](#installation)
+- [Usage](#usage)
+- [What it reports](#what-it-reports)
+- [Configuration](#configuration)
+- [Supported environments](#supported-environments)
+- [Security model](#security-model)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+- [License](#license)
 
-Plus a dataset profile, train/val leakage checks, device profiles for the analysis host, training device, and deployment device, and observations written as *fact → possible causes → how to verify*.
+## Principles
 
-## Installation
+| Principle | What it means in practice |
+|---|---|
+| **Deterministic** | Python scripts collect and compute every value. Claude only explains the finished report. |
+| **Evidence attached** | Every value records its source file, measurement conditions, evaluator version, and method. |
+| **Comparable or nothing** | A gap to a baseline is reported only when the metric, evaluator version, evaluation split, and conditions match. Otherwise the comparison is `PARTIAL` or `NOT_COMPARABLE`, with the reason. |
+| **No composite score** | Metrics with different units are reported separately and never blended into a single grade. |
+| **Refuses when unsure** | Missing or unusable evidence yields `UNKNOWN`, the reason, and the input needed to compute it. |
+| **Read-only** | It never imports project code, loads checkpoints, installs packages, runs training or inference, or writes into the project. |
 
-Requires Python 3.10+ with `PyYAML` and `jsonschema` 4.18 or later (older distribution packages such as Ubuntu 24.04's `python3-jsonschema` are too old):
+## Quick start
 
 ```bash
 pip install PyYAML "jsonschema>=4.18"
 ```
 
-**As a plugin:**
+Then, in Claude Code:
 
 ```
 /plugin marketplace add wookmin/performance-is-errthing
 /plugin install performance-is-errthing@performance-is-errthing
 ```
 
-Plugin skills are namespaced, so invoke it as `/performance-is-errthing:performance-is-errthing`.
+Restart Claude Code, open your YOLO project, and ask *"How is my model performing?"*, or run:
 
-**As a personal skill:** copy `skills/performance-is-errthing/` into `~/.claude/skills/`, then invoke it as `/performance-is-errthing`.
+```
+/performance-is-errthing:performance-is-errthing
+```
 
-**Without Claude Code:**
+## Installation
+
+### Requirements
+
+- Python 3.10 or later
+- [`PyYAML`](https://pypi.org/project/PyYAML/) 6.0+ and [`jsonschema`](https://pypi.org/project/jsonschema/) 4.18+
+
+> [!NOTE]
+> Some distribution packages are too old. Ubuntu 24.04's `python3-jsonschema`, for example, predates 4.18. Install from PyPI with the command above, or with `pip install -r skills/performance-is-errthing/scripts/requirements.txt`.
+
+### Option 1: Claude Code plugin (recommended)
+
+```
+/plugin marketplace add wookmin/performance-is-errthing
+/plugin install performance-is-errthing@performance-is-errthing
+```
+
+Plugin skills are namespaced, so the command is `/performance-is-errthing:performance-is-errthing`. To upgrade later:
+
+```bash
+claude plugin marketplace update performance-is-errthing
+```
+
+```bash
+claude plugin update performance-is-errthing@performance-is-errthing
+```
+
+### Option 2: Personal skill
+
+```bash
+git clone https://github.com/wookmin/performance-is-errthing.git
+```
+
+```bash
+cp -R performance-is-errthing/skills/performance-is-errthing ~/.claude/skills/
+```
+
+The command is then `/performance-is-errthing`. Install either the plugin or the personal skill, not both, or the skill appears twice.
+
+### Option 3: Command line, without Claude Code
 
 ```bash
 python3 skills/performance-is-errthing/scripts/run_inspection.py --project path/to/yolo-project
 ```
 
-## Scope (v0.2)
+## Usage
+
+The skill runs when you ask Claude about model accuracy, training convergence, dataset problems or leakage, or hardware use, or when you invoke the command directly. It passes an optional project directory to the analysis script, which prints a Markdown report; Claude then walks you through it.
+
+Command-line options:
+
+| Option | Default | Description |
+|---|---|---|
+| `--project PATH` | current directory | Root of the YOLO project to analyze |
+| `--json` | off | Print the JSON report instead of Markdown |
+| `--output FILE` | none | Also write the JSON report to `FILE`. Must be outside the project. |
+| `--gpu-samples N` | `3` | Number of `nvidia-smi` samples |
+| `--gpu-interval SECONDS` | `1.0` | Seconds between GPU samples |
+
+Exit codes: `0` success, `2` invalid arguments or configuration, `3` internal schema validation failure.
+
+## What it reports
+
+### Example
+
+```
+| Metric               | Value                                     | Status    | Comparability   |
+|----------------------|-------------------------------------------|-----------|-----------------|
+| box_map50_95         | current 82.0%, baseline 85.2%, gap −3.2pp | MEASURED  | SAME_CONDITIONS |
+| training_convergence | NOT_MET                                   | MEASURED  | N/A             |
+| data_sufficiency     | 5228 images                               | ESTIMATED | N/A             |
+| gpu_compute_activity | 78.0%                                     | MEASURED  | N/A             |
+```
+
+Each report also contains a dataset profile, train/val leakage findings, device profiles, and observations written as **fact → possible causes → how to verify**:
+
+```
+### [WARNING] validation_split_changed
+- Observed: The validation split recorded for the analyzed run differs from the current one; ...
+- Possible causes: validation images or labels were added, removed, or edited after training
+- Verify by: re-run validation or training on the current split and record its split hash under training_runs
+```
+
+### Metrics
+
+| Metric | Description |
+|---|---|
+| `box_map50_95` | Primary accuracy: mAP over IoU 0.50–0.95 at the best epoch |
+| `box_map50` | Secondary accuracy: mAP at IoU 0.50 at the same epoch |
+| `training_convergence` | Whether the primary metric has plateaued, with an overfitting flag |
+| `data_sufficiency` | Estimated training-set size $D^*$ past which doubling the data adds less than a set gain |
+| `gpu_memory_used`, `gpu_compute_activity` | GPU memory and kernel activity sampled with `nvidia-smi` |
+| `throughput` | Throughput you measured and recorded, with optional baselines |
+| `runtime_compatibility` | Whether installed `ultralytics` and `torch` versions are supported |
+
+### Checks and observations
+
+- **Leakage:** identical images across splits (`ERROR`) and capture-session overlap by filename pattern (`WARNING`).
+- **Dataset profile:** images, labels, empty and malformed labels per split, and instances per class.
+- **Training:** non-convergence, overfitting, and runs whose best epoch is the last.
+- **Comparability:** baselines measured under different conditions, and validation splits that changed after training.
+
+### Data saturation
+
+Given training runs at several data scales, the skill fits $A(D) = A_\infty - aD^{-b}$ and reports $D^*$ with a 90% bootstrap interval, the asymptote $A_\infty$, and a holdout prediction of the largest scale. On PASCAL VOC2007 (5 scales × 2 seeds, YOLO11n), the holdout prediction was within **0.35pp** of the measured accuracy. See the [requirements document](docs/PRD.en.md#102-v02) for the full validation.
+
+## Configuration
+
+Both files are optional and live in the project root.
+
+| File | Purpose |
+|---|---|
+| [`inspector.yaml`](skills/performance-is-errthing/references/configuration.md) | Baselines, the validation split hash recorded for each training run, throughput measurements, and device details |
+| [`scaling_runs.yaml`](skills/performance-is-errthing/references/configuration.md#scaling_runsyaml) | Training runs at several data scales for the saturation estimate |
+
+## Supported environments
 
 | Item | Support |
 |---|---|
 | Task | Object detection |
 | Framework | Ultralytics YOLO (`ultralytics` 8.x) |
 | Data format | YOLO (`data.yaml` + `labels/*.txt`) |
-| Hardware queries | Linux CPU, NVIDIA GPU via `nvidia-smi` |
+| Analysis host | macOS and Linux; CPU and RAM details on Linux |
+| GPU metrics | NVIDIA GPUs via `nvidia-smi` |
+| Python | 3.10, 3.11, 3.12, 3.13 (tested in CI) |
 
-Primary accuracy metric: `box_map50_95` (secondary: `box_map50`). Data saturation ($D^*$, the training-set size past which doubling the data adds less than a set gain) is estimated from runs at several data scales listed in [`scaling_runs.yaml`](skills/performance-is-errthing/references/configuration.md#scaling_runsyaml). Baselines, throughput, and device details can be supplied in an optional [`inspector.yaml`](skills/performance-is-errthing/references/configuration.md).
+Pose estimation, segmentation, other accelerators, and other frameworks are not supported yet.
+
+## Security model
+
+- Paths that resolve outside the project root, through absolute paths, `..`, or symbolic links, are never read.
+- Hidden files and directories (such as `.env` or `.aws/`) and credential files are never read.
+- Only an allowlist of exact commands (`nvidia-smi` queries, `lscpu`, `nvcc --version`) may run, without a shell and with a timeout.
+- Validation errors never echo input values, and the report never contains absolute paths.
 
 ## Documentation
 
-- [Product requirements](docs/PRD.en.md) ([한국어](docs/PRD.md))
-- [Interpreting results](skills/performance-is-errthing/references/interpreting-results.md)
-- [Configuration](skills/performance-is-errthing/references/configuration.md)
-- Schemas: [report](skills/performance-is-errthing/assets/schemas/report.schema.json), [device](skills/performance-is-errthing/assets/schemas/hardware.schema.json), [config](skills/performance-is-errthing/assets/schemas/inspector-config.schema.json)
-- [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+| Document | Contents |
+|---|---|
+| [Interpreting results](skills/performance-is-errthing/references/interpreting-results.md) | Status and comparability values, metric caveats, how to read the saturation estimate |
+| [Configuration](skills/performance-is-errthing/references/configuration.md) | `inspector.yaml` and `scaling_runs.yaml` reference |
+| [Product requirements](docs/PRD.en.md) ([한국어](docs/PRD.md)) | Design, policies, and acceptance criteria |
+| Schemas | [Report](skills/performance-is-errthing/assets/schemas/report.schema.json) · [Device](skills/performance-is-errthing/assets/schemas/hardware.schema.json) · [Configuration](skills/performance-is-errthing/assets/schemas/inspector-config.schema.json) · [Scaling runs](skills/performance-is-errthing/assets/schemas/scaling-runs.schema.json) |
+| [Changelog](CHANGELOG.md) | Release history |
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, test requirements, and release process.
 
 ## License
 
-[MIT](LICENSE)
+Released under the [MIT License](LICENSE).
