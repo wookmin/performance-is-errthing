@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-06
+
 ### Added
 
 - Environment best: an optional `deployment` section in `evaluations.json` lists setups (model, input size, precision and so on), a deployment device, and constraints such as `latency_p95` and `peak_memory`. Each constraint passes, fails, or is `unmeasured`. Only values measured on that device count, and `unmeasured` is never a pass. Setups that meet every constraint are ranked by measured accuracy, with the difference from the best in the metric's unit. A separate saturation-point ranking, with intervals and an "order not established" flag when they overlap, appears only when every eligible setup has its own `scaling_runs` estimate. The two rankings are never merged, and the report says "best among measured setups". Results are in the report's new `environment_best` section and a Markdown Environment Best section. An example is in `examples/deployment/`. The report `schema_version` is now `0.5.0`; earlier reports still validate.
