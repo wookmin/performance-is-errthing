@@ -655,7 +655,7 @@ Every metric value is recorded with its definition.
 
 - v0.3 only adds evaluation records and comparison results in a new `evaluations` report section. `schema_version` therefore stays 0.3.0, and 0.2.0 reports MUST still validate.
 - Unifying the existing `metrics` into the evaluation record structure is breaking and ships in stage 3 with the next breaking `schema_version`.
-- `inspector.yaml` and `scaling_runs.yaml` with `version: 1` MUST be accepted unchanged and converted internally into evaluation records.
+- `inspector.yaml` and `scaling_runs.yaml` with `version: 1` MUST be accepted unchanged. Converting them internally into evaluation records happens in stage 3.
 - An Ultralytics project without `evaluations.json` MUST produce the same metric values, statuses, comparability, and reasons as v0.2.
 - The `SKILL.md` description is updated to the supported tasks and inputs. This changes when the skill is invoked, so it is validated as well.
 

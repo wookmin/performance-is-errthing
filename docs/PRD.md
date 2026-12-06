@@ -655,7 +655,7 @@ flowchart LR
 
 - v0.3은 평가 기록과 비교 결과를 리포트의 새 `evaluations` 섹션에 추가만 한다. 따라서 `schema_version` 0.3.0을 유지하며 0.2.0 리포트도 계속 검증되어야 한다(MUST).
 - 기존 `metrics`를 평가 기록 구조로 통합하는 변경은 breaking이며, 3단계에서 다음 breaking `schema_version`과 함께 도입한다.
-- `inspector.yaml`과 `scaling_runs.yaml`의 `version: 1`은 그대로 받아들이고, 내부에서 평가 기록으로 변환한다(MUST).
+- `inspector.yaml`과 `scaling_runs.yaml`의 `version: 1`은 그대로 받아들인다(MUST). 내부에서 평가 기록으로 변환하는 것은 3단계에서 한다.
 - `evaluations.json`이 없는 Ultralytics 프로젝트는 v0.2와 같은 지표 값, 상태, 비교 가능성, 사유를 내야 한다(MUST).
 - `SKILL.md`의 설명은 지원 태스크와 입력 경로에 맞게 바꾼다. 스킬이 호출되는 조건이 바뀌므로 함께 검증한다.
 
