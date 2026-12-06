@@ -12,9 +12,9 @@
       "then": { "required": ["data_profile_unavailable"] }
     },
     {
-      "description": "Reports from 0.3.0 on always carry the progress section; 0.2.0 reports predate it.",
+      "description": "Reports from 0.3.0 on always carry the progress and evaluations sections; 0.2.0 reports predate them.",
       "if": { "properties": { "schema_version": { "const": "0.3.0" } } },
-      "then": { "required": ["progress"] }
+      "then": { "required": ["progress", "evaluations"] }
     }
   ],
   "properties": {
@@ -76,6 +76,10 @@
         }
       }
     },
+    "evaluations": {
+      "description": "Evaluation records read from evaluations.json and their baseline comparisons (PRD §10). Either the records or what is missing.",
+      "oneOf": [{ "$ref": "#/$defs/evaluations_section" }, { "$ref": "#/$defs/unavailable" }]
+    },
     "leakage_findings": {
       "type": "array",
       "items": { "$ref": "#/$defs/finding" }
@@ -105,6 +109,114 @@
     }
   },
   "$defs": {
+    "evaluations_section": {
+      "type": "object",
+      "required": ["source", "records", "baselines"],
+      "additionalProperties": false,
+      "properties": {
+        "source": { "type": "string", "minLength": 1 },
+        "records": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/evaluation_record" } },
+        "baselines": { "type": "array", "items": { "$ref": "#/$defs/evaluation_baseline" } }
+      }
+    },
+    "evaluation_record": {
+      "type": "object",
+      "required": ["evaluation_id", "model", "task", "evaluated_at", "split", "dataset", "training_run", "step",
+                   "evaluator", "conditions", "source", "metrics"],
+      "additionalProperties": false,
+      "properties": {
+        "evaluation_id": { "type": "string", "minLength": 1 },
+        "model": { "$ref": "evaluations.schema.json#/$defs/model" },
+        "task": { "enum": ["detection", "classification", "regression"] },
+        "evaluated_at": { "type": ["string", "null"] },
+        "split": { "enum": ["train", "val", "test"] },
+        "dataset": { "$ref": "evaluations.schema.json#/$defs/dataset" },
+        "training_run": { "type": ["string", "null"] },
+        "step": { "oneOf": [{ "$ref": "evaluations.schema.json#/$defs/step" }, { "type": "null" }] },
+        "evaluator": { "$ref": "evaluations.schema.json#/$defs/evaluator" },
+        "conditions": { "$ref": "evaluations.schema.json#/$defs/conditions" },
+        "source": { "$ref": "evaluations.schema.json#/$defs/source" },
+        "metrics": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/evaluation_metric" } }
+      }
+    },
+    "metric_definition": {
+      "type": "object",
+      "required": ["kind", "unit", "direction", "aggregation", "required_conditions", "origin"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["quality", "latency", "throughput", "resource"] },
+        "unit": { "$ref": "evaluations.schema.json#/$defs/unit" },
+        "direction": { "enum": ["higher_is_better", "lower_is_better"] },
+        "aggregation": { "type": "string", "minLength": 1 },
+        "required_conditions": { "type": "array", "items": { "type": "string" } },
+        "origin": { "enum": ["standard", "custom"] }
+      }
+    },
+    "evaluation_metric": {
+      "type": "object",
+      "description": "One metric of an evaluation record. value is the normalized value (ratios in [0, 1]); raw_value and raw_scale are kept as declared.",
+      "required": ["metric_id", "definition", "value", "raw_value", "raw_scale", "status", "reason", "support_level",
+                   "next_level_inputs", "comparisons"],
+      "additionalProperties": false,
+      "properties": {
+        "metric_id": { "type": "string", "minLength": 1 },
+        "definition": { "$ref": "#/$defs/metric_definition" },
+        "value": { "type": ["number", "null"] },
+        "raw_value": { "type": "number" },
+        "raw_scale": { "enum": ["fraction", "percent", null] },
+        "status": { "enum": ["MEASURED", "UNKNOWN"] },
+        "reason": { "type": ["string", "null"] },
+        "support_level": { "enum": ["none", "read", "compare"] },
+        "next_level_inputs": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "comparisons": { "type": "array", "items": { "$ref": "#/$defs/evaluation_comparison" } }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "UNKNOWN" } } },
+          "then": { "properties": { "value": { "type": "null" }, "reason": { "type": "string" }, "support_level": { "const": "none" }, "comparisons": { "maxItems": 0 } } },
+          "else": { "properties": { "value": { "type": "number" }, "support_level": { "enum": ["read", "compare"] } } }
+        },
+        {
+          "if": { "properties": { "definition": { "properties": { "unit": { "const": "ratio" } } }, "status": { "const": "MEASURED" } } },
+          "then": { "properties": { "value": { "$ref": "#/$defs/ratio" } } }
+        }
+      ]
+    },
+    "evaluation_comparison": {
+      "type": "object",
+      "description": "A gap (current − baseline, in the metric's unit; percentage points for ratios) exists only under the same conditions.",
+      "required": ["baseline_id", "baseline_value", "comparability", "gap", "gap_unit", "change", "reasons"],
+      "additionalProperties": false,
+      "properties": {
+        "baseline_id": { "type": "string", "minLength": 1 },
+        "baseline_value": { "type": ["number", "null"] },
+        "comparability": { "enum": ["SAME_CONDITIONS", "PARTIAL", "NOT_COMPARABLE"] },
+        "gap": { "type": ["number", "null"] },
+        "gap_unit": { "enum": ["pp", "ms", "fps", "GiB", "unitless", null] },
+        "change": { "enum": ["improved", "worsened", "unchanged", null] },
+        "reasons": { "type": "array", "items": { "type": "string" } }
+      },
+      "if": { "properties": { "comparability": { "const": "SAME_CONDITIONS" } } },
+      "then": { "properties": { "gap": { "type": "number" }, "gap_unit": { "type": "string" }, "change": { "type": "string" }, "baseline_value": { "type": "number" } } },
+      "else": { "properties": { "gap": { "type": "null" }, "gap_unit": { "type": "null" }, "change": { "type": "null" }, "reasons": { "minItems": 1 } } }
+    },
+    "evaluation_baseline": {
+      "type": "object",
+      "required": ["baseline_id", "metric_id", "value", "raw_value", "raw_scale", "reason", "evaluator", "dataset", "conditions", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "baseline_id": { "type": "string", "minLength": 1 },
+        "metric_id": { "type": "string", "minLength": 1 },
+        "value": { "type": ["number", "null"] },
+        "raw_value": { "type": "number" },
+        "raw_scale": { "enum": ["fraction", "percent", null] },
+        "reason": { "type": ["string", "null"] },
+        "evaluator": { "$ref": "evaluations.schema.json#/$defs/evaluator" },
+        "dataset": { "$ref": "evaluations.schema.json#/$defs/dataset" },
+        "conditions": { "$ref": "evaluations.schema.json#/$defs/conditions" },
+        "source": { "$ref": "evaluations.schema.json#/$defs/source" }
+      }
+    },
     "unavailable": {
       "type": "object",
       "required": ["reason", "required_inputs"],

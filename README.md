@@ -13,7 +13,7 @@
 
 ---
 
-**performance-is-errthing** answers *"how well is my model doing, and what is holding it back?"* with numbers you can trace. It inspects a YOLO project's dataset, training logs, and hardware, and compares against a baseline only when the evaluation conditions provably match. When the evidence is missing or incomparable, it says so instead of guessing.
+**performance-is-errthing** answers *"how well is my model doing, and what is holding it back?"* with numbers you can trace. It inspects a YOLO project's dataset, training logs, and hardware. For any other model, such as a classifier or a regressor, it reads the evaluation results you record in `evaluations.json`. In both cases it compares against a baseline only when the evaluation conditions provably match. When the evidence is missing or incomparable, it says so instead of guessing.
 
 > **Current release:** 0.2.4 (2026-12-06). See the [changelog](CHANGELOG.md).
 
@@ -180,10 +180,11 @@ Given training runs at several data scales, the skill fits $A(D) = A_\infty - aD
 
 ## Configuration
 
-Both files are optional and live in the project root.
+All files are optional and live in the project root.
 
 | File | Purpose |
 |---|---|
+| [`evaluations.json`](skills/performance-is-errthing/references/configuration.md#evaluationsjson) | Evaluation results and baselines for any model, including classification and regression, with no YOLO files needed ([examples](skills/performance-is-errthing/examples)) |
 | [`inspector.yaml`](skills/performance-is-errthing/references/configuration.md) | Baselines, the validation split hash recorded for each training run, throughput measurements, and device details |
 | [`scaling_runs.yaml`](skills/performance-is-errthing/references/configuration.md#scaling_runsyaml) | Training runs at several data scales for the saturation estimate |
 

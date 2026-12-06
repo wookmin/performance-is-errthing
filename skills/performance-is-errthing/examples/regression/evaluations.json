@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "evaluations": [
+    {
+      "evaluation_id": "housing-gbm-val",
+      "model": {"id": "housing-gbm", "version": "2026-11", "checkpoint": null},
+      "task": "regression",
+      "evaluated_at": "2026-11-28T08:30:00Z",
+      "split": "val",
+      "dataset": {
+        "id": "housing-prices",
+        "split_hash": "sha256:9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b",
+        "subset": null
+      },
+      "training_run": null,
+      "step": {"value": 1200, "unit": "iteration"},
+      "evaluator": {"package": "scikit-learn", "version": "1.5.2"},
+      "conditions": {"target": "price_k_usd"},
+      "metrics": [
+        {"metric_id": "rmse", "raw_value": 31.8},
+        {"metric_id": "mae", "raw_value": 21.4}
+      ],
+      "source": {"kind": "USER_DECLARED", "method": "sklearn.metrics on the validation split"}
+    }
+  ],
+  "baselines": [
+    {
+      "baseline_id": "linear-baseline",
+      "metric_id": "rmse",
+      "raw_value": 35.2,
+      "evaluator": {"package": "scikit-learn", "version": "1.5.2"},
+      "dataset": {
+        "id": "housing-prices",
+        "split_hash": "sha256:9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b"
+      },
+      "conditions": {"target": "price_k_usd"},
+      "source": {"kind": "USER_DECLARED", "reference": "linear regression on the same validation split"}
+    }
+  ]
+}

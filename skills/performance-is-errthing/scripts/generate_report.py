@@ -227,6 +227,7 @@ def build_report(
     data_profile_reason: str | None = None,
     data_scaling: dict[str, Any] | None = None,
     progress: dict[str, Any] | None = None,
+    evaluations: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     unavailable = (
         {"data_profile_unavailable": {
@@ -246,6 +247,7 @@ def build_report(
         **unavailable,
         "data_scaling": data_scaling,
         "progress": progress or {"training": {"reason": "not evaluated", "required_inputs": ["a training run"]}},
+        "evaluations": evaluations or {"reason": "not evaluated", "required_inputs": ["evaluation records"]},
         "leakage_findings": findings,
         "observations": build_observations(metrics, data_profile, findings, runs),
         "notes": list(NOTES),
@@ -414,6 +416,80 @@ def _progress_rows(progress: dict[str, Any]) -> list[str]:
     return rows
 
 
+def _measured(value: float | None, unit: str) -> str:
+    if value is None:
+        return "—"
+    if unit == "ratio":
+        return f"{value * 100:.1f}%"
+    suffix = "" if unit == "unitless" else f" {unit}"
+    return f"{value:g}{suffix}"
+
+
+def _gap(comparison: dict[str, Any]) -> str:
+    unit, gap = comparison["gap_unit"], comparison["gap"]
+    if unit == "pp":
+        text = f"{_signed(gap)}pp"
+    else:
+        suffix = "" if unit == "unitless" else f" {unit}"
+        text = f"{'−' if gap < 0 else '+'}{abs(gap):g}{suffix}"
+    return f"{text} ({comparison['change']})"
+
+
+def _evaluation_value(metric: dict[str, Any], comparison: dict[str, Any] | None) -> str:
+    unit = metric["definition"]["unit"]
+    if metric["value"] is None:
+        scale = f", {metric['raw_scale']} scale" if metric["raw_scale"] else ""
+        return f"— (raw {metric['raw_value']:g}{scale})"
+    current = _measured(metric["value"], unit)
+    if comparison is None or comparison["gap"] is None:
+        return current
+    baseline = _measured(comparison["baseline_value"], unit)
+    return f"current {current}, baseline {baseline}, gap {_gap(comparison)}"
+
+
+def _evaluation_source(source: dict[str, Any]) -> str:
+    if source["kind"] == "FILE":
+        row = f" row {source['row']}" if "row" in source else ""
+        return f"`{source['path']}`{row}"
+    return "declared in evaluations.json" + (f" ({source['reference']})" if "reference" in source else "")
+
+
+def _evaluation_record_rows(record: dict[str, Any]) -> list[str]:
+    step = f" · {record['step']['unit']} {record['step']['value']}" if record["step"] else ""
+    rows = [
+        f"### `{record['evaluation_id']}` · {record['task']} · {record['model']['id']} · {record['split']} split{step}",
+        "",
+        (f"Evaluator: {record['evaluator']['package']} {record['evaluator']['version'] or '(version unknown)'} · "
+        f"Source: {_evaluation_source(record['source'])}"),
+        "",
+        "| Metric | Value | Status | Level | Baseline | Comparability |",
+        "|---|---|---|---|---|---|",
+    ]
+    notes = []
+    for metric in record["metrics"]:
+        for comparison in metric["comparisons"] or [None]:
+            baseline = comparison["baseline_id"] if comparison else "—"
+            comparability = comparison["comparability"] if comparison else "N/A"
+            rows.append(f"| {metric['metric_id']} | {_evaluation_value(metric, comparison)} | {metric['status']} | "
+                        f"{metric['support_level']} | {baseline} | {comparability} |")
+            if comparison and comparison["reasons"]:
+                notes.append(f"- `{metric['metric_id']}` vs `{baseline}`: {'; '.join(comparison['reasons'])}")
+        if metric["reason"]:
+            notes.append(f"- `{metric['metric_id']}`: {metric['reason']}")
+        notes.append(f"- `{metric['metric_id']}` next level needs: {'; '.join(metric['next_level_inputs'])}")
+    return [*rows, "", *notes, ""]
+
+
+def _evaluation_rows(evaluations: dict[str, Any]) -> list[str]:
+    if "reason" in evaluations:
+        return [(f"Evaluation records not read: {evaluations['reason']}. "
+                f"Needs: {'; '.join(evaluations['required_inputs'])}")]
+    rows = []
+    for record in evaluations["records"]:
+        rows += _evaluation_record_rows(record)
+    return rows[:-1]
+
+
 def _observation_rows(observations: list[dict[str, Any]]) -> list[str]:
     if not observations:
         return ["No rule-based observations."]
@@ -439,6 +515,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "",
         "## System Profile", "", *_device_rows(report["devices"]), "",
         "## Metrics", "", *_metric_rows(report["metrics"]), "",
+        "## Evaluations", "", *_evaluation_rows(report["evaluations"]), "",
         "## Training Progress", "", *_progress_rows(report["progress"]), "",
         "## Data Profile", "", *_data_rows(report.get("data_profile"), report.get("leakage_findings", []), report.get("data_profile_unavailable")), "",
         "## Training", "", *_training_rows(report["metrics"]), "",

@@ -1,6 +1,6 @@
 ---
 name: performance-is-errthing
-description: Read-only, evidence-based performance diagnostics for Ultralytics YOLO object detection projects. Reports accuracy (mAP50-95, mAP50), training convergence, dataset profile and train/val leakage, GPU memory and activity, throughput, and runtime compatibility, and compares against a baseline only when evaluation conditions match. Use when the user asks how well their YOLO or computer vision model is performing, whether training converged, whether their dataset has problems or leakage, how their hardware is being used, or what limits their model's performance.
+description: Read-only, evidence-based performance diagnostics for machine learning models. For Ultralytics YOLO object detection projects it reports accuracy (mAP50-95, mAP50), training convergence, dataset profile and train/val leakage, GPU memory and activity, throughput, and runtime compatibility. For any model, including classification and regression, it reads evaluation results declared in evaluations.json (such as top-1 accuracy or RMSE). It compares against a baseline only when evaluation conditions match. Use when the user asks how well their model is performing, how it compares with a baseline or previous model, whether training converged, whether their dataset has problems or leakage, how their hardware is being used, or what limits their model's performance.
 license: MIT
 compatibility: Requires Python 3.10+ with PyYAML and jsonschema 4.18+. Runs on Linux, macOS, and Windows, with or without a GPU; GPU metrics require nvidia-smi.
 argument-hint: "[project-dir]"
@@ -34,14 +34,14 @@ Diagnose an AI project's performance from the evidence it already contains. A Py
    - Add `--json` when you need the structured report (field definitions: `assets/schemas/report.schema.json`).
    - GPU sampling takes about 3 seconds. `--gpu-samples 1` makes it faster.
    - If it exits with `ModuleNotFoundError` or a "requires PyYAML/jsonschema" message, tell the user to run `pip install -r "${CLAUDE_SKILL_DIR}/scripts/requirements.txt"`. Do not install it yourself unless they ask.
-   - Exit code 2 means invalid input (for example an invalid `inspector.yaml`); show the error to the user. Exit code 3 is a bug in this skill; report it as one.
+   - Exit code 2 means invalid input (for example an invalid `inspector.yaml` or `evaluations.json`); show the error to the user. Exit code 3 is a bug in this skill; report it as one.
 
-3. **Present the report.** Show the Markdown output, including the Training Progress bar exactly as printed, then explain it in the user's language. Read [references/interpreting-results.md](references/interpreting-results.md) before explaining metrics, statuses, or comparability for the first time.
+3. **Present the report.** Show the Markdown output, including the Evaluations section and the Training Progress bar exactly as printed, then explain it in the user's language. Read [references/interpreting-results.md](references/interpreting-results.md) before explaining metrics, statuses, or comparability for the first time.
 
-4. **Explain what was not computed.** For each item under "Not Computed", say what input would make it computable. If the user wants baselines, throughput comparison, or device information, point them to [references/configuration.md](references/configuration.md) for `inspector.yaml`.
+4. **Explain what was not computed.** For each item under "Not Computed", say what input would make it computable. If the user wants baselines, throughput comparison, or device information, point them to [references/configuration.md](references/configuration.md) for `inspector.yaml`. For a model without YOLO training files (for example classification or regression), point them to the `evaluations.json` section there and the files in `examples/`.
 
 5. **Walk through observations in order:** observed fact → possible causes → how to verify. Do not add effects or priorities the report does not state.
 
-## Scope (v0.2)
+## Scope
 
-Supported: Ultralytics YOLO detection (`ultralytics` 8.x), YOLO-format datasets inside the project directory, Linux CPU and NVIDIA GPU queries. A dataset outside the project directory is not read; the data profile is then `UNKNOWN`. Data saturation (`data_sufficiency`) is estimated only from a `scaling_runs.yaml` listing runs at several data scales; otherwise it is `UNKNOWN`. Interpret it with `references/interpreting-results.md` (Data saturation). If the project is outside this scope, say so plainly instead of interpreting partial results as a diagnosis.
+Supported: Ultralytics YOLO detection (`ultralytics` 8.x), YOLO-format datasets inside the project directory, CPU and NVIDIA GPU queries. Any detection, classification, or regression model can be read and compared through `evaluations.json`; for those records the report shows values, sources, and baseline comparisons, not diagnoses. In a project with only `evaluations.json`, the YOLO metrics are `UNKNOWN` because there is no YOLO run; say that they do not apply rather than listing them as problems. A dataset outside the project directory is not read; the data profile is then `UNKNOWN`. Data saturation (`data_sufficiency`) is estimated only from a `scaling_runs.yaml` listing runs at several data scales; otherwise it is `UNKNOWN`. Interpret it with `references/interpreting-results.md` (Data saturation). If the project is outside this scope, say so plainly instead of interpreting partial results as a diagnosis.

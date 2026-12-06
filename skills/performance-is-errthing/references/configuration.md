@@ -79,3 +79,47 @@ runs:
 - Each run's `args.yaml` must contain `task`, `model`, `epochs`, `batch`, `imgsz`, `pretrained`, `optimizer`, `lr0`, and `seed`. Record every run's `evaluator` here; `args.yaml` does not contain it. A missing value or a different evaluator version makes the result `UNKNOWN` (`incomparable_runs`).
 - Repeats at one scale must differ in seed or subset.
 - Give each run the best-epoch value enough epochs to plateau; runs whose best epoch is their last are flagged.
+
+## evaluations.json
+
+An optional JSON file at the project root that records evaluation results directly, for any detection, classification, or regression model. No YOLO files are needed. The normative definition is `assets/schemas/evaluations.schema.json`; complete files are in `examples/classification/` and `examples/regression/`.
+
+```json
+{
+  "version": 1,
+  "evaluations": [
+    {
+      "evaluation_id": "flowers-resnet50-test",
+      "model": {"id": "resnet50-flowers", "version": "v3", "checkpoint": {"name": "best.pt"}},
+      "task": "classification",
+      "evaluated_at": "2026-11-30T10:00:00Z",
+      "split": "test",
+      "dataset": {"id": "flowers102", "split_hash": "sha256:…", "subset": null},
+      "training_run": "runs/flowers-v3",
+      "step": null,
+      "evaluator": {"package": "torchmetrics", "version": "1.4.2"},
+      "conditions": {"input_size": 224},
+      "metrics": [{"metric_id": "top1_accuracy", "raw_value": 91.3, "raw_scale": "percent"}],
+      "source": {"kind": "FILE", "path": "outputs/eval_summary.json"}
+    }
+  ],
+  "baselines": [
+    {
+      "baseline_id": "resnet50-flowers-v2",
+      "metric_id": "top1_accuracy",
+      "raw_value": 0.897,
+      "evaluator": {"package": "torchmetrics", "version": "1.4.2"},
+      "dataset": {"id": "flowers102", "split_hash": "sha256:…"},
+      "conditions": {"input_size": 224},
+      "source": {"kind": "USER_DECLARED", "reference": "previous model v2 on the same test split"}
+    }
+  ]
+}
+```
+
+- **One record is one evaluation at one point in time.** If you evaluated during training, set `step` with its unit (`epoch`, `iteration`, or `evaluation_index`). A metric whose own `step` differs from its record's is refused; put each evaluation point in its own record. To re-validate an old model, add a new record. Do not edit the old record or its `split_hash`.
+- **Standard metrics** have fixed definitions: `top1_accuracy`, `macro_f1`, `box_map50_95`, `box_map50` (ratios, higher is better), `rmse`, `mae` (lower is better), `latency_p50`, `latency_p95` (ms, lower is better), and `throughput` (fps, higher is better). For anything else, define a `custom.` metric under `metric_definitions` with `kind`, `unit`, `direction`, `aggregation`, and `required_conditions`. A standard definition cannot be overridden.
+- **Scale.** Ratio metrics are stored in [0, 1]. If your evaluator reports 0–100, set `"raw_scale": "percent"`, based on the evaluator's documentation. The report keeps `raw_value` and `raw_scale`. A ratio outside [0, 1] without a declared scale is refused, not converted.
+- **Comparison.** A baseline is compared with every record metric that has the same `metric_id`. A gap (`current − baseline`, in percentage points for ratios) is shown only when the evaluator package and exact version, `split_hash`, and every condition either side declares are the same. The metric's `required_conditions` must also be declared. A different evaluator package, split, or condition value gives `NOT_COMPARABLE`. An unknown version, split hash, or condition gives `PARTIAL`. `direction` decides only whether the change is shown as improved or worsened; it never flips the sign.
+- **Sources.** `"kind": "FILE"` needs `path`, which must be relative and inside the project; hidden or credential files are refused. The file is checked for existence but not parsed. `"kind": "USER_DECLARED"` can carry a free-text `reference`. Nothing is fetched or executed.
+- The file has the same limits as the YAML inputs: at most 1 MB, at most 100 levels deep, and `NaN`/`Infinity` are refused. Errors name the location in the file, never the value.

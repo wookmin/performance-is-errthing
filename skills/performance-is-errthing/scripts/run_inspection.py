@@ -42,6 +42,7 @@ from common import (
     schema_errors,
     unknown,
 )
+from evaluations import analyze_evaluations
 from generate_report import build_report, render_markdown
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
 from scan_project import ProjectScan, scan_project
@@ -117,6 +118,7 @@ def inspect_project(
     config = _metric_config(scan)
     dataset = _dataset(scan)
     scaling = analyze_scaling(scan.root)
+    evaluations = analyze_evaluations(scan.root)
     memory, activity = gpu_metrics(runner, samples=gpu_samples, interval=gpu_interval, now=now, sleep=sleep)
 
     training_metrics, training_bar = _training(scan, config["primary_metric"])
@@ -142,6 +144,7 @@ def inspect_project(
         findings=dataset.findings,
         data_scaling=scaling.details,
         progress={"training": training_bar},
+        evaluations=evaluations,
         runs={"count": scan.run_count, "selected": relpath(scan.run.results_csv, scan.root) if scan.run else None},
         generated_at=now(),
     )

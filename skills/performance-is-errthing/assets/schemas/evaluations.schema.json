@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://performance-is-errthing.local/schemas/evaluations.schema.json",
+  "title": "evaluations.json",
+  "description": "Evaluation records and baselines declared by the user (PRD §10.3–§10.7). One record is one evaluation at one point in time; nothing here is executed or fetched.",
+  "type": "object",
+  "required": ["version", "evaluations"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"const": 1},
+    "metric_definitions": {
+      "type": "array",
+      "description": "Definitions for custom.* metrics. Standard metric definitions are fixed by the tool and cannot be redefined.",
+      "items": {"$ref": "#/$defs/custom_definition"}
+    },
+    "evaluations": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"$ref": "#/$defs/record"}},
+    "baselines": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/baseline"}}
+  },
+  "$defs": {
+    "identifier": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
+    "text": {"type": "string", "minLength": 1, "maxLength": 200},
+    "metric_id": {"type": "string", "pattern": "^(custom\\.)?[a-z0-9][a-z0-9_.-]{0,63}$"},
+    "unit": {"enum": ["ratio", "ms", "fps", "GiB", "unitless"]},
+    "custom_definition": {
+      "type": "object",
+      "required": ["metric_id", "kind", "unit", "direction", "aggregation", "required_conditions"],
+      "additionalProperties": false,
+      "properties": {
+        "metric_id": {"type": "string", "pattern": "^custom\\.[a-z0-9][a-z0-9_.-]{0,63}$"},
+        "kind": {"enum": ["quality", "latency", "throughput", "resource"]},
+        "unit": {"$ref": "#/$defs/unit"},
+        "direction": {"enum": ["higher_is_better", "lower_is_better"]},
+        "aggregation": {"enum": ["mean", "macro", "micro", "weighted", "p50", "p95", "p99"]},
+        "required_conditions": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/condition_name"}}
+      }
+    },
+    "condition_name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
+    "conditions": {
+      "type": "object",
+      "description": "Evaluation conditions the metric definition requires, such as input_size or threshold.",
+      "propertyNames": {"$ref": "#/$defs/condition_name"},
+      "maxProperties": 50,
+      "additionalProperties": {"type": ["string", "number", "boolean"], "maxLength": 200}
+    },
+    "step": {
+      "type": "object",
+      "required": ["value", "unit"],
+      "additionalProperties": false,
+      "properties": {
+        "value": {"type": "integer", "minimum": 0},
+        "unit": {"enum": ["epoch", "iteration", "evaluation_index"]}
+      }
+    },
+    "evaluator": {
+      "type": "object",
+      "required": ["package", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "package": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"},
+        "version": {
+          "oneOf": [{"$ref": "https://performance-is-errthing.local/schemas/report.schema.json#/$defs/exact_version"}, {"type": "null"}]
+        }
+      }
+    },
+    "dataset": {
+      "type": "object",
+      "required": ["id", "split_hash"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "split_hash": {
+          "description": "Hash of the split recorded when the evaluation ran. A hash computed now must not be attached to a past evaluation.",
+          "oneOf": [{"$ref": "https://performance-is-errthing.local/schemas/report.schema.json#/$defs/sha256"}, {"type": "null"}]
+        },
+        "subset": {"oneOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]}
+      }
+    },
+    "relative_path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "description": "A path relative to the project root. Absolute paths and parent-directory segments are refused.",
+      "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$)).+$"
+    },
+    "source": {
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["FILE", "USER_DECLARED"]},
+        "path": {"$ref": "#/$defs/relative_path"},
+        "row": {"type": "integer", "minimum": 1},
+        "method": {"$ref": "#/$defs/text"},
+        "reference": {"$ref": "#/$defs/text"}
+      },
+      "if": {"properties": {"kind": {"const": "FILE"}}},
+      "then": {"required": ["path"]},
+      "else": {"not": {"required": ["path"]}}
+    },
+    "metric_value": {
+      "type": "object",
+      "required": ["metric_id", "raw_value"],
+      "additionalProperties": false,
+      "properties": {
+        "metric_id": {"$ref": "#/$defs/metric_id"},
+        "raw_value": {"type": "number"},
+        "raw_scale": {
+          "description": "The scale the evaluator reports, taken from its documentation or source; never guessed from the value.",
+          "enum": ["fraction", "percent"]
+        },
+        "step": {"$ref": "#/$defs/step"}
+      }
+    },
+    "model": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "version": {"oneOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]},
+        "checkpoint": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["name"],
+              "additionalProperties": false,
+              "properties": {
+                "name": {"$ref": "#/$defs/text"},
+                "sha256": {"$ref": "https://performance-is-errthing.local/schemas/report.schema.json#/$defs/sha256"}
+              }
+            },
+            {"type": "null"}
+          ]
+        }
+      }
+    },
+    "record": {
+      "type": "object",
+      "required": ["evaluation_id", "model", "task", "split", "dataset", "evaluator", "metrics", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "evaluation_id": {"$ref": "#/$defs/identifier"},
+        "model": {"$ref": "#/$defs/model"},
+        "task": {"enum": ["detection", "classification", "regression"]},
+        "evaluated_at": {"oneOf": [{"type": "string", "format": "date-time"}, {"type": "null"}]},
+        "split": {"enum": ["train", "val", "test"]},
+        "dataset": {"$ref": "#/$defs/dataset"},
+        "training_run": {"oneOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]},
+        "step": {"oneOf": [{"$ref": "#/$defs/step"}, {"type": "null"}]},
+        "evaluator": {"$ref": "#/$defs/evaluator"},
+        "conditions": {"$ref": "#/$defs/conditions"},
+        "metrics": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"$ref": "#/$defs/metric_value"}},
+        "source": {"$ref": "#/$defs/source"}
+      }
+    },
+    "baseline": {
+      "type": "object",
+      "required": ["baseline_id", "metric_id", "raw_value", "evaluator", "dataset", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "baseline_id": {"$ref": "#/$defs/identifier"},
+        "metric_id": {"$ref": "#/$defs/metric_id"},
+        "raw_value": {"type": "number"},
+        "raw_scale": {"enum": ["fraction", "percent"]},
+        "evaluator": {"$ref": "#/$defs/evaluator"},
+        "dataset": {"$ref": "#/$defs/dataset"},
+        "conditions": {"$ref": "#/$defs/conditions"},
+        "source": {"$ref": "#/$defs/source"}
+      }
+    }
+  }
+}

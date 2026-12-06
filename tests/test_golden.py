@@ -224,7 +224,16 @@ def test_scaling_report_matches_golden(name: str, tmp_path: Path) -> None:
     _check(name, _inspect(project.root))
 
 
+EXAMPLES_DIR = Path(__file__).resolve().parent.parent / "skills" / "performance-is-errthing" / "examples"
+EVALUATION_SCENARIOS = {"evaluations_classification": "classification", "evaluations_regression": "regression"}
+
+
+@pytest.mark.parametrize("name", sorted(EVALUATION_SCENARIOS))
+def test_evaluations_only_report_matches_golden(name: str) -> None:
+    _check(name, _inspect(EXAMPLES_DIR / EVALUATION_SCENARIOS[name]))
+
+
 def test_every_golden_file_belongs_to_a_scenario() -> None:
-    names = [*YOLO_SCENARIOS, *HOST_SCENARIOS, *SCALING_SCENARIOS]
+    names = [*YOLO_SCENARIOS, *HOST_SCENARIOS, *SCALING_SCENARIOS, *EVALUATION_SCENARIOS]
     expected = {f"{name}.{ext}" for name in names for ext in ("json", "md")}
     assert {p.name for p in GOLDEN_DIR.iterdir()} == expected

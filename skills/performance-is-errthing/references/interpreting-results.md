@@ -37,6 +37,18 @@ Accuracy comes from the run's `results.csv`, so it was computed on the split rec
 
 If the primary metric was overridden in `inspector.yaml`, the report says so; mention it.
 
+## Evaluations
+
+Records from `evaluations.json`, one table per evaluation. Each metric shows its value, status, and support level:
+
+| Level | Meaning |
+|---|---|
+| `read` | The value and its source are shown. No baseline matched every condition, so there is no gap. |
+| `compare` | At least one baseline matched every condition, and the gap is shown. |
+| `none` | The value was refused (for example a ratio outside [0, 1] without a declared scale). The raw value is shown with the reason. |
+
+"Next level needs" lists the input that would raise the level. This version has no diagnoses for these records, so explain values and comparisons only. A gap is in the metric's unit: percentage points for ratios, and the target's own unit for `rmse` and `mae`. "(improved)" for `rmse` means the error went down; the gap itself stays negative. Relay the reasons listed under the table for `PARTIAL` and `NOT_COMPARABLE` rows.
+
 ## Training progress
 
 The Training Progress bar (JSON `progress.training`) shows the primary metric on its 0–100% axis for the analyzed run. `▓` reaches the value after the first logged epoch, and `█` adds the gain up to the best epoch.

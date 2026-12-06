@@ -23,6 +23,10 @@ Primary metric: `box_map50_95`; secondary: `box_map50`.
 | throughput | — | UNKNOWN | N/A | no throughput_measurements in inspector.yaml |
 | runtime_compatibility | — | UNKNOWN | N/A | no exact ultralytics or torch version declared in a lockfile, pinned requirements, or project virtualenv |
 
+## Evaluations
+
+Evaluation records not read: no evaluations.json in the project. Needs: an evaluations.json in the project root with evaluation records (see references/configuration.md and the examples folder)
+
 ## Training Progress
 
 `box_map50_95` · `runs/n120_o0_s0/results.csv`

@@ -623,6 +623,10 @@ Every metric value is recorded with its definition.
 
 **Comparability.** A comparison with a baseline requires the same `metric_id` and definition, the same evaluator package and exact version, the same `split_hash`, and matching `required_conditions`. Different models or training frameworks can be compared when these match; different evaluators cannot. For example, Ultralytics mAP and pycocotools COCO AP differ for the same model, so they are `NOT_COMPARABLE`.
 
+- Every condition either side declares must have the same value on both. A different value gives `NOT_COMPARABLE`; a condition declared on only one side, or a `required_conditions` entry declared on neither, gives `PARTIAL`.
+- An unknown evaluator version or `split_hash` gives `PARTIAL`; a different evaluator package or `split_hash` gives `NOT_COMPARABLE`. A different evaluator version alone gives `PARTIAL`, as in the v0.2 accuracy comparison.
+- `PARTIAL` and `NOT_COMPARABLE` carry no gap, and the report schema enforces this.
+
 ### 10.5 Evaluation Points
 
 - An evaluation during training records its point and unit in `step` (`epoch`, `iteration`, or `evaluation_index`). A log line MUST NOT be assumed to be one epoch.
@@ -692,11 +696,12 @@ The criteria for stages 2 and 4, delivered in v0.3, are in [12.3](#123-v03). The
 
 1. **System Profile** — specifications and sources for each device role
 2. **Metrics Table** — value, status, comparability, source
-3. **Training Progress** — the first-epoch-to-best-epoch bar, and the inputs needed for any bar not drawn (v0.3, [9.2](#92-training-bar))
-4. **Data Profile** — split composition, class distribution, leakage check results
-5. **Training Summary** — training curves and convergence judgment
-6. **Bottleneck Analysis** — written in the order: observed facts → possible causes → verification experiments → expected effect (only when evidence exists)
-7. **Uncomputed Items** — `UNKNOWN` items and the inputs required to compute them
+3. **Evaluation Records** — each `evaluations.json` record's values, sources, support levels, and baseline comparisons (v0.3, [10.7](#107-evaluationsjson-input-and-the-execution-boundary))
+4. **Training Progress** — the first-epoch-to-best-epoch bar, and the inputs needed for any bar not drawn (v0.3, [9.2](#92-training-bar))
+5. **Data Profile** — split composition, class distribution, leakage check results
+6. **Training Summary** — training curves and convergence judgment
+7. **Bottleneck Analysis** — written in the order: observed facts → possible causes → verification experiments → expected effect (only when evidence exists)
+8. **Uncomputed Items** — `UNKNOWN` items and the inputs required to compute them
 
 ---
 

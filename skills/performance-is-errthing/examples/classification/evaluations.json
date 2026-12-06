@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "evaluations": [
+    {
+      "evaluation_id": "flowers-resnet50-test",
+      "model": {"id": "resnet50-flowers", "version": "v3", "checkpoint": {"name": "best.pt"}},
+      "task": "classification",
+      "evaluated_at": "2026-11-30T10:00:00Z",
+      "split": "test",
+      "dataset": {
+        "id": "flowers102",
+        "split_hash": "sha256:4f6c1a0e9d3b2c7a8e5f1d0c9b8a7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a09",
+        "subset": null
+      },
+      "training_run": "runs/flowers-v3",
+      "step": null,
+      "evaluator": {"package": "torchmetrics", "version": "1.4.2"},
+      "conditions": {"input_size": 224},
+      "metrics": [
+        {"metric_id": "top1_accuracy", "raw_value": 91.3, "raw_scale": "percent"},
+        {"metric_id": "macro_f1", "raw_value": 88.4, "raw_scale": "percent"}
+      ],
+      "source": {"kind": "FILE", "path": "outputs/eval_summary.json", "method": "top1 and macro_f1 from the evaluation summary"}
+    }
+  ],
+  "baselines": [
+    {
+      "baseline_id": "resnet50-flowers-v2",
+      "metric_id": "top1_accuracy",
+      "raw_value": 0.897,
+      "evaluator": {"package": "torchmetrics", "version": "1.4.2"},
+      "dataset": {
+        "id": "flowers102",
+        "split_hash": "sha256:4f6c1a0e9d3b2c7a8e5f1d0c9b8a7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a09"
+      },
+      "conditions": {"input_size": 224},
+      "source": {"kind": "USER_DECLARED", "reference": "previous model v2 on the same test split"}
+    },
+    {
+      "baseline_id": "published-resnet50",
+      "metric_id": "top1_accuracy",
+      "raw_value": 92.1,
+      "raw_scale": "percent",
+      "evaluator": {"package": "timm", "version": "1.0.9"},
+      "dataset": {"id": "flowers102", "split_hash": null},
+      "conditions": {"input_size": 224},
+      "source": {"kind": "USER_DECLARED", "reference": "published result, different evaluator and unknown split"}
+    }
+  ]
+}

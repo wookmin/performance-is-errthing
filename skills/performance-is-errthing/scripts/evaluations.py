@@ -1,0 +1,288 @@
+"""Evaluation records from evaluations.json and their comparison with baselines (PRD §10).
+
+This module is the common engine: it knows metric definitions, units, directions and comparison
+conditions, and nothing about any training framework or its log formats.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from common import ConfigError, contained_file, load_json, schema_errors
+
+EVALUATIONS_FILE = "evaluations.json"
+EVALUATIONS_INPUTS = [
+    (f"an {EVALUATIONS_FILE} in the project root with evaluation records "
+    "(see references/configuration.md and the examples folder)"),
+]
+VISION = ["input_size"]
+RUNTIME = ["batch_size", "precision", "device"]
+
+
+def _standard(kind: str, unit: str, direction: str, aggregation: str, required: list[str]) -> dict[str, Any]:
+    return {"kind": kind, "unit": unit, "direction": direction, "aggregation": aggregation,
+            "required_conditions": required, "origin": "standard"}
+
+
+HIGHER, LOWER = "higher_is_better", "lower_is_better"
+STANDARD_DEFINITIONS: dict[str, dict[str, Any]] = {
+    "box_map50_95": _standard("quality", "ratio", HIGHER, "mean", VISION),
+    "box_map50": _standard("quality", "ratio", HIGHER, "mean", VISION),
+    "top1_accuracy": _standard("quality", "ratio", HIGHER, "micro", []),
+    "macro_f1": _standard("quality", "ratio", HIGHER, "macro", []),
+    "rmse": _standard("quality", "unitless", LOWER, "mean", []),
+    "mae": _standard("quality", "unitless", LOWER, "mean", []),
+    "latency_p50": _standard("latency", "ms", LOWER, "p50", RUNTIME),
+    "latency_p95": _standard("latency", "ms", LOWER, "p95", RUNTIME),
+    "throughput": _standard("throughput", "fps", HIGHER, "mean", RUNTIME),
+}
+NON_NEGATIVE_UNITS = {"ms", "fps", "GiB"}
+NON_NEGATIVE_METRICS = {"rmse", "mae"}
+GAP_UNITS = {"ratio": "pp", "ms": "ms", "fps": "fps", "GiB": "GiB", "unitless": "unitless"}
+DIAGNOSTICS_INPUT = "task-specific diagnostic rules, which this version does not provide"
+
+
+def _load(root: Path) -> dict[str, Any] | None:
+    path = root / EVALUATIONS_FILE
+    if not path.exists() and not path.is_symlink():
+        return None
+    if not contained_file(path, root):
+        raise ConfigError(f"{EVALUATIONS_FILE} resolves outside the project or to a protected file; it was not read")
+    try:
+        content = load_json(path)
+    except ValueError as error:
+        raise ConfigError(str(error)) from error
+    errors = schema_errors("evaluations.schema.json", content)
+    if errors:
+        raise ConfigError(f"{EVALUATIONS_FILE} is invalid:\n  " + "\n  ".join(errors))
+    return content
+
+
+def _definitions(content: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    definitions = dict(STANDARD_DEFINITIONS)
+    for index, custom in enumerate(content.get("metric_definitions", [])):
+        metric_id = custom["metric_id"]
+        if metric_id in definitions:
+            raise ConfigError(f"{EVALUATIONS_FILE}: metric_definitions/{index} is defined more than once")
+        definitions[metric_id] = {**{k: v for k, v in custom.items() if k != "metric_id"}, "origin": "custom"}
+    return definitions
+
+
+def _unique(items: list[dict[str, Any]], key: str, where: str) -> None:
+    seen: set[str] = set()
+    for index, item in enumerate(items):
+        if item[key] in seen:
+            raise ConfigError(f"{EVALUATIONS_FILE}: {where}/{index} has a duplicate {key}")
+        seen.add(item[key])
+
+
+def _require_definition(metric_id: str, definitions: dict[str, Any], where: str) -> None:
+    if metric_id not in definitions:
+        raise ConfigError(
+            f"{EVALUATIONS_FILE}: {where} uses a metric_id with no definition; "
+            "use a standard metric or define a custom.* metric in metric_definitions"
+        )
+
+
+def _check_source(root: Path, source: dict[str, Any], where: str) -> None:
+    if source["kind"] == "FILE" and not contained_file(root / source["path"], root):
+        raise ConfigError(
+            f"{EVALUATIONS_FILE}: {where}/source.path is missing, resolves outside the project, or is a protected file"
+        )
+
+
+def _check_steps(record: dict[str, Any], where: str) -> None:
+    steps = {(m["step"]["value"], m["step"]["unit"]) for m in record["metrics"] if "step" in m}
+    record_step = record.get("step")
+    if record_step:
+        steps.add((record_step["value"], record_step["unit"]))
+    if len(steps) > 1:
+        raise ConfigError(
+            f"{EVALUATIONS_FILE}: {where} holds metrics from a different evaluation point; "
+            "record each evaluation point as its own record"
+        )
+
+
+def _validate(root: Path, content: dict[str, Any], definitions: dict[str, Any]) -> None:
+    records, baselines = content["evaluations"], content.get("baselines", [])
+    _unique(records, "evaluation_id", "evaluations")
+    _unique(baselines, "baseline_id", "baselines")
+    for index, record in enumerate(records):
+        where = f"evaluations/{index}"
+        _unique(record["metrics"], "metric_id", f"{where}/metrics")
+        for position, item in enumerate(record["metrics"]):
+            _require_definition(item["metric_id"], definitions, f"{where}/metrics/{position}")
+        _check_steps(record, where)
+        _check_source(root, record["source"], where)
+    for index, baseline in enumerate(baselines):
+        _require_definition(baseline["metric_id"], definitions, f"baselines/{index}")
+        _check_source(root, baseline["source"], f"baselines/{index}")
+
+
+def normalize(metric_id: str, raw: float, scale: str | None, unit: str) -> tuple[float | None, str | None]:
+    """The value in the metric's unit, or None and the reason it was refused. Scales are never guessed."""
+    if unit != "ratio":
+        if scale is not None:
+            return None, "raw_scale applies only to ratio metrics"
+        if (unit in NON_NEGATIVE_UNITS or metric_id in NON_NEGATIVE_METRICS) and raw < 0:
+            return None, f"{metric_id} cannot be negative"
+        return raw, None
+    value = raw / 100 if scale == "percent" else raw
+    if 0 <= value <= 1:
+        return value, None
+    if scale is None:
+        return None, ("ratio value is outside [0, 1] and no raw_scale is declared; declare raw_scale 'percent' "
+                      "if the evaluator reports 0–100")
+    return None, f"ratio value is outside [0, 1] after applying the declared raw_scale '{scale}'"
+
+
+def _compare_conditions(
+    current: dict[str, Any], baseline: dict[str, Any], required: list[str]
+) -> tuple[list[str], list[str]]:
+    mismatched, unknown = [], []
+    for name in sorted(set(current) | set(baseline) | set(required)):
+        if name in current and name in baseline:
+            if current[name] != baseline[name]:
+                mismatched.append(f"{name} differs ({current[name]} vs {baseline[name]})")
+        elif name in current or name in baseline:
+            side = "baseline" if name in current else "current evaluation"
+            unknown.append(f"{name} is not declared for the {side}")
+        else:
+            unknown.append(f"required condition {name} is declared for neither side")
+    return mismatched, unknown
+
+
+def _evaluator_issues(current: dict[str, Any], baseline: dict[str, Any]) -> tuple[list[str], list[str]]:
+    if current["package"] != baseline["package"]:
+        return [f"evaluator package differs ({current['package']} vs {baseline['package']})"], []
+    if current["version"] is None or baseline["version"] is None:
+        return [], ["evaluator version is unknown for one side"]
+    if current["version"] != baseline["version"]:
+        return [], [f"evaluator version differs ({current['version']} vs {baseline['version']})"]
+    return [], []
+
+
+def _split_issues(current: str | None, baseline: str | None) -> tuple[list[str], list[str]]:
+    if current is None or baseline is None:
+        return [], ["split_hash is unknown for one side"]
+    return (["split_hash differs"], []) if current != baseline else ([], [])
+
+
+def _change(gap: float, direction: str) -> str:
+    if abs(gap) < 1e-12:
+        return "unchanged"
+    return "improved" if (gap > 0) == (direction == HIGHER) else "worsened"
+
+
+def compare(
+    record: dict[str, Any], value: float, definition: dict[str, Any], baseline: dict[str, Any]
+) -> dict[str, Any]:
+    evaluator = _evaluator_issues(record["evaluator"], baseline["evaluator"])
+    split = _split_issues(record["dataset"]["split_hash"], baseline["dataset"]["split_hash"])
+    conditions = _compare_conditions(record.get("conditions", {}), baseline.get("conditions", {}),
+                                     definition["required_conditions"])
+    mismatched = evaluator[0] + split[0] + conditions[0]
+    unknown = evaluator[1] + split[1] + conditions[1]
+    if baseline["value"] is None:
+        mismatched.insert(0, f"baseline value was refused: {baseline['reason']}")
+    result: dict[str, Any] = {"baseline_id": baseline["baseline_id"], "baseline_value": baseline["value"],
+                              "gap": None, "gap_unit": None, "change": None, "reasons": mismatched + unknown}
+    if mismatched:
+        return {**result, "comparability": "NOT_COMPARABLE"}
+    if unknown:
+        return {**result, "comparability": "PARTIAL"}
+    difference = value - baseline["value"]
+    gap = round(100 * difference, 4) if definition["unit"] == "ratio" else round(difference, 6)
+    return {**result, "comparability": "SAME_CONDITIONS", "gap": gap, "gap_unit": GAP_UNITS[definition["unit"]],
+            "change": _change(difference, definition["direction"])}
+
+
+def _next_inputs(metric_id: str, definition: dict[str, Any], level: str, reason: str | None) -> list[str]:
+    if level == "none":
+        return [f"a value the {metric_id} definition accepts ({reason})"]
+    if level == "compare":
+        return [DIAGNOSTICS_INPUT]
+    required = ", ".join(definition["required_conditions"]) or "every condition either side declares"
+    return [
+        (f"a baseline in {EVALUATIONS_FILE} for {metric_id} with the same evaluator package and exact version, "
+        f"split_hash, and conditions ({required})")
+    ]
+
+
+def _metric(
+    record: dict[str, Any], item: dict[str, Any], definition: dict[str, Any], baselines: list[dict[str, Any]]
+) -> dict[str, Any]:
+    metric_id = item["metric_id"]
+    value, reason = normalize(metric_id, item["raw_value"], item.get("raw_scale"), definition["unit"])
+    comparisons = [] if value is None else [
+        compare(record, value, definition, baseline) for baseline in baselines if baseline["metric_id"] == metric_id
+    ]
+    if value is None:
+        level = "none"
+    elif any(c["comparability"] == "SAME_CONDITIONS" for c in comparisons):
+        level = "compare"
+    else:
+        level = "read"
+    return {
+        "metric_id": metric_id,
+        "definition": definition,
+        "value": value,
+        "raw_value": item["raw_value"],
+        "raw_scale": item.get("raw_scale"),
+        "status": "UNKNOWN" if value is None else "MEASURED",
+        "reason": reason,
+        "support_level": level,
+        "next_level_inputs": _next_inputs(metric_id, definition, level, reason),
+        "comparisons": comparisons,
+    }
+
+
+def _baseline(baseline: dict[str, Any], definitions: dict[str, Any]) -> dict[str, Any]:
+    unit = definitions[baseline["metric_id"]]["unit"]
+    value, reason = normalize(baseline["metric_id"], baseline["raw_value"], baseline.get("raw_scale"), unit)
+    return {
+        "baseline_id": baseline["baseline_id"],
+        "metric_id": baseline["metric_id"],
+        "value": value,
+        "raw_value": baseline["raw_value"],
+        "raw_scale": baseline.get("raw_scale"),
+        "reason": reason,
+        "evaluator": baseline["evaluator"],
+        "dataset": baseline["dataset"],
+        "conditions": baseline.get("conditions", {}),
+        "source": baseline["source"],
+    }
+
+
+def _record(record: dict[str, Any], definitions: dict[str, Any], baselines: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "evaluation_id": record["evaluation_id"],
+        "model": record["model"],
+        "task": record["task"],
+        "evaluated_at": record.get("evaluated_at"),
+        "split": record["split"],
+        "dataset": record["dataset"],
+        "training_run": record.get("training_run"),
+        "step": record.get("step"),
+        "evaluator": record["evaluator"],
+        "conditions": record.get("conditions", {}),
+        "source": record["source"],
+        "metrics": [_metric(record, item, definitions[item["metric_id"]], baselines) for item in record["metrics"]],
+    }
+
+
+def analyze_evaluations(root: Path) -> dict[str, Any]:
+    """The report's evaluations section: the records with their comparisons, or why there are none."""
+    root = Path(root).resolve()
+    content = _load(root)
+    if content is None:
+        return {"reason": f"no {EVALUATIONS_FILE} in the project", "required_inputs": list(EVALUATIONS_INPUTS)}
+    definitions = _definitions(content)
+    _validate(root, content, definitions)
+    baselines = [_baseline(b, definitions) for b in content.get("baselines", [])]
+    return {
+        "source": EVALUATIONS_FILE,
+        "records": [_record(r, definitions, baselines) for r in content["evaluations"]],
+        "baselines": baselines,
+    }

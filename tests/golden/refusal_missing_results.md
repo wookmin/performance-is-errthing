@@ -23,6 +23,10 @@ Primary metric: `box_map50_95`; secondary: `box_map50`.
 | throughput | — | UNKNOWN | N/A | no throughput_measurements in inspector.yaml |
 | runtime_compatibility | ultralytics_supported_range: SUPPORTED, torch_meets_ultralytics_minimum: SUPPORTED, operators: UNVERIFIED | MEASURED | N/A | uv.lock |
 
+## Evaluations
+
+Evaluation records not read: no evaluations.json in the project. Needs: an evaluations.json in the project root with evaluation records (see references/configuration.md and the examples folder)
+
 ## Training Progress
 
 Training bar not drawn: no results.csv from a training run found in the project. Needs: an Ultralytics results.csv for the analyzed run with the primary metric column filled

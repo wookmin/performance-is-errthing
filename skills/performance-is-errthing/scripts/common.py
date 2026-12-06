@@ -179,6 +179,27 @@ def load_yaml(path: Path) -> Any:
     return content
 
 
+def _reject_constant(name: str) -> Any:
+    raise ValueError(f"non-finite number {name}")
+
+
+def load_json(path: Path) -> Any:
+    """Parse a JSON file under the same size and nesting limits as YAML input. NaN and Infinity are refused.
+    Raises ValueError on unreadable, oversize, or malformed content without echoing the content."""
+    try:
+        size = path.stat().st_size
+    except OSError as error:
+        raise ValueError(f"{path.name} could not be read") from error
+    if size > MAX_YAML_BYTES:
+        raise ValueError(f"{path.name} is larger than {MAX_YAML_BYTES} bytes")
+    try:
+        content = json.loads(read_text(path), parse_constant=_reject_constant)
+    except (ValueError, RecursionError) as error:
+        raise ValueError(f"{path.name} is not valid JSON") from error
+    _check_structure(path.name, content)
+    return content
+
+
 def _children(node: Any) -> list[Any]:
     return list(node.values()) if isinstance(node, dict) else node
 
@@ -233,10 +254,11 @@ def schema_errors(schema_file: str, instance: Any) -> list[str]:
 
     schema = json.loads((SCHEMA_DIR / schema_file).read_text(encoding="utf-8"))
     validator = Draft202012Validator(schema, registry=schema_registry(), format_checker=FormatChecker())
-    return [
+    messages = (
         f"{'/'.join(str(p) for p in error.absolute_path) or '<root>'}: {_describe_error(error)}"
         for error in sorted(validator.iter_errors(instance), key=lambda e: list(map(str, e.absolute_path)))
-    ]
+    )
+    return list(dict.fromkeys(messages))
 
 
 def _describe_error(error: Any) -> str:
