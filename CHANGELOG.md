@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-06
+
 ### Added
 
 - Saturation bar: the report's new `progress.saturation` section and a Saturation Bar section in Markdown show the current measurement (█), the saturation point (│), and the asymptote A∞ (┊) on one axis. Accuracy and data size are shown as separate judgments. The accuracy gap (`saturation point − current`, in pp) keeps its sign even past the saturation size. The data line compares the current training-set size with D* and its interval. The current run is shown only when its training conditions, recorded split hash, and evaluator version match the scaling runs. The title names the metric, model, input size, and epsilon. The report `schema_version` is now `0.4.0`; 0.3.0 and 0.2.0 reports still validate.
