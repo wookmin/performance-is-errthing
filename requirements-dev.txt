@@ -1,6 +1,6 @@
 -r skills/performance-is-errthing/scripts/requirements.txt
 pytest>=8.0
 pytest-cov>=5.0
-ruff>=0.6
+ruff==0.17.6
 mypy>=1.10
 types-PyYAML
