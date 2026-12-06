@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://performance-is-errthing.local/schemas/report.schema.json",
   "title": "inspector_report.json",
-  "description": "Structured diagnostic report. See PRD §6, §7 and §10. Equality between a value's evaluation conditions and its baseline's cannot be expressed in JSON Schema and is enforced by the scripts; this schema enforces that the evidence for that comparison is present.",
+  "description": "Structured diagnostic report. See PRD §6, §7 and §11. Equality between a value's evaluation conditions and its baseline's cannot be expressed in JSON Schema and is enforced by the scripts; this schema enforces that the evidence for that comparison is present.",
   "type": "object",
   "required": ["schema_version", "tool", "generated_at", "config", "devices", "metrics", "observations", "uncomputed"],
   "additionalProperties": false,
@@ -62,7 +62,7 @@
     },
     "observations": {
       "type": "array",
-      "description": "Rule-based findings, each written as observed fact, possible causes, and a verification step. Expected effects are deliberately absent (PRD §10.2).",
+      "description": "Rule-based findings, each written as observed fact, possible causes, and a verification step. Expected effects are deliberately absent (PRD §11.2).",
       "items": { "$ref": "#/$defs/observation" }
     },
     "notes": {

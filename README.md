@@ -169,7 +169,7 @@ Each report also contains a dataset profile, train/val leakage findings, device 
 
 ### Data saturation
 
-Given training runs at several data scales, the skill fits $A(D) = A_\infty - aD^{-b}$ and reports $D^*$ with a 90% bootstrap interval, the asymptote $A_\infty$, and a holdout prediction of the largest scale. On PASCAL VOC2007 (5 scales × 2 seeds, YOLO11n), the holdout prediction was within **0.35pp** of the measured accuracy. See the [requirements document](docs/PRD.en.md#112-v02) for the full validation.
+Given training runs at several data scales, the skill fits $A(D) = A_\infty - aD^{-b}$ and reports $D^*$ with a 90% bootstrap interval, the asymptote $A_\infty$, and a holdout prediction of the largest scale. On PASCAL VOC2007 (5 scales × 2 seeds, YOLO11n), the holdout prediction was within **0.35pp** of the measured accuracy. See the [requirements document](docs/PRD.en.md#122-v02) for the full validation.
 
 ## Configuration
 

@@ -19,11 +19,12 @@
 6. [Metrics](#6-metrics)
 7. [Evidence Model](#7-evidence-model)
 8. [Data Saturation Estimation (v0.2)](#8-data-saturation-estimation-v02)
-9. [General Evaluation Contract (v0.3)](#9-general-evaluation-contract-v03)
-10. [Report](#10-report)
-11. [Acceptance Criteria](#11-acceptance-criteria)
-12. [Open Questions](#12-open-questions)
-13. [References](#13-references)
+9. [Training Progress Bars and Execution Environments (v0.3)](#9-training-progress-bars-and-execution-environments-v03)
+10. [General Evaluation Contract (Later)](#10-general-evaluation-contract-later)
+11. [Report](#11-report)
+12. [Acceptance Criteria](#12-acceptance-criteria)
+13. [Open Questions](#13-open-questions)
+14. [References](#14-references)
 
 ---
 
@@ -44,7 +45,7 @@ performance-is-errthing is a read-only diagnostic tool packaged as a Claude Code
 
 ### 1.3 Non-goals
 
-- Defining a system's theoretical maximum performance or computing "attainment of potential performance".
+- Defining a system's theoretical maximum performance or computing "attainment of potential performance". Saturation performance, used as the end of a bar ([9.3](#93-saturation-bar)), comes from the user's measured runs and a stated $\epsilon$ criterion and is not a maximum. Bars are labeled with metric values and pp, never ratios.
 - Modifying code, replacing models, or running training or inference.
 - Using external values whose evaluation conditions do not match as baselines for the current project.
 
@@ -92,15 +93,15 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 |---|---|
 | **v0.1** | Static analysis of configuration, data, and training logs for Ultralytics YOLO object detection projects; collection of CPU and NVIDIA GPU information on Linux; JSON and Markdown reports with evidence attached |
 | v0.2 | Conditional estimation of data saturation size from user-provided experiments at multiple data scales, with prediction validation |
-| v0.3 | General evaluation contract: evaluation record schema, `evaluations.json` input, unit, direction, and comparison engine, Ultralytics adapter extraction, detection, classification, and regression ([9](#9-general-evaluation-contract-v03)) |
-| v0.4 | Detectron2 and MMDetection adapters and a COCO format parser |
-| Future | Pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
+| v0.3 | Training and saturation bars, effect of more data, decline detection, Linux, macOS, Windows, and devices without a GPU ([9](#9-training-progress-bars-and-execution-environments-v03)) |
+| v0.4 | The best result within deployment device constraints ([9.9](#99-next-best-result-for-this-environment-v04)) |
+| Future | General evaluation contract and Detectron2 and MMDetection integrations ([10](#10-general-evaluation-contract-later)), pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
 
 The v0.1 report MUST be complete without the research database or saturation estimation.
 
 ### 3.2 Supported Environment
 
-| Item | v0.2 support (same as v0.1) |
+| Item | v0.2 support (same as v0.1; v0.3 execution environments in [9.7](#97-execution-environments)) |
 |---|---|
 | Task | Object Detection |
 | Framework | `ultralytics` 8.x (YOLOv8, YOLO11) |
@@ -348,7 +349,7 @@ Estimation requires a set of experiments recorded in `scaling_runs.yaml` that sa
 
 | Condition | Requirement |
 |---|---|
-| Number of data scales | Distinct scales ≥ `min_sizes` (default 4); ≥ `min_sizes` + 1 for prediction validation ([11.2](#112-v02)) |
+| Number of data scales | Distinct scales ≥ `min_sizes` (default 4); ≥ `min_sizes` + 1 for prediction validation ([12.2](#122-v02)) |
 | Training conditions | Identical across all runs (see [8.4.1](#841-training-conditions-and-run-identity)) |
 | Evaluation set | The same fixed evaluation set across all runs (verified by `split_hash`) |
 | Metric | Same `metric_id` and evaluator version (recorded per run as `evaluator`, required) |
@@ -413,24 +414,133 @@ runs:
 `metric_id`, $\epsilon$, point estimate of $D^*$ with a bootstrap interval, largest observed data size, estimate of $A_\infty$ with an interval, and fit residuals. The report's `data_scaling` section holds these together with every fitted point.
 
 - Intervals come from a residual bootstrap (400 resamples, fixed seed, residuals inflated by $\sqrt{n/(n-3)}$), reported as 90% percentile intervals. The output is deterministic.
-- With `min_sizes` + 1 or more scales, the largest scale is held out, predicted from the rest, and the error (pp) and the coverage of the 90% prediction interval are reported ([11.2](#112-v02)).
+- With `min_sizes` + 1 or more scales, the largest scale is held out, predicted from the rest, and the error (pp) and the coverage of the 90% prediction interval are reported ([12.2](#122-v02)).
 - Runs whose best epoch is their last epoch are listed as possibly unconverged. Their accuracy may be underestimated, which can distort $D^*$ in either direction depending on which scales are unconverged.
 - When `target_value` is set, the report says whether the best observed run and $A_\infty$ reach it.
 
 ---
 
-## 9. General Evaluation Contract (v0.3)
+## 9. Training Progress Bars and Execution Environments (v0.3)
 
-### 9.1 Goal
+### 9.1 Goal and Scope
 
-Build a structure in which supporting a new framework or task does not require changes to the shared analysis engine. That condition, not the length of the support list, defines generality. The Detectron2 and MMDetection integrations in v0.4 are the first additions that test it.
+Show as bars how far training has moved performance, and how much room is left to gain from more data under the current setup. Bars are drawn only as far as the evidence goes; where evidence is missing, the report says what to measure to draw them. The analysis also runs on Linux, macOS, and Windows, and on devices without a GPU.
 
-| | v0.3 scope |
+| | Contents |
+|---|---|
+| In v0.3 | Training bar ([9.2](#92-training-bar)), saturation bar ([9.3](#93-saturation-bar)), effect of more data ([9.4](#94-effect-of-more-data)), decline detection ([9.5](#95-decline-detection)), multiple operating systems and CPU-only devices ([9.7](#97-execution-environments)) |
+| v0.4 | The best result within deployment device constraints ([9.9](#99-next-best-result-for-this-environment-v04)) |
+| Later | General evaluation contract and other framework integrations ([10](#10-general-evaluation-contract-later)) |
+
+### 9.2 Training Bar
+
+Drawn from the `results.csv` of the analyzed training run alone.
+
+| Item | Definition |
+|---|---|
+| Axis | The primary metric's range [0, 1] (displayed as 0–100%) |
+| Start | The value after the first epoch. Ultralytics logs begin after the first epoch, so the label is "first epoch"; it MUST NOT be labeled as performance before training |
+| Current | The best-epoch value (`best_epoch` in [6.1](#61-accuracy-metrics)) |
+| Gain | `current − start` (pp) |
+| Shown with | The training convergence result ([6.6](#66-training-convergence)), and a note that further training may help when the best epoch is the last |
+
+If the primary metric is `UNKNOWN`, the training bar is not drawn and the reason is shown.
+
+### 9.3 Saturation Bar
+
+Drawn only when the saturation estimate in [8](#8-data-saturation-estimation-v02) is `ESTIMATED`.
+
+| Item | Definition |
+|---|---|
+| End of the bar | Saturation performance $A(D^*)$: the expected performance where doubling the data adds no more than $\epsilon$ |
+| Current position | The analyzed run's measured value and its training set size $D_{now}$ |
+| Remaining | $A(D^*) - \text{current measured value}$ (pp). If $D_{now} \ge D^*$ or the value is negative, the bar is full and the remaining gap is 0 |
+| Reference mark | The asymptote $A_\infty$ and its interval: the value reached only with unlimited data, not the end of the bar |
+| Title | MUST include the primary metric, the model and input size, and the $\epsilon$ criterion, because the end of the bar depends on $\epsilon$ |
+| Intervals | The bootstrap interval for $D^*$ ([8.6](#86-output)) and the interval for $A(D^*)$ from the same resamples |
+
+- The current position uses the analyzed run, whose training-condition hash ([8.4.1](#841-training-conditions-and-run-identity)), `split_hash`, and evaluator version MUST all match the saturation runs. Otherwise the current position is not shown, the reason is recorded, and only the curve from the saturation runs is shown.
+- The gap between $A(D^*)$ and $A_\infty$ is $\epsilon / (1 - 2^{-b})$, always above zero. The report MUST NOT call the end of the bar "maximum performance".
+- If the saturation estimate is `UNKNOWN`, the report shows the experiments needed (number of data scales, repeats, fields to record) in place of the bar.
+
+### 9.4 Effect of More Data
+
+When the saturation estimate is `ESTIMATED`, the same curve gives:
+
+| Item | Computation |
+|---|---|
+| Doubling effect | $A(2D_{now}) - A(D_{now})$ (pp) |
+| Additional data to reach saturation | $\max(0, D^* - D_{now})$ images |
+| Data needed for the target | If `target_value` is set and below $A_\infty$, $D_{target} = \left(\frac{a}{A_\infty - \text{target}}\right)^{1/b}$ images. If it is at or above $A_\infty$, the report says it cannot be reached by adding data under the current setup |
+
+- A value beyond `max_extrapolation` times the largest observed scale is shown as `> N (beyond the observed range)` ([8.5](#85-refusal-conditions)).
+- Every value is shown with its bootstrap interval.
+
+### 9.5 Decline Detection
+
+If performance falls as data grows, the runs MUST NOT be fitted with a non-decreasing curve $A(D)$. Before fitting:
+
+- Mean performance per scale is compared from the smallest scale up. A scale whose mean falls below the best mean of the smaller scales by more than the tolerance counts as a decline.
+- The tolerance is the larger of `decline_tolerance` (default 0.005, in [0, 1] units) and twice the standard deviation between repeats. If a scale without repeats is involved, `decline_tolerance` alone is used.
+- On a decline, the saturation estimate is `UNKNOWN (non_monotonic_scaling)` and a `data_scale_decline` observation (`WARNING`) is recorded with the scale and size of the drop, possible causes (label errors in the added data, distribution shift from the validation set, too little training for the amount of data, sample-wise double descent where model capacity and data size interact), and how to verify.
+- Declines are detected only in measured runs; a decline at an unmeasured scale is never predicted.
+
+### 9.6 Presentation
+
+- Bars appear as text bars in the Markdown report, and the same values and sources are recorded in the JSON report's `progress` section.
+- Only bars with evidence are drawn. Where a bar is missing, the required inputs are shown.
+- Numbers are metric values and pp differences only; ratios such as "96% of saturation" MUST NOT be used ([2.3](#23-values-and-units)).
+- Bars are never combined into a single score or grade ([1.2](#12-design-principles)).
+
+```
+box_map50_95 training bar (runs/detect/train)
+first epoch 30.0% → best 82.0%  (+52.0pp)  ████████████████████████████████░░░░░░░░  convergence: met
+
+box_map50_95 saturation bar · yolo11n 320 · point where doubling the data adds less than +1pp
+now 4,000 images 50.9%  ███████████████████████████████████░░░░░  remaining 1.4pp
+saturation ≈ 5,200 images (3,000–20,000) 52.3% · doubling effect +0.9pp · reference A∞ 54.8%
+```
+
+### 9.7 Execution Environments
+
+| Item | v0.3 support |
+|---|---|
+| Analysis host OS | Linux, macOS, Windows |
+| Devices without a GPU | Supported. GPU metrics return `UNKNOWN` with a reason and the rest of the analysis runs as usual |
+| CPU and RAM | Linux: `lscpu`, `/proc/meminfo`. macOS: `sysctl -n machdep.cpu.brand_string`, `sysctl -n hw.memsize`, `sysctl -n hw.ncpu`. Windows: operating system APIs, without a shell |
+| GPU | NVIDIA (`nvidia-smi`, Linux and Windows). Apple GPUs are recorded by chip name; utilization needs administrator rights and is `UNKNOWN` |
+
+- New commands MUST be added to the allowlist in [4.2](#42-system-queries) in their exact form and run without a shell and with a timeout.
+- Report paths are relative and use `/` separators on every OS.
+- CI runs the tests on Linux, macOS, and Windows. The golden reports ([12.3](#123-v03)) include a device fixture for each OS and one for a device without a GPU.
+- The analysis host and the training device may differ. Analyzing logs from a GPU server on a laptop without a GPU MUST give the same training and saturation bars.
+
+### 9.8 Compatibility
+
+- The report `schema_version` becomes 0.3.0. The `progress` section and new reason codes are additions only, so 0.2.0 reports MUST still validate against the new schema.
+- `scaling_runs.yaml` with `version: 1` is accepted unchanged; `decline_tolerance` is added as an optional field.
+- For existing inputs without a decline, the saturation estimate MUST match v0.2, as checked by the golden reports.
+
+### 9.9 Next: Best Result for This Environment (v0.4)
+
+Among the setups that run within the deployment device's constraints (latency, memory), the highest saturation performance is shown as "the best for this environment". Hardware does not change a setup's accuracy; it changes which setups are usable. The evidence is the user's measured accuracy and saturation runs per setup, and latency and memory measured on the deployment device, and the report labels it "best among measured setups". Performance of unmeasured models and speed from specification sheets are never estimated. Detailed requirements are set in v0.4.
+
+---
+
+## 10. General Evaluation Contract (Later)
+
+> This design was deferred to a later release when the v0.3 scope changed to training progress bars and execution environments ([9](#9-training-progress-bars-and-execution-environments-v03)). The design stands; its release and schema version are set when work starts. Stage 1 (locking current behavior) is complete and also serves as the regression check for v0.3.
+
+### 10.1 Goal
+
+Build a structure in which supporting a new framework or task does not require changes to the shared analysis engine. That condition, not the length of the support list, defines generality. The Detectron2 and MMDetection integrations are the first additions that test it.
+
+| | Scope |
 |---|---|
 | Included | Evaluation record schema, the shared evaluation input `evaluations.json`, the unit, direction, and comparison engine, extraction of an Ultralytics adapter, validation with detection, classification, and regression examples |
-| Excluded | Text generation, external API models, cost metrics, new framework adapters (v0.4), new task-specific diagnostic rules |
+| Excluded | Text generation, external API models, cost metrics, new framework adapters, new task-specific diagnostic rules |
 
-### 9.2 Components
+### 10.2 Components
 
 ```mermaid
 flowchart LR
@@ -446,14 +556,14 @@ flowchart LR
 |---|---|
 | Shared engine | Metric normalization, evidence handling, baseline comparison, report generation |
 | Input adapter | Converts framework outputs (such as Ultralytics `results.csv`) into evaluation records |
-| Data format parser | Per-format dataset profile and leakage checks (YOLO format in v0.3) |
+| Data format parser | Per-format dataset profile and leakage checks (currently YOLO format) |
 | Task-specific rules | A task's default metrics and the diagnostics that apply to it |
 | Hardware collection | System information by device role as in [4.3](#43-device-roles-and-sources) (unchanged) |
 
 - The shared engine MUST NOT contain framework names, log column names, or task-specific default metrics. Default metrics come from the task-specific rules.
 - Adapters only read files and build evaluation records; the execution boundary in [5](#5-execution-boundary) applies unchanged.
 
-### 9.3 Evaluation Record
+### 10.3 Evaluation Record
 
 The basic unit is **one evaluation**, not a training run. A model that was trained elsewhere, or that has no training log, MUST still be representable as an evaluation record.
 
@@ -466,16 +576,16 @@ The basic unit is **one evaluation**, not a training run. A model that was train
 | `split` | The role of the evaluated data: `train`, `val`, or `test` |
 | `dataset` | Dataset identifier, the `split_hash` at evaluation time with its source, and any subset used |
 | `training_run` | Linked training run (`null` if none) |
-| `step` | For evaluations during training, the point and its unit ([9.5](#95-evaluation-points)) |
+| `step` | For evaluations during training, the point and its unit ([10.5](#105-evaluation-points)) |
 | `evaluator` | The package that computed the metrics, its exact version, and the version source ([6.4](#64-evaluator-version)) |
 | `conditions` | Evaluation conditions the metric definitions require (input size, thresholds, preprocessing, and so on) |
-| `metrics` | Metric values ([9.4](#94-metric-definitions-and-units)) |
+| `metrics` | Metric values ([10.4](#104-metric-definitions-and-units)) |
 | `source` | Relative path, row, and hash of the original file, the conversion method, and the source kind (`FILE`: read directly from a file, `USER_DECLARED`: entered by the user) |
 
 - Evaluation records are append-only. A re-validation is added as a new record; it MUST NOT overwrite a past training run's record or its `split_hash`.
 - The source rules for `split_hash` in [6.3](#63-comparability-conditions) apply. A hash computed now is never attached as evidence for a past evaluation.
 
-### 9.4 Metric Definitions and Units
+### 10.4 Metric Definitions and Units
 
 Every metric value is recorded with its definition.
 
@@ -496,60 +606,76 @@ Every metric value is recorded with its definition.
 
 **Comparability.** A comparison with a baseline requires the same `metric_id` and definition, the same evaluator package and exact version, the same `split_hash`, and matching `required_conditions`. Different models or training frameworks can be compared when these match; different evaluators cannot. For example, Ultralytics mAP and pycocotools COCO AP differ for the same model, so they are `NOT_COMPARABLE`.
 
-### 9.5 Evaluation Points
+### 10.5 Evaluation Points
 
 - An evaluation during training records its point and unit in `step` (`epoch`, `iteration`, or `evaluation_index`). A log line MUST NOT be assumed to be one epoch.
 - Metrics from different points MUST NOT be merged into one evaluation record.
 - Training convergence ([6.6](#66-training-convergence)) applies only to a series of points with a known unit, and `window` and `min_epochs` are read in that unit.
 
-### 9.6 Support Levels
+### 10.6 Support Levels
 
 | Level | What it provides | Requires |
 |---|---|---|
 | Read | The measured value and its source | A valid evaluation record |
-| Compare | The gap to a baseline | The comparability conditions in [9.4](#94-metric-definitions-and-units) |
+| Compare | The gap to a baseline | The comparability conditions in [10.4](#104-metric-definitions-and-units) |
 | Diagnose | Observed fact → possible causes → how to verify | The applicability conditions of a task-specific rule |
 
 - The report shows the support level reached by each metric and the input needed for the next level.
 - Each diagnostic rule MUST have applicability conditions, refusal conditions, and a reproduction test.
 - Data saturation estimation ([8](#8-data-saturation-estimation-v02)) applies only to validated ratio accuracy metrics. For RMSE, perplexity, latency, and other metrics it returns `UNKNOWN` with a reason.
 
-### 9.7 `evaluations.json` Input and the Execution Boundary
+### 10.7 `evaluations.json` Input and the Execution Boundary
 
 - Evaluation records can be written directly in an optional `evaluations.json` at the project root. A model with no adapter MUST get a report at the read and compare levels from this file alone.
 - The file gets the same boundary as the YAML inputs: size and depth limits, schema validation, error messages that never echo input values, and only relative paths inside the project root.
 - Framework configuration files that can contain Python code (Detectron2 LazyConfig, MMEngine configs, and similar) MUST NOT be executed or imported. Only stored plain JSON and safe YAML are read; missing conditions are supplied through `evaluations.json`.
 
-### 9.8 Compatibility
+### 10.8 Compatibility
 
-- The report `schema_version` becomes 0.3.0. The metric result structure changes, so 0.2.0 reports do not validate against the new schema (breaking).
+- The metric result structure changes, so this ships with the next breaking report `schema_version`. Reports from earlier versions do not validate against it.
 - `inspector.yaml` and `scaling_runs.yaml` with `version: 1` MUST be accepted unchanged and converted internally into evaluation records.
 - An Ultralytics project without `evaluations.json` MUST produce the same metric values, statuses, comparability, and reasons as v0.2.
 - The `SKILL.md` description is updated to the supported tasks and inputs. This changes when the skill is invoked, so it is validated as well.
 
-### 9.9 Implementation Stages
+### 10.9 Implementation Stages
 
 | Stage | Work | Done when | Release |
 |---|---|---|---|
-| 1. Lock current behavior | Save reports and refusal cases for representative YOLO fixtures as golden files | Reports still match the golden files after restructuring | v0.3 |
-| 2. Shared contract | Evaluation record and metric definition schemas, `evaluations.json` input, unit, direction, and comparison engine | A valid report is produced from `evaluations.json` alone, with no adapter | v0.3 |
-| 3. Separate existing code | Move project discovery and `results.csv` parsing into an Ultralytics adapter | The shared engine contains no YOLO column names or AP defaults | v0.3 |
-| 4. Validate generality | Process detection, classification, and regression examples through the shared input | The criteria in [11.3](#113-v03) are met | v0.3 |
-| 5. Framework integrations | Detectron2 and MMDetection adapters, COCO format parser | Real logs are checked against hand-verified values and supported versions are stated | v0.4 |
+| 1. Lock current behavior | Save reports and refusal cases for representative YOLO fixtures as golden files | Reports still match the golden files after restructuring | Done |
+| 2. Shared contract | Evaluation record and metric definition schemas, `evaluations.json` input, unit, direction, and comparison engine | A valid report is produced from `evaluations.json` alone, with no adapter | Later |
+| 3. Separate existing code | Move project discovery and `results.csv` parsing into an Ultralytics adapter | The shared engine contains no YOLO column names or AP defaults | Later |
+| 4. Validate generality | Process detection, classification, and regression examples through the shared input | The criteria in [10.10](#1010-acceptance-criteria) are met | Later |
+| 5. Framework integrations | Detectron2 and MMDetection adapters, COCO format parser | Real logs are checked against hand-verified values and supported versions are stated | Later |
 | 6. More diagnostics | Task-specific data checks, convergence, and regression rules | Each rule has applicability conditions, refusal conditions, and a reproduction test | Later |
+
+### 10.10 Acceptance Criteria
+
+| Category | Criterion |
+|---|---|
+| Regression | For the v0.2 golden fixtures, metric values, statuses, comparability, and reasons match v0.2. Only the schema version and the fields added in [10.4](#104-metric-definitions-and-units) differ. |
+| Input without an adapter | A fixture with only `evaluations.json` and no YOLO files produces a report that passes schema validation. |
+| Direction | In an `rmse` baseline comparison the gap is `current − baseline`, and a lower value is labeled an improvement. |
+| Units | AP declared on a 0–100 scale is converted to [0, 1] with the original value and scale preserved. Without a declared scale the value is refused, not converted, whatever its size. |
+| Evaluators | Values with the same `metric_id` but different evaluator packages are `NOT_COMPARABLE`. |
+| Evaluation points | Records in `iteration` units are not read as epochs, and input that merges metrics from different points into one record is refused. |
+| Re-validation | Adding a re-validation record leaves the existing training run record and its `split_hash` unchanged. |
+| Separation | A test confirms that shared engine modules contain no `ultralytics`, `results.csv`, or `box_map` strings. |
+| Saturation scope | A `scaling_runs.yaml` built on an unvalidated metric such as `rmse` returns `UNKNOWN` with a reason. |
+| Security | In addition to the v0.1 criteria, an `evaluations.json` that exceeds the size or depth limits or points outside the project is refused without exposing input values. |
+| Coverage | Test coverage of 80% or more |
 
 ---
 
-## 10. Report
+## 11. Report
 
-### 10.1 Formats
+### 11.1 Formats
 
 | Output | Description |
 |---|---|
 | JSON report | Structured results validated against a JSON Schema. Printed with `--json` or saved with `--output`; never written into the project automatically. |
 | Markdown | Summary report displayed in the Claude Code chat |
 
-### 10.2 Structure
+### 11.2 Structure
 
 1. **System Profile** — specifications and sources for each device role
 2. **Metrics Table** — value, status, comparability, source
@@ -560,9 +686,9 @@ Every metric value is recorded with its definition.
 
 ---
 
-## 11. Acceptance Criteria
+## 12. Acceptance Criteria
 
-### 11.1 v0.1
+### 12.1 v0.1
 
 | Category | Criterion |
 |---|---|
@@ -573,7 +699,7 @@ Every metric value is recorded with its definition.
 | Security | For a fixture containing `.env`, its values do not appear in output or logs, and no subprocess outside the allowlist is invoked. |
 | Coverage | Test coverage of at least 80% |
 
-### 11.2 v0.2
+### 12.2 v0.2
 
 | Category | Criterion |
 |---|---|
@@ -592,25 +718,25 @@ Every metric value is recorded with its definition.
 
 Limits: in 6 of the 10 runs the best epoch was the last, so longer training could raise their accuracy (the report flags this). This is one dataset and one held-out scale; it does not establish accuracy in general.
 
-### 11.3 v0.3
+### 12.3 v0.3
 
 | Category | Criterion |
 |---|---|
-| Regression | For the v0.2 golden fixtures, metric values, statuses, comparability, and reasons match v0.2. Only the schema version and the fields added in [9.4](#94-metric-definitions-and-units) differ. |
-| Input without an adapter | A fixture with only `evaluations.json` and no YOLO files produces a report that passes schema validation. |
-| Direction | In an `rmse` baseline comparison the gap is `current − baseline`, and a lower value is labeled an improvement. |
-| Units | AP declared on a 0–100 scale is converted to [0, 1] with the original value and scale preserved. Without a declared scale the value is refused, not converted, whatever its size. |
-| Evaluators | Values with the same `metric_id` but different evaluator packages are `NOT_COMPARABLE`. |
-| Evaluation points | Records in `iteration` units are not read as epochs, and input that merges metrics from different points into one record is refused. |
-| Re-validation | Adding a re-validation record leaves the existing training run record and its `split_hash` unchanged. |
-| Separation | A test confirms that shared engine modules contain no `ultralytics`, `results.csv`, or `box_map` strings. |
-| Saturation scope | A `scaling_runs.yaml` built on an unvalidated metric such as `rmse` returns `UNKNOWN` with a reason. |
-| Security | In addition to the v0.1 criteria, an `evaluations.json` that exceeds the size or depth limits or points outside the project is refused without exposing input values. |
+| Training bar | For a valid fixture, the first-epoch value, best-epoch value, and gain match `results.csv`. If the primary metric is `UNKNOWN`, no bar is drawn and the reason is shown. |
+| Start label | The report never labels the first-epoch value as performance before training. |
+| Saturation bar | For runs generated from known $a$, $b$, and $A_\infty$, $A(D^*)$ and the remaining gap match the analytic values within tolerance. If $D_{now} \ge D^*$, the remaining gap is 0. |
+| Current position | A run whose training-condition hash, `split_hash`, or evaluator version differs from the saturation runs gets no current position, and the reason is recorded. |
+| Effect of more data | The doubling effect, the data needed to reach saturation, and the data needed for the target match the analytic values. A target at or above $A_\infty$ is reported as unreachable, and values beyond the observed range as `> N`. |
+| Decline detection | A fixture whose performance drops at a middle scale returns `UNKNOWN (non_monotonic_scaling)` and `data_scale_decline`. Variation within the tolerance is not a decline. |
+| Labels | The report contains no ratios and never calls the end of a bar maximum performance. |
+| Multiple OSes | CI passes on Linux, macOS, and Windows, and golden reports exist for each OS and for a device without a GPU. |
+| Device independence | Analyzing the same training logs with different analysis host fixtures gives the same training and saturation bars. |
+| Compatibility | The v0.2 golden reports validate against the 0.3.0 schema, and saturation estimates for existing inputs without a decline match v0.2. |
 | Coverage | Test coverage of 80% or more |
 
 ---
 
-## 12. Open Questions
+## 13. Open Questions
 
 | Item | Status |
 |---|---|
@@ -621,12 +747,15 @@ Limits: in 6 of the 10 runs the best epoch was the last, so longer training coul
 | License | **Decided**: MIT |
 | Cost metrics (cost per request or sample, and how it is computed) | Open. Outside v0.3 scope |
 | Text generation and external API models | Open. Outside v0.3 scope |
-| Shared evaluation input format | **Decided**: JSON (`evaluations.json`), to match what frameworks export and avoid YAML alias handling |
-| User-defined metric IDs | **Decided**: `custom.` prefix, all definition fields required ([9.4](#94-metric-definitions-and-units)) |
+| Input format for the general evaluation contract (later) | **Decided**: JSON (`evaluations.json`), to match what frameworks export and avoid YAML alias handling |
+| User-defined metric IDs for the general evaluation contract (later) | **Decided**: `custom.` prefix, all definition fields required ([10.4](#104-metric-definitions-and-units)) |
+| Bar labels | **Decided**: the saturation bar ends at saturation performance $A(D^*)$; $A_\infty$ is a reference mark ([9.3](#93-saturation-bar)) |
+| Empirical tuning of the `decline_tolerance` default | Open. 0.005 in v0.3 |
+| HTML report | Open. It can be added later on top of the JSON report's `progress` section |
 
 ---
 
-## 13. References
+## 14. References
 
 - Ultralytics. *YOLO Performance Metrics*. https://docs.ultralytics.com/guides/yolo-performance-metrics/
 - NVIDIA. *nvidia-smi Documentation*. https://docs.nvidia.com/deploy/nvidia-smi/index.html
@@ -637,3 +766,4 @@ Limits: in 6 of the 10 runs the best epoch was the last, so longer training coul
 - MMDetection. *CocoMetric* (reports metrics on a 0–1 scale). https://github.com/open-mmlab/mmdetection/blob/main/mmdet/evaluation/metrics/coco_metric.py
 - Detectron2. *Lazy Configs*. https://detectron2.readthedocs.io/en/latest/tutorials/lazyconfigs.html
 - MMEngine. *Config*. https://mmengine.readthedocs.io/en/latest/advanced_tutorials/config.html
+- Nakkiran, P. et al. *Deep Double Descent: Where Bigger Models and More Data Hurt*. ICLR 2020. https://arxiv.org/abs/1912.02292
