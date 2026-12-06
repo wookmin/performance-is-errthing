@@ -4,9 +4,9 @@
 
 | 항목 | 내용 |
 |---|---|
-| 문서 버전 | 0.2.0 |
-| 대상 릴리스 | v0.2 |
-| 최종 수정 | 2026-12-01 |
+| 문서 버전 | 0.3.0 |
+| 대상 릴리스 | v0.3 |
+| 최종 수정 | 2026-12-06 |
 | 상태 | Draft |
 
 ## 목차
@@ -19,10 +19,11 @@
 6. [지표 체계](#6-지표-체계)
 7. [증거 모델](#7-증거-모델)
 8. [데이터 포화 규모 추정 (v0.2)](#8-데이터-포화-규모-추정-v02)
-9. [리포트](#9-리포트)
-10. [검증 기준](#10-검증-기준)
-11. [미결정 사항](#11-미결정-사항)
-12. [참고 문헌](#12-참고-문헌)
+9. [범용 평가 계약 (v0.3)](#9-범용-평가-계약-v03)
+10. [리포트](#10-리포트)
+11. [검증 기준](#11-검증-기준)
+12. [미결정 사항](#12-미결정-사항)
+13. [참고 문헌](#13-참고-문헌)
 
 ---
 
@@ -91,6 +92,8 @@ performance-is-errthing은 Claude Code Skill 형태의 읽기 전용 진단 도�
 |---|---|
 | **v0.1** | Ultralytics YOLO 객체 탐지(Detection) 프로젝트의 설정·데이터·학습 로그 정적 분석, Linux 환경의 CPU 및 NVIDIA GPU 정보 수집, 근거가 포함된 JSON 및 Markdown 리포트 |
 | v0.2 | 사용자가 제공한 데이터 규모별 실험 결과를 이용한 조건부 데이터 포화 규모 추정 및 예측 검증 |
+| v0.3 | 공통 평가 계약: 평가 기록 스키마, `evaluations.json` 입력, 단위·방향·비교 엔진, Ultralytics 어댑터 분리, 탐지·분류·회귀 지원 ([9](#9-범용-평가-계약-v03)) |
+| v0.4 | Detectron2·MMDetection 어댑터와 COCO 형식 파서 |
 | 향후 | 자세 추정(Pose), Raspberry Pi·Hailo 등 엣지 장치별 검증, 연구 근거 데이터베이스 확장 |
 
 v0.1 리포트는 연구 데이터베이스와 포화 규모 추정 없이 완결되어야 한다(MUST).
@@ -345,7 +348,7 @@ $$A(2D) - A(D) \le \epsilon \quad\Longrightarrow\quad D^* = \left(\frac{a\,(1 - 
 
 | 조건 | 요구 사항 |
 |---|---|
-| 데이터 규모 수 | 서로 다른 규모 ≥ `min_sizes` (기본 4). 예측 검증([10.2](#102-v02))을 하려면 ≥ `min_sizes` + 1 |
+| 데이터 규모 수 | 서로 다른 규모 ≥ `min_sizes` (기본 4). 예측 검증([11.2](#112-v02))을 하려면 ≥ `min_sizes` + 1 |
 | 학습 조건 | 모든 실험에서 동일 ([8.4.1](#841-학습-조건과-실행-식별-정보) 참조) |
 | 평가 세트 | 모든 실험에서 동일한 고정 평가 세트 (`split_hash`로 확인) |
 | 지표 | 동일한 `metric_id`와 평가기 버전 (실험별 `evaluator`로 기록, 필수) |
@@ -410,22 +413,143 @@ runs:
 `metric_id`, $\epsilon$, $D^*$ 점추정값과 bootstrap 구간, 관측 최대 데이터량, $A_\infty$ 추정치와 구간, 적합 잔차. 리포트의 `data_scaling` 항목에 적합에 쓴 모든 점과 함께 담는다.
 
 - 구간은 잔차 bootstrap(재표본 400회, 고정 seed, 잔차에 $\sqrt{n/(n-3)}$ 보정)으로 구한 90% 백분위 구간이다. 출력은 결정적이다.
-- 규모가 `min_sizes` + 1 이상이면 가장 큰 규모를 제외하고 적합해 예측하고, 오차(pp)와 90% 예측 구간의 coverage를 보고한다([10.2](#102-v02)).
+- 규모가 `min_sizes` + 1 이상이면 가장 큰 규모를 제외하고 적합해 예측하고, 오차(pp)와 90% 예측 구간의 coverage를 보고한다([11.2](#112-v02)).
 - 최고 epoch가 마지막 epoch인 실험은 미수렴 가능성으로 표시한다. 해당 실험의 정확도가 과소추정될 수 있고, 그 영향으로 $D^*$가 왜곡될 수 있다. 어느 규모가 미수렴인지에 따라 $D^*$는 커질 수도 작아질 수도 있다.
 - `target_value`가 있으면 관측 최고 실험과 $A_\infty$가 이를 충족하는지 표시한다.
 
 ---
 
-## 9. 리포트
+## 9. 범용 평가 계약 (v0.3)
 
-### 9.1 형식
+### 9.1 목표
+
+새 프레임워크나 태스크를 지원할 때 공통 분석 엔진을 수정하지 않아도 되는 구조를 만든다. 범용성의 완료 기준은 지원 목록의 길이가 아니라 이 조건이며, v0.4의 Detectron2·MMDetection 연동이 이를 검증하는 첫 추가 연동이다.
+
+| 구분 | v0.3 범위 |
+|---|---|
+| 포함 | 공통 평가 기록 스키마, 공통 평가 입력 `evaluations.json`, 단위·방향·비교 엔진, Ultralytics 어댑터 분리, 탐지·분류·회귀 예제 검증 |
+| 제외 | 텍스트 생성, 외부 API 모델, 비용 지표, 새 프레임워크 어댑터(v0.4), 새 태스크별 진단 규칙 |
+
+### 9.2 구성 요소
+
+```mermaid
+flowchart LR
+    A["프레임워크 로그·평가 결과"] --> B["입력 어댑터"]
+    C["evaluations.json"] --> D["평가 기록"]
+    B --> D
+    D --> E["단위·근거·비교 검사"]
+    F["태스크별 진단 규칙"] --> E
+    E --> G["JSON·Markdown 리포트"]
+```
+
+| 구성 요소 | 책임 |
+|---|---|
+| 공통 엔진 | 지표 정규화, 근거 관리, 기준값 비교, 리포트 생성 |
+| 입력 어댑터 | 프레임워크 결과물(Ultralytics `results.csv` 등)을 평가 기록으로 변환 |
+| 데이터 형식 파서 | 데이터 형식별 프로파일·누수 점검 (v0.3은 YOLO 형식) |
+| 태스크별 규칙 | 태스크의 기본 지표와 적용 가능한 진단 |
+| 하드웨어 수집 | [4.3](#43-장치-역할과-출처)의 장치 역할을 구분한 시스템 정보 수집 (변경 없음) |
+
+- 공통 엔진은 프레임워크 이름, 로그 열 이름, 태스크별 기본 지표를 포함해서는 안 된다(MUST NOT). 기본 지표는 태스크별 규칙이 제공한다.
+- 어댑터는 파일을 읽어 평가 기록을 만들 뿐이며, [5](#5-실행-경계)의 실행 경계를 그대로 따른다.
+
+### 9.3 평가 기록
+
+기본 단위는 학습 실행이 아니라 **평가 한 번**이다. 이미 학습된 모델이나 학습 로그가 없는 모델도 평가 기록으로 표현할 수 있어야 한다(MUST).
+
+| 필드 | 내용 |
+|---|---|
+| `evaluation_id` | 기록 안에서 고유한 식별자 |
+| `model` | 모델 ID와 버전 또는 체크포인트 식별자. 체크포인트는 이름과 해시만 기록하며 로딩하지 않는다 |
+| `task` | `detection`, `classification`, `regression` |
+| `evaluated_at` | 평가 시점 (알 수 없으면 `null`) |
+| `split` | `train`, `val`, `test` 중 평가에 사용한 역할 |
+| `dataset` | 데이터셋 식별자, 평가 당시 `split_hash`와 그 출처, 사용한 부분집합 |
+| `training_run` | 연결된 학습 실행 (없으면 `null`) |
+| `step` | 학습 중 평가라면 시점과 단위 ([9.5](#95-평가-시점)) |
+| `evaluator` | 지표를 계산한 패키지와 정확한 버전, 버전 출처 ([6.4](#64-평가기-버전)) |
+| `conditions` | 지표 정의가 요구하는 평가 조건 (입력 크기, 임계값, 전처리 등) |
+| `metrics` | 지표 값 목록 ([9.4](#94-지표-정의와-단위)) |
+| `source` | 원본 파일 상대 경로·행·해시와 변환 방법, 출처 종류 (`FILE`: 파일에서 직접 읽음, `USER_DECLARED`: 사용자가 기재) |
+
+- 평가 기록은 추가만 하며 기존 기록을 수정하지 않는다. 재검증 결과는 새 기록으로 추가하고, 과거 학습 실행의 기록과 그 `split_hash`를 덮어써서는 안 된다(MUST NOT).
+- `split_hash`의 출처 규칙은 [6.3](#63-비교-가능-조건)을 따른다. 지금 계산한 해시를 과거 평가의 근거로 붙이지 않는다.
+
+### 9.4 지표 정의와 단위
+
+모든 지표 값은 정의와 함께 기록한다.
+
+| 정의 필드 | 내용 |
+|---|---|
+| `metric_id` | 표준 지표 ID 또는 `custom.` 접두사가 붙은 사용자 정의 ID |
+| `kind` | `quality`, `latency`, `throughput`, `resource` |
+| `unit` | `ratio`, `ms`, `fps`, `GiB`, `unitless` 등 고정 목록 |
+| `direction` | `higher_is_better` 또는 `lower_is_better` |
+| `aggregation` | `mean`, `macro`, `micro`, `p50`, `p95` 등 |
+| `required_conditions` | 비교에 일치해야 하는 조건 이름 |
+
+- 표준 지표(`box_map50_95`, `box_map50`, `top1_accuracy`, `macro_f1`, `rmse`, `mae`, `latency_p50`, `latency_p95`, `throughput` 등)의 정의는 도구에 고정되어 있으며, 입력이 이를 바꿀 수 없다.
+- 사용자 정의 지표는 정의 필드를 모두 기재해야 하며(MUST), 스키마 검증을 거친다. 정의를 느슨하게 받아 추측으로 채우지 않는다.
+- 원본 값과 원본 척도(`raw_value`, `raw_scale`)를 함께 보존한다(MUST). 척도는 어댑터가 평가기 문서나 소스에 근거해 선언하며, 값의 크기로 추측해서는 안 된다(MUST NOT). 예를 들어 Detectron2의 COCO AP는 0–100, MMDetection의 COCO 지표는 0–1로 보고된다.
+- 격차는 지표 단위로 `현재 − 기준값`이다. 비율형은 %p([2.3](#23-값과-단위)), 지연 시간은 ms, 처리속도는 fps를 쓴다. `direction`은 개선·악화 표시에만 쓰며 부호를 바꾸지 않는다.
+- 종합 점수는 만들지 않는다([1.2](#12-설계-원칙)).
+
+**비교 조건.** 기준값과 비교하려면 `metric_id`와 정의, 평가기 패키지와 정확한 버전, `split_hash`, 지표의 `required_conditions`가 모두 일치해야 한다. 모델이나 학습 프레임워크가 달라도 이 조건이 같으면 비교할 수 있지만, 평가기가 다르면 비교할 수 없다. 예를 들어 Ultralytics의 mAP와 pycocotools의 COCO AP는 같은 모델에서도 값이 다르므로 `NOT_COMPARABLE`이다.
+
+### 9.5 평가 시점
+
+- 학습 중 평가는 `step`에 값과 단위(`epoch`, `iteration`, `evaluation_index`)를 기록한다. 로그 한 줄을 epoch 하나로 간주해서는 안 된다(MUST NOT).
+- 서로 다른 시점의 지표를 하나의 평가 기록으로 합쳐서는 안 된다(MUST NOT).
+- 학습 수렴 판정([6.6](#66-학습-수렴-판정))은 단위가 확인된 시점 계열이 있을 때만 적용하며, `window`와 `min_epochs`는 그 단위로 해석한다.
+
+### 9.6 지원 수준
+
+| 수준 | 할 수 있는 일 | 필요 조건 |
+|---|---|---|
+| 읽기 | 측정값과 출처 표시 | 유효한 평가 기록 |
+| 비교 | 기준값과 격차 계산 | [9.4](#94-지표-정의와-단위)의 비교 조건 일치 |
+| 진단 | 관측 사실 → 가능한 원인 → 확인 방법 제시 | 태스크별 규칙의 적용 조건 충족 |
+
+- 리포트는 지표마다 도달한 지원 수준과, 다음 수준에 필요한 입력을 표시한다.
+- 진단 규칙은 적용 조건, 거절 조건, 재현 테스트를 갖춰야 한다(MUST).
+- 데이터 포화 추정([8](#8-데이터-포화-규모-추정-v02))은 검증된 비율형 정확도 지표에만 적용한다. RMSE, perplexity, 지연 시간 등에는 적용하지 않고 `UNKNOWN`과 사유를 반환한다.
+
+### 9.7 입력 `evaluations.json`과 실행 경계
+
+- 프로젝트 루트의 `evaluations.json`(선택)에 평가 기록을 직접 기재할 수 있다. 어댑터가 없는 모델도 이 파일만으로 읽기·비교 수준의 리포트를 받을 수 있어야 한다(MUST).
+- 이 파일에는 YAML 입력과 같은 경계를 적용한다: 크기·깊이 제한, 스키마 검증, 입력값을 출력하지 않는 오류 메시지, 프로젝트 루트 안쪽의 상대 경로만 허용.
+- 프레임워크 설정 파일 중 Python 코드를 포함할 수 있는 것(Detectron2 LazyConfig, MMEngine 설정 등)은 실행하거나 import하지 않는다(MUST NOT). 저장된 순수 JSON과 안전한 YAML만 읽고, 부족한 조건은 `evaluations.json`으로 보완한다.
+
+### 9.8 호환성
+
+- 리포트 `schema_version`을 0.3.0으로 올린다. 지표 결과 구조가 바뀌므로 0.2.0 리포트는 새 스키마로 검증되지 않는다(breaking).
+- `inspector.yaml`과 `scaling_runs.yaml`의 `version: 1`은 그대로 받아들이고, 내부에서 평가 기록으로 변환한다(MUST).
+- `evaluations.json`이 없는 Ultralytics 프로젝트는 v0.2와 같은 지표 값, 상태, 비교 가능성, 사유를 내야 한다(MUST).
+- `SKILL.md`의 설명은 지원 태스크와 입력 경로에 맞게 바꾼다. 스킬이 호출되는 조건이 바뀌므로 함께 검증한다.
+
+### 9.9 구현 단계
+
+| 단계 | 내용 | 완료 기준 | 릴리스 |
+|---|---|---|---|
+| 1. 기존 동작 고정 | 대표 YOLO fixture의 리포트와 거절 사례를 골든 파일로 저장 | 구조 변경 후에도 골든 파일과 일치 | v0.3 |
+| 2. 공통 계약 | 평가 기록·지표 정의 스키마, `evaluations.json` 입력, 단위·방향·비교 엔진 | 어댑터 없이 `evaluations.json`만으로 유효한 리포트 생성 | v0.3 |
+| 3. 기존 코드 분리 | 프로젝트 탐색과 `results.csv` 해석을 Ultralytics 어댑터로 이동 | 공통 엔진에 YOLO 열 이름이나 AP 기본값이 없음 | v0.3 |
+| 4. 범용성 검증 | 탐지·분류·회귀 예제를 공통 입력으로 처리 | [11.3](#113-v03)의 기준 충족 | v0.3 |
+| 5. 프레임워크 연동 | Detectron2·MMDetection 어댑터, COCO 형식 파서 | 실제 로그를 수작업 확인값과 대조하고 지원 버전 명시 | v0.4 |
+| 6. 진단 확장 | 태스크별 데이터 검사·수렴·성능 저하 규칙 | 규칙마다 적용 조건·거절 조건·재현 테스트 | 이후 |
+
+---
+
+## 10. 리포트
+
+### 10.1 형식
 
 | 출력 | 설명 |
 |---|---|
 | JSON 리포트 | JSON Schema로 검증된 구조화 결과. `--json`으로 표준 출력, `--output`으로 지정한 경로에 저장하며, 프로젝트에 자동으로 쓰지 않는다. |
 | Markdown | Claude Code 채팅 창에 표시되는 요약 리포트 |
 
-### 9.2 구성
+### 10.2 구성
 
 1. **System Profile** — 장치 역할별 사양과 출처
 2. **지표 표** — 값, 상태, 비교 가능성, 출처
@@ -436,9 +560,9 @@ runs:
 
 ---
 
-## 10. 검증 기준
+## 11. 검증 기준
 
-### 10.1 v0.1
+### 11.1 v0.1
 
 | 범주 | 기준 |
 |---|---|
@@ -449,7 +573,7 @@ runs:
 | 보안 | `.env`를 포함한 fixture에서 해당 값이 출력과 로그에 나타나지 않으며, 허용 목록 외 subprocess 호출이 없다. |
 | 커버리지 | 테스트 커버리지 80% 이상 |
 
-### 10.2 v0.2
+### 11.2 v0.2
 
 | 범주 | 기준 |
 |---|---|
@@ -468,9 +592,25 @@ runs:
 
 한계: 10회 중 6회는 마지막 epoch가 최고 epoch여서 더 학습하면 정확도가 오를 수 있다(보고서가 경고로 표시). 데이터셋 하나, 제외 규모 하나에 대한 결과이므로 일반적인 정확도를 보장하지 않는다.
 
+### 11.3 v0.3
+
+| 범주 | 기준 |
+|---|---|
+| 회귀 | v0.2 골든 fixture에 대해 지표 값, 상태, 비교 가능성, 사유가 v0.2와 같다. 달라지는 것은 스키마 버전과 [9.4](#94-지표-정의와-단위)에서 추가된 필드뿐이다. |
+| 어댑터 없는 입력 | YOLO 파일 없이 `evaluations.json`만 있는 fixture에서 스키마 검증을 통과하는 리포트를 낸다. |
+| 방향 | `rmse` 기준값 비교에서 격차는 `현재 − 기준값`이고, 값이 낮아진 경우를 개선으로 표시한다. |
+| 단위 | 0–100 척도로 선언된 AP는 [0, 1]로 변환되고 원본 값과 척도가 보존된다. 척도 선언이 없으면 값의 크기와 관계없이 변환하지 않고 거절한다. |
+| 평가기 | `metric_id`가 같아도 평가기 패키지가 다르면 `NOT_COMPARABLE`이다. |
+| 시점 | `iteration` 단위 기록을 epoch로 해석하지 않으며, 서로 다른 시점의 지표를 한 기록으로 합친 입력을 거부한다. |
+| 재검증 | 재검증 기록을 추가해도 기존 학습 실행 기록과 그 `split_hash`가 바뀌지 않는다. |
+| 분리 | 공통 엔진 모듈에 `ultralytics`, `results.csv`, `box_map` 문자열이 없음을 테스트로 확인한다. |
+| 포화 추정 범위 | `rmse` 등 검증되지 않은 지표로 `scaling_runs.yaml`을 구성하면 `UNKNOWN`과 사유를 반환한다. |
+| 보안 | v0.1 기준에 더해, 크기·깊이 제한을 넘거나 프로젝트 밖 경로를 가리키는 `evaluations.json`이 입력값 노출 없이 거부된다. |
+| 커버리지 | 테스트 커버리지 80% 이상 |
+
 ---
 
-## 11. 미결정 사항
+## 12. 미결정 사항
 
 | 항목 | 상태 |
 |---|---|
@@ -479,13 +619,21 @@ runs:
 | `inspector.yaml` 스키마 상세 | **결정**: [`schemas/inspector-config.schema.json`](../skills/performance-is-errthing/assets/schemas/inspector-config.schema.json) |
 | 최소 Python 버전 및 의존성 | **결정**: Python ≥ 3.10. 필수 PyYAML, jsonschema ≥ 4.18. v0.2 포화 추정은 표준 라이브러리만 사용 (NumPy, SciPy 불필요) |
 | 라이선스 | **결정**: MIT |
+| 비용 지표(요청·샘플당 비용과 산정 조건) | 미결정. v0.3 범위 밖 |
+| 텍스트 생성·외부 API 모델 지원 | 미결정. v0.3 범위 밖 |
+| 공통 평가 입력 형식 | **결정**: JSON (`evaluations.json`). 프레임워크가 내보내는 결과와 맞추고 YAML 별칭 처리를 피한다 |
+| 사용자 정의 지표 ID | **결정**: `custom.` 접두사, 정의 필드 전체 필수 ([9.4](#94-지표-정의와-단위)) |
 
 ---
 
-## 12. 참고 문헌
+## 13. 참고 문헌
 
 - Ultralytics. *YOLO Performance Metrics*. https://docs.ultralytics.com/guides/yolo-performance-metrics/
 - NVIDIA. *nvidia-smi Documentation*. https://docs.nvidia.com/deploy/nvidia-smi/index.html
 - Mahmood, R. et al. *How Much More Data Do I Need? Estimating Requirements for Downstream Tasks*. CVPR 2022.
 - Anthropic. *Claude Code — Agent Skills*. https://code.claude.com/docs/en/skills
 - Bradner, S. *RFC 2119: Key words for use in RFCs to Indicate Requirement Levels*. https://www.rfc-editor.org/rfc/rfc2119
+- Detectron2. *COCOEvaluator* (AP를 0–100으로 보고). https://github.com/facebookresearch/detectron2/blob/main/detectron2/evaluation/coco_evaluation.py
+- MMDetection. *CocoMetric* (지표를 0–1로 보고). https://github.com/open-mmlab/mmdetection/blob/main/mmdet/evaluation/metrics/coco_metric.py
+- Detectron2. *Lazy Configs*. https://detectron2.readthedocs.io/en/latest/tutorials/lazyconfigs.html
+- MMEngine. *Config*. https://mmengine.readthedocs.io/en/latest/advanced_tutorials/config.html
