@@ -19,8 +19,8 @@
 6. [Metrics](#6-metrics)
 7. [Evidence Model](#7-evidence-model)
 8. [Data Saturation Estimation (v0.2)](#8-data-saturation-estimation-v02)
-9. [Training Progress Bars and Execution Environments (v0.3)](#9-training-progress-bars-and-execution-environments-v03)
-10. [General Evaluation Contract (Later)](#10-general-evaluation-contract-later)
+9. [Training Progress Bars and Execution Environments (v0.3–v0.5)](#9-training-progress-bars-and-execution-environments-v03v05)
+10. [General Evaluation Contract (from v0.3)](#10-general-evaluation-contract-from-v03)
 11. [Report](#11-report)
 12. [Acceptance Criteria](#12-acceptance-criteria)
 13. [Open Questions](#13-open-questions)
@@ -45,7 +45,7 @@ performance-is-errthing is a read-only diagnostic tool packaged as a Claude Code
 
 ### 1.3 Non-goals
 
-- Defining a system's theoretical maximum performance or computing "attainment of potential performance". Saturation performance, used as the end of a bar ([9.3](#93-saturation-bar)), comes from the user's measured runs and a stated $\epsilon$ criterion and is not a maximum. Bars are labeled with metric values and pp, never ratios.
+- Defining a system's theoretical maximum performance or computing "attainment of potential performance". Saturation performance, shown as a mark on the saturation bar ([9.3](#93-saturation-bar-v04)), comes from the user's measured runs and a stated $\epsilon$ criterion and is not a maximum. Bars are labeled with metric values and pp, never ratios.
 - Modifying code, replacing models, or running training or inference.
 - Using external values whose evaluation conditions do not match as baselines for the current project.
 
@@ -93,9 +93,10 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 |---|---|
 | **v0.1** | Static analysis of configuration, data, and training logs for Ultralytics YOLO object detection projects; collection of CPU and NVIDIA GPU information on Linux; JSON and Markdown reports with evidence attached |
 | v0.2 | Conditional estimation of data saturation size from user-provided experiments at multiple data scales, with prediction validation |
-| v0.3 | Training and saturation bars, effect of more data, decline detection, Linux, macOS, Windows, and devices without a GPU ([9](#9-training-progress-bars-and-execution-environments-v03)) |
-| v0.4 | The best result within deployment device constraints ([9.9](#99-next-best-result-for-this-environment-v04)) |
-| Future | General evaluation contract and Detectron2 and MMDetection integrations ([10](#10-general-evaluation-contract-later)), pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
+| v0.3 | Reading classification, regression, and other evaluation results from `evaluations.json` without YOLO files, and comparing them with baselines ([10](#10-general-evaluation-contract-from-v03)); the training bar; Linux, macOS, Windows, and devices without a GPU ([9](#9-training-progress-bars-and-execution-environments-v03v05)) |
+| v0.4 | Saturation bar, effect of more data, decline detection ([9.3](#93-saturation-bar-v04)–[9.5](#95-decline-detection-v04)) |
+| v0.5 | The best result within deployment device constraints ([9.9](#99-next-best-result-for-this-environment-v05)) |
+| Future | Moving the existing YOLO analysis into an adapter and unifying the metric structure, Detectron2 and MMDetection integrations ([10.9](#109-implementation-stages)), pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
 
 The v0.1 report MUST be complete without the research database or saturation estimation.
 
@@ -174,6 +175,7 @@ The Skill MUST:
 - Never read a file that resolves to a hidden file (e.g. `.env`), a file under a hidden directory of the project (e.g. `.aws/`, `.kube/`, `.ssh/`), or a common credential file (private keys, `credentials.json`, etc.), even through a symlink inside the project; this includes image list files. The only exception is package `METADATA` under the project's `.venv/`. Validation errors describe the violated rule and never echo input values.
 - In image list files, entries starting with `./` are resolved against the list file's directory; other relative entries against the dataset root.
 - Save the JSON report only to a path outside the project.
+- Run allowlisted commands by the absolute path found on `PATH`. Never use relative `PATH` entries, or executables inside the analyzed project or the current directory or reached through them.
 - Enforce the execution boundary with allowlists inside the scripts. `allowed-tools` in `SKILL.md` grants pre-approval; it does not restrict tool use.
 
 ---
@@ -422,7 +424,7 @@ runs:
 
 ---
 
-## 9. Training Progress Bars and Execution Environments (v0.3)
+## 9. Training Progress Bars and Execution Environments (v0.3–v0.5)
 
 ### 9.1 Goal and Scope
 
@@ -430,9 +432,9 @@ Show as bars how far training has moved performance, and how much room is left t
 
 | | Contents |
 |---|---|
-| In v0.3 | Training bar ([9.2](#92-training-bar)), saturation bar ([9.3](#93-saturation-bar)), effect of more data ([9.4](#94-effect-of-more-data)), decline detection ([9.5](#95-decline-detection)), multiple operating systems and CPU-only devices ([9.7](#97-execution-environments)) |
-| v0.4 | The best result within deployment device constraints ([9.9](#99-next-best-result-for-this-environment-v04)) |
-| Later | General evaluation contract and other framework integrations ([10](#10-general-evaluation-contract-later)) |
+| v0.3 | Training bar ([9.2](#92-training-bar)), multiple operating systems and CPU-only devices ([9.7](#97-execution-environments)). The same release also delivers the general evaluation input ([10](#10-general-evaluation-contract-from-v03)) |
+| v0.4 | Saturation bar ([9.3](#93-saturation-bar-v04)), effect of more data ([9.4](#94-effect-of-more-data-v04)), decline detection ([9.5](#95-decline-detection-v04)) |
+| v0.5 | The best result within deployment device constraints ([9.9](#99-next-best-result-for-this-environment-v05)) |
 
 ### 9.2 Training Bar
 
@@ -448,37 +450,49 @@ Drawn from the `results.csv` of the analyzed training run alone.
 
 If the primary metric is `UNKNOWN`, the training bar is not drawn and the reason is shown.
 
-### 9.3 Saturation Bar
+### 9.3 Saturation Bar (v0.4)
 
-Drawn only when the saturation estimate in [8](#8-data-saturation-estimation-v02) is `ESTIMATED`.
+Drawn only when the saturation estimate in [8](#8-data-saturation-estimation-v02) is `ESTIMATED`. It shows **the data-size criterion and accuracy separately**.
 
 | Item | Definition |
 |---|---|
-| End of the bar | Saturation performance $A(D^*)$: the expected performance where doubling the data adds no more than $\epsilon$ |
-| Current position | The analyzed run's measured value and its training set size $D_{now}$ |
-| Remaining | $A(D^*) - \text{current measured value}$ (pp). If $D_{now} \ge D^*$ or the value is negative, the bar is full and the remaining gap is 0 |
-| Reference mark | The asymptote $A_\infty$ and its interval: the value reached only with unlimited data, not the end of the bar |
-| Title | MUST include the primary metric, the model and input size, and the $\epsilon$ criterion, because the end of the bar depends on $\epsilon$ |
-| Intervals | The bootstrap interval for $D^*$ ([8.6](#86-output)) and the interval for $A(D^*)$ from the same resamples |
+| Axis | The primary metric's 0–100% axis, as in the training bar |
+| Observed | The analyzed run's measured value and its training set size $D_{now}$. The bar is filled up to this value |
+| Curve prediction | The value the curve predicts at the same data size, $A(D_{now})$, with its interval |
+| Saturation performance | $A(D^*)$ with its interval: the expected performance where doubling the data adds no more than $\epsilon$, shown as a mark (`│`) on the bar. It is not the end of the bar |
+| Reference mark | The asymptote $A_\infty$ with its interval: the value reached only with unlimited data, shown as a mark (`┊`) |
+| Accuracy gap | $A(D^*) - \text{observed}$ (pp), shown with its sign; it MUST NOT be replaced by 0 or clipped |
+| Data-size status | $D_{now}$ compared with $D^*$ (with its interval) in images, shown separately from the accuracy gap |
+| Title | MUST include the primary metric, the model and input size, and the $\epsilon$ criterion, because the saturation point depends on $\epsilon$ |
+| Intervals | All intervals come from the bootstrap resamples in [8.6](#86-output) |
 
-- The current position uses the analyzed run, whose training-condition hash ([8.4.1](#841-training-conditions-and-run-identity)), `split_hash`, and evaluator version MUST all match the saturation runs. Otherwise the current position is not shown, the reason is recorded, and only the curve from the saturation runs is shown.
-- The gap between $A(D^*)$ and $A_\infty$ is $\epsilon / (1 - 2^{-b})$, always above zero. The report MUST NOT call the end of the bar "maximum performance".
+- $D_{now} \ge D^*$ only means that adding data gains no more than $\epsilon$; it does not mean accuracy has reached $A(D^*)$. For example, with $D^*$ = 5,000 images, $D_{now}$ = 6,000 images, $A(D^*)$ = 52%, and an observed 40%, the data size is past the saturation point but the accuracy gap is +12.0pp. The two judgments MUST NOT be merged into one value or a full bar.
+- If the observed value falls below the interval of the curve prediction $A(D_{now})$, a `below_scaling_curve` observation (`WARNING`) is recorded: the fact that the run is below the saturation runs at the same data size, possible causes (variation across seeds or data subsets, shorter training, data that differs from the saturation runs), and how to verify. It never says more data will fix it.
+- The observed value and curve prediction use the analyzed run, whose training-condition hash ([8.4.1](#841-training-conditions-and-run-identity)), `split_hash`, and evaluator version MUST all match the saturation runs. Otherwise the observed value is not shown, the reason is recorded, and only the curve and saturation point are shown.
+- The gap between $A(D^*)$ and $A_\infty$ is $\epsilon / (1 - 2^{-b})$, always above zero. The report MUST NOT call saturation performance "maximum performance".
 - If the saturation estimate is `UNKNOWN`, the report shows the experiments needed (number of data scales, repeats, fields to record) in place of the bar.
 
-### 9.4 Effect of More Data
+### 9.4 Effect of More Data (v0.4)
 
-When the saturation estimate is `ESTIMATED`, the same curve gives:
+When the saturation estimate is `ESTIMATED`, the same curve gives the following, each with its bootstrap interval.
 
 | Item | Computation |
 |---|---|
 | Doubling effect | $A(2D_{now}) - A(D_{now})$ (pp) |
 | Additional data to reach saturation | $\max(0, D^* - D_{now})$ images |
-| Data needed for the target | If `target_value` is set and below $A_\infty$, $D_{target} = \left(\frac{a}{A_\infty - \text{target}}\right)^{1/b}$ images. If it is at or above $A_\infty$, the report says it cannot be reached by adding data under the current setup |
+| Data needed for the target | If `target_value` is set and below the point estimate of $A_\infty$, $D_{target} = \left(\frac{a}{A_\infty - \text{target}}\right)^{1/b}$ images |
+
+When a target is set, the report classifies it against the interval of $A_\infty$ as follows. Reachability MUST NOT be asserted from the point estimate alone.
+
+| Relation | Shown as |
+|---|---|
+| target < interval lower bound | Reaching it is predicted on the curve; the data needed and its interval are shown |
+| lower bound ≤ target ≤ upper bound | The current runs cannot decide. If the point estimate is above the target, the data needed under the point estimate is shown as well |
+| target > interval upper bound | The current fit does not predict reaching it by adding data (shown with the upper bound), noting that changing the setup, such as model or input size, changes the curve itself |
 
 - A value beyond `max_extrapolation` times the largest observed scale is shown as `> N (beyond the observed range)` ([8.5](#85-refusal-conditions)).
-- Every value is shown with its bootstrap interval.
 
-### 9.5 Decline Detection
+### 9.5 Decline Detection (v0.4)
 
 If performance falls as data grows, the runs MUST NOT be fitted with a non-decreasing curve $A(D)$. Before fitting:
 
@@ -499,8 +513,9 @@ box_map50_95 training bar (runs/detect/train)
 first epoch 30.0% → best 82.0%  (+52.0pp)  ████████████████████████████████░░░░░░░░  convergence: met
 
 box_map50_95 saturation bar · yolo11n 320 · point where doubling the data adds less than +1pp
-now 4,000 images 50.9%  ███████████████████████████████████░░░░░  remaining 1.4pp
-saturation ≈ 5,200 images (3,000–20,000) 52.3% · doubling effect +0.9pp · reference A∞ 54.8%
+0% ████████████████████░│┊░░░░░░░░░░░░░░░░░ 100%   █ observed · │ saturation point · ┊ A∞ (reference)
+accuracy: observed 50.9% · curve at this data size 51.2% (50.4–52.0%) · saturation point 52.3% (51.5–53.4%), gap +1.4pp
+data size: now 4,000 images · saturation ≈ 5,200 images (3,000–20,000) · doubling adds +0.9pp (0.5–1.3pp)
 ```
 
 ### 9.7 Execution Environments
@@ -520,18 +535,18 @@ saturation ≈ 5,200 images (3,000–20,000) 52.3% · doubling effect +0.9pp · 
 ### 9.8 Compatibility
 
 - The report `schema_version` becomes 0.3.0. The `progress` section and new reason codes are additions only, so 0.2.0 reports MUST still validate against the new schema.
-- `scaling_runs.yaml` with `version: 1` is accepted unchanged; `decline_tolerance` is added as an optional field.
-- For existing inputs without a decline, the saturation estimate MUST match v0.2, as checked by the golden reports.
+- `scaling_runs.yaml` with `version: 1` is accepted unchanged; v0.4 adds `decline_tolerance` as an optional field.
+- In v0.4, the saturation estimate for existing inputs without a decline MUST still match v0.2, as checked by the golden reports.
 
-### 9.9 Next: Best Result for This Environment (v0.4)
+### 9.9 Next: Best Result for This Environment (v0.5)
 
 Among the setups that run within the deployment device's constraints (latency, memory), the highest saturation performance is shown as "the best for this environment". Hardware does not change a setup's accuracy; it changes which setups are usable. The evidence is the user's measured accuracy and saturation runs per setup, and latency and memory measured on the deployment device, and the report labels it "best among measured setups". Performance of unmeasured models and speed from specification sheets are never estimated. Detailed requirements are set in v0.4.
 
 ---
 
-## 10. General Evaluation Contract (Later)
+## 10. General Evaluation Contract (from v0.3)
 
-> This design was deferred to a later release when the v0.3 scope changed to training progress bars and execution environments ([9](#9-training-progress-bars-and-execution-environments-v03)). The design stands; its release and schema version are set when work starts. Stage 1 (locking current behavior) is complete and also serves as the regression check for v0.3.
+> v0.3 implements the part of this contract that reads evaluation records from `evaluations.json` and compares them with baselines (stages 2 and 4 in [10.9](#109-implementation-stages)). Its completion criterion is **reading classification and regression evaluation results without YOLO files and comparing them with baselines**. Stage 3, which moves the existing YOLO analysis into an adapter and unifies the metric structure, and other framework integrations follow in later releases. Until then, the shared-engine constraint in [10.2](#102-components) applies to the evaluation record modules built in v0.3. Stage 1 (locking current behavior) is complete.
 
 ### 10.1 Goal
 
@@ -634,7 +649,8 @@ Every metric value is recorded with its definition.
 
 ### 10.8 Compatibility
 
-- The metric result structure changes, so this ships with the next breaking report `schema_version`. Reports from earlier versions do not validate against it.
+- v0.3 only adds evaluation records and comparison results in a new `evaluations` report section. `schema_version` therefore stays 0.3.0, and 0.2.0 reports MUST still validate.
+- Unifying the existing `metrics` into the evaluation record structure is breaking and ships in stage 3 with the next breaking `schema_version`.
 - `inspector.yaml` and `scaling_runs.yaml` with `version: 1` MUST be accepted unchanged and converted internally into evaluation records.
 - An Ultralytics project without `evaluations.json` MUST produce the same metric values, statuses, comparability, and reasons as v0.2.
 - The `SKILL.md` description is updated to the supported tasks and inputs. This changes when the skill is invoked, so it is validated as well.
@@ -644,26 +660,21 @@ Every metric value is recorded with its definition.
 | Stage | Work | Done when | Release |
 |---|---|---|---|
 | 1. Lock current behavior | Save reports and refusal cases for representative YOLO fixtures as golden files | Reports still match the golden files after restructuring | Done |
-| 2. Shared contract | Evaluation record and metric definition schemas, `evaluations.json` input, unit, direction, and comparison engine | A valid report is produced from `evaluations.json` alone, with no adapter | Later |
+| 2. Shared contract | Evaluation record and metric definition schemas, `evaluations.json` input, unit, direction, and comparison engine | A valid report is produced from `evaluations.json` alone, with no adapter | v0.3 |
 | 3. Separate existing code | Move project discovery and `results.csv` parsing into an Ultralytics adapter | The shared engine contains no YOLO column names or AP defaults | Later |
-| 4. Validate generality | Process detection, classification, and regression examples through the shared input | The criteria in [10.10](#1010-acceptance-criteria) are met | Later |
+| 4. Validate generality | Process detection, classification, and regression examples through the shared input | The general input criteria in [12.3](#123-v03) are met | v0.3 |
 | 5. Framework integrations | Detectron2 and MMDetection adapters, COCO format parser | Real logs are checked against hand-verified values and supported versions are stated | Later |
 | 6. More diagnostics | Task-specific data checks, convergence, and regression rules | Each rule has applicability conditions, refusal conditions, and a reproduction test | Later |
 
 ### 10.10 Acceptance Criteria
 
+The criteria for stages 2 and 4, delivered in v0.3, are in [12.3](#123-v03). The later stages must meet the following.
+
 | Category | Criterion |
 |---|---|
-| Regression | For the v0.2 golden fixtures, metric values, statuses, comparability, and reasons match v0.2. Only the schema version and the fields added in [10.4](#104-metric-definitions-and-units) differ. |
-| Input without an adapter | A fixture with only `evaluations.json` and no YOLO files produces a report that passes schema validation. |
-| Direction | In an `rmse` baseline comparison the gap is `current − baseline`, and a lower value is labeled an improvement. |
-| Units | AP declared on a 0–100 scale is converted to [0, 1] with the original value and scale preserved. Without a declared scale the value is refused, not converted, whatever its size. |
-| Evaluators | Values with the same `metric_id` but different evaluator packages are `NOT_COMPARABLE`. |
-| Evaluation points | Records in `iteration` units are not read as epochs, and input that merges metrics from different points into one record is refused. |
-| Re-validation | Adding a re-validation record leaves the existing training run record and its `split_hash` unchanged. |
+| Regression | After stage 3, metric values, statuses, comparability, and reasons for the v0.2 golden fixtures still match v0.2. Only the schema version and the fields added in [10.4](#104-metric-definitions-and-units) differ. |
 | Separation | A test confirms that shared engine modules contain no `ultralytics`, `results.csv`, or `box_map` strings. |
-| Saturation scope | A `scaling_runs.yaml` built on an unvalidated metric such as `rmse` returns `UNKNOWN` with a reason. |
-| Security | In addition to the v0.1 criteria, an `evaluations.json` that exceeds the size or depth limits or points outside the project is refused without exposing input values. |
+| Saturation scope | A saturation estimate requested for an unvalidated metric such as `rmse` returns `UNKNOWN` with a reason. |
 | Coverage | Test coverage of 80% or more |
 
 ---
@@ -723,18 +734,38 @@ Limits: in 6 of the 10 runs the best epoch was the last, so longer training coul
 
 ### 12.3 v0.3
 
+**Completion criterion: classification and regression evaluation results can be read without YOLO files and compared with baselines.**
+
 | Category | Criterion |
 |---|---|
-| Training bar | For a valid fixture, the first-epoch value, best-epoch value, and gain match `results.csv`. If the primary metric is `UNKNOWN`, no bar is drawn and the reason is shown. |
+| Input without an adapter | A classification example (`top1_accuracy`) and a regression example (`rmse`) with only `evaluations.json` and no YOLO files each produce a report that passes schema validation and shows each record's values and sources. |
+| Baseline comparison | A baseline matching every comparability condition ([10.4](#104-metric-definitions-and-units)) gives `SAME_CONDITIONS` and a gap in the metric's unit; if any condition differs or cannot be checked, the result is `PARTIAL` or `NOT_COMPARABLE` with a reason and no gap. |
+| Direction | In an `rmse` baseline comparison the gap is `current − baseline`, and a lower value is labeled an improvement. |
+| Units | A value declared on a 0–100 scale is converted to [0, 1] with the original value and scale preserved. A ratio metric outside [0, 1] without a declared scale is refused, not converted. |
+| Evaluators | Values with the same `metric_id` but different evaluator packages are `NOT_COMPARABLE`. |
+| Evaluation points | Records in `iteration` units are not read as epochs, and input that merges metrics from different points into one record is refused. |
+| Re-validation | Adding a re-validation record leaves the existing training run record and its `split_hash` unchanged. |
+| Existing behavior | For a YOLO project without `evaluations.json`, the report matches the golden reports except for the added `evaluations` section. |
+| Training bar | For a valid fixture, the first-epoch value, best-epoch value, and gain match `results.csv`. If the primary metric is `UNKNOWN` or an accuracy value is outside [0, 1], no bar is drawn and the reason is shown. |
 | Start label | The report never labels the first-epoch value as performance before training. |
-| Saturation bar | For runs generated from known $a$, $b$, and $A_\infty$, $A(D^*)$ and the remaining gap match the analytic values within tolerance. If $D_{now} \ge D^*$, the remaining gap is 0. |
-| Current position | A run whose training-condition hash, `split_hash`, or evaluator version differs from the saturation runs gets no current position, and the reason is recorded. |
-| Effect of more data | The doubling effect, the data needed to reach saturation, and the data needed for the target match the analytic values. A target at or above $A_\infty$ is reported as unreachable, and values beyond the observed range as `> N`. |
-| Decline detection | A fixture whose performance drops at a middle scale returns `UNKNOWN (non_monotonic_scaling)` and `data_scale_decline`. Variation within the tolerance is not a decline. |
-| Labels | The report contains no ratios and never calls the end of a bar maximum performance. |
 | Multiple OSes | CI passes on Linux, macOS, and Windows, and golden reports exist for each OS and for a device without a GPU. |
-| Device independence | Analyzing the same training logs with different analysis host fixtures gives the same training and saturation bars. |
-| Compatibility | The v0.2 golden reports validate against the 0.3.0 schema, and saturation estimates for existing inputs without a decline match v0.2. |
+| Device independence | Analyzing the same project with different analysis host fixtures gives the same results apart from device details. |
+| Security | In addition to the v0.1 criteria, an `evaluations.json` that exceeds the size or depth limits or points outside the project is refused without exposing input values, and no executable inside the project or the current directory runs as an allowlisted command. |
+| Compatibility | 0.2.0 reports validate against the 0.3.0 schema. |
+| Coverage | Test coverage of 80% or more |
+
+### 12.4 v0.4
+
+| Category | Criterion |
+|---|---|
+| Saturation bar | For runs generated from known $a$, $b$, and $A_\infty$, $A(D_{now})$, $A(D^*)$, and the accuracy gap match the analytic values within tolerance. The accuracy gap keeps its sign even when $D_{now} \ge D^*$ (for example $D^*$ = 5,000 images, $D_{now}$ = 6,000 images, $A(D^*)$ = 52%, observed 40% → +12.0pp). An observed value below the curve prediction's interval records `below_scaling_curve`. |
+| Current position | A run whose training-condition hash, `split_hash`, or evaluator version differs from the saturation runs gets no observed value, and the reason is recorded. |
+| Effect of more data | The doubling effect, the data needed to reach saturation, and the data needed for the target match the analytic values, and values beyond the observed range are shown as `> N`. |
+| Target wording | Targets below the lower bound, inside, and above the upper bound of the $A_\infty$ interval are each shown distinctly, and no wording asserts that a target cannot be reached. |
+| Decline detection | A fixture whose performance drops at a middle scale returns `UNKNOWN (non_monotonic_scaling)` and `data_scale_decline`. Variation within the tolerance is not a decline. |
+| Labels | The report contains no ratios, never calls saturation performance maximum performance, and never merges the data-size status and the accuracy gap into one value or a full bar. |
+| Device independence | Analyzing the same runs with different analysis host fixtures gives the same saturation bar. |
+| Compatibility | Saturation estimates for existing inputs without a decline match v0.2. |
 | Coverage | Test coverage of 80% or more |
 
 ---
@@ -750,10 +781,10 @@ Limits: in 6 of the 10 runs the best epoch was the last, so longer training coul
 | License | **Decided**: MIT |
 | Cost metrics (cost per request or sample, and how it is computed) | Open. Outside v0.3 scope |
 | Text generation and external API models | Open. Outside v0.3 scope |
-| Input format for the general evaluation contract (later) | **Decided**: JSON (`evaluations.json`), to match what frameworks export and avoid YAML alias handling |
-| User-defined metric IDs for the general evaluation contract (later) | **Decided**: `custom.` prefix, all definition fields required ([10.4](#104-metric-definitions-and-units)) |
-| Bar labels | **Decided**: the saturation bar ends at saturation performance $A(D^*)$; $A_\infty$ is a reference mark ([9.3](#93-saturation-bar)) |
-| Empirical tuning of the `decline_tolerance` default | Open. 0.005 in v0.3 |
+| Input format for the general evaluation input | **Decided**: JSON (`evaluations.json`), to match what frameworks export and avoid YAML alias handling |
+| User-defined metric IDs for the general evaluation input | **Decided**: `custom.` prefix, all definition fields required ([10.4](#104-metric-definitions-and-units)) |
+| Bar labels | **Decided**: the saturation bar fills the 0–100% axis up to the observed value, with $A(D^*)$ and $A_\infty$ as marks; the data-size status and the accuracy gap are shown separately ([9.3](#93-saturation-bar-v04)) |
+| Empirical tuning of the `decline_tolerance` default | Open. 0.005 in v0.4 |
 | HTML report | Open. It can be added later on top of the JSON report's `progress` section |
 
 ---
