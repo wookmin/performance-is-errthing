@@ -72,12 +72,20 @@ def find_executable(name: str, forbidden_roots: tuple[Path, ...]) -> Path | None
         if not entry or not os.path.isabs(entry):
             continue
         for candidate in _candidates(Path(entry), name):
-            if not (candidate.is_file() and os.access(candidate, os.X_OK)):
-                continue
-            resolved = candidate.resolve()
-            if not any(_inside(candidate, root) or is_within(resolved, root) for root in forbidden):
+            resolved = _usable(candidate)
+            if resolved and not any(_inside(candidate, root) or is_within(resolved, root) for root in forbidden):
                 return resolved
     return None
+
+
+def _usable(candidate: Path) -> Path | None:
+    """Resolved path of an executable candidate, or None if it is missing, not executable, or cannot be inspected."""
+    try:
+        if not (candidate.is_file() and os.access(candidate, os.X_OK)):
+            return None
+        return candidate.resolve()
+    except (OSError, RuntimeError):
+        return None
 
 
 def run_allowed(command: tuple[str, ...], forbidden_roots: tuple[Path, ...] = ()) -> str | None:

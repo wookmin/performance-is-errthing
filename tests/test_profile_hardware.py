@@ -154,6 +154,40 @@ class TestExecutableResolution:
         monkeypatch.setenv("PATH", str(system))
         assert find_executable("nvidia-smi", (project,)) is None
 
+    @pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs POSIX permissions as a non-root user")
+    def test_unreadable_path_entry_is_skipped(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        locked, system = tmp_path / "locked", tmp_path / "system"
+        locked.mkdir()
+        real = _fake_executable(system)
+        locked.chmod(0)
+        try:
+            monkeypatch.setenv("PATH", os.pathsep.join([str(locked), str(system)]))
+            assert find_executable("nvidia-smi", ()) == real.resolve()
+        finally:
+            locked.chmod(0o700)
+
+    def test_lookup_error_on_one_candidate_moves_to_the_next(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        locked, system = tmp_path / "locked", tmp_path / "system"
+        real = _fake_executable(system)
+        original = Path.is_file
+
+        def is_file(path: Path) -> bool:
+            if path.parent == locked:
+                raise PermissionError(13, "Permission denied", str(path))
+            return original(path)
+
+        monkeypatch.setattr(Path, "is_file", is_file)
+        monkeypatch.setenv("PATH", os.pathsep.join([str(locked), str(system)]))
+        assert find_executable("nvidia-smi", ()) == real.resolve()
+
+    def test_unreachable_executable_leaves_hardware_unknown(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def is_file(path: Path) -> bool:
+            raise PermissionError(13, "Permission denied", str(path))
+
+        monkeypatch.setattr(Path, "is_file", is_file)
+        monkeypatch.setenv("PATH", os.path.abspath(os.sep))
+        assert run_allowed(GPU_SPEC_COMMAND) is None
+
     @pytest.mark.skipif(sys.platform == "win32", reason="uses a POSIX shell script as the stand-in executable")
     def test_project_runner_never_executes_a_project_binary(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         project = tmp_path / "project"
