@@ -45,6 +45,7 @@ from common import (
 from evaluations import analyze_evaluations
 from generate_report import build_report, render_markdown
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
+from saturation import saturation_progress
 from scan_project import ProjectScan, scan_project
 
 CONVERGENCE_DEFAULTS = {"min_epochs": 10, "window": 10, "delta": 0.002}
@@ -143,7 +144,7 @@ def inspect_project(
         data_profile_reason=dataset.reason,
         findings=dataset.findings,
         data_scaling=scaling.details,
-        progress={"training": training_bar},
+        progress={"training": training_bar, "saturation": saturation_progress(scan, scaling)},
         evaluations=evaluations,
         runs={"count": scan.run_count, "selected": relpath(scan.run.results_csv, scan.root) if scan.run else None},
         generated_at=now(),

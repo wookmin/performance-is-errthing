@@ -39,6 +39,10 @@ first epoch 20.0% → best 78.0% (epoch 30 of 30, +58.0pp)
 ▓ value after the first logged epoch (epoch 1) · █ gain from further training · convergence: NOT_MET
 - The best epoch is the last logged epoch; accuracy may still rise with more epochs.
 
+## Saturation Bar
+
+Saturation bar not drawn: no scaling_runs.yaml with runs at several data scales. Needs: a scaling_runs.yaml listing training runs at 4 or more distinct data scales (one more for holdout validation); two or more repeats per scale with a different seed or data subset (recommended); for every run: its results.csv and args.yaml, the validation split hash recorded right after training, and the exact evaluator version
+
 ## Data Profile
 
 Source: `data.yaml`

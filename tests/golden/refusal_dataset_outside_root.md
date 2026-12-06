@@ -38,6 +38,10 @@ first epoch 30.0% → best 82.0% (epoch 14 of 30, +52.0pp)
 
 ▓ value after the first logged epoch (epoch 1) · █ gain from further training · convergence: MET
 
+## Saturation Bar
+
+Saturation bar not drawn: no scaling_runs.yaml with runs at several data scales. Needs: a scaling_runs.yaml listing training runs at 4 or more distinct data scales (one more for holdout validation); two or more repeats per scale with a different seed or data subset (recommended); for every run: its results.csv and args.yaml, the validation split hash recorded right after training, and the exact evaluator version
+
 ## Data Profile
 
 Dataset could not be profiled: dataset path in data.yaml is outside the project root. Needs: a dataset YAML with train, val and names inside the project directory, referenced by the run's args.yaml data path or the only such YAML in the project

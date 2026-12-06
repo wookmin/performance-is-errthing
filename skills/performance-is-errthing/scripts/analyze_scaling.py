@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import random
 import re
+import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -15,7 +16,7 @@ from analyze_training import ACCURACY_COLUMNS, accuracy_range_error, read_result
 from common import ConfigError, contained_file, load_yaml, metric, schema_errors, sha256_lines, unknown
 
 SCALING_FILE = "scaling_runs.yaml"
-DEFAULTS = {"epsilon": 0.01, "min_sizes": 4, "max_extrapolation": 4}
+DEFAULTS = {"epsilon": 0.01, "min_sizes": 4, "max_extrapolation": 4, "decline_tolerance": 0.005}
 B_BOUNDS = (0.01, 5.0)
 GRID_POINTS = 60
 REFINE_STEPS = 60
@@ -49,9 +50,10 @@ COMPARED_FIELDS = frozenset({
 
 
 class ScalingUnavailable(Exception):
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, details: dict[str, Any] | None = None) -> None:
         super().__init__(f"{code}: {message}")
         self.code = code
+        self.details = details or {}
 
 
 @dataclass(frozen=True)
@@ -87,9 +89,20 @@ class ScalingRun:
 
 
 @dataclass(frozen=True)
+class ScalingFit:
+    """The fitted curve with its bootstrap refits and resampled residuals, for values derived from the curve."""
+    fit: PowerLaw
+    fits: list[PowerLaw]
+    noise: list[float]
+    runs: list[ScalingRun]
+    config: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class ScalingAnalysis:
     metric: dict[str, Any]
     details: dict[str, Any] | None
+    curve: ScalingFit | None = None
 
 
 def _fit_fixed_b(points: Sequence[tuple[float, float]], b: float) -> PowerLaw | None:
@@ -159,7 +172,7 @@ def _run_file(root: Path, relative: str, name: str, results: str) -> Path:
     return path
 
 
-def _read_run(root: Path, entry: dict[str, Any], metric_id: str) -> ScalingRun:
+def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str) -> ScalingRun:
     results = entry["results"]
     csv_path = _run_file(root, results, "results.csv", results)
     args_path = _run_file(root, str(Path(results).parent / "args.yaml"), "args.yaml", results)
@@ -180,7 +193,7 @@ def _read_run(root: Path, entry: dict[str, Any], metric_id: str) -> ScalingRun:
     seed = args.get("seed")
     if seed is not None and (isinstance(seed, bool) or not isinstance(seed, (int, str))):
         raise ScalingUnavailable("unreadable_run", f"the seed in args.yaml for {results} is not an integer or string")
-    images, subset = _count_images(root, args, results)
+    images, subset = count_train_images(root, args, results)
     conditions = {k: v for k, v in args.items() if k not in IDENTITY_FIELDS | OUTPUT_FIELDS}
     evaluator = entry.get("evaluator")
     return ScalingRun(results=results, images=images, subset=subset, seed=seed, value=value,
@@ -196,7 +209,7 @@ def _epoch(rows: list[dict[str, float | None]], index: int) -> int:
     return int(value) if value is not None else index + 1
 
 
-def _count_images(root: Path, args: dict[str, Any], results: str) -> tuple[int, str]:
+def count_train_images(root: Path, args: dict[str, Any], results: str) -> tuple[int, str]:
     data_yaml = Path(str(args["data"]))
     data_yaml = data_yaml if data_yaml.is_absolute() else root / data_yaml
     if not contained_file(data_yaml, root):
@@ -214,12 +227,12 @@ def _count_images(root: Path, args: dict[str, Any], results: str) -> tuple[int, 
     return images, sha256_lines([*listed, f"fraction={fraction}"])
 
 
-def _canonical(value: Any) -> Any:
+def canonical(value: Any) -> Any:
     """Order-independent, type-preserving representation for comparing YAML values."""
     if isinstance(value, dict):
-        return tuple(sorted((repr(k), _canonical(v)) for k, v in value.items()))
+        return tuple(sorted((repr(k), canonical(v)) for k, v in value.items()))
     if isinstance(value, (list, tuple)):
-        return tuple(_canonical(v) for v in value)
+        return tuple(canonical(v) for v in value)
     return repr(value)
 
 
@@ -250,7 +263,7 @@ def _check_comparable(runs: list[ScalingRun]) -> None:
     if unknown_fields:
         raise ScalingUnavailable("incomparable_runs", _unrecognized(unknown_fields))
     fields = sorted({k for r in runs for k in r.conditions})
-    differing = [k for k in fields if len({_canonical(r.conditions.get(k)) for r in runs}) > 1]
+    differing = [k for k in fields if len({canonical(r.conditions.get(k)) for r in runs}) > 1]
     if differing:
         raise ScalingUnavailable("incomparable_runs", f"training conditions differ: {', '.join(differing)}")
     seen: dict[tuple[str, str], str] = {}
@@ -260,6 +273,27 @@ def _check_comparable(runs: list[ScalingRun]) -> None:
             raise ScalingUnavailable(
                 "incomparable_runs", f"{seen[key]} and {run.results} use the same training subset and seed")
         seen[key] = run.results
+
+
+def _decline(runs: list[ScalingRun], configured: float) -> dict[str, Any] | None:
+    """The first data scale whose mean accuracy falls below the best mean of the smaller scales by more than the
+    tolerance: the configured value, or twice the pooled spread of repeats when every scale has repeats."""
+    by_scale: dict[int, list[float]] = {}
+    for run in runs:
+        by_scale.setdefault(run.images, []).append(run.value)
+    tolerance = configured
+    if all(len(values) >= 2 for values in by_scale.values()):
+        variances = [statistics.variance(values) for values in by_scale.values()]
+        tolerance = max(configured, 2 * math.sqrt(sum(variances) / len(variances)))
+    best: tuple[float, int] | None = None
+    for images in sorted(by_scale):
+        mean = statistics.fmean(by_scale[images])
+        if best is not None and mean < best[0] - tolerance:
+            return {"images": images, "reference_images": best[1], "drop_pp": round(100 * (best[0] - mean), 4),
+                    "tolerance_pp": round(100 * tolerance, 4)}
+        if best is None or mean > best[0]:
+            best = (mean, images)
+    return None
 
 
 def _residual_scale(points: Sequence[tuple[float, float]], fit: PowerLaw) -> list[float]:
@@ -276,7 +310,7 @@ def _percentile(values: list[float], q: float) -> float:
     return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
 
 
-def _interval(values: list[float]) -> dict[str, float]:
+def percentile_interval(values: list[float]) -> dict[str, float]:
     tail = (1 - INTERVAL_LEVEL) / 2
     return {"level": INTERVAL_LEVEL, "lower": _percentile(values, tail), "upper": _percentile(values, 1 - tail)}
 
@@ -308,7 +342,7 @@ def _holdout(runs: list[ScalingRun], min_sizes: int) -> tuple[dict[str, Any] | N
     fits, noise = _bootstrap(kept, fit)
     if not _enough(fits):
         return None, f"{BOOTSTRAP_SAMPLES - len(fits)} of {BOOTSTRAP_SAMPLES} bootstrap refits without the largest data scale failed"
-    interval = _interval([f.predict(largest) + e for f, e in zip(fits, noise)])
+    interval = percentile_interval([f.predict(largest) + e for f, e in zip(fits, noise)])
     predicted = fit.predict(largest)
     mean_actual = sum(actual) / len(actual)
     covered = sum(interval["lower"] <= a <= interval["upper"] for a in actual)
@@ -317,7 +351,7 @@ def _holdout(runs: list[ScalingRun], min_sizes: int) -> tuple[dict[str, Any] | N
         "predicted": round(predicted, 6),
         "actual": round(mean_actual, 6),
         "error_pp": round(100 * (predicted - mean_actual), 4),
-        "interval": _rounded(interval),
+        "interval": rounded(interval),
         "coverage": round(covered / len(actual), 4),
     }, None
 
@@ -326,7 +360,7 @@ def _enough(fits: list[PowerLaw]) -> bool:
     return len(fits) >= BOOTSTRAP_SAMPLES * (1 - MAX_BOOTSTRAP_FAILURES)
 
 
-def _rounded(interval: dict[str, float], digits: int = 6) -> dict[str, float]:
+def rounded(interval: dict[str, float], digits: int = 6) -> dict[str, float]:
     return {k: round(v, digits) for k, v in interval.items()}
 
 
@@ -341,6 +375,7 @@ def _base_details(config: dict[str, Any], runs: list[ScalingRun]) -> dict[str, A
     return {
         "metric_id": config["metric_id"],
         "epsilon": config["epsilon"],
+        "decline_tolerance": config["decline_tolerance"],
         "min_sizes": config["min_sizes"],
         "max_extrapolation": config["max_extrapolation"],
         "points": [
@@ -351,6 +386,7 @@ def _base_details(config: dict[str, Any], runs: list[ScalingRun]) -> dict[str, A
         "distinct_scales": len({r.images for r in runs}),
         "max_observed_images": max((r.images for r in runs), default=None),
         "unconverged_runs": [r.results for r in runs if r.best_epoch == r.last_epoch],
+        "decline": None,
         "fit": None,
         "d_star_out_of_range": None,
         "target": None,
@@ -366,28 +402,35 @@ def _estimate(config: dict[str, Any], runs: list[ScalingRun]) -> ScalingAnalysis
     if distinct < config["min_sizes"]:
         raise ScalingUnavailable(
             "insufficient_scales", f"{distinct} distinct data scales, at least {config['min_sizes']} required")
+    decline = _decline(runs, config["decline_tolerance"])
+    if decline is not None:
+        raise ScalingUnavailable(
+            "non_monotonic_scaling",
+            f"mean accuracy at {decline['images']} images is {decline['drop_pp']}pp below the {decline['reference_images']}-image "
+            f"scale (tolerance {decline['tolerance_pp']}pp); a curve that never decreases cannot be fitted",
+            details={"decline": decline})
     points = [(float(r.images), r.value) for r in runs]
     fit = fit_power_law(points)
     if fit is None:
         raise ScalingUnavailable(
             "unstable_fit", "accuracy does not follow a saturating power law with a ceiling at or below 100% "
             "over the data scales")
-    fits, _ = _bootstrap(points, fit)
+    fits, noise = _bootstrap(points, fit)
     if not _enough(fits):
         raise ScalingUnavailable("unstable_fit", f"{BOOTSTRAP_SAMPLES - len(fits)} of {BOOTSTRAP_SAMPLES} bootstrap refits failed")
 
     epsilon = config["epsilon"]
     d_star = fit.d_star(epsilon)
     samples = [f.d_star(epsilon) for f in fits]
-    interval = _interval(samples) if all(math.isfinite(v) for v in samples) else None
-    value, reason = _d_star_value(
+    interval = percentile_interval(samples) if all(math.isfinite(v) for v in samples) else None
+    value, reason = d_star_value(
         d_star, min(r.images for r in runs), details["max_observed_images"], config["max_extrapolation"])
     holdout, holdout_reason = _holdout(runs, config["min_sizes"])
     details.update({
         "fit": {
             "a_inf": round(fit.a_inf, 6), "a": round(fit.a, 6), "b": round(fit.b, 6),
             "residual_rmse": round(math.sqrt(fit.sse / len(points)), 6),
-            "a_inf_interval": _rounded(_interval([f.a_inf for f in fits])),
+            "a_inf_interval": rounded(percentile_interval([f.a_inf for f in fits])),
         },
         "d_star_out_of_range": reason is not None,
         "target": _target(config, runs, fit),
@@ -407,10 +450,11 @@ def _estimate(config: dict[str, Any], runs: list[ScalingRun]) -> ScalingAnalysis
     if interval is not None:
         result["uncertainty"] = {"kind": "bootstrap_interval", "level": INTERVAL_LEVEL,
                                  "lower": round(interval["lower"]), "upper": round(interval["upper"])}
-    return ScalingAnalysis(metric=result, details=details)
+    return ScalingAnalysis(metric=result, details=details,
+                           curve=ScalingFit(fit=fit, fits=fits, noise=noise, runs=runs, config=config))
 
 
-def _d_star_value(d_star: float, smallest: int, largest: int, max_extrapolation: float) -> tuple[Any, str | None]:
+def d_star_value(d_star: float, smallest: int, largest: int, max_extrapolation: float) -> tuple[Any, str | None]:
     """D* as a number inside the supported range, or as a bound with the reason when it falls outside."""
     if d_star > max_extrapolation * largest:
         return {"greater_than": round(max_extrapolation * largest)}, (
@@ -433,9 +477,9 @@ def analyze_scaling(root: Path) -> ScalingAnalysis:
     runs: list[ScalingRun] = []
     try:
         for entry in config["runs"]:
-            runs.append(_read_run(root, entry, config["metric_id"]))
+            runs.append(read_scaling_run(root, entry, config["metric_id"]))
         _check_comparable(runs)
         return _estimate(config, runs)
     except ScalingUnavailable as unavailable:
-        details = {**_base_details(config, runs), "reason_code": unavailable.code}
+        details = {**_base_details(config, runs), **unavailable.details, "reason_code": unavailable.code}
         return ScalingAnalysis(metric=unknown("data_sufficiency", "images", str(unavailable)), details=details)

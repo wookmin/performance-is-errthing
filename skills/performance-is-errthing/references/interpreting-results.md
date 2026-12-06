@@ -69,7 +69,22 @@ The `data_scaling` section (Markdown: Data Saturation) explains `data_sufficienc
 4. `unconverged_runs`. Runs still improving at their last epoch understate accuracy at that scale, which can distort $D^*$ in either direction. Suggest more epochs before trusting the estimate.
 5. With one run per scale, run-to-run noise is not separated from the trend. Suggest a second seed per scale.
 
-A value `{"greater_than": N}` (Markdown `> N images`) means $D^*$ lies beyond `max_extrapolation` × the largest observed scale. A value `{"less_than": N}` (Markdown `< N images`) means doubling the data already gains less than `epsilon` at the smallest observed scale. In both cases, do not quote a number. `UNKNOWN` reasons start with a code: `insufficient_scales`, `incomparable_runs` (required training conditions or a run's evaluator version missing, evaluation split, evaluator version or training conditions differ, unrecognized `args.yaml` fields, duplicate runs), `unstable_fit` (no saturating curve with A∞ ≤ 100%), `unreadable_run`.
+A value `{"greater_than": N}` (Markdown `> N images`) means $D^*$ lies beyond `max_extrapolation` × the largest observed scale. A value `{"less_than": N}` (Markdown `< N images`) means doubling the data already gains less than `epsilon` at the smallest observed scale. In both cases, do not quote a number. `UNKNOWN` reasons start with a code: `insufficient_scales`, `incomparable_runs` (required training conditions or a run's evaluator version missing, evaluation split, evaluator version or training conditions differ, unrecognized `args.yaml` fields, duplicate runs), `non_monotonic_scaling` (mean accuracy fell at a larger scale by more than the tolerance; see the `data_scale_decline` observation), `unstable_fit` (no saturating curve with A∞ ≤ 100%), `unreadable_run`.
+
+## Saturation bar
+
+Drawn only when `data_sufficiency` is `ESTIMATED`. It shows two separate judgments. Never merge them into one statement such as "you are at 95% of saturation":
+
+- **Accuracy:** the current measurement (█), the curve's prediction at the same data size, and the saturation point (│), with the gap `saturation point − current` in pp. The gap keeps its sign. A negative gap means the run is above the curve's saturation-point value.
+- **Data:** the current training-set size against the saturation size $D^*$. "At or above the saturation size" means doubling the data is expected to gain less than `epsilon`. It does not mean accuracy has reached the saturation point; a run can be past $D^*$ in data and still 12pp below it in accuracy.
+
+Rules when explaining it:
+
+- The saturation point is where doubling the data stops paying off by `epsilon`, not a maximum. A∞ (┊) lies above it and is approached only with unlimited data. Always mention `epsilon`, because the saturation point moves with it.
+- The current measurement is shown only if the analyzed run has the same training conditions, recorded split hash, and evaluator version as the scaling runs. Otherwise, relay the stated reason.
+- "Doubling the data" and "images to the saturation point" are curve predictions with bootstrap intervals; quote them with their intervals, and never as promises.
+- For a target, relay the relation to the A∞ interval as printed: below it (the data needed is shown), inside it (the experiments cannot tell), or above it (not predicted by adding data alone; a different model or input size gives a different curve). Never say the target is unreachable.
+- `below_scaling_curve` means the analyzed run scored below what the scaling runs predict for its data size. Do not suggest more data as the fix; follow the observation's possible causes.
 
 ## Devices
 

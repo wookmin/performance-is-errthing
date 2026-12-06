@@ -64,6 +64,7 @@ metric_id: box_map50_95      # every run is fitted on this one metric
 epsilon: 0.01                # optional: gain per doubling of the data, in [0, 1] units
 min_sizes: 4                 # optional: distinct data scales required (holdout needs one more)
 max_extrapolation: 4         # optional: D* beyond this multiple of the largest scale is shown as "> N"
+decline_tolerance: 0.005     # optional: a larger scale whose mean accuracy drops more than this is a decline
 target_value: 0.6            # optional: report whether the best run and the asymptote reach it
 runs:
   - results: runs/scale/p20_s0/results.csv
@@ -78,6 +79,8 @@ runs:
 - Train every run with identical arguments except `seed`, `data`, `fraction`, run naming, `device`, and output-only settings. Any other difference, or an `args.yaml` field the tool does not recognize, makes the result `UNKNOWN` (`incomparable_runs`) with the field names.
 - Each run's `args.yaml` must contain `task`, `model`, `epochs`, `batch`, `imgsz`, `pretrained`, `optimizer`, `lr0`, and `seed`. Record every run's `evaluator` here; `args.yaml` does not contain it. A missing value or a different evaluator version makes the result `UNKNOWN` (`incomparable_runs`).
 - Repeats at one scale must differ in seed or subset.
+- If a larger scale's mean accuracy drops below a smaller scale's best mean by more than the tolerance, the curve is not fitted: the result is `UNKNOWN` (`non_monotonic_scaling`) with a `data_scale_decline` observation. The tolerance is `decline_tolerance`, or twice the spread between repeats if that is larger and every scale has repeats.
+- To show the current run on the saturation bar, record the analyzed run's split hash under `training_runs` in `inspector.yaml`, pin the same evaluator version, and train it with the same conditions as the scaling runs.
 - Give each run the best-epoch value enough epochs to plateau; runs whose best epoch is their last are flagged.
 
 ## evaluations.json

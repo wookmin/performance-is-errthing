@@ -43,6 +43,10 @@ Evaluator: torchmetrics 1.4.2 · Source: `outputs/eval_summary.json`
 
 Training bar not drawn: no results.csv from a training run found in the project. Needs: an Ultralytics results.csv for the analyzed run with the primary metric column filled
 
+## Saturation Bar
+
+Saturation bar not drawn: no scaling_runs.yaml with runs at several data scales. Needs: a scaling_runs.yaml listing training runs at 4 or more distinct data scales (one more for holdout validation); two or more repeats per scale with a different seed or data subset (recommended); for every run: its results.csv and args.yaml, the validation split hash recorded right after training, and the exact evaluator version
+
 ## Data Profile
 
 Dataset could not be profiled: no dataset YAML with train, val and names keys found. Needs: a dataset YAML with train, val and names inside the project directory, referenced by the run's args.yaml data path or the only such YAML in the project

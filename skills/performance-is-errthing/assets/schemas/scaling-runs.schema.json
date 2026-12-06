@@ -25,6 +25,13 @@
       "default": 4,
       "description": "Minimum number of distinct data scales required to fit. Holdout validation needs min_sizes + 1."
     },
+    "decline_tolerance": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 0.005,
+      "description": "A scale whose mean accuracy falls more than this below a smaller scale's best mean is a decline, and the curve is not fitted (PRD §9.5). Twice the spread of repeats is used when larger and every scale has repeats."
+    },
     "max_extrapolation": {
       "type": "number",
       "minimum": 1,

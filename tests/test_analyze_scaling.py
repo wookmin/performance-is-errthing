@@ -356,10 +356,16 @@ class TestRefusals:
         self._assert_unknown(result, "unstable_fit", "100%")
         assert result.details["fit"] is None
 
-    def test_accuracy_falling_with_more_data_is_unstable(self, scaling_project) -> None:
+    def test_accuracy_falling_with_more_data_is_a_decline_not_a_fit(self, scaling_project) -> None:
         project = scaling_project()
         for size in SIZES:
             project.add_run(size, value=0.7 - size / 1000)
+        self._assert_unknown(project.analyze(), "non_monotonic_scaling")
+
+    def test_flat_accuracy_is_still_unstable(self, scaling_project) -> None:
+        project = scaling_project()
+        for size in SIZES:
+            project.add_run(size, value=0.5)
         self._assert_unknown(project.analyze(), "unstable_fit")
 
 
@@ -542,3 +548,64 @@ class TestHostileInput:
         _sufficiency(report)["uncertainty"] = None
         assert schema_errors("report.schema.json", report) == []
         assert "bootstrap interval" not in render_markdown(report)
+
+
+class TestDecline:
+    def _with_value_at(self, project: ScalingProject, size: int, value: float) -> ScalingProject:
+        for scale in SIZES:
+            project.add_run(scale, value=value if scale == size else None)
+        return project
+
+    def test_drop_at_an_intermediate_scale_is_refused(self, scaling_project) -> None:
+        project = self._with_value_at(scaling_project(), 120, power_law(80) - 0.02)
+        analysis = project.analyze()
+        assert analysis.metric["status"] == "UNKNOWN"
+        assert analysis.details["reason_code"] == "non_monotonic_scaling"
+        decline = analysis.details["decline"]
+        assert decline["images"] == 120 and decline["reference_images"] == 80
+        assert decline["drop_pp"] == pytest.approx(2.0, abs=1e-3)
+        assert decline["tolerance_pp"] == pytest.approx(0.5)
+        assert analysis.details["fit"] is None
+
+    def test_wobble_within_tolerance_is_not_a_decline(self, scaling_project) -> None:
+        project = self._with_value_at(scaling_project(), 120, power_law(80) - 0.003)
+        analysis = project.analyze()
+        assert analysis.details["reason_code"] != "non_monotonic_scaling"
+        assert analysis.details["decline"] is None
+
+    def test_tolerance_is_configurable(self, scaling_project) -> None:
+        project = self._with_value_at(scaling_project(), 120, power_law(80) - 0.02)
+        assert project.analyze(decline_tolerance=0.03).details["decline"] is None
+
+    @pytest.mark.parametrize("drop, declined", [(0.015, False), (0.04, True)])
+    def test_repeats_widen_the_tolerance_to_twice_their_spread(self, scaling_project, drop: float, declined: bool) -> None:
+        project = scaling_project()
+        for scale in SIZES:
+            base = power_law(80) - drop if scale == 120 else power_law(scale)
+            project.add_run(scale, seed=0, value=base + 0.01)
+            project.add_run(scale, seed=1, value=base - 0.01)
+        analysis = project.analyze()
+        assert (analysis.details["reason_code"] == "non_monotonic_scaling") is declined
+        if declined:
+            assert analysis.details["decline"]["tolerance_pp"] == pytest.approx(200 * (0.02 / 2 ** 0.5), abs=1e-3)
+
+    def test_scale_without_repeats_uses_the_configured_tolerance(self, scaling_project) -> None:
+        project = scaling_project()
+        for scale in SIZES:
+            base = power_law(80) - 0.015 if scale == 120 else power_law(scale)
+            project.add_run(scale, seed=0, value=base + 0.01)
+            if scale != 200:
+                project.add_run(scale, seed=1, value=base - 0.01)
+        assert project.analyze().details["decline"]["tolerance_pp"] == pytest.approx(0.5)
+
+    def test_report_records_the_decline_observation(self, scaling_project) -> None:
+        project = self._with_value_at(scaling_project(), 120, power_law(80) - 0.02)
+        project.write_config()
+        report = inspect_project(project.root, runner=FakeRunner({}), reader=lambda _: None, sleep=lambda _: None,
+                                 system="Linux")
+        assert schema_errors("report.schema.json", report) == []
+        observation = next(o for o in report["observations"] if o["id"] == "data_scale_decline")
+        assert observation["severity"] == "WARNING"
+        assert "120" in observation["fact"] and "80" in observation["fact"]
+        assert any("double descent" in cause for cause in observation["possible_causes"])
+        assert "non_monotonic_scaling" in render_markdown(report)

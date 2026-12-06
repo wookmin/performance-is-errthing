@@ -38,6 +38,10 @@ first epoch 36.7% → best 45.9% (epoch 2 of 3, +9.2pp)
 
 ▓ value after the first logged epoch (epoch 1) · █ gain from further training · convergence: UNKNOWN
 
+## Saturation Bar
+
+Saturation bar not drawn: incomparable_runs: the runs were evaluated with different evaluator versions. Needs: a scaling_runs.yaml listing training runs at 4 or more distinct data scales (one more for holdout validation); two or more repeats per scale with a different seed or data subset (recommended); for every run: its results.csv and args.yaml, the validation split hash recorded right after training, and the exact evaluator version
+
 ## Data Profile
 
 Source: `scaling/data_200_0.yaml`

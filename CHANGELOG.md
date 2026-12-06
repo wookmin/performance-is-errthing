@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Saturation bar: the report's new `progress.saturation` section and a Saturation Bar section in Markdown show the current measurement (█), the saturation point (│), and the asymptote A∞ (┊) on one axis. Accuracy and data size are shown as separate judgments. The accuracy gap (`saturation point − current`, in pp) keeps its sign even past the saturation size. The data line compares the current training-set size with D* and its interval. The current run is shown only when its training conditions, recorded split hash, and evaluator version match the scaling runs. The title names the metric, model, input size, and epsilon. The report `schema_version` is now `0.4.0`; 0.3.0 and 0.2.0 reports still validate.
+- Effect of more data: the gain from doubling the current data, the images needed to reach the saturation point, and the images needed to reach `target_value`, each with a bootstrap interval. Values beyond `max_extrapolation` are shown as `> N`. A target is classified against the A∞ interval as below it, inside it, or above it, and is never called unreachable.
+- `below_scaling_curve` observation when the current run scores below the curve's prediction interval at its data size.
+- Decline detection: when a larger data scale's mean accuracy drops below a smaller scale's best mean by more than `decline_tolerance` (default 0.005), or by more than twice the spread between repeats when every scale has repeats, the curve is not fitted. The result is `UNKNOWN` (`non_monotonic_scaling`) with a `data_scale_decline` observation.
+
+### Changed
+
+- The Data Saturation section no longer says whether the fitted asymptote reaches the target from the point estimate alone; the Saturation Bar shows the target against the A∞ interval instead. Steadily falling accuracy across scales, which used to be `unstable_fit`, is now `non_monotonic_scaling`.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added

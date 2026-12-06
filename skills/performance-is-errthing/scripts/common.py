@@ -18,7 +18,7 @@ except ImportError as error:  # pragma: no cover - exercised only without depend
 
 TOOL_NAME = "performance-is-errthing"
 TOOL_VERSION = "0.3.0"
-SCHEMA_VERSION = "0.3.0"
+SCHEMA_VERSION = "0.4.0"
 JSONSCHEMA_HINT = "performance-is-errthing requires jsonschema>=4.18: pip install -r scripts/requirements.txt"
 
 PRIMARY_METRIC_DEFAULT = "box_map50_95"

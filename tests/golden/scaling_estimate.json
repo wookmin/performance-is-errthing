@@ -28,6 +28,8 @@
   },
   "data_scaling": {
     "d_star_out_of_range": false,
+    "decline": null,
+    "decline_tolerance": 0.005,
     "distinct_scales": 5,
     "epsilon": 0.05,
     "fit": {
@@ -353,6 +355,59 @@
     }
   ],
   "progress": {
+    "saturation": {
+      "accuracy_gap_pp": null,
+      "additional_images": null,
+      "asymptote": {
+        "interval": {
+          "level": 0.9,
+          "lower": 0.599997,
+          "upper": 0.600008
+        },
+        "value": 0.600003
+      },
+      "below_scaling_curve": false,
+      "curve_at_observed": null,
+      "data_status": null,
+      "doubling_gain_pp": null,
+      "epsilon": 0.05,
+      "imgsz": 320,
+      "metric_id": "box_map50_95",
+      "model": "yolo11n.pt",
+      "observed": null,
+      "observed_unavailable": "no split hash is recorded for the analyzed run under training_runs in inspector.yaml; the analyzed run's evaluator version is unknown",
+      "saturation": {
+        "images": 137,
+        "images_interval": {
+          "level": 0.9,
+          "lower": 137,
+          "upper": 137
+        },
+        "interval": {
+          "level": 0.9,
+          "lower": 0.429288,
+          "upper": 0.429293
+        },
+        "value": 0.429291
+      },
+      "target": {
+        "asymptote_interval": {
+          "level": 0.9,
+          "lower": 0.599997,
+          "upper": 0.600008
+        },
+        "images_needed": {
+          "interval": {
+            "level": 0.9,
+            "lower": 1600,
+            "upper": 1600
+          },
+          "value": 1600
+        },
+        "relation": "below_asymptote_interval",
+        "value": 0.55
+      }
+    },
     "training": {
       "best": {
         "epoch": 2,
@@ -370,7 +425,7 @@
       }
     }
   },
-  "schema_version": "0.3.0",
+  "schema_version": "0.4.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

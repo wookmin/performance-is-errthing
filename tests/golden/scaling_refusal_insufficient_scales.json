@@ -28,6 +28,8 @@
   },
   "data_scaling": {
     "d_star_out_of_range": null,
+    "decline": null,
+    "decline_tolerance": 0.005,
     "distinct_scales": 3,
     "epsilon": 0.01,
     "fit": null,
@@ -294,6 +296,14 @@
     }
   ],
   "progress": {
+    "saturation": {
+      "reason": "insufficient_scales: 3 distinct data scales, at least 4 required",
+      "required_inputs": [
+        "a scaling_runs.yaml listing training runs at 4 or more distinct data scales (one more for holdout validation)",
+        "two or more repeats per scale with a different seed or data subset (recommended)",
+        "for every run: its results.csv and args.yaml, the validation split hash recorded right after training, and the exact evaluator version"
+      ]
+    },
     "training": {
       "best": {
         "epoch": 2,
@@ -311,7 +321,7 @@
       }
     }
   },
-  "schema_version": "0.3.0",
+  "schema_version": "0.4.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

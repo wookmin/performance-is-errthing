@@ -38,6 +38,21 @@ first epoch 36.7% → best 45.9% (epoch 2 of 3, +9.2pp)
 
 ▓ value after the first logged epoch (epoch 1) · █ gain from further training · convergence: UNKNOWN
 
+## Saturation Bar
+
+`box_map50_95` · yolo11n.pt · imgsz 320 · saturation point: where doubling the data gains less than +5.0pp
+
+```text
+0% ░░░░░░░░░░░░░░░░░│░░░░░░┊░░░░░░░░░░░░░░░ 100%
+```
+
+█ current measurement · │ saturation point · ┊ A∞ (reference)
+- current measurement not shown: no split hash is recorded for the analyzed run under training_runs in inspector.yaml; the analyzed run's evaluator version is unknown
+- Accuracy: saturation point 42.9% (42.9–42.9%)
+- Data: saturation point about 137 images (137–137)
+- A∞ 60.0% (60.0–60.0%) is approached only with unlimited data; the saturation point lies below it and is not a maximum.
+- Target 55.0%: below the A∞ interval (60.0–60.0%); the curve predicts reaching it with about 1,600 training images (1,600–1,600)
+
 ## Data Profile
 
 Source: `scaling/data_200_0.yaml`
@@ -59,7 +74,7 @@ Convergence: UNKNOWN (only 3 epochs logged; 11 required)
 D* (`box_map50_95`, epsilon 5.0pp per doubling): **137 images**, 90% bootstrap interval 137–137 images
 - Fit: A(D) = 0.6000 − 2·D^−0.500, residual RMSE 0.0pp, 5 runs at 5 data scales, largest 200 images
 - Asymptote A∞ 60.0% (60.0–60.0%). D* is where doubling the data stops paying off, not where a target accuracy is reached.
-- target 55.0%: best observed run does not reach it; the fitted asymptote reaches it
+- target 55.0%: the best observed run is below it; the Saturation Bar section shows how it relates to the A∞ interval
 - Holdout: fitted without 200 images, predicted 45.86% vs actual 45.86% (+0.00pp); coverage of the 90% prediction interval 100%
 
 ## Observations

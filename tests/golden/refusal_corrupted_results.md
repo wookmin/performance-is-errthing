@@ -31,6 +31,10 @@ Evaluation records not read: no evaluations.json in the project. Needs: an evalu
 
 Training bar not drawn: results.csv line 2 has a non-numeric value. Needs: an Ultralytics results.csv for the analyzed run with the primary metric column filled
 
+## Saturation Bar
+
+Saturation bar not drawn: no scaling_runs.yaml with runs at several data scales. Needs: a scaling_runs.yaml listing training runs at 4 or more distinct data scales (one more for holdout validation); two or more repeats per scale with a different seed or data subset (recommended); for every run: its results.csv and args.yaml, the validation split hash recorded right after training, and the exact evaluator version
+
 ## Data Profile
 
 Source: `data.yaml`

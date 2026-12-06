@@ -198,15 +198,63 @@ def _run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:
     )]
 
 
+def _scaling_observations(scaling: dict[str, Any] | None) -> list[dict[str, Any]]:
+    decline = (scaling or {}).get("decline")
+    if not scaling or not decline:
+        return []
+    return [_observation(
+        "data_scale_decline", "WARNING",
+        (f"Mean {scaling['metric_id']} at {decline['images']} training images is {decline['drop_pp']:.2f}pp below the "
+         f"{decline['reference_images']}-image scale, more than the {decline['tolerance_pp']:.2f}pp tolerance. "
+         "The saturation curve was not fitted. This is measured only at the listed scales and says nothing about "
+         "scales that were not run."),
+        [
+            "label errors in the added images",
+            "the added images differ in distribution from the validation set",
+            "too little training for the larger data size (same epochs, more images per epoch)",
+            "sample-wise double descent near the scale where model capacity and data size meet",
+        ],
+        (f"inspect the labels of images added between {decline['reference_images']} and {decline['images']}, "
+         "repeat that scale with another seed or subset, and check whether its best epoch is the last epoch"),
+        ["data_sufficiency"],
+    )]
+
+
+def _saturation_observations(progress: dict[str, Any] | None) -> list[dict[str, Any]]:
+    saturation = (progress or {}).get("saturation") or {}
+    if not saturation.get("below_scaling_curve"):
+        return []
+    observed, curve = saturation["observed"], saturation["curve_at_observed"]
+    interval = curve["interval"]
+    return [_observation(
+        "below_scaling_curve", "WARNING",
+        (f"The analyzed run's {saturation['metric_id']} ({observed['value'] * 100:.1f}%) is below the scaling curve's "
+         f"{interval['level']:.0%} prediction interval at the same data size ({observed['images']} images: "
+         f"{interval['lower'] * 100:.1f}–{interval['upper'] * 100:.1f}%)."),
+        [
+            "variation across seeds or data subsets",
+            "shorter or interrupted training compared with the scaling runs",
+            "training images that differ from the scaling runs' data at the same size",
+        ],
+        ("repeat the analyzed run with another seed, compare its epochs and best epoch with the scaling runs, and "
+         "check that its training images come from the same pool"),
+        ["data_sufficiency", saturation["metric_id"]],
+    )]
+
+
 def build_observations(
     metrics: list[dict[str, Any]],
     profile: dict[str, Any] | None,
     findings: list[dict[str, Any]],
     runs: dict[str, Any],
+    data_scaling: dict[str, Any] | None = None,
+    progress: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     by_id = {m["metric_id"]: m for m in metrics}
     return (
         _run_observations(runs)
+        + _scaling_observations(data_scaling)
+        + _saturation_observations(progress)
         + _leakage_observations(findings)
         + _split_observations(metrics, profile)
         + _training_observations(by_id)
@@ -249,7 +297,7 @@ def build_report(
         "progress": progress or {"training": {"reason": "not evaluated", "required_inputs": ["a training run"]}},
         "evaluations": evaluations or {"reason": "not evaluated", "required_inputs": ["evaluation records"]},
         "leakage_findings": findings,
-        "observations": build_observations(metrics, data_profile, findings, runs),
+        "observations": build_observations(metrics, data_profile, findings, runs, data_scaling, progress),
         "notes": list(NOTES),
         "uncomputed": [
             {"metric_id": m["metric_id"], "reason": m["reason"], "required_inputs": REQUIRED_INPUTS[m["metric_id"]]}
@@ -367,9 +415,9 @@ def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> lis
     ]
     target = scaling["target"]
     if target:
-        rows.append(f"- target {target['value'] * 100:.1f}%: best observed run "
-                    f"{'reaches' if target['observed_met'] else 'does not reach'} it; the fitted asymptote "
-                    f"{'reaches' if target['asymptote_met'] else 'does not reach'} it")
+        rows.append(f"- target {target['value'] * 100:.1f}%: the best observed run is "
+                    f"{'at or above' if target['observed_met'] else 'below'} it; the Saturation Bar section shows how it "
+                    "relates to the A∞ interval")
     holdout = scaling["holdout"]
     if holdout:
         rows.append(f"- Holdout: fitted without {holdout['held_out_images']} images, predicted "
@@ -490,6 +538,107 @@ def _evaluation_rows(evaluations: dict[str, Any]) -> list[str]:
     return rows[:-1]
 
 
+def saturation_bar(observed: float | None, saturation: float, asymptote: float) -> str:
+    """█ up to the current measurement, │ at the saturation point, ┊ at the asymptote, ░ elsewhere."""
+    cells = ["░"] * BAR_WIDTH
+    filled = 0 if observed is None else min(BAR_WIDTH, round(observed * BAR_WIDTH))
+    cells[:filled] = ["█"] * filled
+    marker = min(round(saturation * BAR_WIDTH), BAR_WIDTH - 1)
+    reference = min(round(asymptote * BAR_WIDTH), BAR_WIDTH - 1)
+    if reference <= marker:
+        marker, reference = (marker, marker + 1) if marker < BAR_WIDTH - 1 else (BAR_WIDTH - 2, BAR_WIDTH - 1)
+    cells[marker], cells[reference] = "│", "┊"
+    return "".join(cells)
+
+
+def _percent(value: float) -> str:
+    return f"{value * 100:.1f}%"
+
+
+def _percent_range(interval: dict[str, Any]) -> str:
+    return f"{interval['lower'] * 100:.1f}–{interval['upper'] * 100:.1f}%"
+
+
+def _image_count(value: Any) -> str:
+    if isinstance(value, dict):
+        if "greater_than" in value:
+            return f"> {value['greater_than']:,} (beyond the observed range)"
+        return f"< {value['less_than']:,}"
+    return f"{value:,}"
+
+
+def _image_range(interval: dict[str, Any] | None) -> str:
+    if interval is None:
+        return ""
+    return f" ({_image_count(interval['lower'])}–{_image_count(interval['upper'])})"
+
+
+DATA_STATUS = {
+    "below_saturation": "below the saturation size",
+    "within_interval": "inside the saturation size interval",
+    "at_or_above_saturation": ("at or above the saturation size: doubling the data is expected to gain less than "
+                               "epsilon, which does not mean accuracy has reached the saturation point"),
+}
+
+
+def _target_row(target: dict[str, Any]) -> str:
+    value, bounds, needed = _percent(target["value"]), target["asymptote_interval"], target["images_needed"]
+    if target["relation"] == "below_asymptote_interval":
+        return (f"- Target {value}: below the A∞ interval ({_percent_range(bounds)}); the curve predicts reaching it with "
+                f"about {_image_count(needed['value'])} training images{_image_range(needed['interval'])}")
+    if target["relation"] == "within_asymptote_interval":
+        row = (f"- Target {value}: inside the A∞ interval ({_percent_range(bounds)}); the current experiments cannot "
+               "tell whether adding data reaches it")
+        return row + (f"; on the point estimate it needs about {_image_count(needed['value'])} training images"
+                      if needed else "")
+    return (f"- Target {value}: above the A∞ interval (upper {_percent(bounds['upper'])}); reaching it is not predicted "
+            "by adding data alone with the current fit. Changing the model or input size changes the curve itself.")
+
+
+def _saturation_rows(progress: dict[str, Any]) -> list[str]:
+    bar = progress.get("saturation")
+    if bar is None:
+        return []
+    if "reason" in bar:
+        return [f"Saturation bar not drawn: {bar['reason']}. Needs: {'; '.join(bar['required_inputs'])}"]
+    observed, point, asymptote = bar["observed"], bar["saturation"], bar["asymptote"]
+    setting = " · ".join(str(part) for part in (bar["model"], bar["imgsz"] and f"imgsz {bar['imgsz']}") if part)
+    rows = [
+        (f"`{bar['metric_id']}`" + (f" · {setting}" if setting else "")
+         + f" · saturation point: where doubling the data gains less than {_signed(bar['epsilon'] * 100)}pp"),
+        "",
+        "```text",
+        f"0% {saturation_bar(observed and observed['value'], point['value'], asymptote['value'])} 100%",
+        "```",
+        "",
+        "█ current measurement · │ saturation point · ┊ A∞ (reference)",
+    ]
+    saturation_text = f"saturation point {_percent(point['value'])} ({_percent_range(point['interval'])})"
+    if observed is None:
+        rows += [f"- current measurement not shown: {bar['observed_unavailable']}",
+                 f"- Accuracy: {saturation_text}",
+                 f"- Data: saturation point about {_image_count(point['images'])} images{_image_range(point['images_interval'])}"]
+    else:
+        curve, gain, extra = bar["curve_at_observed"], bar["doubling_gain_pp"], bar["additional_images"]
+        rows += [
+            (f"- Accuracy: current {_percent(observed['value'])} (`{observed['source']}`) · curve at the same data size "
+             f"{_percent(curve['value'])} ({_percent_range(curve['interval'])}) · {saturation_text}, "
+             f"gap {_signed(bar['accuracy_gap_pp'])}pp"),
+            (f"- Data: current {observed['images']:,} images · saturation point about {_image_count(point['images'])} "
+             f"images{_image_range(point['images_interval'])}, {DATA_STATUS[bar['data_status']]} · doubling the data: "
+             f"{_signed(gain['value'])}pp ({gain['interval']['lower']:.1f}–{gain['interval']['upper']:.1f}pp) · "
+             f"images to the saturation point: {_image_count(extra['value'])}{_image_range(extra['interval'])}"),
+        ]
+        if bar["below_scaling_curve"]:
+            rows.append("- **WARNING** the current measurement is below the curve's prediction interval at the same "
+                        "data size (see Observations)")
+    rows.append(f"- A∞ {_percent(asymptote['value'])} ({_percent_range(asymptote['interval'])}) is approached only with "
+                "unlimited data; the saturation point lies below it and is not a maximum.")
+    if bar["target"]:
+        rows.append(_target_row(bar["target"]))
+    return rows
+
+
 def _observation_rows(observations: list[dict[str, Any]]) -> list[str]:
     if not observations:
         return ["No rule-based observations."]
@@ -517,6 +666,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         "## Metrics", "", *_metric_rows(report["metrics"]), "",
         "## Evaluations", "", *_evaluation_rows(report["evaluations"]), "",
         "## Training Progress", "", *_progress_rows(report["progress"]), "",
+        *(["## Saturation Bar", "", *_saturation_rows(report["progress"]), ""]
+          if "saturation" in report["progress"] else []),
         "## Data Profile", "", *_data_rows(report.get("data_profile"), report.get("leakage_findings", []), report.get("data_profile_unavailable")), "",
         "## Training", "", *_training_rows(report["metrics"]), "",
         *(["## Data Saturation", "", *_scaling_rows(report["metrics"], report["data_scaling"]), ""]

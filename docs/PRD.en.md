@@ -697,7 +697,7 @@ The criteria for stages 2 and 4, delivered in v0.3, are in [12.3](#123-v03). The
 1. **System Profile** — specifications and sources for each device role
 2. **Metrics Table** — value, status, comparability, source
 3. **Evaluation Records** — each `evaluations.json` record's values, sources, support levels, and baseline comparisons (v0.3, [10.7](#107-evaluationsjson-input-and-the-execution-boundary))
-4. **Training Progress** — the first-epoch-to-best-epoch bar, and the inputs needed for any bar not drawn (v0.3, [9.2](#92-training-bar))
+4. **Training Progress** — the first-epoch-to-best-epoch bar, and the inputs needed for any bar not drawn (v0.3, [9.2](#92-training-bar)), plus the saturation bar and the effect of more data (v0.4, [9.3](#93-saturation-bar-v04), [9.4](#94-effect-of-more-data-v04))
 5. **Data Profile** — split composition, class distribution, leakage check results
 6. **Training Summary** — training curves and convergence judgment
 7. **Bottleneck Analysis** — written in the order: observed facts → possible causes → verification experiments → expected effect (only when evidence exists)

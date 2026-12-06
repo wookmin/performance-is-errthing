@@ -270,6 +270,14 @@
     }
   ],
   "progress": {
+    "saturation": {
+      "reason": "no scaling_runs.yaml with runs at several data scales",
+      "required_inputs": [
+        "a scaling_runs.yaml listing training runs at 4 or more distinct data scales (one more for holdout validation)",
+        "two or more repeats per scale with a different seed or data subset (recommended)",
+        "for every run: its results.csv and args.yaml, the validation split hash recorded right after training, and the exact evaluator version"
+      ]
+    },
     "training": {
       "best": {
         "epoch": 14,
@@ -287,7 +295,7 @@
       }
     }
   },
-  "schema_version": "0.3.0",
+  "schema_version": "0.4.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"
