@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Document version | 0.3.0 |
-| Target release | v0.3 |
+| Target release | v0.4 |
 | Last updated | 2026-12-06 |
 | Status | Draft |
 
