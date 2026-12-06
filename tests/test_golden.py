@@ -1,0 +1,168 @@
+"""Golden reports that lock v0.2 behavior before the v0.3 restructuring (PRD §9.9, stage 1).
+
+Regenerate with UPDATE_GOLDEN=1 only when a behavior change is intended, and review the diff.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+import yaml
+from common import schema_errors
+from conftest import FakeRunner, ProjectSpec, build_project, rising_curve
+from generate_report import render_markdown
+from profile_hardware import GPU_SPEC_COMMAND, GPU_USAGE_COMMAND
+from run_inspection import inspect_project
+from test_analyze_scaling import ScalingProject, _full
+
+GOLDEN_DIR = Path(__file__).parent / "golden"
+UPDATE = os.environ.get("UPDATE_GOLDEN") == "1"
+NOW = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
+TOOL_VERSION_PLACEHOLDER = "<tool-version>"
+GPU = FakeRunner({
+    GPU_SPEC_COMMAND: "0, NVIDIA GeForce RTX 4090, 24564, 550.54.14\n",
+    GPU_USAGE_COMMAND: "78, 10342\n",
+})
+
+
+def _val_split_hash(root: Path) -> str:
+    report = _inspect(root, FakeRunner({}))
+    return report["data_profile"]["val_split_hash"]
+
+
+def _write_config(root: Path, config: dict) -> None:
+    (root / "inspector.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
+
+
+def _same_conditions_baseline(root: Path) -> None:
+    split_hash = _val_split_hash(root)
+    _write_config(root, {
+        "version": 1,
+        "baselines": [{
+            "metric_id": "box_map50_95", "value": 0.852, "source": "paper",
+            "evaluation": {
+                "evaluator": {"package": "ultralytics", "version": "8.3.40"}, "imgsz": 640, "split_hash": split_hash,
+            },
+        }],
+        "training_runs": [{"results": "runs/detect/train/results.csv", "split_hash": split_hash}],
+    })
+
+
+def _changed_split(root: Path) -> None:
+    _write_config(root, {
+        "version": 1,
+        "training_runs": [{"results": "runs/detect/train/results.csv", "split_hash": "sha256:" + "0" * 64}],
+    })
+
+
+def _mismatched_baseline(root: Path) -> None:
+    _write_config(root, {
+        "version": 1,
+        "baselines": [{
+            "metric_id": "box_map50_95", "value": 0.85, "source": "paper",
+            "evaluation": {"evaluator": {"package": "ultralytics", "version": "8.3.40"}, "imgsz": 320},
+        }],
+    })
+
+
+def _duplicate_across_splits(root: Path) -> None:
+    source = root / "datasets/robot/images/train/s1_0001.jpg"
+    (root / "datasets/robot/images/val/copy.jpg").write_bytes(source.read_bytes())
+
+
+def _corrupted_results(root: Path) -> None:
+    (root / "runs/detect/train/results.csv").write_text("epoch,metrics/mAP50-95(B)\n1,not-a-number\n")
+
+
+YOLO_SCENARIOS: dict[str, tuple[dict, Callable[[Path], None] | None, FakeRunner]] = {
+    "yolo_baseline": ({}, None, FakeRunner({})),
+    "yolo_with_gpu": ({}, None, GPU),
+    "yolo_same_conditions_baseline": ({}, _same_conditions_baseline, FakeRunner({})),
+    "yolo_mismatched_baseline": ({}, _mismatched_baseline, FakeRunner({})),
+    "yolo_changed_validation_split": ({}, _changed_split, FakeRunner({})),
+    "yolo_primary_override": ({"inspector_config": {"version": 1, "primary_metric": "box_map50"}}, None, FakeRunner({})),
+    "yolo_not_converged": ({"map50_95": rising_curve()}, None, FakeRunner({})),
+    "yolo_duplicate_leakage": ({}, _duplicate_across_splits, FakeRunner({})),
+    "refusal_missing_results": ({"include_results": False}, None, FakeRunner({})),
+    "refusal_missing_primary_column": ({"include_map50_95_column": False}, None, FakeRunner({})),
+    "refusal_corrupted_results": ({}, _corrupted_results, FakeRunner({})),
+    "refusal_corrupted_data_yaml": ({"data_yaml_text": "names: [unclosed"}, None, FakeRunner({})),
+    "refusal_dataset_outside_root": ({"data_yaml_text": yaml.safe_dump({
+        "path": "/outside", "train": "images/train", "val": "images/val", "names": {0: "a"},
+    })}, None, FakeRunner({})),
+    "refusal_unpinned_versions": ({"lockfile": "requirements-range"}, None, FakeRunner({})),
+}
+
+
+def _inspect(root: Path, runner: FakeRunner) -> dict:
+    return inspect_project(root, runner=runner, reader=lambda _: None, now=lambda: NOW,
+                           sleep=lambda _: None, system="Linux")
+
+
+def _normalize(report: dict) -> dict:
+    tool = report["tool"]
+    assert tool["version"], "tool version must be present"
+    return {**report, "tool": {**tool, "version": TOOL_VERSION_PLACEHOLDER}}
+
+
+def _check(name: str, report: dict) -> None:
+    assert schema_errors("report.schema.json", report) == []
+    normalized = _normalize(report)
+    actual_json = json.dumps(normalized, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    actual_md = render_markdown(normalized)
+    json_path, md_path = GOLDEN_DIR / f"{name}.json", GOLDEN_DIR / f"{name}.md"
+    if UPDATE:
+        GOLDEN_DIR.mkdir(exist_ok=True)
+        json_path.write_text(actual_json)
+        md_path.write_text(actual_md)
+        return
+    assert json_path.exists(), f"missing golden file {json_path.name}; run with UPDATE_GOLDEN=1"
+    assert actual_json == json_path.read_text(), f"{name}.json differs from the golden report"
+    assert actual_md == md_path.read_text(), f"{name}.md differs from the golden report"
+
+
+@pytest.mark.parametrize("name", sorted(YOLO_SCENARIOS))
+def test_yolo_report_matches_golden(name: str, tmp_path: Path) -> None:
+    overrides, mutate, runner = YOLO_SCENARIOS[name]
+    root = build_project(tmp_path / "project", ProjectSpec(**overrides))
+    if mutate is not None:
+        mutate(root)
+    _check(name, _inspect(root, runner))
+
+
+def _scaling_estimate(project: ScalingProject) -> None:
+    _full(project).write_config(target_value=0.55, epsilon=0.05, max_extrapolation=10)
+
+
+def _scaling_too_few_scales(project: ScalingProject) -> None:
+    _full(project, (40, 80, 120)).write_config()
+
+
+def _scaling_mixed_evaluators(project: ScalingProject) -> None:
+    _full(project, (40, 80, 120, 160))
+    project.add_run(200, evaluator={"package": "ultralytics", "version": "8.3.0"})
+    project.write_config()
+
+
+SCALING_SCENARIOS: dict[str, Callable[[ScalingProject], None]] = {
+    "scaling_estimate": _scaling_estimate,
+    "scaling_refusal_insufficient_scales": _scaling_too_few_scales,
+    "scaling_refusal_mixed_evaluators": _scaling_mixed_evaluators,
+}
+
+
+@pytest.mark.parametrize("name", sorted(SCALING_SCENARIOS))
+def test_scaling_report_matches_golden(name: str, tmp_path: Path) -> None:
+    project = ScalingProject(tmp_path / "project")
+    SCALING_SCENARIOS[name](project)
+    _check(name, _inspect(project.root, FakeRunner({})))
+
+
+def test_every_golden_file_belongs_to_a_scenario() -> None:
+    expected = {f"{name}.{ext}" for name in [*YOLO_SCENARIOS, *SCALING_SCENARIOS] for ext in ("json", "md")}
+    assert {p.name for p in GOLDEN_DIR.iterdir()} == expected

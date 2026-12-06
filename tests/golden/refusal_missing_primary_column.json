@@ -1,0 +1,257 @@
+{
+  "config": {
+    "config_file": null,
+    "primary_metric": "box_map50_95",
+    "primary_metric_overridden": false,
+    "secondary_metric": "box_map50"
+  },
+  "data_profile": {
+    "class_counts": {
+      "cup": 2,
+      "person": 4
+    },
+    "source": "data.yaml",
+    "splits": {
+      "train": {
+        "empty_labels": 1,
+        "images": 4,
+        "labels": 4,
+        "malformed_labels": 0
+      },
+      "val": {
+        "empty_labels": 0,
+        "images": 2,
+        "labels": 2,
+        "malformed_labels": 0
+      }
+    },
+    "val_split_hash": "sha256:5199fad4d21e0f9cf897b7369a47dbc546766fca48763e7ac4cf2b2034652d68"
+  },
+  "data_scaling": null,
+  "devices": [
+    {
+      "accessible": true,
+      "cpu": {
+        "model": "arm",
+        "threads": 8
+      },
+      "cuda_toolkit_version": null,
+      "gpus": [],
+      "os": {
+        "name": "Linux",
+        "version": "27.0.0"
+      },
+      "ram_gib": null,
+      "role": "analysis_host",
+      "source": "DETECTED"
+    },
+    {
+      "accessible": false,
+      "label": "cuda:0",
+      "reason": "declared in args.yaml; not queried",
+      "role": "training_device",
+      "source": "DECLARED"
+    },
+    {
+      "accessible": false,
+      "reason": "not specified in inspector.yaml",
+      "role": "deployment_device",
+      "source": "UNKNOWN"
+    }
+  ],
+  "generated_at": "2026-12-01T07:00:00Z",
+  "leakage_findings": [],
+  "metrics": [
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "box_map50_95",
+      "provenance": null,
+      "reason": "primary metric column 'metrics/mAP50-95(B)' is missing or empty in results.csv",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "box_map50",
+      "provenance": null,
+      "reason": "primary metric column 'metrics/mAP50-95(B)' is missing or empty in results.csv",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "training_convergence",
+      "provenance": null,
+      "reason": "primary metric column 'metrics/mAP50-95(B)' is missing or incomplete",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "state",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "data_sufficiency",
+      "provenance": null,
+      "reason": "no scaling_runs.yaml with runs at several data scales",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "images",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "gpu_memory_used",
+      "provenance": null,
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "GiB",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "gpu_compute_activity",
+      "provenance": null,
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "throughput",
+      "provenance": null,
+      "reason": "no throughput_measurements in inspector.yaml",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "fps",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "runtime_compatibility",
+      "provenance": {
+        "conditions": {
+          "torch": "2.3.1",
+          "ultralytics": "8.3.40"
+        },
+        "method": "declared_version_check",
+        "source": "uv.lock"
+      },
+      "reason": null,
+      "status": "MEASURED",
+      "uncertainty": null,
+      "unit": "state_by_check",
+      "value": {
+        "operators": "UNVERIFIED",
+        "torch_meets_ultralytics_minimum": "SUPPORTED",
+        "ultralytics_supported_range": "SUPPORTED"
+      }
+    }
+  ],
+  "notes": [
+    "utilization.gpu is the fraction of the sampling period during which one or more GPU kernels were executing. It does not represent efficiency relative to peak compute.",
+    "High memory utilization does not by itself indicate good performance.",
+    "Gaps are reported in percentage points (accuracy) or fps (throughput) and only when evaluation conditions match. They are never expressed as a ratio of the baseline."
+  ],
+  "observations": [
+    {
+      "evidence": [
+        "data_profile"
+      ],
+      "fact": "1 label file(s) are empty.",
+      "id": "empty_labels",
+      "possible_causes": [
+        "intentional background images",
+        "annotations missing for these images"
+      ],
+      "severity": "INFO",
+      "verification": "confirm that empty label files are intended as background"
+    }
+  ],
+  "schema_version": "0.2.0",
+  "tool": {
+    "name": "performance-is-errthing",
+    "version": "<tool-version>"
+  },
+  "uncomputed": [
+    {
+      "metric_id": "box_map50_95",
+      "reason": "primary metric column 'metrics/mAP50-95(B)' is missing or empty in results.csv",
+      "required_inputs": [
+        "results.csv from an Ultralytics detection training run containing this metric"
+      ]
+    },
+    {
+      "metric_id": "box_map50",
+      "reason": "primary metric column 'metrics/mAP50-95(B)' is missing or empty in results.csv",
+      "required_inputs": [
+        "results.csv from an Ultralytics detection training run containing this metric"
+      ]
+    },
+    {
+      "metric_id": "training_convergence",
+      "reason": "primary metric column 'metrics/mAP50-95(B)' is missing or incomplete",
+      "required_inputs": [
+        "results.csv with at least max(min_epochs, window + 1) epochs of the primary metric"
+      ]
+    },
+    {
+      "metric_id": "data_sufficiency",
+      "reason": "no scaling_runs.yaml with runs at several data scales",
+      "required_inputs": [
+        "scaling_runs.yaml listing training runs at min_sizes (default 4) or more data scales, trained under identical conditions and evaluated on one fixed evaluation split"
+      ]
+    },
+    {
+      "metric_id": "gpu_memory_used",
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "required_inputs": [
+        "an NVIDIA GPU on the analysis host with nvidia-smi available"
+      ]
+    },
+    {
+      "metric_id": "gpu_compute_activity",
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "required_inputs": [
+        "an NVIDIA GPU on the analysis host with nvidia-smi available"
+      ]
+    },
+    {
+      "metric_id": "throughput",
+      "reason": "no throughput_measurements in inspector.yaml",
+      "required_inputs": [
+        "throughput_measurements in inspector.yaml (and throughput_baselines for a comparison)"
+      ]
+    }
+  ]
+}

@@ -11,6 +11,7 @@ skills/performance-is-errthing/ The skill (Agent Skills format)
 ├── references/                 Documentation Claude loads on demand
 └── assets/schemas/             JSON Schemas for the report, devices, and inspector.yaml
 tests/                          pytest suite; fixtures are generated per test in conftest.py
+tests/golden/                   Golden JSON and Markdown reports that lock current behavior
 docs/                           Product requirements (EN/KO)
 docs/releases/<version>/        Reviewed release notes, published as the GitHub Release body
 scripts/release.sh              Version bump, changelog dating, release commit and tag
@@ -44,6 +45,8 @@ mypy skills/performance-is-errthing/scripts --ignore-missing-imports
 ```
 
 Coverage must stay at or above 80%. New behavior starts with a failing test.
+
+`tests/test_golden.py` compares full reports for representative projects and refusal cases with the files in `tests/golden/`. If a change alters a report on purpose, regenerate them with `UPDATE_GOLDEN=1 pytest tests/test_golden.py` and review the diff in the same pull request; an unexplained golden change is a regression.
 
 ## Principles
 
