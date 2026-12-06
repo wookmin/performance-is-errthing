@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Document version | 0.3.0 |
-| Target release | v0.4 |
+| Target release | v0.5 |
 | Last updated | 2026-12-06 |
 | Status | Draft |
 
@@ -95,7 +95,7 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 | v0.2 | Conditional estimation of data saturation size from user-provided experiments at multiple data scales, with prediction validation |
 | v0.3 | Reading classification, regression, and other evaluation results from `evaluations.json` without YOLO files, and comparing them with baselines ([10](#10-general-evaluation-contract-from-v03)); the training bar; Linux, macOS, Windows, and devices without a GPU ([9](#9-training-progress-bars-and-execution-environments-v03v05)) |
 | v0.4 | Saturation bar, effect of more data, decline detection ([9.3](#93-saturation-bar-v04)–[9.5](#95-decline-detection-v04)) |
-| v0.5 | The best result within deployment device constraints ([9.9](#99-next-best-result-for-this-environment-v05)) |
+| v0.5 | The best result within deployment device constraints ([9.9](#99-best-result-for-this-environment-v05)) |
 | Future | Moving the existing YOLO analysis into an adapter and unifying the metric structure, Detectron2 and MMDetection integrations ([10.9](#109-implementation-stages)), pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
 
 The v0.1 report MUST be complete without the research database or saturation estimation.
@@ -434,7 +434,7 @@ Show as bars how far training has moved performance, and how much room is left t
 |---|---|
 | v0.3 | Training bar ([9.2](#92-training-bar)), multiple operating systems and CPU-only devices ([9.7](#97-execution-environments)). The same release also delivers the general evaluation input ([10](#10-general-evaluation-contract-from-v03)) |
 | v0.4 | Saturation bar ([9.3](#93-saturation-bar-v04)), effect of more data ([9.4](#94-effect-of-more-data-v04)), decline detection ([9.5](#95-decline-detection-v04)) |
-| v0.5 | The best result within deployment device constraints ([9.9](#99-next-best-result-for-this-environment-v05)) |
+| v0.5 | The best result within deployment device constraints ([9.9](#99-best-result-for-this-environment-v05)) |
 
 ### 9.2 Training Bar
 
@@ -538,9 +538,64 @@ data size: now 4,000 images · saturation ≈ 5,200 images (3,000–20,000) · d
 - `scaling_runs.yaml` with `version: 1` is accepted unchanged; v0.4 adds `decline_tolerance` as an optional field.
 - In v0.4, the saturation estimate for existing inputs without a decline MUST still match v0.2, as checked by the golden reports.
 
-### 9.9 Next: Best Result for This Environment (v0.5)
+### 9.9 Best Result for This Environment (v0.5)
 
-Among the setups that run within the deployment device's constraints (latency, memory), the highest saturation performance is shown as "the best for this environment". Hardware does not change a setup's accuracy; it changes which setups are usable. The evidence is the user's measured accuracy and saturation runs per setup, and latency and memory measured on the deployment device, and the report labels it "best among measured setups". Performance of unmeasured models and speed from specification sheets are never estimated. Detailed requirements are set in v0.4.
+Among the setups (model, input size, precision and so on) that run within the deployment device's constraints (latency, memory and so on), the best one is shown as the **best among measured setups**. Hardware does not change a setup's accuracy; it changes which setups are usable. The performance of setups that were not measured, and speed from specification sheets, MUST NOT be estimated.
+
+#### 9.9.1 Input
+
+Setups are declared in an optional `deployment` section of `evaluations.json` ([10.7](#107-evaluationsjson-input-and-the-execution-boundary)). A setup's accuracy and its deployment-device measurements are both evaluation records.
+
+```json
+"deployment": {
+  "device": "RPi 5 + Hailo-8L",
+  "accuracy_metric": "box_map50_95",
+  "constraints": [
+    {"metric_id": "latency_p95", "limit": 50},
+    {"metric_id": "peak_memory", "limit": 2.0}
+  ],
+  "settings": [
+    {"setting_id": "yolo11n-320", "accuracy": "n320-val", "measurements": ["n320-hailo"],
+     "scaling_runs": "experiments/n320/scaling_runs.yaml"}
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `device` | The deployment device. A measurement counts only if its record's `conditions.device` equals this value |
+| `accuracy_metric` | The accuracy metric setups are compared on. It must be a defined metric |
+| `constraints` | Constraint metrics and limits. The metric's `direction` sets the meaning: `lower_is_better` must be at or below the limit, `higher_is_better` at or above it |
+| `settings[].accuracy` | The `evaluation_id` of the record holding the `accuracy_metric` value |
+| `settings[].measurements` | The `evaluation_id`s of records measuring constraint metrics on the deployment device |
+| `settings[].scaling_runs` | Optional. A project-relative path to a `scaling_runs.yaml`-format file with this setup's saturation runs |
+
+- A standard metric `peak_memory` (resource, GiB, `lower_is_better`, aggregation `max`) is added for memory constraints.
+- Unknown `evaluation_id`s, duplicate `setting_id`s, an accuracy record without the `accuracy_metric`, and undefined metrics are rejected as input errors.
+
+#### 9.9.2 Constraint Checks
+
+| Status | Condition |
+|---|---|
+| `pass` | The value measured on the deployment device meets the limit |
+| `fail` | The value measured on the deployment device does not meet the limit |
+| `unmeasured` | No value was measured on the deployment device (including measurements on another device or without `conditions.device`), or the metric was measured more than once and cannot be resolved to one value |
+
+- Only setups whose constraints are all `pass` and whose accuracy is `MEASURED` are ranked. `unmeasured` MUST NOT be treated as passing.
+
+#### 9.9.3 Ranking
+
+The two bases are ranked separately and MUST NOT be merged into one ranking.
+
+| Basis | Condition | Shown |
+|---|---|---|
+| Measured accuracy (default) | Every candidate's accuracy record has the same evaluator package, exact version, and `split_hash` | The accuracy ranking, the difference from the best in the metric's unit, and "best among measured setups" |
+| Saturation-point performance | Every candidate has `scaling_runs`, every estimate is `ESTIMATED`, and all share the metric, $\epsilon$, evaluator version, and `split_hash` | The $A(D^*)$ ranking with intervals. If a candidate's interval overlaps the best one's, the order is reported as not established |
+
+- If a basis's condition is not met, its ranking is `UNKNOWN` with the reason. Differences in the setup itself, such as input size, are what is being compared and are not part of the condition.
+- If several setups share the best value, all are shown as best.
+- The report MUST NOT use wording that covers setups that were not measured, such as "maximum performance for this environment" or "optimal setup".
+- Setups that fail a constraint or are unmeasured are listed outside the ranking with their reasons.
 
 ---
 
@@ -773,6 +828,20 @@ Limits: in 6 of the 10 runs the best epoch was the last, so longer training coul
 | Compatibility | Saturation estimates for existing inputs without a decline match v0.2. |
 | Coverage | Test coverage of 80% or more |
 
+### 12.5 v0.5
+
+| Category | Criterion |
+|---|---|
+| Constraint checks | Only values measured on the deployment device are used. Measurements on another device, or none, are `unmeasured` and are left out of the ranking. A value equal to the limit passes. |
+| Measured accuracy ranking | Only setups that pass every constraint are listed by accuracy, with the difference from the best in the metric's unit. For lower-is-better metrics such as `rmse`, the lowest value is best. |
+| Comparability | If any candidate's evaluator version or `split_hash` differs, the measured accuracy ranking is `UNKNOWN` with the reason. |
+| Saturation ranking | The $A(D^*)$ ranking appears only when every candidate has a saturation estimate. A candidate whose interval overlaps the best one's makes the order reported as not established. If any estimate is missing, the ranking is `UNKNOWN` with the reason. |
+| Separation | The measured accuracy ranking and the saturation ranking are never merged into one ranking or score. |
+| Wording | The report uses no wording that covers unmeasured setups, other than "best among measured setups". |
+| Compatibility | Without `deployment`, the report equals v0.4 apart from the new section, and reports at 0.4.0 or earlier validate against the new schema. |
+| Security | A `scaling_runs` path outside the project is rejected without echoing the input. |
+| Coverage | Test coverage of at least 80% |
+
 ---
 
 ## 13. Open Questions
@@ -790,6 +859,8 @@ Limits: in 6 of the 10 runs the best epoch was the last, so longer training coul
 | User-defined metric IDs for the general evaluation input | **Decided**: `custom.` prefix, all definition fields required ([10.4](#104-metric-definitions-and-units)) |
 | Bar labels | **Decided**: the saturation bar fills the 0–100% axis up to the observed value, with $A(D^*)$ and $A_\infty$ as marks; the data-size status and the accuracy gap are shown separately ([9.3](#93-saturation-bar-v04)) |
 | Empirical tuning of the `decline_tolerance` default | Open. 0.005 in v0.4 |
+| Ranking basis for the environment best | **Decided**: rank by measured accuracy by default, and show a separate saturation-point ranking only when every candidate has a saturation estimate. The two are never merged ([9.9.3](#993-ranking)) |
+| Input location for the environment best | **Decided**: the `deployment` section of `evaluations.json`. Setup accuracy and deployment-device measurements are evaluation records ([9.9.1](#991-input)) |
 | HTML report | Open. It can be added later on top of the JSON report's `progress` section |
 
 ---

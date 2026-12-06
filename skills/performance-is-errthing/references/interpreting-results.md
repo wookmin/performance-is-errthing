@@ -49,6 +49,15 @@ Records from `evaluations.json`, one table per evaluation. Each metric shows its
 
 "Next level needs" lists the input that would raise the level. This version has no diagnoses for these records, so explain values and comparisons only. A gap is in the metric's unit: percentage points for ratios, and the target's own unit for `rmse` and `mae`. "(improved)" for `rmse` means the error went down; the gap itself stays negative. Relay the reasons listed under the table for `PARTIAL` and `NOT_COMPARABLE` rows.
 
+## Environment best
+
+The setups in `evaluations.json`'s `deployment` section, checked against the deployment device's constraints:
+
+- Say "the best among the measured setups that meet the constraints". Never "the optimal setup" or "the maximum for this device": setups that were not measured are not covered.
+- `unmeasured` means there is no usable measurement on the deployment device. It does not mean the setup passes or fails; say what to measure.
+- Relay the two rankings separately. The measured-accuracy ranking reflects today's trained models. The saturation-point ranking reflects each setup's own data scaling curve. Do not combine them, and do not pick a winner across them.
+- If the saturation ranking says the order is not established, the intervals overlap, so do not state which setup saturates higher.
+
 ## Training progress
 
 The Training Progress bar (JSON `progress.training`) shows the primary metric on its 0–100% axis for the analyzed run. `▓` reaches the value after the first logged epoch, and `█` adds the gain up to the best epoch.

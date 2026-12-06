@@ -225,7 +225,8 @@ def test_scaling_report_matches_golden(name: str, tmp_path: Path) -> None:
 
 
 EXAMPLES_DIR = Path(__file__).resolve().parent.parent / "skills" / "performance-is-errthing" / "examples"
-EVALUATION_SCENARIOS = {"evaluations_classification": "classification", "evaluations_regression": "regression"}
+EVALUATION_SCENARIOS = {"evaluations_classification": "classification", "evaluations_regression": "regression",
+                        "environment_best_deployment": "deployment"}
 
 
 @pytest.mark.parametrize("name", sorted(EVALUATION_SCENARIOS))

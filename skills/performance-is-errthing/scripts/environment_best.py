@@ -1,0 +1,199 @@
+"""The best among measured setups under the deployment device's constraints (PRD §9.9)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from analyze_scaling import analyze_scaling
+from common import ConfigError, contained_file
+from evaluations import EVALUATIONS_FILE, GAP_UNITS, HIGHER
+from saturation import saturation_point
+
+ENVIRONMENT_INPUTS = [
+    (f"a deployment section in {EVALUATIONS_FILE} naming the device, the accuracy metric, the constraints, and the "
+    "setups to compare (see references/configuration.md)"),
+    ("for each setup: an evaluation record with its accuracy, and evaluation records measured on the deployment "
+    "device with conditions.device set to that device"),
+]
+
+
+def _fail(message: str) -> ConfigError:
+    return ConfigError(f"{EVALUATIONS_FILE}: deployment/{message}")
+
+
+def _validate(root: Path, deployment: dict[str, Any], definitions: dict[str, Any], records: dict[str, Any]) -> None:
+    for name, metric_id in [("accuracy_metric", deployment["accuracy_metric"]),
+                            *((f"constraints/{i}", c["metric_id"]) for i, c in enumerate(deployment["constraints"]))]:
+        if metric_id not in definitions:
+            raise _fail(f"{name} uses a metric_id with no definition")
+    seen: set[str] = set()
+    for index, setting in enumerate(deployment["settings"]):
+        where = f"settings/{index}"
+        if setting["setting_id"] in seen:
+            raise _fail(f"{where} has a duplicate setting_id")
+        seen.add(setting["setting_id"])
+        for evaluation_id in [setting["accuracy"], *setting["measurements"]]:
+            if evaluation_id not in records:
+                raise _fail(f"{where} refers to an unknown evaluation_id")
+        if not any(m["metric_id"] == deployment["accuracy_metric"] for m in records[setting["accuracy"]]["metrics"]):
+            raise _fail(f"{where}/accuracy refers to a record without the accuracy_metric")
+        path = setting.get("scaling_runs")
+        if path is not None and not contained_file(root / path, root):
+            raise _fail(f"{where}/scaling_runs is missing, resolves outside the project, or is a protected file")
+
+
+def _metric_out(record: dict[str, Any], metric_id: str) -> dict[str, Any] | None:
+    return next((m for m in record["metrics"] if m["metric_id"] == metric_id), None)
+
+
+def _passes(value: float, limit: float, direction: str) -> bool:
+    return value >= limit if direction == HIGHER else value <= limit
+
+
+def _constraint(setting: dict[str, Any], constraint: dict[str, Any], device: str, raw: dict[str, Any],
+                out: dict[str, Any], definitions: dict[str, Any]) -> dict[str, Any]:
+    metric_id, limit = constraint["metric_id"], constraint["limit"]
+    found, foreign, refused = [], False, None
+    for evaluation_id in setting["measurements"]:
+        measured = _metric_out(out[evaluation_id], metric_id)
+        if measured is None:
+            continue
+        if raw[evaluation_id].get("conditions", {}).get("device") != device:
+            foreign = True
+        elif measured["status"] != "MEASURED":
+            refused = measured["reason"]
+        else:
+            found.append((evaluation_id, measured["value"]))
+    result: dict[str, Any] = {"metric_id": metric_id, "limit": limit, "value": None, "evaluation_id": None,
+                              "status": "unmeasured", "reason": None}
+    if len(found) > 1:
+        return {**result, "reason": f"{metric_id} was measured more than once on the deployment device"}
+    if not found:
+        if refused:
+            reason = f"the measured {metric_id} was refused: {refused}"
+        elif foreign:
+            reason = f"{metric_id} was measured on another device or without conditions.device"
+        else:
+            reason = f"no measurement of {metric_id} on the deployment device"
+        return {**result, "reason": reason}
+    evaluation_id, value = found[0]
+    status = "pass" if _passes(value, limit, definitions[metric_id]["direction"]) else "fail"
+    return {**result, "value": value, "evaluation_id": evaluation_id, "status": status}
+
+
+def _saturation(root: Path, path: str | None) -> dict[str, Any] | None:
+    if path is None:
+        return None
+    analysis = analyze_scaling(root, path)
+    if analysis.curve is None:
+        return {"source": path, "status": "UNKNOWN", "value": None, "interval": None, "epsilon": None,
+                "reason": analysis.metric["reason"], "key": None}
+    value, interval = saturation_point(analysis.curve)
+    run = analysis.curve.runs[0]
+    config = analysis.curve.config
+    return {"source": path, "status": "ESTIMATED", "value": round(value, 6), "interval": interval,
+            "epsilon": config["epsilon"], "reason": None,
+            "key": (config["metric_id"], config["epsilon"], run.evaluator, run.split_hash)}
+
+
+def _setting(root: Path, setting: dict[str, Any], deployment: dict[str, Any], raw: dict[str, Any],
+             out: dict[str, Any], definitions: dict[str, Any]) -> dict[str, Any]:
+    accuracy = _metric_out(out[setting["accuracy"]], deployment["accuracy_metric"]) or {}
+    constraints = [_constraint(setting, c, deployment["device"], raw, out, definitions)
+                   for c in deployment["constraints"]]
+    reasons = [f"{c['metric_id']} {c['status']}" + (f" ({c['reason']})" if c["reason"] else "")
+               for c in constraints if c["status"] != "pass"]
+    if accuracy.get("status") != "MEASURED":
+        reasons.insert(0, f"accuracy not measured: {accuracy.get('reason')}")
+    return {
+        "setting_id": setting["setting_id"],
+        "accuracy": {"evaluation_id": setting["accuracy"], "value": accuracy.get("value"),
+                     "status": accuracy.get("status", "UNKNOWN"), "reason": accuracy.get("reason")},
+        "constraints": constraints,
+        "eligible": not reasons,
+        "reason": "; ".join(reasons) or None,
+        "saturation": _saturation(root, setting.get("scaling_runs")),
+    }
+
+
+def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], definition: dict[str, Any]) -> dict[str, Any]:
+    if not eligible:
+        return {"reason": "no setting meets every constraint with a measured accuracy"}
+    keys = {s["setting_id"]: raw[s["accuracy"]["evaluation_id"]] for s in eligible}
+    evaluators = {(r["evaluator"]["package"], r["evaluator"]["version"]) for r in keys.values()}
+    splits = {r["dataset"]["split_hash"] for r in keys.values()}
+    issues = []
+    if len(evaluators) > 1 or any(version is None for _, version in evaluators):
+        issues.append("the accuracy records do not share one evaluator package and exact version")
+    if len(splits) > 1 or None in splits:
+        issues.append("the accuracy records do not share one known split_hash")
+    if issues:
+        return {"reason": "; ".join(issues)}
+    higher = definition["direction"] == HIGHER
+    ordered = sorted(eligible, key=lambda s: (-s["accuracy"]["value"] if higher else s["accuracy"]["value"],
+                                              s["setting_id"]))
+    best = ordered[0]["accuracy"]["value"]
+    scale = 100 if definition["unit"] == "ratio" else 1
+    return {
+        "ranked": [{"setting_id": s["setting_id"], "value": s["accuracy"]["value"],
+                    "difference": round(scale * (s["accuracy"]["value"] - best), 6),
+                    "difference_unit": GAP_UNITS[definition["unit"]]} for s in ordered],
+        "best": [s["setting_id"] for s in ordered if s["accuracy"]["value"] == best],
+    }
+
+
+def rank_saturation(entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """Rank by A(D*). The order is established only if no other setting's interval reaches the best interval."""
+    ordered = sorted(entries, key=lambda e: (-e["value"], e["setting_id"]))
+    best_value, best_lower = ordered[0]["value"], ordered[0]["interval"]["lower"]
+    ranked = [{"setting_id": e["setting_id"], "value": e["value"], "interval": e["interval"],
+               "difference_pp": round(100 * (e["value"] - best_value), 4),
+               "overlaps_best": e["value"] != best_value and e["interval"]["upper"] >= best_lower} for e in ordered]
+    return {"ranked": ranked, "best": [e["setting_id"] for e in ordered if e["value"] == best_value],
+            "order_established": not any(r["overlaps_best"] for r in ranked)}
+
+
+def _saturation_ranking(eligible: list[dict[str, Any]]) -> dict[str, Any]:
+    if not eligible:
+        return {"reason": "no setting meets every constraint with a measured accuracy"}
+    missing = [s["setting_id"] for s in eligible if s["saturation"] is None]
+    if missing:
+        return {"reason": f"{len(missing)} eligible setting(s) have no scaling_runs"}
+    unknown = [s["setting_id"] for s in eligible if s["saturation"]["status"] != "ESTIMATED"]
+    if unknown:
+        return {"reason": f"the saturation estimate is UNKNOWN for {len(unknown)} eligible setting(s)"}
+    if len({s["saturation"]["key"] for s in eligible}) > 1:
+        return {"reason": "the saturation estimates differ in metric, epsilon, evaluator version, or split_hash"}
+    return rank_saturation([{"setting_id": s["setting_id"], **{k: s["saturation"][k] for k in ("value", "interval")}}
+                            for s in eligible])
+
+
+def analyze_environment(root: Path, loaded: tuple[dict[str, Any], dict[str, Any]] | None,
+                        section: dict[str, Any]) -> dict[str, Any]:
+    """The report's environment_best section, or what it needs."""
+    deployment = loaded[0].get("deployment") if loaded else None
+    if loaded is None or deployment is None:
+        return {"reason": f"no deployment section in {EVALUATIONS_FILE}", "required_inputs": list(ENVIRONMENT_INPUTS)}
+    root = Path(root).resolve()
+    content, definitions = loaded
+    raw = {r["evaluation_id"]: r for r in content["evaluations"]}
+    out = {r["evaluation_id"]: r for r in section["records"]}
+    _validate(root, deployment, definitions, raw)
+    settings = [_setting(root, s, deployment, raw, out, definitions) for s in deployment["settings"]]
+    eligible = [s for s in settings if s["eligible"]]
+    rankings = {
+        "measured_accuracy": _measured_ranking(eligible, raw, definitions[deployment["accuracy_metric"]]),
+        "saturation_point": _saturation_ranking(eligible),
+    }
+    public = [{**s, "saturation": s["saturation"] and {k: v for k, v in s["saturation"].items() if k != "key"}}
+              for s in settings]
+    return {
+        "device": deployment["device"],
+        "accuracy_metric": deployment["accuracy_metric"],
+        "accuracy_unit": definitions[deployment["accuracy_metric"]]["unit"],
+        "constraints": [{**c, "direction": definitions[c["metric_id"]]["direction"],
+                         "unit": definitions[c["metric_id"]]["unit"]} for c in deployment["constraints"]],
+        "settings": public,
+        "rankings": rankings,
+    }

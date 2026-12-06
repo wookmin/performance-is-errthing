@@ -45,6 +45,13 @@
       "source": "UNKNOWN"
     }
   ],
+  "environment_best": {
+    "reason": "no deployment section in evaluations.json",
+    "required_inputs": [
+      "a deployment section in evaluations.json naming the device, the accuracy metric, the constraints, and the setups to compare (see references/configuration.md)",
+      "for each setup: an evaluation record with its accuracy, and evaluation records measured on the deployment device with conditions.device set to that device"
+    ]
+  },
   "evaluations": {
     "reason": "no evaluations.json in the project",
     "required_inputs": [
@@ -249,7 +256,7 @@
       }
     }
   },
-  "schema_version": "0.4.0",
+  "schema_version": "0.5.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

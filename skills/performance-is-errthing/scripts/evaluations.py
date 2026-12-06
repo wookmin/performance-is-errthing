@@ -36,6 +36,7 @@ STANDARD_DEFINITIONS: dict[str, dict[str, Any]] = {
     "latency_p50": _standard("latency", "ms", LOWER, "p50", RUNTIME),
     "latency_p95": _standard("latency", "ms", LOWER, "p95", RUNTIME),
     "throughput": _standard("throughput", "fps", HIGHER, "mean", RUNTIME),
+    "peak_memory": _standard("resource", "GiB", LOWER, "max", RUNTIME),
 }
 NON_NEGATIVE_UNITS = {"ms", "fps", "GiB"}
 NON_NEGATIVE_METRICS = {"rmse", "mae"}
@@ -272,17 +273,31 @@ def _record(record: dict[str, Any], definitions: dict[str, Any], baselines: list
     }
 
 
-def analyze_evaluations(root: Path) -> dict[str, Any]:
-    """The report's evaluations section: the records with their comparisons, or why there are none."""
+def load_evaluations(root: Path) -> tuple[dict[str, Any], dict[str, dict[str, Any]]] | None:
+    """The validated evaluations.json content and its metric definitions, or None if there is no file."""
     root = Path(root).resolve()
     content = _load(root)
     if content is None:
-        return {"reason": f"no {EVALUATIONS_FILE} in the project", "required_inputs": list(EVALUATIONS_INPUTS)}
+        return None
     definitions = _definitions(content)
     _validate(root, content, definitions)
+    return content, definitions
+
+
+def build_section(content: dict[str, Any], definitions: dict[str, dict[str, Any]]) -> dict[str, Any]:
     baselines = [_baseline(b, definitions) for b in content.get("baselines", [])]
     return {
         "source": EVALUATIONS_FILE,
         "records": [_record(r, definitions, baselines) for r in content["evaluations"]],
         "baselines": baselines,
     }
+
+
+def unavailable_section() -> dict[str, Any]:
+    return {"reason": f"no {EVALUATIONS_FILE} in the project", "required_inputs": list(EVALUATIONS_INPUTS)}
+
+
+def analyze_evaluations(root: Path) -> dict[str, Any]:
+    """The report's evaluations section: the records with their comparisons, or why there are none."""
+    loaded = load_evaluations(root)
+    return unavailable_section() if loaded is None else build_section(*loaded)

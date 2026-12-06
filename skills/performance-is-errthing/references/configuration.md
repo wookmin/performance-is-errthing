@@ -126,3 +126,28 @@ An optional JSON file at the project root that records evaluation results direct
 - **Comparison.** A baseline is compared with every record metric that has the same `metric_id`. A gap (`current − baseline`, in percentage points for ratios) is shown only when the evaluator package and exact version, `split_hash`, and every condition either side declares are the same. The metric's `required_conditions` must also be declared. A different evaluator package, split, or condition value gives `NOT_COMPARABLE`. An unknown version, split hash, or condition gives `PARTIAL`. `direction` decides only whether the change is shown as improved or worsened; it never flips the sign.
 - **Sources.** `"kind": "FILE"` needs `path`, which must be relative and inside the project; hidden or credential files are refused. The file is checked for existence but not parsed. `"kind": "USER_DECLARED"` can carry a free-text `reference`. Nothing is fetched or executed.
 - The file has the same limits as the YAML inputs: at most 1 MB, at most 100 levels deep, and `NaN`/`Infinity` are refused. Errors name the location in the file, never the value.
+
+### Comparing setups on a deployment device
+
+An optional `deployment` section in `evaluations.json` picks the best among measured setups that meet the deployment device's constraints. A complete file is in `examples/deployment/`.
+
+```json
+"deployment": {
+  "device": "RPi 5 + Hailo-8L",
+  "accuracy_metric": "box_map50_95",
+  "constraints": [
+    {"metric_id": "latency_p95", "limit": 50},
+    {"metric_id": "peak_memory", "limit": 2.0}
+  ],
+  "settings": [
+    {"setting_id": "yolo11s-320", "accuracy": "s320-val", "measurements": ["s320-hailo"],
+     "scaling_runs": "experiments/s320/scaling_runs.yaml"}
+  ]
+}
+```
+
+- `accuracy` and `measurements` are `evaluation_id`s of records in the same file. A measurement counts only if its record's `conditions.device` equals `device`. A missing measurement, one taken on another device, or a metric measured twice is `unmeasured`, never a pass.
+- A limit is a maximum for lower-is-better metrics (`latency_p95`, `peak_memory`) and a minimum for higher-is-better ones (`throughput`). A value equal to the limit passes.
+- The measured-accuracy ranking needs every eligible setup's accuracy record to share one evaluator package and exact version, and one `split_hash`. Input size and other setup differences are what is being compared.
+- `scaling_runs` is optional: a project-relative `scaling_runs.yaml`-format file with that setup's saturation runs. Run paths inside it are relative to the project root. A separate saturation-point ranking appears only when every eligible setup has an `ESTIMATED` estimate with the same metric, `epsilon`, evaluator version, and `split_hash`.
+- The two rankings are shown separately and never merged. Setups that were not measured are never estimated.

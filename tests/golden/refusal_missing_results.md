@@ -35,6 +35,10 @@ Training bar not drawn: no results.csv from a training run found in the project.
 
 Saturation bar not drawn: no scaling_runs.yaml with runs at several data scales. Needs: a scaling_runs.yaml listing training runs at 4 or more distinct data scales (one more for holdout validation); two or more repeats per scale with a different seed or data subset (recommended); for every run: its results.csv and args.yaml, the validation split hash recorded right after training, and the exact evaluator version
 
+## Environment Best
+
+Environment best not evaluated: no deployment section in evaluations.json. Needs: a deployment section in evaluations.json naming the device, the accuracy metric, the constraints, and the setups to compare (see references/configuration.md); for each setup: an evaluation record with its accuracy, and evaluation records measured on the deployment device with conditions.device set to that device
+
 ## Data Profile
 
 Source: `data.yaml`

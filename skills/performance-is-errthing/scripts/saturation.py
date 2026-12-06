@@ -166,6 +166,13 @@ def _target(curve: ScalingFit, cap: float, asymptote: dict[str, Any]) -> dict[st
     return {"value": target, "relation": relation, "asymptote_interval": bounds, "images_needed": needed}
 
 
+def saturation_point(curve: ScalingFit) -> tuple[float, dict[str, float]]:
+    """A(D*) on the fitted curve and its bootstrap interval."""
+    epsilon = curve.config["epsilon"]
+    value = curve.fit.predict(curve.fit.d_star(epsilon))
+    return value, rounded(percentile_interval([f.predict(f.d_star(epsilon)) for f in curve.fits]))
+
+
 def saturation_progress(scan: ProjectScan, scaling: ScalingAnalysis) -> dict[str, Any]:
     """The report's progress.saturation section: the saturation bar's values, or the experiments it needs."""
     curve = scaling.curve
@@ -174,7 +181,7 @@ def saturation_progress(scan: ProjectScan, scaling: ScalingAnalysis) -> dict[str
     fit, fits, config = curve.fit, curve.fits, curve.config
     epsilon = config["epsilon"]
     cap = config["max_extrapolation"] * max(r.images for r in curve.runs)
-    saturation_value = fit.predict(fit.d_star(epsilon))
+    saturation_value, saturation_interval = saturation_point(curve)
     asymptote = {"value": round(fit.a_inf, 6), "interval": rounded(percentile_interval([f.a_inf for f in fits]))}
     reference = curve.runs[0].conditions
     imgsz = reference.get("imgsz")
@@ -193,7 +200,7 @@ def saturation_progress(scan: ProjectScan, scaling: ScalingAnalysis) -> dict[str
             "images_interval": None if isinstance(scaling.metric["value"], dict) or not scaling.metric["uncertainty"]
             else {k: scaling.metric["uncertainty"][k] for k in ("level", "lower", "upper")},
             "value": round(saturation_value, 6),
-            "interval": rounded(percentile_interval([f.predict(f.d_star(epsilon)) for f in fits])),
+            "interval": saturation_interval,
         },
         "asymptote": asymptote,
         **(empty if observed is None else _observed_effects(curve, observed, scaling, saturation_value)),

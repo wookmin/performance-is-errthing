@@ -42,7 +42,8 @@ from common import (
     schema_errors,
     unknown,
 )
-from evaluations import analyze_evaluations
+from environment_best import analyze_environment
+from evaluations import build_section, load_evaluations, unavailable_section
 from generate_report import build_report, render_markdown
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
 from saturation import saturation_progress
@@ -119,7 +120,9 @@ def inspect_project(
     config = _metric_config(scan)
     dataset = _dataset(scan)
     scaling = analyze_scaling(scan.root)
-    evaluations = analyze_evaluations(scan.root)
+    loaded = load_evaluations(scan.root)
+    evaluations = unavailable_section() if loaded is None else build_section(*loaded)
+    environment = analyze_environment(scan.root, loaded, evaluations)
     memory, activity = gpu_metrics(runner, samples=gpu_samples, interval=gpu_interval, now=now, sleep=sleep)
 
     training_metrics, training_bar = _training(scan, config["primary_metric"])
@@ -146,6 +149,7 @@ def inspect_project(
         data_scaling=scaling.details,
         progress={"training": training_bar, "saturation": saturation_progress(scan, scaling)},
         evaluations=evaluations,
+        environment_best=environment,
         runs={"count": scan.run_count, "selected": relpath(scan.run.results_csv, scan.root) if scan.run else None},
         generated_at=now(),
     )

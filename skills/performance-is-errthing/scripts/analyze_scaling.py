@@ -149,20 +149,20 @@ def fit_power_law(points: Sequence[tuple[float, float]]) -> PowerLaw | None:
     return replace(fit, a_inf=min(fit.a_inf, MAX_ACCURACY))
 
 
-def _load_config(root: Path) -> dict[str, Any] | None:
-    path = root / SCALING_FILE
+def _load_config(root: Path, relative: str) -> dict[str, Any] | None:
+    path = root / relative
     if not path.exists() and not path.is_symlink():
         return None
     if not contained_file(path, root):
-        raise ConfigError(f"{SCALING_FILE} resolves outside the project or to a protected file; it was not read")
+        raise ConfigError(f"{relative} resolves outside the project or to a protected file; it was not read")
     try:
         content = load_yaml(path)
     except ValueError as error:
         raise ConfigError(str(error)) from error
     errors = schema_errors("scaling-runs.schema.json", content)
     if errors:
-        raise ConfigError(f"{SCALING_FILE} is invalid:\n  " + "\n  ".join(errors))
-    return {**DEFAULTS, **content}
+        raise ConfigError(f"{relative} is invalid:\n  " + "\n  ".join(errors))
+    return {**DEFAULTS, **content, "source": relative}
 
 
 def _run_file(root: Path, relative: str, name: str, results: str) -> Path:
@@ -441,7 +441,7 @@ def _estimate(config: dict[str, Any], runs: list[ScalingRun]) -> ScalingAnalysis
     result = metric(
         "data_sufficiency", "images", value, status="ESTIMATED", reason=reason,
         provenance={
-            "source": SCALING_FILE,
+            "source": config["source"],
             "method": "power_law_fit",
             "evaluator": {"package": package, "version": version, "version_source": "USER_SPECIFIED"},
             "conditions": {"metric_id": config["metric_id"], "epsilon": epsilon, "runs": len(runs)},
@@ -467,9 +467,10 @@ def d_star_value(d_star: float, smallest: int, largest: int, max_extrapolation: 
     return round(d_star), None
 
 
-def analyze_scaling(root: Path) -> ScalingAnalysis:
+def analyze_scaling(root: Path, relative: str = SCALING_FILE) -> ScalingAnalysis:
+    """The saturation estimate from a scaling_runs.yaml-format file; run paths in it are relative to the project."""
     root = Path(root).resolve()
-    config = _load_config(root)
+    config = _load_config(root, relative)
     if config is None:
         return ScalingAnalysis(
             metric=unknown("data_sufficiency", "images", f"no {SCALING_FILE} with runs at several data scales"),

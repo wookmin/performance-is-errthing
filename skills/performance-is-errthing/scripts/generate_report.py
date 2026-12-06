@@ -276,6 +276,7 @@ def build_report(
     data_scaling: dict[str, Any] | None = None,
     progress: dict[str, Any] | None = None,
     evaluations: dict[str, Any] | None = None,
+    environment_best: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     unavailable = (
         {"data_profile_unavailable": {
@@ -296,6 +297,7 @@ def build_report(
         "data_scaling": data_scaling,
         "progress": progress or {"training": {"reason": "not evaluated", "required_inputs": ["a training run"]}},
         "evaluations": evaluations or {"reason": "not evaluated", "required_inputs": ["evaluation records"]},
+        "environment_best": environment_best or {"reason": "not evaluated", "required_inputs": ["a deployment section"]},
         "leakage_findings": findings,
         "observations": build_observations(metrics, data_profile, findings, runs, data_scaling, progress),
         "notes": list(NOTES),
@@ -639,6 +641,66 @@ def _saturation_rows(progress: dict[str, Any]) -> list[str]:
     return rows
 
 
+def _environment_value(value: float | None, unit: str) -> str:
+    return _measured(value, unit) if value is not None else "—"
+
+
+def _constraint_text(constraint: dict[str, Any], unit: str) -> str:
+    sign = "≥" if constraint["direction"] == "higher_is_better" else "≤"
+    return f"{constraint['metric_id']} {sign} {_measured(constraint['limit'], unit)}"
+
+
+def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
+    if "reason" in ranking:
+        return [f"Measured accuracy ranking: UNKNOWN ({ranking['reason']})"]
+    rows = ["Measured accuracy ranking (best among measured setups that meet the constraints):"]
+    for position, entry in enumerate(ranking["ranked"], start=1):
+        note = "best" if entry["setting_id"] in ranking["best"] else (
+            f"{_signed(entry['difference'], 1 if entry['difference_unit'] == 'pp' else 4)}"
+            + ("pp" if entry["difference_unit"] == "pp" else "" if entry["difference_unit"] == "unitless"
+               else f" {entry['difference_unit']}"))
+        rows.append(f"{position}. `{entry['setting_id']}` {_measured(entry['value'], unit)} ({note})")
+    return rows
+
+
+def _saturation_ranking_rows(ranking: dict[str, Any]) -> list[str]:
+    if "reason" in ranking:
+        return [f"Saturation-point ranking: UNKNOWN ({ranking['reason']})"]
+    rows = ["Saturation-point ranking (A(D*) on each setup's own scaling curve, best among measured setups):"]
+    for position, entry in enumerate(ranking["ranked"], start=1):
+        note = "best" if entry["setting_id"] in ranking["best"] else f"{_signed(entry['difference_pp'])}pp"
+        overlap = ", interval overlaps the best" if entry["overlaps_best"] else ""
+        rows.append(f"{position}. `{entry['setting_id']}` {_percent(entry['value'])} "
+                    f"({_percent_range(entry['interval'])}; {note}{overlap})")
+    if not ranking["order_established"]:
+        rows.append("- The order is not established: an interval overlaps the best setup's interval.")
+    return rows
+
+
+def _environment_rows(environment: dict[str, Any]) -> list[str]:
+    if "reason" in environment:
+        return [(f"Environment best not evaluated: {environment['reason']}. "
+                f"Needs: {'; '.join(environment['required_inputs'])}")]
+    units = {c["metric_id"]: c["unit"] for c in environment["constraints"]}
+    accuracy_unit = environment["accuracy_unit"]
+    constraints = ", ".join(_constraint_text(c, c["unit"]) for c in environment["constraints"]) or "none"
+    header = " | ".join(["Setting", environment["accuracy_metric"], *units, "Status"])
+    rows = [
+        f"Deployment device: {environment['device']} · constraints: {constraints}",
+        "",
+        f"| {header} |",
+        "|" + "---|" * (3 + len(units)),
+    ]
+    for setting in environment["settings"]:
+        cells = [f"`{setting['setting_id']}`", _environment_value(setting["accuracy"]["value"], accuracy_unit)]
+        cells += [f"{_environment_value(c['value'], units[c['metric_id']])} {c['status']}" for c in setting["constraints"]]
+        cells.append("eligible" if setting["eligible"] else f"not ranked: {setting['reason']}")
+        rows.append("| " + " | ".join(cells) + " |")
+    rankings = environment["rankings"]
+    return [*rows, "", *_measured_ranking_rows(rankings["measured_accuracy"], accuracy_unit), "",
+            *_saturation_ranking_rows(rankings["saturation_point"])]
+
+
 def _observation_rows(observations: list[dict[str, Any]]) -> list[str]:
     if not observations:
         return ["No rule-based observations."]
@@ -668,6 +730,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         "## Training Progress", "", *_progress_rows(report["progress"]), "",
         *(["## Saturation Bar", "", *_saturation_rows(report["progress"]), ""]
           if "saturation" in report["progress"] else []),
+        *(["## Environment Best", "", *_environment_rows(report["environment_best"]), ""]
+          if "environment_best" in report else []),
         "## Data Profile", "", *_data_rows(report.get("data_profile"), report.get("leakage_findings", []), report.get("data_profile_unavailable")), "",
         "## Training", "", *_training_rows(report["metrics"]), "",
         *(["## Data Saturation", "", *_scaling_rows(report["metrics"], report["data_scaling"]), ""]

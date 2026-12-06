@@ -53,6 +53,10 @@ first epoch 36.7% → best 45.9% (epoch 2 of 3, +9.2pp)
 - A∞ 60.0% (60.0–60.0%) is approached only with unlimited data; the saturation point lies below it and is not a maximum.
 - Target 55.0%: below the A∞ interval (60.0–60.0%); the curve predicts reaching it with about 1,600 training images (1,600–1,600)
 
+## Environment Best
+
+Environment best not evaluated: no deployment section in evaluations.json. Needs: a deployment section in evaluations.json naming the device, the accuracy metric, the constraints, and the setups to compare (see references/configuration.md); for each setup: an evaluation record with its accuracy, and evaluation records measured on the deployment device with conditions.device set to that device
+
 ## Data Profile
 
 Source: `scaling/data_200_0.yaml`

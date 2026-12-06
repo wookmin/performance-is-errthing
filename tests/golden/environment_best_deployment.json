@@ -1,0 +1,887 @@
+{
+  "config": {
+    "config_file": null,
+    "primary_metric": "box_map50_95",
+    "primary_metric_overridden": false,
+    "secondary_metric": "box_map50"
+  },
+  "data_profile": null,
+  "data_profile_unavailable": {
+    "reason": "no dataset YAML with train, val and names keys found",
+    "required_inputs": [
+      "a dataset YAML with train, val and names inside the project directory, referenced by the run's args.yaml data path or the only such YAML in the project"
+    ]
+  },
+  "data_scaling": null,
+  "devices": [
+    {
+      "accessible": true,
+      "cpu": {
+        "cores": 8,
+        "model": "AMD Ryzen 7 7700X",
+        "threads": 16
+      },
+      "cuda_toolkit_version": null,
+      "gpus": [],
+      "os": {
+        "name": "Ubuntu",
+        "version": "24.04"
+      },
+      "ram_gib": 62.5,
+      "role": "analysis_host",
+      "source": "DETECTED"
+    },
+    {
+      "accessible": false,
+      "reason": "no device in args.yaml or inspector.yaml",
+      "role": "training_device",
+      "source": "UNKNOWN"
+    },
+    {
+      "accessible": false,
+      "reason": "not specified in inspector.yaml",
+      "role": "deployment_device",
+      "source": "UNKNOWN"
+    }
+  ],
+  "environment_best": {
+    "accuracy_metric": "box_map50_95",
+    "accuracy_unit": "ratio",
+    "constraints": [
+      {
+        "direction": "lower_is_better",
+        "limit": 50,
+        "metric_id": "latency_p95",
+        "unit": "ms"
+      },
+      {
+        "direction": "lower_is_better",
+        "limit": 2.0,
+        "metric_id": "peak_memory",
+        "unit": "GiB"
+      }
+    ],
+    "device": "RPi 5 + Hailo-8L",
+    "rankings": {
+      "measured_accuracy": {
+        "best": [
+          "yolo11s-320"
+        ],
+        "ranked": [
+          {
+            "difference": 0.0,
+            "difference_unit": "pp",
+            "setting_id": "yolo11s-320",
+            "value": 0.468
+          },
+          {
+            "difference": -5.6,
+            "difference_unit": "pp",
+            "setting_id": "yolo11n-320",
+            "value": 0.412
+          }
+        ]
+      },
+      "saturation_point": {
+        "reason": "2 eligible setting(s) have no scaling_runs"
+      }
+    },
+    "settings": [
+      {
+        "accuracy": {
+          "evaluation_id": "n320-val",
+          "reason": null,
+          "status": "MEASURED",
+          "value": 0.412
+        },
+        "constraints": [
+          {
+            "evaluation_id": "n320-hailo",
+            "limit": 50,
+            "metric_id": "latency_p95",
+            "reason": null,
+            "status": "pass",
+            "value": 18.4
+          },
+          {
+            "evaluation_id": "n320-hailo",
+            "limit": 2.0,
+            "metric_id": "peak_memory",
+            "reason": null,
+            "status": "pass",
+            "value": 0.62
+          }
+        ],
+        "eligible": true,
+        "reason": null,
+        "saturation": null,
+        "setting_id": "yolo11n-320"
+      },
+      {
+        "accuracy": {
+          "evaluation_id": "s320-val",
+          "reason": null,
+          "status": "MEASURED",
+          "value": 0.468
+        },
+        "constraints": [
+          {
+            "evaluation_id": "s320-hailo",
+            "limit": 50,
+            "metric_id": "latency_p95",
+            "reason": null,
+            "status": "pass",
+            "value": 41.7
+          },
+          {
+            "evaluation_id": "s320-hailo",
+            "limit": 2.0,
+            "metric_id": "peak_memory",
+            "reason": null,
+            "status": "pass",
+            "value": 1.18
+          }
+        ],
+        "eligible": true,
+        "reason": null,
+        "saturation": null,
+        "setting_id": "yolo11s-320"
+      },
+      {
+        "accuracy": {
+          "evaluation_id": "s640-val",
+          "reason": null,
+          "status": "MEASURED",
+          "value": 0.531
+        },
+        "constraints": [
+          {
+            "evaluation_id": "s640-hailo",
+            "limit": 50,
+            "metric_id": "latency_p95",
+            "reason": null,
+            "status": "fail",
+            "value": 137.2
+          },
+          {
+            "evaluation_id": "s640-hailo",
+            "limit": 2.0,
+            "metric_id": "peak_memory",
+            "reason": null,
+            "status": "pass",
+            "value": 1.94
+          }
+        ],
+        "eligible": false,
+        "reason": "latency_p95 fail",
+        "saturation": null,
+        "setting_id": "yolo11s-640"
+      },
+      {
+        "accuracy": {
+          "evaluation_id": "m320-val",
+          "reason": null,
+          "status": "MEASURED",
+          "value": 0.497
+        },
+        "constraints": [
+          {
+            "evaluation_id": null,
+            "limit": 50,
+            "metric_id": "latency_p95",
+            "reason": "no measurement of latency_p95 on the deployment device",
+            "status": "unmeasured",
+            "value": null
+          },
+          {
+            "evaluation_id": null,
+            "limit": 2.0,
+            "metric_id": "peak_memory",
+            "reason": "no measurement of peak_memory on the deployment device",
+            "status": "unmeasured",
+            "value": null
+          }
+        ],
+        "eligible": false,
+        "reason": "latency_p95 unmeasured (no measurement of latency_p95 on the deployment device); peak_memory unmeasured (no measurement of peak_memory on the deployment device)",
+        "saturation": null,
+        "setting_id": "yolo11m-320"
+      }
+    ]
+  },
+  "evaluations": {
+    "baselines": [],
+    "records": [
+      {
+        "conditions": {
+          "input_size": 320
+        },
+        "dataset": {
+          "id": "factory-parts",
+          "split_hash": "sha256:7d1e5c3a9b8f2e4d6c0a1b3f5e7d9c2a4b6e8f0d1c3a5b7e9f2d4c6a8b0e1f3d",
+          "subset": null
+        },
+        "evaluated_at": "2026-11-20T09:00:00Z",
+        "evaluation_id": "n320-val",
+        "evaluator": {
+          "package": "ultralytics",
+          "version": "8.4.226"
+        },
+        "metrics": [
+          {
+            "comparisons": [],
+            "definition": {
+              "aggregation": "mean",
+              "direction": "higher_is_better",
+              "kind": "quality",
+              "origin": "standard",
+              "required_conditions": [
+                "input_size"
+              ],
+              "unit": "ratio"
+            },
+            "metric_id": "box_map50_95",
+            "next_level_inputs": [
+              "a baseline in evaluations.json for box_map50_95 with the same evaluator package and exact version, split_hash, and conditions (input_size)"
+            ],
+            "raw_scale": null,
+            "raw_value": 0.412,
+            "reason": null,
+            "status": "MEASURED",
+            "support_level": "read",
+            "value": 0.412
+          }
+        ],
+        "model": {
+          "checkpoint": {
+            "name": "best.pt"
+          },
+          "id": "yolo11n",
+          "version": null
+        },
+        "source": {
+          "kind": "USER_DECLARED",
+          "method": "yolo val on the fixed validation split"
+        },
+        "split": "val",
+        "step": null,
+        "task": "detection",
+        "training_run": null
+      },
+      {
+        "conditions": {
+          "batch_size": 1,
+          "device": "RPi 5 + Hailo-8L",
+          "input_size": 320,
+          "precision": "int8"
+        },
+        "dataset": {
+          "id": "factory-parts",
+          "split_hash": "sha256:7d1e5c3a9b8f2e4d6c0a1b3f5e7d9c2a4b6e8f0d1c3a5b7e9f2d4c6a8b0e1f3d",
+          "subset": null
+        },
+        "evaluated_at": "2026-11-21T14:00:00Z",
+        "evaluation_id": "n320-hailo",
+        "evaluator": {
+          "package": "hailortcli",
+          "version": "4.20.0"
+        },
+        "metrics": [
+          {
+            "comparisons": [],
+            "definition": {
+              "aggregation": "p95",
+              "direction": "lower_is_better",
+              "kind": "latency",
+              "origin": "standard",
+              "required_conditions": [
+                "batch_size",
+                "precision",
+                "device"
+              ],
+              "unit": "ms"
+            },
+            "metric_id": "latency_p95",
+            "next_level_inputs": [
+              "a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device)"
+            ],
+            "raw_scale": null,
+            "raw_value": 18.4,
+            "reason": null,
+            "status": "MEASURED",
+            "support_level": "read",
+            "value": 18.4
+          },
+          {
+            "comparisons": [],
+            "definition": {
+              "aggregation": "max",
+              "direction": "lower_is_better",
+              "kind": "resource",
+              "origin": "standard",
+              "required_conditions": [
+                "batch_size",
+                "precision",
+                "device"
+              ],
+              "unit": "GiB"
+            },
+            "metric_id": "peak_memory",
+            "next_level_inputs": [
+              "a baseline in evaluations.json for peak_memory with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device)"
+            ],
+            "raw_scale": null,
+            "raw_value": 0.62,
+            "reason": null,
+            "status": "MEASURED",
+            "support_level": "read",
+            "value": 0.62
+          }
+        ],
+        "model": {
+          "checkpoint": null,
+          "id": "yolo11n",
+          "version": null
+        },
+        "source": {
+          "kind": "USER_DECLARED",
+          "method": "hailortcli benchmark, 1000 frames"
+        },
+        "split": "val",
+        "step": null,
+        "task": "detection",
+        "training_run": null
+      },
+      {
+        "conditions": {
+          "input_size": 320
+        },
+        "dataset": {
+          "id": "factory-parts",
+          "split_hash": "sha256:7d1e5c3a9b8f2e4d6c0a1b3f5e7d9c2a4b6e8f0d1c3a5b7e9f2d4c6a8b0e1f3d",
+          "subset": null
+        },
+        "evaluated_at": "2026-11-20T09:00:00Z",
+        "evaluation_id": "s320-val",
+        "evaluator": {
+          "package": "ultralytics",
+          "version": "8.4.226"
+        },
+        "metrics": [
+          {
+            "comparisons": [],
+            "definition": {
+              "aggregation": "mean",
+              "direction": "higher_is_better",
+              "kind": "quality",
+              "origin": "standard",
+              "required_conditions": [
+                "input_size"
+              ],
+              "unit": "ratio"
+            },
+            "metric_id": "box_map50_95",
+            "next_level_inputs": [
+              "a baseline in evaluations.json for box_map50_95 with the same evaluator package and exact version, split_hash, and conditions (input_size)"
+            ],
+            "raw_scale": null,
+            "raw_value": 0.468,
+            "reason": null,
+            "status": "MEASURED",
+            "support_level": "read",
+            "value": 0.468
+          }
+        ],
+        "model": {
+          "checkpoint": {
+            "name": "best.pt"
+          },
+          "id": "yolo11s",
+          "version": null
+        },
+        "source": {
+          "kind": "USER_DECLARED",
+          "method": "yolo val on the fixed validation split"
+        },
+        "split": "val",
+        "step": null,
+        "task": "detection",
+        "training_run": null
+      },
+      {
+        "conditions": {
+          "batch_size": 1,
+          "device": "RPi 5 + Hailo-8L",
+          "input_size": 320,
+          "precision": "int8"
+        },
+        "dataset": {
+          "id": "factory-parts",
+          "split_hash": "sha256:7d1e5c3a9b8f2e4d6c0a1b3f5e7d9c2a4b6e8f0d1c3a5b7e9f2d4c6a8b0e1f3d",
+          "subset": null
+        },
+        "evaluated_at": "2026-11-21T14:00:00Z",
+        "evaluation_id": "s320-hailo",
+        "evaluator": {
+          "package": "hailortcli",
+          "version": "4.20.0"
+        },
+        "metrics": [
+          {
+            "comparisons": [],
+            "definition": {
+              "aggregation": "p95",
+              "direction": "lower_is_better",
+              "kind": "latency",
+              "origin": "standard",
+              "required_conditions": [
+                "batch_size",
+                "precision",
+                "device"
+              ],
+              "unit": "ms"
+            },
+            "metric_id": "latency_p95",
+            "next_level_inputs": [
+              "a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device)"
+            ],
+            "raw_scale": null,
+            "raw_value": 41.7,
+            "reason": null,
+            "status": "MEASURED",
+            "support_level": "read",
+            "value": 41.7
+          },
+          {
+            "comparisons": [],
+            "definition": {
+              "aggregation": "max",
+              "direction": "lower_is_better",
+              "kind": "resource",
+              "origin": "standard",
+              "required_conditions": [
+                "batch_size",
+                "precision",
+                "device"
+              ],
+              "unit": "GiB"
+            },
+            "metric_id": "peak_memory",
+            "next_level_inputs": [
+              "a baseline in evaluations.json for peak_memory with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device)"
+            ],
+            "raw_scale": null,
+            "raw_value": 1.18,
+            "reason": null,
+            "status": "MEASURED",
+            "support_level": "read",
+            "value": 1.18
+          }
+        ],
+        "model": {
+          "checkpoint": null,
+          "id": "yolo11s",
+          "version": null
+        },
+        "source": {
+          "kind": "USER_DECLARED",
+          "method": "hailortcli benchmark, 1000 frames"
+        },
+        "split": "val",
+        "step": null,
+        "task": "detection",
+        "training_run": null
+      },
+      {
+        "conditions": {
+          "input_size": 640
+        },
+        "dataset": {
+          "id": "factory-parts",
+          "split_hash": "sha256:7d1e5c3a9b8f2e4d6c0a1b3f5e7d9c2a4b6e8f0d1c3a5b7e9f2d4c6a8b0e1f3d",
+          "subset": null
+        },
+        "evaluated_at": "2026-11-20T09:00:00Z",
+        "evaluation_id": "s640-val",
+        "evaluator": {
+          "package": "ultralytics",
+          "version": "8.4.226"
+        },
+        "metrics": [
+          {
+            "comparisons": [],
+            "definition": {
+              "aggregation": "mean",
+              "direction": "higher_is_better",
+              "kind": "quality",
+              "origin": "standard",
+              "required_conditions": [
+                "input_size"
+              ],
+              "unit": "ratio"
+            },
+            "metric_id": "box_map50_95",
+            "next_level_inputs": [
+              "a baseline in evaluations.json for box_map50_95 with the same evaluator package and exact version, split_hash, and conditions (input_size)"
+            ],
+            "raw_scale": null,
+            "raw_value": 0.531,
+            "reason": null,
+            "status": "MEASURED",
+            "support_level": "read",
+            "value": 0.531
+          }
+        ],
+        "model": {
+          "checkpoint": {
+            "name": "best.pt"
+          },
+          "id": "yolo11s",
+          "version": null
+        },
+        "source": {
+          "kind": "USER_DECLARED",
+          "method": "yolo val on the fixed validation split"
+        },
+        "split": "val",
+        "step": null,
+        "task": "detection",
+        "training_run": null
+      },
+      {
+        "conditions": {
+          "batch_size": 1,
+          "device": "RPi 5 + Hailo-8L",
+          "input_size": 640,
+          "precision": "int8"
+        },
+        "dataset": {
+          "id": "factory-parts",
+          "split_hash": "sha256:7d1e5c3a9b8f2e4d6c0a1b3f5e7d9c2a4b6e8f0d1c3a5b7e9f2d4c6a8b0e1f3d",
+          "subset": null
+        },
+        "evaluated_at": "2026-11-21T14:00:00Z",
+        "evaluation_id": "s640-hailo",
+        "evaluator": {
+          "package": "hailortcli",
+          "version": "4.20.0"
+        },
+        "metrics": [
+          {
+            "comparisons": [],
+            "definition": {
+              "aggregation": "p95",
+              "direction": "lower_is_better",
+              "kind": "latency",
+              "origin": "standard",
+              "required_conditions": [
+                "batch_size",
+                "precision",
+                "device"
+              ],
+              "unit": "ms"
+            },
+            "metric_id": "latency_p95",
+            "next_level_inputs": [
+              "a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device)"
+            ],
+            "raw_scale": null,
+            "raw_value": 137.2,
+            "reason": null,
+            "status": "MEASURED",
+            "support_level": "read",
+            "value": 137.2
+          },
+          {
+            "comparisons": [],
+            "definition": {
+              "aggregation": "max",
+              "direction": "lower_is_better",
+              "kind": "resource",
+              "origin": "standard",
+              "required_conditions": [
+                "batch_size",
+                "precision",
+                "device"
+              ],
+              "unit": "GiB"
+            },
+            "metric_id": "peak_memory",
+            "next_level_inputs": [
+              "a baseline in evaluations.json for peak_memory with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device)"
+            ],
+            "raw_scale": null,
+            "raw_value": 1.94,
+            "reason": null,
+            "status": "MEASURED",
+            "support_level": "read",
+            "value": 1.94
+          }
+        ],
+        "model": {
+          "checkpoint": null,
+          "id": "yolo11s",
+          "version": null
+        },
+        "source": {
+          "kind": "USER_DECLARED",
+          "method": "hailortcli benchmark, 1000 frames"
+        },
+        "split": "val",
+        "step": null,
+        "task": "detection",
+        "training_run": null
+      },
+      {
+        "conditions": {
+          "input_size": 320
+        },
+        "dataset": {
+          "id": "factory-parts",
+          "split_hash": "sha256:7d1e5c3a9b8f2e4d6c0a1b3f5e7d9c2a4b6e8f0d1c3a5b7e9f2d4c6a8b0e1f3d",
+          "subset": null
+        },
+        "evaluated_at": "2026-11-20T09:00:00Z",
+        "evaluation_id": "m320-val",
+        "evaluator": {
+          "package": "ultralytics",
+          "version": "8.4.226"
+        },
+        "metrics": [
+          {
+            "comparisons": [],
+            "definition": {
+              "aggregation": "mean",
+              "direction": "higher_is_better",
+              "kind": "quality",
+              "origin": "standard",
+              "required_conditions": [
+                "input_size"
+              ],
+              "unit": "ratio"
+            },
+            "metric_id": "box_map50_95",
+            "next_level_inputs": [
+              "a baseline in evaluations.json for box_map50_95 with the same evaluator package and exact version, split_hash, and conditions (input_size)"
+            ],
+            "raw_scale": null,
+            "raw_value": 0.497,
+            "reason": null,
+            "status": "MEASURED",
+            "support_level": "read",
+            "value": 0.497
+          }
+        ],
+        "model": {
+          "checkpoint": {
+            "name": "best.pt"
+          },
+          "id": "yolo11m",
+          "version": null
+        },
+        "source": {
+          "kind": "USER_DECLARED",
+          "method": "yolo val on the fixed validation split"
+        },
+        "split": "val",
+        "step": null,
+        "task": "detection",
+        "training_run": null
+      }
+    ],
+    "source": "evaluations.json"
+  },
+  "generated_at": "2026-12-01T07:00:00Z",
+  "leakage_findings": [],
+  "metrics": [
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "box_map50_95",
+      "provenance": null,
+      "reason": "no results.csv from a training run found in the project",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "box_map50",
+      "provenance": null,
+      "reason": "no results.csv from a training run found in the project",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "training_convergence",
+      "provenance": null,
+      "reason": "no results.csv from a training run found in the project",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "state",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "data_sufficiency",
+      "provenance": null,
+      "reason": "no scaling_runs.yaml with runs at several data scales",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "images",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "gpu_memory_used",
+      "provenance": null,
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "GiB",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "gpu_compute_activity",
+      "provenance": null,
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "throughput",
+      "provenance": null,
+      "reason": "no throughput_measurements in inspector.yaml",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "fps",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "runtime_compatibility",
+      "provenance": null,
+      "reason": "no exact ultralytics or torch version declared in a lockfile, pinned requirements, or project virtualenv",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "state_by_check",
+      "value": null
+    }
+  ],
+  "notes": [
+    "utilization.gpu is the fraction of the sampling period during which one or more GPU kernels were executing. It does not represent efficiency relative to peak compute.",
+    "High memory utilization does not by itself indicate good performance.",
+    "Gaps are reported in percentage points (accuracy) or fps (throughput) and only when evaluation conditions match. They are never expressed as a ratio of the baseline."
+  ],
+  "observations": [],
+  "progress": {
+    "saturation": {
+      "reason": "no scaling_runs.yaml with runs at several data scales",
+      "required_inputs": [
+        "a scaling_runs.yaml listing training runs at 4 or more distinct data scales (one more for holdout validation)",
+        "two or more repeats per scale with a different seed or data subset (recommended)",
+        "for every run: its results.csv and args.yaml, the validation split hash recorded right after training, and the exact evaluator version"
+      ]
+    },
+    "training": {
+      "reason": "no results.csv from a training run found in the project",
+      "required_inputs": [
+        "an Ultralytics results.csv for the analyzed run with the primary metric column filled"
+      ]
+    }
+  },
+  "schema_version": "0.5.0",
+  "tool": {
+    "name": "performance-is-errthing",
+    "version": "<tool-version>"
+  },
+  "uncomputed": [
+    {
+      "metric_id": "box_map50_95",
+      "reason": "no results.csv from a training run found in the project",
+      "required_inputs": [
+        "results.csv from an Ultralytics detection training run containing this metric"
+      ]
+    },
+    {
+      "metric_id": "box_map50",
+      "reason": "no results.csv from a training run found in the project",
+      "required_inputs": [
+        "results.csv from an Ultralytics detection training run containing this metric"
+      ]
+    },
+    {
+      "metric_id": "training_convergence",
+      "reason": "no results.csv from a training run found in the project",
+      "required_inputs": [
+        "results.csv with at least max(min_epochs, window + 1) epochs of the primary metric"
+      ]
+    },
+    {
+      "metric_id": "data_sufficiency",
+      "reason": "no scaling_runs.yaml with runs at several data scales",
+      "required_inputs": [
+        "scaling_runs.yaml listing training runs at min_sizes (default 4) or more data scales, trained under identical conditions and evaluated on one fixed evaluation split"
+      ]
+    },
+    {
+      "metric_id": "gpu_memory_used",
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "required_inputs": [
+        "an NVIDIA GPU on the analysis host with nvidia-smi available"
+      ]
+    },
+    {
+      "metric_id": "gpu_compute_activity",
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "required_inputs": [
+        "an NVIDIA GPU on the analysis host with nvidia-smi available"
+      ]
+    },
+    {
+      "metric_id": "throughput",
+      "reason": "no throughput_measurements in inspector.yaml",
+      "required_inputs": [
+        "throughput_measurements in inspector.yaml (and throughput_baselines for a comparison)"
+      ]
+    },
+    {
+      "metric_id": "runtime_compatibility",
+      "reason": "no exact ultralytics or torch version declared in a lockfile, pinned requirements, or project virtualenv",
+      "required_inputs": [
+        "exact ultralytics or torch versions in uv.lock, poetry.lock, Pipfile.lock, or pinned requirements"
+      ]
+    }
+  ]
+}

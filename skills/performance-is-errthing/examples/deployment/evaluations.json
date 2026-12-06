@@ -1,0 +1,321 @@
+{
+  "version": 1,
+  "evaluations": [
+    {
+      "evaluation_id": "n320-val",
+      "model": {
+        "id": "yolo11n",
+        "version": null,
+        "checkpoint": {
+          "name": "best.pt"
+        }
+      },
+      "task": "detection",
+      "evaluated_at": "2026-11-20T09:00:00Z",
+      "split": "val",
+      "dataset": {
+        "id": "factory-parts",
+        "split_hash": "sha256:7d1e5c3a9b8f2e4d6c0a1b3f5e7d9c2a4b6e8f0d1c3a5b7e9f2d4c6a8b0e1f3d",
+        "subset": null
+      },
+      "training_run": null,
+      "step": null,
+      "evaluator": {
+        "package": "ultralytics",
+        "version": "8.4.226"
+      },
+      "conditions": {
+        "input_size": 320
+      },
+      "metrics": [
+        {
+          "metric_id": "box_map50_95",
+          "raw_value": 0.412
+        }
+      ],
+      "source": {
+        "kind": "USER_DECLARED",
+        "method": "yolo val on the fixed validation split"
+      }
+    },
+    {
+      "evaluation_id": "n320-hailo",
+      "model": {
+        "id": "yolo11n",
+        "version": null,
+        "checkpoint": null
+      },
+      "task": "detection",
+      "evaluated_at": "2026-11-21T14:00:00Z",
+      "split": "val",
+      "dataset": {
+        "id": "factory-parts",
+        "split_hash": "sha256:7d1e5c3a9b8f2e4d6c0a1b3f5e7d9c2a4b6e8f0d1c3a5b7e9f2d4c6a8b0e1f3d",
+        "subset": null
+      },
+      "training_run": null,
+      "step": null,
+      "evaluator": {
+        "package": "hailortcli",
+        "version": "4.20.0"
+      },
+      "conditions": {
+        "input_size": 320,
+        "batch_size": 1,
+        "precision": "int8",
+        "device": "RPi 5 + Hailo-8L"
+      },
+      "metrics": [
+        {
+          "metric_id": "latency_p95",
+          "raw_value": 18.4
+        },
+        {
+          "metric_id": "peak_memory",
+          "raw_value": 0.62
+        }
+      ],
+      "source": {
+        "kind": "USER_DECLARED",
+        "method": "hailortcli benchmark, 1000 frames"
+      }
+    },
+    {
+      "evaluation_id": "s320-val",
+      "model": {
+        "id": "yolo11s",
+        "version": null,
+        "checkpoint": {
+          "name": "best.pt"
+        }
+      },
+      "task": "detection",
+      "evaluated_at": "2026-11-20T09:00:00Z",
+      "split": "val",
+      "dataset": {
+        "id": "factory-parts",
+        "split_hash": "sha256:7d1e5c3a9b8f2e4d6c0a1b3f5e7d9c2a4b6e8f0d1c3a5b7e9f2d4c6a8b0e1f3d",
+        "subset": null
+      },
+      "training_run": null,
+      "step": null,
+      "evaluator": {
+        "package": "ultralytics",
+        "version": "8.4.226"
+      },
+      "conditions": {
+        "input_size": 320
+      },
+      "metrics": [
+        {
+          "metric_id": "box_map50_95",
+          "raw_value": 0.468
+        }
+      ],
+      "source": {
+        "kind": "USER_DECLARED",
+        "method": "yolo val on the fixed validation split"
+      }
+    },
+    {
+      "evaluation_id": "s320-hailo",
+      "model": {
+        "id": "yolo11s",
+        "version": null,
+        "checkpoint": null
+      },
+      "task": "detection",
+      "evaluated_at": "2026-11-21T14:00:00Z",
+      "split": "val",
+      "dataset": {
+        "id": "factory-parts",
+        "split_hash": "sha256:7d1e5c3a9b8f2e4d6c0a1b3f5e7d9c2a4b6e8f0d1c3a5b7e9f2d4c6a8b0e1f3d",
+        "subset": null
+      },
+      "training_run": null,
+      "step": null,
+      "evaluator": {
+        "package": "hailortcli",
+        "version": "4.20.0"
+      },
+      "conditions": {
+        "input_size": 320,
+        "batch_size": 1,
+        "precision": "int8",
+        "device": "RPi 5 + Hailo-8L"
+      },
+      "metrics": [
+        {
+          "metric_id": "latency_p95",
+          "raw_value": 41.7
+        },
+        {
+          "metric_id": "peak_memory",
+          "raw_value": 1.18
+        }
+      ],
+      "source": {
+        "kind": "USER_DECLARED",
+        "method": "hailortcli benchmark, 1000 frames"
+      }
+    },
+    {
+      "evaluation_id": "s640-val",
+      "model": {
+        "id": "yolo11s",
+        "version": null,
+        "checkpoint": {
+          "name": "best.pt"
+        }
+      },
+      "task": "detection",
+      "evaluated_at": "2026-11-20T09:00:00Z",
+      "split": "val",
+      "dataset": {
+        "id": "factory-parts",
+        "split_hash": "sha256:7d1e5c3a9b8f2e4d6c0a1b3f5e7d9c2a4b6e8f0d1c3a5b7e9f2d4c6a8b0e1f3d",
+        "subset": null
+      },
+      "training_run": null,
+      "step": null,
+      "evaluator": {
+        "package": "ultralytics",
+        "version": "8.4.226"
+      },
+      "conditions": {
+        "input_size": 640
+      },
+      "metrics": [
+        {
+          "metric_id": "box_map50_95",
+          "raw_value": 0.531
+        }
+      ],
+      "source": {
+        "kind": "USER_DECLARED",
+        "method": "yolo val on the fixed validation split"
+      }
+    },
+    {
+      "evaluation_id": "s640-hailo",
+      "model": {
+        "id": "yolo11s",
+        "version": null,
+        "checkpoint": null
+      },
+      "task": "detection",
+      "evaluated_at": "2026-11-21T14:00:00Z",
+      "split": "val",
+      "dataset": {
+        "id": "factory-parts",
+        "split_hash": "sha256:7d1e5c3a9b8f2e4d6c0a1b3f5e7d9c2a4b6e8f0d1c3a5b7e9f2d4c6a8b0e1f3d",
+        "subset": null
+      },
+      "training_run": null,
+      "step": null,
+      "evaluator": {
+        "package": "hailortcli",
+        "version": "4.20.0"
+      },
+      "conditions": {
+        "input_size": 640,
+        "batch_size": 1,
+        "precision": "int8",
+        "device": "RPi 5 + Hailo-8L"
+      },
+      "metrics": [
+        {
+          "metric_id": "latency_p95",
+          "raw_value": 137.2
+        },
+        {
+          "metric_id": "peak_memory",
+          "raw_value": 1.94
+        }
+      ],
+      "source": {
+        "kind": "USER_DECLARED",
+        "method": "hailortcli benchmark, 1000 frames"
+      }
+    },
+    {
+      "evaluation_id": "m320-val",
+      "model": {
+        "id": "yolo11m",
+        "version": null,
+        "checkpoint": {
+          "name": "best.pt"
+        }
+      },
+      "task": "detection",
+      "evaluated_at": "2026-11-20T09:00:00Z",
+      "split": "val",
+      "dataset": {
+        "id": "factory-parts",
+        "split_hash": "sha256:7d1e5c3a9b8f2e4d6c0a1b3f5e7d9c2a4b6e8f0d1c3a5b7e9f2d4c6a8b0e1f3d",
+        "subset": null
+      },
+      "training_run": null,
+      "step": null,
+      "evaluator": {
+        "package": "ultralytics",
+        "version": "8.4.226"
+      },
+      "conditions": {
+        "input_size": 320
+      },
+      "metrics": [
+        {
+          "metric_id": "box_map50_95",
+          "raw_value": 0.497
+        }
+      ],
+      "source": {
+        "kind": "USER_DECLARED",
+        "method": "yolo val on the fixed validation split"
+      }
+    }
+  ],
+  "deployment": {
+    "device": "RPi 5 + Hailo-8L",
+    "accuracy_metric": "box_map50_95",
+    "constraints": [
+      {
+        "metric_id": "latency_p95",
+        "limit": 50
+      },
+      {
+        "metric_id": "peak_memory",
+        "limit": 2.0
+      }
+    ],
+    "settings": [
+      {
+        "setting_id": "yolo11n-320",
+        "accuracy": "n320-val",
+        "measurements": [
+          "n320-hailo"
+        ]
+      },
+      {
+        "setting_id": "yolo11s-320",
+        "accuracy": "s320-val",
+        "measurements": [
+          "s320-hailo"
+        ]
+      },
+      {
+        "setting_id": "yolo11s-640",
+        "accuracy": "s640-val",
+        "measurements": [
+          "s640-hailo"
+        ]
+      },
+      {
+        "setting_id": "yolo11m-320",
+        "accuracy": "m320-val",
+        "measurements": []
+      }
+    ]
+  }
+}

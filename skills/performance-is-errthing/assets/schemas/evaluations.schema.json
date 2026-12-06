@@ -14,9 +14,46 @@
       "items": {"$ref": "#/$defs/custom_definition"}
     },
     "evaluations": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"$ref": "#/$defs/record"}},
-    "baselines": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/baseline"}}
+    "baselines": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/baseline"}},
+    "deployment": {"$ref": "#/$defs/deployment"}
   },
   "$defs": {
+    "deployment": {
+      "type": "object",
+      "description": "Setups to compare under the deployment device's constraints (PRD §9.9). Accuracy and device measurements are evaluation records referenced by evaluation_id.",
+      "required": ["device", "accuracy_metric", "constraints", "settings"],
+      "additionalProperties": false,
+      "properties": {
+        "device": {"$ref": "#/$defs/text"},
+        "accuracy_metric": {"$ref": "#/$defs/metric_id"},
+        "constraints": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": ["metric_id", "limit"],
+            "additionalProperties": false,
+            "properties": {"metric_id": {"$ref": "#/$defs/metric_id"}, "limit": {"type": "number"}}
+          }
+        },
+        "settings": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "required": ["setting_id", "accuracy", "measurements"],
+            "additionalProperties": false,
+            "properties": {
+              "setting_id": {"$ref": "#/$defs/identifier"},
+              "accuracy": {"$ref": "#/$defs/identifier"},
+              "measurements": {"type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/identifier"}},
+              "scaling_runs": {"$ref": "#/$defs/relative_path"}
+            }
+          }
+        }
+      }
+    },
     "identifier": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
     "text": {"type": "string", "minLength": 1, "maxLength": 200},
     "metric_id": {"type": "string", "pattern": "^(custom\\.)?[a-z0-9][a-z0-9_.-]{0,63}$"},
@@ -30,7 +67,7 @@
         "kind": {"enum": ["quality", "latency", "throughput", "resource"]},
         "unit": {"$ref": "#/$defs/unit"},
         "direction": {"enum": ["higher_is_better", "lower_is_better"]},
-        "aggregation": {"enum": ["mean", "macro", "micro", "weighted", "p50", "p95", "p99"]},
+        "aggregation": {"enum": ["mean", "macro", "micro", "weighted", "p50", "p95", "p99", "max"]},
         "required_conditions": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/condition_name"}}
       }
     },

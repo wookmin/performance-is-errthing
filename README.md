@@ -195,7 +195,7 @@ All files are optional and live in the project root.
 
 | File | Purpose |
 |---|---|
-| [`evaluations.json`](skills/performance-is-errthing/references/configuration.md#evaluationsjson) | Evaluation results and baselines for any model, including classification and regression, with no YOLO files needed ([examples](skills/performance-is-errthing/examples)) |
+| [`evaluations.json`](skills/performance-is-errthing/references/configuration.md#evaluationsjson) | Evaluation results and baselines for any model, including classification and regression, with no YOLO files needed, and setups to compare under a deployment device's latency and memory limits ([examples](skills/performance-is-errthing/examples)) |
 | [`inspector.yaml`](skills/performance-is-errthing/references/configuration.md) | Baselines, the validation split hash recorded for each training run, throughput measurements, and device details |
 | [`scaling_runs.yaml`](skills/performance-is-errthing/references/configuration.md#scaling_runsyaml) | Training runs at several data scales for the saturation estimate |
 

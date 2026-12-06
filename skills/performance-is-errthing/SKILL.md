@@ -36,9 +36,9 @@ Diagnose an AI project's performance from the evidence it already contains. A Py
    - If it exits with `ModuleNotFoundError` or a "requires PyYAML/jsonschema" message, tell the user to run `pip install -r "${CLAUDE_SKILL_DIR}/scripts/requirements.txt"`. Do not install it yourself unless they ask.
    - Exit code 2 means invalid input (for example an invalid `inspector.yaml` or `evaluations.json`); show the error to the user. Exit code 3 is a bug in this skill; report it as one.
 
-3. **Present the report.** Show the Markdown output, including the Evaluations section, the Training Progress bar, and the Saturation Bar exactly as printed, then explain it in the user's language. Read [references/interpreting-results.md](references/interpreting-results.md) before explaining metrics, statuses, or comparability for the first time.
+3. **Present the report.** Show the Markdown output, including the Evaluations, Training Progress, Saturation Bar, and Environment Best sections exactly as printed, then explain it in the user's language. Read [references/interpreting-results.md](references/interpreting-results.md) before explaining metrics, statuses, or comparability for the first time.
 
-4. **Explain what was not computed.** For each item under "Not Computed", say what input would make it computable. If the user wants baselines, throughput comparison, or device information, point them to [references/configuration.md](references/configuration.md) for `inspector.yaml`. For a model without YOLO training files (for example classification or regression), point them to the `evaluations.json` section there and the files in `examples/`.
+4. **Explain what was not computed.** For each item under "Not Computed", say what input would make it computable. If the user wants baselines, throughput comparison, or device information, point them to [references/configuration.md](references/configuration.md) for `inspector.yaml`. For a model without YOLO training files (for example classification or regression), or to compare setups on a deployment device, point them to the `evaluations.json` section there and the files in `examples/`.
 
 5. **Walk through observations in order:** observed fact → possible causes → how to verify. Do not add effects or priorities the report does not state.
 
