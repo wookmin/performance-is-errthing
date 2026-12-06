@@ -139,6 +139,8 @@ The Skill MUST use only the commands and paths in the following allowlist.
 | `nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv` | GPU activity and memory usage |
 | `lscpu`, `/proc/cpuinfo`, `/proc/meminfo`, `/etc/os-release` | CPU, RAM, OS |
 | `nvcc --version` | CUDA toolkit version |
+| `sysctl -n machdep.cpu.brand_string`, `sysctl -n hw.memsize`, `sysctl -n hw.ncpu`, `sysctl -n hw.physicalcpu` | CPU (including the Apple chip name), RAM, and thread and core counts on macOS (v0.3) |
+| Operating system queries: macOS version, Windows version, Windows processor name (`ProcessorNameString` under the registry key `HARDWARE\DESCRIPTION\System\CentralProcessor\0`), Windows total memory (`GlobalMemoryStatusEx`), CPU thread count | Read with the Python standard library, without a shell or external command (v0.3) |
 
 ### 4.3 Device Roles and Sources
 
@@ -507,8 +509,8 @@ saturation ≈ 5,200 images (3,000–20,000) 52.3% · doubling effect +0.9pp · 
 |---|---|
 | Analysis host OS | Linux, macOS, Windows |
 | Devices without a GPU | Supported. GPU metrics return `UNKNOWN` with a reason and the rest of the analysis runs as usual |
-| CPU and RAM | Linux: `lscpu`, `/proc/meminfo`. macOS: `sysctl -n machdep.cpu.brand_string`, `sysctl -n hw.memsize`, `sysctl -n hw.ncpu`. Windows: operating system APIs, without a shell |
-| GPU | NVIDIA (`nvidia-smi`, Linux and Windows). Apple GPUs are recorded by chip name; utilization needs administrator rights and is `UNKNOWN` |
+| CPU and RAM | Linux: `lscpu`, `/proc/meminfo`. macOS: CPU name, memory, and thread and core counts from `sysctl`. Windows: the registry and operating system APIs, without a shell ([4.2](#42-system-queries)) |
+| GPU | NVIDIA (`nvidia-smi`, Linux and Windows). Apple chips are recorded by chip name in the CPU entry; GPU utilization needs administrator rights and is `UNKNOWN` |
 
 - New commands MUST be added to the allowlist in [4.2](#42-system-queries) in their exact form and run without a shell and with a timeout.
 - Report paths are relative and use `/` separators on every OS.

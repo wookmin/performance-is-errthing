@@ -139,6 +139,8 @@ Skill은 다음 허용 목록에 포함된 명령과 경로만 사용해야 한�
 | `nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv` | GPU 활동률 및 메모리 사용량 |
 | `lscpu`, `/proc/cpuinfo`, `/proc/meminfo`, `/etc/os-release` | CPU, RAM, OS |
 | `nvcc --version` | CUDA 툴킷 버전 |
+| `sysctl -n machdep.cpu.brand_string`, `sysctl -n hw.memsize`, `sysctl -n hw.ncpu`, `sysctl -n hw.physicalcpu` | macOS의 CPU(Apple 칩 이름 포함), RAM, 스레드·코어 수 (v0.3) |
+| 운영체제 조회: macOS 버전, Windows 버전, Windows 프로세서 이름(레지스트리 `HARDWARE\DESCRIPTION\System\CentralProcessor\0`의 `ProcessorNameString`), Windows 전체 메모리(`GlobalMemoryStatusEx`), CPU 스레드 수 | 셸이나 외부 명령 없이 Python 표준 라이브러리로 읽는다 (v0.3) |
 
 ### 4.3 장치 역할과 출처
 
@@ -507,8 +509,8 @@ box_map50_95 포화 막대 · yolo11n 320 · 데이터를 두 배로 늘려도 +
 |---|---|
 | 분석 장치 OS | Linux, macOS, Windows |
 | GPU 없는 장치 | 지원. GPU 지표는 `UNKNOWN`과 사유를 반환하며 나머지 분석은 그대로 수행한다 |
-| CPU·RAM 정보 | Linux: `lscpu`, `/proc/meminfo`. macOS: `sysctl -n machdep.cpu.brand_string`, `sysctl -n hw.memsize`, `sysctl -n hw.ncpu`. Windows: 셸 없이 운영체제 API로 조회 |
-| GPU 정보 | NVIDIA (`nvidia-smi`, Linux·Windows). Apple GPU는 칩 이름만 기록하고 사용률은 관리자 권한이 필요하므로 `UNKNOWN` |
+| CPU·RAM 정보 | Linux: `lscpu`, `/proc/meminfo`. macOS: `sysctl`의 CPU 이름·메모리·스레드·코어 수. Windows: 셸 없이 레지스트리와 운영체제 API로 조회 ([4.2](#42-시스템-조회)) |
+| GPU 정보 | NVIDIA (`nvidia-smi`, Linux·Windows). Apple 칩은 CPU 항목에 칩 이름으로 기록하며, GPU 사용률은 관리자 권한이 필요하므로 `UNKNOWN` |
 
 - 추가되는 명령도 [4.2](#42-시스템-조회)의 허용 목록에 정확한 형태로 등록하며, 셸 없이 시간 제한을 두고 실행한다(MUST).
 - 리포트의 경로는 OS와 관계없이 `/` 구분자의 상대 경로로 기록한다.

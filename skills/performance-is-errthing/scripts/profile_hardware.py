@@ -1,6 +1,7 @@
 """Device profiles for the analysis host and the declared training and deployment devices.
 
-Only the exact commands in ALLOWED_COMMANDS may run. They run without a shell and with a timeout.
+Only the exact commands in ALLOWED_COMMANDS may run, without a shell and with a timeout. Other host facts come only
+from the files and operating system queries in ALLOWED_SOURCES.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -24,8 +26,25 @@ GPU_SPEC_COMMAND = (
 GPU_USAGE_COMMAND = ("nvidia-smi", "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader,nounits")
 LSCPU_COMMAND = ("lscpu",)
 NVCC_COMMAND = ("nvcc", "--version")
-ALLOWED_COMMANDS = frozenset({GPU_SPEC_COMMAND, GPU_USAGE_COMMAND, LSCPU_COMMAND, NVCC_COMMAND})
-ALLOWED_FILES = frozenset({"/proc/meminfo", "/etc/os-release"})
+SYSCTL_CPU_COMMAND = ("sysctl", "-n", "machdep.cpu.brand_string")
+SYSCTL_MEMORY_COMMAND = ("sysctl", "-n", "hw.memsize")
+SYSCTL_THREADS_COMMAND = ("sysctl", "-n", "hw.ncpu")
+SYSCTL_CORES_COMMAND = ("sysctl", "-n", "hw.physicalcpu")
+ALLOWED_COMMANDS = frozenset({
+    GPU_SPEC_COMMAND, GPU_USAGE_COMMAND, LSCPU_COMMAND, NVCC_COMMAND,
+    SYSCTL_CPU_COMMAND, SYSCTL_MEMORY_COMMAND, SYSCTL_THREADS_COMMAND, SYSCTL_CORES_COMMAND,
+})
+
+OS_RELEASE_FILE = "/etc/os-release"
+MEMINFO_FILE = "/proc/meminfo"
+MACOS_VERSION = "macos:product_version"
+WINDOWS_RELEASE = "windows:release"
+WINDOWS_CPU_NAME = "windows:cpu_name"
+WINDOWS_MEMORY_BYTES = "windows:memory_bytes"
+PLATFORM_RELEASE = "platform:release"
+PLATFORM_PROCESSOR = "platform:processor"
+PLATFORM_CPU_COUNT = "platform:cpu_count"
+ALLOWED_FILES = frozenset({MEMINFO_FILE, OS_RELEASE_FILE})
 COMMAND_TIMEOUT_S = 10
 MIB_PER_GIB = 1024
 
@@ -49,42 +68,132 @@ def run_allowed(command: tuple[str, ...]) -> str | None:
     return completed.stdout if completed.returncode == 0 else None
 
 
-def read_allowed(path: str) -> str | None:
-    if path not in ALLOWED_FILES:
-        raise PermissionError(f"file not in allowlist: {path}")
-    file = Path(path)
-    return file.read_text(errors="replace") if file.is_file() else None
+def _windows_cpu_name() -> str | None:
+    if sys.platform != "win32":
+        return None
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+            value, _ = winreg.QueryValueEx(key, "ProcessorNameString")
+    except OSError:
+        return None
+    return str(value).strip() or None
+
+
+def _windows_memory_bytes() -> str | None:
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+            (name, ctypes.c_ulonglong) for name in (
+                "ullTotalPhys", "ullAvailPhys", "ullTotalPageFile", "ullAvailPageFile",
+                "ullTotalVirtual", "ullAvailVirtual", "ullAvailExtendedVirtual",
+            )
+        ]
+
+    status = MemoryStatus()
+    status.dwLength = ctypes.sizeof(status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None
+    return str(status.ullTotalPhys)
+
+
+def _cpu_count() -> str | None:
+    count = os.cpu_count()
+    return str(count) if count else None
+
+
+API_SOURCES: dict[str, Callable[[], str | None]] = {
+    MACOS_VERSION: lambda: platform.mac_ver()[0] or None,
+    WINDOWS_RELEASE: lambda: platform.release() or None,
+    WINDOWS_CPU_NAME: _windows_cpu_name,
+    WINDOWS_MEMORY_BYTES: _windows_memory_bytes,
+    PLATFORM_RELEASE: lambda: platform.release() or None,
+    PLATFORM_PROCESSOR: lambda: platform.processor() or platform.machine() or None,
+    PLATFORM_CPU_COUNT: _cpu_count,
+}
+ALLOWED_SOURCES = ALLOWED_FILES | frozenset(API_SOURCES)
+
+
+def read_allowed(source: str) -> str | None:
+    """Read an allowlisted file or operating system query; None if it is unavailable on this host."""
+    if source not in ALLOWED_SOURCES:
+        raise PermissionError(f"source not in allowlist: {source}")
+    if source in API_SOURCES:
+        try:
+            return API_SOURCES[source]()
+        except (OSError, ValueError, AttributeError):
+            return None
+    file = Path(source)
+    return file.read_text(encoding="utf-8", errors="replace") if file.is_file() else None
+
+
+def _positive_int(text: str | None) -> int | None:
+    try:
+        value = int((text or "").strip())
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def _text(value: str | None) -> str | None:
+    return (value or "").strip() or None
 
 
 def _os_info(reader: Reader, system: str) -> dict[str, str]:
-    text = reader("/etc/os-release") if system == "Linux" else None
-    if text:
-        fields = dict(re.findall(r'^(\w+)="?([^"\n]*)"?$', text, flags=re.MULTILINE))
+    if system == "Linux":
+        fields = dict(re.findall(r'^(\w+)="?([^"\n]*)"?$', reader(OS_RELEASE_FILE) or "", flags=re.MULTILINE))
         if "NAME" in fields:
             return {"name": fields["NAME"], "version": fields.get("VERSION_ID", "")}
-    return {"name": system or platform.system(), "version": platform.release()}
+    if system == "Darwin":
+        return {"name": "macOS", "version": _text(reader(MACOS_VERSION)) or ""}
+    if system == "Windows":
+        return {"name": "Windows", "version": _text(reader(WINDOWS_RELEASE)) or ""}
+    return {"name": system, "version": _text(reader(PLATFORM_RELEASE)) or ""}
 
 
-def _cpu_info(runner: Runner) -> dict[str, Any] | None:
-    text = runner(LSCPU_COMMAND)
-    if text:
-        fields = dict(re.findall(r"^([^:\n]+):\s*(.+)$", text, flags=re.MULTILINE))
-        try:
-            cores = int(fields["Core(s) per socket"]) * int(fields.get("Socket(s)", "1"))
-            return {"model": fields["Model name"].strip(), "cores": cores, "threads": int(fields["CPU(s)"])}
-        except (KeyError, ValueError):
-            pass
-    threads = os.cpu_count()
-    cpu: dict[str, Any] = {"model": platform.processor() or platform.machine()}
-    if threads:
-        cpu["threads"] = threads
-    return cpu
+def _lscpu(runner: Runner) -> dict[str, Any] | None:
+    fields = dict(re.findall(r"^([^:\n]+):\s*(.+)$", runner(LSCPU_COMMAND) or "", flags=re.MULTILINE))
+    try:
+        cores = int(fields["Core(s) per socket"]) * int(fields.get("Socket(s)", "1"))
+        return {"model": fields["Model name"].strip(), "cores": cores, "threads": int(fields["CPU(s)"])}
+    except (KeyError, ValueError):
+        return None
 
 
-def _ram_gib(reader: Reader) -> float | None:
-    text = reader("/proc/meminfo")
-    match = re.search(r"^MemTotal:\s+(\d+)\s+kB", text or "", flags=re.MULTILINE)
-    return round(int(match.group(1)) / 1024 / 1024, 2) if match else None
+def _cpu_info(runner: Runner, reader: Reader, system: str) -> dict[str, Any] | None:
+    if system == "Linux" and (cpu := _lscpu(runner)):
+        return cpu
+    model = threads = cores = None
+    if system == "Darwin":
+        model = _text(runner(SYSCTL_CPU_COMMAND))
+        threads = _positive_int(runner(SYSCTL_THREADS_COMMAND))
+        cores = _positive_int(runner(SYSCTL_CORES_COMMAND))
+    elif system == "Windows":
+        model = _text(reader(WINDOWS_CPU_NAME))
+    model = model or _text(reader(PLATFORM_PROCESSOR))
+    threads = threads or _positive_int(reader(PLATFORM_CPU_COUNT))
+    fields = {"model": model, "cores": cores, "threads": threads}
+    cpu = {key: value for key, value in fields.items() if value is not None}
+    return cpu or None
+
+
+def _gib(byte_count: int | None) -> float | None:
+    return round(byte_count / 1024**3, 2) if byte_count else None
+
+
+def _ram_gib(runner: Runner, reader: Reader, system: str) -> float | None:
+    if system == "Linux":
+        match = re.search(r"^MemTotal:\s+(\d+)\s+kB", reader(MEMINFO_FILE) or "", flags=re.MULTILINE)
+        return _gib(int(match.group(1)) * 1024) if match else None
+    if system == "Darwin":
+        return _gib(_positive_int(runner(SYSCTL_MEMORY_COMMAND)))
+    if system == "Windows":
+        return _gib(_positive_int(reader(WINDOWS_MEMORY_BYTES)))
+    return None
 
 
 def _gpus(runner: Runner) -> list[dict[str, Any]]:
@@ -118,8 +227,8 @@ def analysis_host(runner: Runner = run_allowed, reader: Reader = read_allowed, s
         "source": "DETECTED",
         "accessible": True,
         "os": _os_info(reader, system),
-        "cpu": _cpu_info(runner),
-        "ram_gib": _ram_gib(reader) if system == "Linux" else None,
+        "cpu": _cpu_info(runner, reader, system),
+        "ram_gib": _ram_gib(runner, reader, system),
         "gpus": _gpus(runner),
         "cuda_toolkit_version": _cuda_toolkit(runner),
     }

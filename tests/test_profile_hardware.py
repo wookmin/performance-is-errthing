@@ -6,13 +6,26 @@ import pytest
 from conftest import FakeRunner
 from profile_hardware import (
     ALLOWED_COMMANDS,
+    ALLOWED_SOURCES,
     GPU_SPEC_COMMAND,
     GPU_USAGE_COMMAND,
     LSCPU_COMMAND,
+    MACOS_VERSION,
     NVCC_COMMAND,
+    PLATFORM_CPU_COUNT,
+    PLATFORM_PROCESSOR,
+    PLATFORM_RELEASE,
+    SYSCTL_CORES_COMMAND,
+    SYSCTL_CPU_COMMAND,
+    SYSCTL_MEMORY_COMMAND,
+    SYSCTL_THREADS_COMMAND,
+    WINDOWS_CPU_NAME,
+    WINDOWS_MEMORY_BYTES,
+    WINDOWS_RELEASE,
     analysis_host,
     deployment_device,
     gpu_metrics,
+    read_allowed,
     run_allowed,
     training_device,
 )
@@ -39,6 +52,19 @@ def _linux_runner(**overrides: str | None) -> FakeRunner:
 
 
 LINUX_FILES = {"/proc/meminfo": MEMINFO, "/etc/os-release": OS_RELEASE}
+MACOS_OUTPUTS = {
+    SYSCTL_CPU_COMMAND: "Apple M3 Pro\n",
+    SYSCTL_MEMORY_COMMAND: "38654705664\n",
+    SYSCTL_THREADS_COMMAND: "12\n",
+    SYSCTL_CORES_COMMAND: "12\n",
+}
+MACOS_SOURCES = {MACOS_VERSION: "15.1"}
+WINDOWS_SOURCES = {
+    WINDOWS_RELEASE: "11",
+    WINDOWS_CPU_NAME: "13th Gen Intel(R) Core(TM) i7-13700K",
+    WINDOWS_MEMORY_BYTES: "34359738368",
+    PLATFORM_CPU_COUNT: "24",
+}
 
 
 class TestAllowlist:
@@ -53,6 +79,26 @@ class TestAllowlist:
     def test_missing_binary_returns_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("profile_hardware.shutil.which", lambda _: None)
         assert run_allowed(NVCC_COMMAND) is None
+
+    def test_rejects_sources_outside_allowlist(self) -> None:
+        with pytest.raises(PermissionError):
+            read_allowed("/etc/shadow")
+
+    @pytest.mark.parametrize("source", sorted(ALLOWED_SOURCES))
+    def test_every_allowed_source_reads_without_error_on_this_host(self, source: str) -> None:
+        value = read_allowed(source)
+        assert value is None or isinstance(value, str)
+
+    @pytest.mark.parametrize("system, outputs, sources", [
+        ("Darwin", MACOS_OUTPUTS, MACOS_SOURCES),
+        ("Windows", {}, WINDOWS_SOURCES),
+    ])
+    def test_profiler_uses_only_allowlisted_commands_and_sources(self, system, outputs, sources) -> None:
+        runner = FakeRunner(outputs)
+        requested: list[str] = []
+        analysis_host(runner, lambda key: requested.append(key) or sources.get(key), system=system)
+        assert all(call in ALLOWED_COMMANDS for call in runner.calls)
+        assert requested and all(key in ALLOWED_SOURCES for key in requested)
 
     def test_profiler_only_issues_allowed_commands(self) -> None:
         runner = _linux_runner()
@@ -82,6 +128,50 @@ class TestAnalysisHost:
         assert host["gpus"] == []
         assert host["cuda_toolkit_version"] is None
         assert host["accessible"] is True
+
+
+    def test_macos(self) -> None:
+        runner = FakeRunner(MACOS_OUTPUTS)
+        host = analysis_host(runner, _reader(MACOS_SOURCES), system="Darwin")
+        assert host["os"] == {"name": "macOS", "version": "15.1"}
+        assert host["cpu"] == {"model": "Apple M3 Pro", "cores": 12, "threads": 12}
+        assert host["ram_gib"] == 36.0
+        assert host["gpus"] == []
+        assert LSCPU_COMMAND not in runner.calls
+
+    def test_windows_with_nvidia_gpu(self) -> None:
+        runner = FakeRunner({GPU_SPEC_COMMAND: "0, NVIDIA GeForce RTX 4070, 12282, 560.94\n"})
+        host = analysis_host(runner, _reader(WINDOWS_SOURCES), system="Windows")
+        assert host["os"] == {"name": "Windows", "version": "11"}
+        assert host["cpu"] == {"model": "13th Gen Intel(R) Core(TM) i7-13700K", "threads": 24}
+        assert host["ram_gib"] == 32.0
+        assert host["gpus"][0]["name"] == "NVIDIA GeForce RTX 4070"
+        assert LSCPU_COMMAND not in runner.calls
+
+    def test_linux_without_lscpu_falls_back_to_platform_sources(self) -> None:
+        sources = {**LINUX_FILES, PLATFORM_PROCESSOR: "x86_64", PLATFORM_CPU_COUNT: "4"}
+        host = analysis_host(FakeRunner({}), _reader(sources), system="Linux")
+        assert host["cpu"] == {"model": "x86_64", "threads": 4}
+
+    def test_unknown_system_uses_platform_sources(self) -> None:
+        sources = {PLATFORM_RELEASE: "14.1", PLATFORM_PROCESSOR: "amd64", PLATFORM_CPU_COUNT: "8"}
+        host = analysis_host(FakeRunner({}), _reader(sources), system="FreeBSD")
+        assert host["os"] == {"name": "FreeBSD", "version": "14.1"}
+        assert host["cpu"] == {"model": "amd64", "threads": 8}
+        assert host["ram_gib"] is None
+
+    def test_no_host_information_yields_null_cpu(self) -> None:
+        host = analysis_host(FakeRunner({}), _reader({}), system="Darwin")
+        assert host["cpu"] is None
+        assert host["ram_gib"] is None
+        assert host["os"] == {"name": "macOS", "version": ""}
+
+    @pytest.mark.parametrize("bad", ["", "not-a-number", "0", "-4"])
+    def test_unparseable_counts_are_ignored(self, bad: str) -> None:
+        outputs = {**MACOS_OUTPUTS, SYSCTL_THREADS_COMMAND: bad, SYSCTL_CORES_COMMAND: bad, SYSCTL_MEMORY_COMMAND: bad}
+        host = analysis_host(FakeRunner(outputs), _reader(MACOS_SOURCES), system="Darwin")
+        assert host["cpu"] == {"model": "Apple M3 Pro"}
+        assert host["ram_gib"] is None
 
 
 class TestGpuMetrics:

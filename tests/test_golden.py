@@ -1,4 +1,4 @@
-"""Golden reports that lock v0.2 behavior before the v0.3 restructuring (PRD §9.9, stage 1).
+"""Golden reports that lock current report behavior across changes (PRD §10.9 stage 1, §9.7).
 
 Regenerate with UPDATE_GOLDEN=1 only when a behavior change is intended, and review the diff.
 """
@@ -16,7 +16,20 @@ import yaml
 from common import schema_errors
 from conftest import FakeRunner, ProjectSpec, build_project, rising_curve
 from generate_report import render_markdown
-from profile_hardware import GPU_SPEC_COMMAND, GPU_USAGE_COMMAND, LSCPU_COMMAND
+from profile_hardware import (
+    GPU_SPEC_COMMAND,
+    GPU_USAGE_COMMAND,
+    LSCPU_COMMAND,
+    MACOS_VERSION,
+    PLATFORM_CPU_COUNT,
+    SYSCTL_CORES_COMMAND,
+    SYSCTL_CPU_COMMAND,
+    SYSCTL_MEMORY_COMMAND,
+    SYSCTL_THREADS_COMMAND,
+    WINDOWS_CPU_NAME,
+    WINDOWS_MEMORY_BYTES,
+    WINDOWS_RELEASE,
+)
 from run_inspection import inspect_project
 from test_analyze_scaling import ScalingProject, _full
 
@@ -29,11 +42,24 @@ GPU = {
     GPU_SPEC_COMMAND: "0, NVIDIA GeForce RTX 4090, 24564, 550.54.14\n",
     GPU_USAGE_COMMAND: "78, 10342\n",
 }
-HOST_COMMANDS = {LSCPU_COMMAND: "CPU(s): 16\nModel name: AMD Ryzen 7 7700X\nCore(s) per socket: 8\nSocket(s): 1\n"}
-HOST_FILES = {
-    "/etc/os-release": 'NAME="Ubuntu"\nVERSION_ID="24.04"\n',
-    "/proc/meminfo": "MemTotal:       65536000 kB\n",
-}
+Host = tuple[str, dict[tuple[str, ...], str], dict[str, str]]
+LINUX: Host = (
+    "Linux",
+    {LSCPU_COMMAND: "CPU(s): 16\nModel name: AMD Ryzen 7 7700X\nCore(s) per socket: 8\nSocket(s): 1\n"},
+    {"/etc/os-release": 'NAME="Ubuntu"\nVERSION_ID="24.04"\n', "/proc/meminfo": "MemTotal:       65536000 kB\n"},
+)
+MACOS: Host = (
+    "Darwin",
+    {SYSCTL_CPU_COMMAND: "Apple M3 Pro\n", SYSCTL_MEMORY_COMMAND: "38654705664\n",
+     SYSCTL_THREADS_COMMAND: "12\n", SYSCTL_CORES_COMMAND: "12\n"},
+    {MACOS_VERSION: "15.1"},
+)
+WINDOWS: Host = (
+    "Windows",
+    {},
+    {WINDOWS_RELEASE: "11", WINDOWS_CPU_NAME: "13th Gen Intel(R) Core(TM) i7-13700K",
+     WINDOWS_MEMORY_BYTES: "34359738368", PLATFORM_CPU_COUNT: "24"},
+)
 
 
 def _val_split_hash(root: Path) -> str:
@@ -105,10 +131,11 @@ YOLO_SCENARIOS: dict[str, tuple[dict, Callable[[Path], None] | None, dict[tuple[
 }
 
 
-def _inspect(root: Path, gpu: dict[tuple[str, ...], str] = NO_GPU) -> dict:
-    """Run with a fixed Linux host, so no value depends on the machine running the tests."""
-    return inspect_project(root, runner=FakeRunner({**HOST_COMMANDS, **gpu}), reader=HOST_FILES.get,
-                           now=lambda: NOW, sleep=lambda _: None, system="Linux")
+def _inspect(root: Path, gpu: dict[tuple[str, ...], str] = NO_GPU, host: Host = LINUX) -> dict:
+    """Run with a fixed host, so no value depends on the machine running the tests."""
+    system, commands, sources = host
+    return inspect_project(root, runner=FakeRunner({**commands, **gpu}), reader=sources.get,
+                           now=lambda: NOW, sleep=lambda _: None, system=system)
 
 
 def _normalize(report: dict) -> dict:
@@ -125,12 +152,12 @@ def _check(name: str, report: dict) -> None:
     json_path, md_path = GOLDEN_DIR / f"{name}.json", GOLDEN_DIR / f"{name}.md"
     if UPDATE:
         GOLDEN_DIR.mkdir(exist_ok=True)
-        json_path.write_text(actual_json)
-        md_path.write_text(actual_md)
+        json_path.write_text(actual_json, encoding="utf-8", newline="\n")
+        md_path.write_text(actual_md, encoding="utf-8", newline="\n")
         return
     assert json_path.exists(), f"missing golden file {json_path.name}; run with UPDATE_GOLDEN=1"
-    assert actual_json == json_path.read_text(), f"{name}.json differs from the golden report"
-    assert actual_md == md_path.read_text(), f"{name}.md differs from the golden report"
+    assert actual_json == json_path.read_text(encoding="utf-8"), f"{name}.json differs from the golden report"
+    assert actual_md == md_path.read_text(encoding="utf-8"), f"{name}.md differs from the golden report"
 
 
 @pytest.mark.parametrize("name", sorted(YOLO_SCENARIOS))
@@ -140,6 +167,33 @@ def test_yolo_report_matches_golden(name: str, tmp_path: Path) -> None:
     if mutate is not None:
         mutate(root)
     _check(name, _inspect(root, gpu))
+
+
+HOST_SCENARIOS: dict[str, tuple[Host, dict[tuple[str, ...], str]]] = {
+    "host_macos": (MACOS, NO_GPU),
+    "host_windows_gpu": (WINDOWS, GPU),
+}
+
+
+@pytest.mark.parametrize("name", sorted(HOST_SCENARIOS))
+def test_host_report_matches_golden(name: str, tmp_path: Path) -> None:
+    host, gpu = HOST_SCENARIOS[name]
+    _check(name, _inspect(build_project(tmp_path / "project", ProjectSpec()), gpu, host))
+
+
+def _host_independent(report: dict) -> dict:
+    gpu_metrics = {"gpu_memory_used", "gpu_compute_activity"}
+    metrics = [m for m in report["metrics"] if m["metric_id"] not in gpu_metrics]
+    uncomputed = [u for u in report["uncomputed"] if u["metric_id"] not in gpu_metrics]
+    return {**report, "devices": report["devices"][1:], "metrics": metrics, "uncomputed": uncomputed}
+
+
+def test_analysis_host_does_not_change_project_results(tmp_path: Path) -> None:
+    project = ScalingProject(tmp_path / "project")
+    _scaling_estimate(project)
+    reports = [_host_independent(_inspect(project.root, gpu, host))
+               for host, gpu in [(LINUX, NO_GPU), (MACOS, NO_GPU), (WINDOWS, GPU)]]
+    assert reports[0] == reports[1] == reports[2]
 
 
 def _scaling_estimate(project: ScalingProject) -> None:
@@ -171,5 +225,6 @@ def test_scaling_report_matches_golden(name: str, tmp_path: Path) -> None:
 
 
 def test_every_golden_file_belongs_to_a_scenario() -> None:
-    expected = {f"{name}.{ext}" for name in [*YOLO_SCENARIOS, *SCALING_SCENARIOS] for ext in ("json", "md")}
+    names = [*YOLO_SCENARIOS, *HOST_SCENARIOS, *SCALING_SCENARIOS]
+    expected = {f"{name}.{ext}" for name in names for ext in ("json", "md")}
     assert {p.name for p in GOLDEN_DIR.iterdir()} == expected

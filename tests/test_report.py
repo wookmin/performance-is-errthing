@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import io
 import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -228,6 +230,18 @@ class TestCli:
         output = tmp_path / "out" / "report.json"
         assert main(["--project", str(make_project()), "--output", str(output), "--gpu-samples", "1"]) == 0
         assert schema_errors("report.schema.json", json.loads(output.read_text())) == []
+
+    def test_markdown_prints_on_a_legacy_console_encoding(self, make_project, monkeypatch) -> None:
+        console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        monkeypatch.setattr(sys, "stdout", console)
+        assert main(["--project", str(make_project(names=("사람", "컵"))), "--gpu-samples", "1"]) == 0
+        console.flush()
+        assert "사람" in console.buffer.getvalue().decode("utf-8")
+
+    def test_output_file_is_utf8(self, make_project, tmp_path: Path) -> None:
+        output = tmp_path / "report.json"
+        assert main(["--project", str(make_project(names=("사람", "컵"))), "--output", str(output), "--gpu-samples", "1"]) == 0
+        assert "사람" in output.read_bytes().decode("utf-8")
 
     def test_invalid_config_exits_with_error(self, make_project, capsys) -> None:
         root = make_project(inspector_config={"version": 1, "unknown": True})

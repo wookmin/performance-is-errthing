@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - `TROUBLESHOOTING.md` for installation problems, error messages, and common report questions, and `SECURITY.md` with private vulnerability reporting.
 - Release tooling: `VERSION`, `scripts/release.sh`, reviewed release notes under `docs/releases/`, and a tag-triggered workflow that verifies the tag and publishes the GitHub Release from those notes.
+- Analysis host details on macOS (CPU or Apple chip name, RAM, thread and core counts via `sysctl`) and Windows (processor name and RAM from the registry and an operating system API). CI now also runs on macOS and Windows.
+
+### Fixed
+
+- On consoles with a legacy encoding, such as cp1252 on Windows, printing a report with non-ASCII class names crashed. Reports are now printed and written as UTF-8.
+- The analysis host's CPU and OS version no longer fall back to values read outside the allowlisted sources.
 
 ## [0.2.4] - 2026-12-06
 

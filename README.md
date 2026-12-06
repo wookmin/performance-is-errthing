@@ -187,8 +187,8 @@ Both files are optional and live in the project root.
 | Task | Object detection |
 | Framework | Ultralytics YOLO (`ultralytics` 8.x) |
 | Data format | YOLO (`data.yaml` + `labels/*.txt`) |
-| Analysis host | macOS and Linux; CPU and RAM details on Linux |
-| GPU metrics | NVIDIA GPUs via `nvidia-smi` |
+| Analysis host | Linux, macOS, and Windows, with or without a GPU; CPU and RAM details on all three (tested in CI) |
+| GPU metrics | NVIDIA GPUs via `nvidia-smi` on Linux and Windows |
 | Python | 3.10, 3.11, 3.12, 3.13 (tested in CI) |
 
 Pose estimation, segmentation, other accelerators, and other frameworks are not supported yet.
@@ -197,7 +197,7 @@ Pose estimation, segmentation, other accelerators, and other frameworks are not 
 
 - Paths that resolve outside the project root, through absolute paths, `..`, or symbolic links, are never read.
 - Hidden files and directories (such as `.env` or `.aws/`) and credential files are never read.
-- Only an allowlist of exact commands (`nvidia-smi` queries, `lscpu`, `nvcc --version`) may run, without a shell and with a timeout.
+- Only an allowlist of exact commands (`nvidia-smi` queries, `lscpu`, `sysctl` queries on macOS, `nvcc --version`) may run, without a shell and with a timeout. On Windows, CPU and memory details come from the registry and an operating system API, without running any command.
 - Validation errors never echo input values, and the report never contains absolute paths.
 
 ## Documentation

@@ -218,7 +218,7 @@ def is_exact_version(version: str | None) -> bool:
 def schema_registry() -> Any:
     from referencing import Registry, Resource
 
-    schemas = [json.loads(p.read_text()) for p in sorted(SCHEMA_DIR.glob("*.schema.json"))]
+    schemas = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(SCHEMA_DIR.glob("*.schema.json"))]
     return Registry().with_resources((s["$id"], Resource.from_contents(s)) for s in schemas)
 
 
@@ -231,7 +231,7 @@ def schema_errors(schema_file: str, instance: Any) -> list[str]:
     if "registry" not in inspect.signature(Draft202012Validator).parameters:
         raise SystemExit(JSONSCHEMA_HINT)
 
-    schema = json.loads((SCHEMA_DIR / schema_file).read_text())
+    schema = json.loads((SCHEMA_DIR / schema_file).read_text(encoding="utf-8"))
     validator = Draft202012Validator(schema, registry=schema_registry(), format_checker=FormatChecker())
     return [
         f"{'/'.join(str(p) for p in error.absolute_path) or '<root>'}: {_describe_error(error)}"

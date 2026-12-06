@@ -1,0 +1,58 @@
+# performance-is-errthing <tool-version> report
+
+Primary metric: `box_map50_95`; secondary: `box_map50`.
+
+## System Profile
+
+| Role | Source | Details |
+|---|---|---|
+| analysis_host | DETECTED | Windows 11; 13th Gen Intel(R) Core(TM) i7-13700K; NVIDIA GeForce RTX 4090; 32.0 GiB RAM |
+| training_device | DECLARED | cuda:0 |
+| deployment_device | UNKNOWN | not specified in inspector.yaml |
+
+## Metrics
+
+| Metric | Value | Status | Comparability | Source |
+|---|---|---|---|---|
+| box_map50_95 | 82.0% | MEASURED | N/A | runs/detect/train/results.csv |
+| box_map50 | 95.0% | MEASURED | N/A | runs/detect/train/results.csv |
+| training_convergence | MET | MEASURED | N/A | runs/detect/train/results.csv |
+| data_sufficiency | — | UNKNOWN | N/A | no scaling_runs.yaml with runs at several data scales |
+| gpu_memory_used | 10.10 GiB | MEASURED | N/A | nvidia-smi |
+| gpu_compute_activity | 78.0% | MEASURED | N/A | nvidia-smi |
+| throughput | — | UNKNOWN | N/A | no throughput_measurements in inspector.yaml |
+| runtime_compatibility | ultralytics_supported_range: SUPPORTED, torch_meets_ultralytics_minimum: SUPPORTED, operators: UNVERIFIED | MEASURED | N/A | uv.lock |
+
+## Data Profile
+
+Source: `data.yaml`
+Validation split hash: `sha256:5199fad4d21e0f9cf897b7369a47dbc546766fca48763e7ac4cf2b2034652d68`
+
+| Split | Images | Labels | Empty | Malformed |
+|---|---|---|---|---|
+| train | 4 | 4 | 1 | 0 |
+| val | 2 | 2 | 0 | 0 |
+
+Instances per class: person: 4, cup: 2
+
+## Training
+
+Convergence: **MET** — over the last 10 epochs: improvement on previous best 0.0pp, rise within window 0.0pp (threshold 0.2pp for both), slope +0.00pp/epoch.
+
+## Observations
+
+### [INFO] empty_labels
+- Observed: 1 label file(s) are empty.
+- Possible causes: intentional background images; annotations missing for these images
+- Verify by: confirm that empty label files are intended as background
+
+## Not Computed
+
+- `data_sufficiency`: no scaling_runs.yaml with runs at several data scales. Needs: scaling_runs.yaml listing training runs at min_sizes (default 4) or more data scales, trained under identical conditions and evaluated on one fixed evaluation split
+- `throughput`: no throughput_measurements in inspector.yaml. Needs: throughput_measurements in inspector.yaml (and throughput_baselines for a comparison)
+
+## Notes
+
+- utilization.gpu is the fraction of the sampling period during which one or more GPU kernels were executing. It does not represent efficiency relative to peak compute.
+- High memory utilization does not by itself indicate good performance.
+- Gaps are reported in percentage points (accuracy) or fps (throughput) and only when evaluation conditions match. They are never expressed as a ratio of the baseline.

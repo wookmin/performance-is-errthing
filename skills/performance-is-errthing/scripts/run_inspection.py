@@ -10,6 +10,7 @@ The project is never modified. --output writes the JSON report to the given path
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import sys
 import time
@@ -134,6 +135,13 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _use_utf8_stdout() -> None:
+    """Print the report as UTF-8 even when the console uses a legacy encoding, such as cp1252 on Windows."""
+    encoding = (getattr(sys.stdout, "encoding", None) or "").lower().replace("-", "")
+    if encoding != "utf8" and isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     if not args.project.is_dir():
@@ -159,7 +167,8 @@ def main(argv: list[str] | None = None) -> int:
     serialized = json.dumps(report, indent=2, ensure_ascii=False)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(serialized + "\n")
+        args.output.write_text(serialized + "\n", encoding="utf-8")
+    _use_utf8_stdout()
     print(serialized if args.json else render_markdown(report))
     return 0
 

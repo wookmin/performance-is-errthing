@@ -2,7 +2,7 @@
 name: performance-is-errthing
 description: Read-only, evidence-based performance diagnostics for Ultralytics YOLO object detection projects. Reports accuracy (mAP50-95, mAP50), training convergence, dataset profile and train/val leakage, GPU memory and activity, throughput, and runtime compatibility, and compares against a baseline only when evaluation conditions match. Use when the user asks how well their YOLO or computer vision model is performing, whether training converged, whether their dataset has problems or leakage, how their hardware is being used, or what limits their model's performance.
 license: MIT
-compatibility: Requires Python 3.10+ with PyYAML and jsonschema 4.18+. Full hardware detection requires Linux and nvidia-smi.
+compatibility: Requires Python 3.10+ with PyYAML and jsonschema 4.18+. Runs on Linux, macOS, and Windows, with or without a GPU; GPU metrics require nvidia-smi.
 argument-hint: "[project-dir]"
 metadata:
   version: "0.2.4"
