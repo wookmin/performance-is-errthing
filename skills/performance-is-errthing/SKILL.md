@@ -36,7 +36,7 @@ Diagnose an AI project's performance from the evidence it already contains. A Py
    - If it exits with `ModuleNotFoundError` or a "requires PyYAML/jsonschema" message, tell the user to run `pip install -r "${CLAUDE_SKILL_DIR}/scripts/requirements.txt"`. Do not install it yourself unless they ask.
    - Exit code 2 means invalid input (for example an invalid `inspector.yaml`); show the error to the user. Exit code 3 is a bug in this skill; report it as one.
 
-3. **Present the report.** Show the Markdown output, then explain it in the user's language. Read [references/interpreting-results.md](references/interpreting-results.md) before explaining metrics, statuses, or comparability for the first time.
+3. **Present the report.** Show the Markdown output, including the Training Progress bar exactly as printed, then explain it in the user's language. Read [references/interpreting-results.md](references/interpreting-results.md) before explaining metrics, statuses, or comparability for the first time.
 
 4. **Explain what was not computed.** For each item under "Not Computed", say what input would make it computable. If the user wants baselines, throughput comparison, or device information, point them to [references/configuration.md](references/configuration.md) for `inspector.yaml`.
 

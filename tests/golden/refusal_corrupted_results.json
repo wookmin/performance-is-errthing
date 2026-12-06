@@ -199,7 +199,15 @@
       "verification": "confirm that empty label files are intended as background"
     }
   ],
-  "schema_version": "0.2.0",
+  "progress": {
+    "training": {
+      "reason": "results.csv line 2 has a non-numeric value",
+      "required_inputs": [
+        "an Ultralytics results.csv for the analyzed run with the primary metric column filled"
+      ]
+    }
+  },
+  "schema_version": "0.3.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

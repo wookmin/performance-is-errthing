@@ -287,7 +287,25 @@
       "verification": "remove unused classes or collect examples for them"
     }
   ],
-  "schema_version": "0.2.0",
+  "progress": {
+    "training": {
+      "best": {
+        "epoch": 2,
+        "value": 0.417426
+      },
+      "best_is_last_epoch": false,
+      "convergence": "UNKNOWN",
+      "epochs_logged": 3,
+      "gain_pp": 8.3485,
+      "metric_id": "box_map50_95",
+      "source": "runs/n120_o0_s0/results.csv",
+      "start": {
+        "epoch": 1,
+        "value": 0.333941
+      }
+    }
+  },
+  "schema_version": "0.3.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

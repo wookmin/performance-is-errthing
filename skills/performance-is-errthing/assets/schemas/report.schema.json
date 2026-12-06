@@ -6,10 +6,19 @@
   "type": "object",
   "required": ["schema_version", "tool", "generated_at", "config", "devices", "metrics", "observations", "uncomputed"],
   "additionalProperties": false,
-  "if": { "required": ["data_profile"], "properties": { "data_profile": { "type": "null" } } },
-  "then": { "required": ["data_profile_unavailable"] },
+  "allOf": [
+    {
+      "if": { "required": ["data_profile"], "properties": { "data_profile": { "type": "null" } } },
+      "then": { "required": ["data_profile_unavailable"] }
+    },
+    {
+      "description": "Reports from 0.3.0 on always carry the progress section; 0.2.0 reports predate it.",
+      "if": { "properties": { "schema_version": { "const": "0.3.0" } } },
+      "then": { "required": ["progress"] }
+    }
+  ],
   "properties": {
-    "schema_version": { "const": "0.2.0" },
+    "schema_version": { "enum": ["0.2.0", "0.3.0"] },
     "tool": {
       "type": "object",
       "required": ["name", "version"],
@@ -56,6 +65,17 @@
       "description": "Power-law fit behind data_sufficiency (PRD §8.6). Null when the project has no scaling_runs.yaml.",
       "oneOf": [{ "$ref": "#/$defs/data_scaling" }, { "type": "null" }]
     },
+    "progress": {
+      "type": "object",
+      "description": "Values behind the progress bars (PRD §9). Each bar is either drawn from evidence or explains what is missing.",
+      "required": ["training"],
+      "additionalProperties": false,
+      "properties": {
+        "training": {
+          "oneOf": [{ "$ref": "#/$defs/training_progress" }, { "$ref": "#/$defs/unavailable" }]
+        }
+      }
+    },
     "leakage_findings": {
       "type": "array",
       "items": { "$ref": "#/$defs/finding" }
@@ -85,6 +105,40 @@
     }
   },
   "$defs": {
+    "unavailable": {
+      "type": "object",
+      "required": ["reason", "required_inputs"],
+      "additionalProperties": false,
+      "properties": {
+        "reason": { "type": "string", "minLength": 1 },
+        "required_inputs": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+      }
+    },
+    "epoch_value": {
+      "type": "object",
+      "required": ["epoch", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "epoch": { "type": "integer", "minimum": 1 },
+        "value": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "training_progress": {
+      "type": "object",
+      "description": "Training bar from one run's results.csv (PRD §9.2). start is the first logged epoch, not performance before training.",
+      "required": ["metric_id", "source", "start", "best", "gain_pp", "epochs_logged", "convergence", "best_is_last_epoch"],
+      "additionalProperties": false,
+      "properties": {
+        "metric_id": { "$ref": "#/$defs/accuracy_metric_id" },
+        "source": { "type": "string", "minLength": 1 },
+        "start": { "$ref": "#/$defs/epoch_value" },
+        "best": { "$ref": "#/$defs/epoch_value" },
+        "gain_pp": { "type": "number", "minimum": 0, "maximum": 100 },
+        "epochs_logged": { "type": "integer", "minimum": 1 },
+        "convergence": { "enum": ["MET", "NOT_MET", "UNKNOWN"] },
+        "best_is_last_epoch": { "type": "boolean" }
+      }
+    },
     "ratio": { "type": "number", "minimum": 0, "maximum": 1 },
     "exact_version": {
       "type": "string",

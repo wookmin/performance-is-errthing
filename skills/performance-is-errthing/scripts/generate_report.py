@@ -226,6 +226,7 @@ def build_report(
     generated_at: datetime,
     data_profile_reason: str | None = None,
     data_scaling: dict[str, Any] | None = None,
+    progress: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     unavailable = (
         {"data_profile_unavailable": {
@@ -244,6 +245,7 @@ def build_report(
         "data_profile": data_profile,
         **unavailable,
         "data_scaling": data_scaling,
+        "progress": progress or {"training": {"reason": "not evaluated", "required_inputs": ["a training run"]}},
         "leakage_findings": findings,
         "observations": build_observations(metrics, data_profile, findings, runs),
         "notes": list(NOTES),
@@ -380,6 +382,38 @@ def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> lis
     return rows
 
 
+BAR_WIDTH = 40
+
+
+def progress_bar(start: float, best: float) -> str:
+    """A fixed-width bar on the metric's 0–100% axis: ▓ up to the first epoch, █ for the gain, ░ for the rest."""
+    start_cells = min(BAR_WIDTH, max(0, round(start * BAR_WIDTH)))
+    best_cells = min(BAR_WIDTH, max(start_cells, round(best * BAR_WIDTH)))
+    return "▓" * start_cells + "█" * (best_cells - start_cells) + "░" * (BAR_WIDTH - best_cells)
+
+
+def _progress_rows(progress: dict[str, Any]) -> list[str]:
+    training = progress["training"]
+    if "reason" in training:
+        return [f"Training bar not drawn: {training['reason']}. Needs: {'; '.join(training['required_inputs'])}"]
+    start, best = training["start"], training["best"]
+    rows = [
+        f"`{training['metric_id']}` · `{training['source']}`",
+        "",
+        "```text",
+        (f"first epoch {start['value'] * 100:.1f}% → best {best['value'] * 100:.1f}% "
+        f"(epoch {best['epoch']} of {training['epochs_logged']}, {_signed(training['gain_pp'])}pp)"),
+        f"0% {progress_bar(start['value'], best['value'])} 100%",
+        "```",
+        "",
+        (f"▓ value after the first logged epoch (epoch {start['epoch']}) · █ gain from further training · "
+        f"convergence: {training['convergence']}"),
+    ]
+    if training["best_is_last_epoch"]:
+        rows.append("- The best epoch is the last logged epoch; accuracy may still rise with more epochs.")
+    return rows
+
+
 def _observation_rows(observations: list[dict[str, Any]]) -> list[str]:
     if not observations:
         return ["No rule-based observations."]
@@ -405,6 +439,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "",
         "## System Profile", "", *_device_rows(report["devices"]), "",
         "## Metrics", "", *_metric_rows(report["metrics"]), "",
+        "## Training Progress", "", *_progress_rows(report["progress"]), "",
         "## Data Profile", "", *_data_rows(report.get("data_profile"), report.get("leakage_findings", []), report.get("data_profile_unavailable")), "",
         "## Training", "", *_training_rows(report["metrics"]), "",
         *(["## Data Saturation", "", *_scaling_rows(report["metrics"], report["data_scaling"]), ""]

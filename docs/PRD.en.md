@@ -681,10 +681,11 @@ Every metric value is recorded with its definition.
 
 1. **System Profile** — specifications and sources for each device role
 2. **Metrics Table** — value, status, comparability, source
-3. **Data Profile** — split composition, class distribution, leakage check results
-4. **Training Summary** — training curves and convergence judgment
-5. **Bottleneck Analysis** — written in the order: observed facts → possible causes → verification experiments → expected effect (only when evidence exists)
-6. **Uncomputed Items** — `UNKNOWN` items and the inputs required to compute them
+3. **Training Progress** — the first-epoch-to-best-epoch bar, and the inputs needed for any bar not drawn (v0.3, [9.2](#92-training-bar))
+4. **Data Profile** — split composition, class distribution, leakage check results
+5. **Training Summary** — training curves and convergence judgment
+6. **Bottleneck Analysis** — written in the order: observed facts → possible causes → verification experiments → expected effect (only when evidence exists)
+7. **Uncomputed Items** — `UNKNOWN` items and the inputs required to compute them
 
 ---
 

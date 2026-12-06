@@ -37,6 +37,16 @@ Accuracy comes from the run's `results.csv`, so it was computed on the split rec
 
 If the primary metric was overridden in `inspector.yaml`, the report says so; mention it.
 
+## Training progress
+
+The Training Progress bar (JSON `progress.training`) shows the primary metric on its 0–100% axis for the analyzed run. `▓` reaches the value after the first logged epoch, and `█` adds the gain up to the best epoch.
+
+- Call the start "the value after the first epoch", never "performance before training". Ultralytics logs begin after epoch 1, so most of the early learning is already inside `▓`.
+- The gain is `best − first epoch` in pp. Quote it as given; it says how much later epochs added, not how good the model is.
+- The empty part of the bar runs to 100% of the metric's scale. It is not a target and not a gap to anything reachable; never describe it as "remaining potential".
+- `convergence` repeats the training convergence result. When the best epoch is the last logged epoch, say accuracy may still rise with more epochs.
+- If the bar is not drawn, relay the reason and the required input.
+
 ## Data saturation
 
 The `data_scaling` section (Markdown: Data Saturation) explains `data_sufficiency`. Relay, in this order:
@@ -61,6 +71,7 @@ The report separates three roles. Never assume one is another.
 
 | Don't | Do |
 |---|---|
+| "Training took the model 82% of the way." | "box_map50_95 went from 30.0% after the first epoch to 82.0% at epoch 14, a gain of 52.0pp." |
 | "Your model reaches 96.2% of its potential." | "box_map50_95 is 82.0%; the baseline is 85.2%; the gap is −3.2pp." |
 | "GPU utilization is 78%, so the GPU is 78% efficient." | "A kernel was running 78% of the sampled time. That does not measure efficiency." |
 | "Data sufficiency is low." | "Data sufficiency could not be computed; it needs results at several data scales." |

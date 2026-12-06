@@ -246,7 +246,25 @@
       "verification": "confirm that empty label files are intended as background"
     }
   ],
-  "schema_version": "0.2.0",
+  "progress": {
+    "training": {
+      "best": {
+        "epoch": 14,
+        "value": 0.95
+      },
+      "best_is_last_epoch": false,
+      "convergence": "MET",
+      "epochs_logged": 30,
+      "gain_pp": 52.0,
+      "metric_id": "box_map50",
+      "source": "runs/detect/train/results.csv",
+      "start": {
+        "epoch": 1,
+        "value": 0.43
+      }
+    }
+  },
+  "schema_version": "0.3.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

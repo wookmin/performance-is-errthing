@@ -23,6 +23,17 @@ Primary metric: `box_map50_95`; secondary: `box_map50`.
 | throughput | — | UNKNOWN | N/A | no throughput_measurements in inspector.yaml |
 | runtime_compatibility | ultralytics_supported_range: SUPPORTED, torch_meets_ultralytics_minimum: SUPPORTED, operators: UNVERIFIED | MEASURED | N/A | uv.lock |
 
+## Training Progress
+
+`box_map50_95` · `runs/detect/train/results.csv`
+
+```text
+first epoch 30.0% → best 82.0% (epoch 14 of 30, +52.0pp)
+0% ▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████░░░░░░░ 100%
+```
+
+▓ value after the first logged epoch (epoch 1) · █ gain from further training · convergence: MET
+
 ## Data Profile
 
 Dataset could not be profiled: dataset path in data.yaml is outside the project root. Needs: a dataset YAML with train, val and names inside the project directory, referenced by the run's args.yaml data path or the only such YAML in the project

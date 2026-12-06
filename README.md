@@ -139,6 +139,13 @@ Exit codes: `0` success, `2` invalid arguments or configuration, `3` internal sc
 | gpu_compute_activity | 78.0%                                     | MEASURED  | N/A             |
 ```
 
+A training bar shows how far training moved the primary metric, from the value after the first epoch (`▓`) to the best epoch (`█`), on the metric's 0–100% axis:
+
+```
+first epoch 30.0% → best 82.0% (epoch 14 of 30, +52.0pp)
+0% ▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████░░░░░░░ 100%
+```
+
 Each report also contains a dataset profile, train/val leakage findings, device profiles, and observations written as **fact → possible causes → how to verify**:
 
 ```

@@ -22,12 +22,15 @@ from typing import Any
 from analyze_dataset import DatasetAnalysis, analyze_dataset
 from analyze_scaling import analyze_scaling
 from analyze_training import (
+    ACCURACY_COLUMNS,
+    TRAINING_PROGRESS_INPUTS,
     accuracy_metrics,
     convergence_metric,
     read_results_csv,
     recorded_split_hash,
     runtime_compatibility_metric,
     throughput_metric,
+    training_progress,
 )
 from common import (
     PRIMARY_METRIC_DEFAULT,
@@ -63,23 +66,38 @@ def _dataset(scan: ProjectScan) -> DatasetAnalysis:
     return analyze_dataset(scan.root, scan.data_yaml, session_pattern=pattern)
 
 
-def _training_metrics(scan: ProjectScan, primary: str) -> list[dict[str, Any]]:
+def _training_unavailable(reason: str) -> dict[str, Any]:
+    return {"reason": reason, "required_inputs": list(TRAINING_PROGRESS_INPUTS)}
+
+
+def _training(scan: ProjectScan, primary: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Accuracy and convergence metrics, and the training bar, from the selected run's results.csv."""
     if scan.run is None:
         reason = "no results.csv from a training run found in the project"
-        return [unknown("box_map50_95", "ratio", reason), unknown("box_map50", "ratio", reason),
-                unknown("training_convergence", "state", reason)]
-    try:
-        rows = read_results_csv(scan.run.results_csv)
-    except ValueError as error:
-        reason = str(error)
-        return [unknown("box_map50_95", "ratio", reason), unknown("box_map50", "ratio", reason),
-                unknown("training_convergence", "state", reason)]
+    else:
+        try:
+            rows = read_results_csv(scan.run.results_csv)
+            reason = ""
+        except ValueError as error:
+            reason = str(error)
+    if scan.run is None or reason:
+        metrics = [unknown("box_map50_95", "ratio", reason), unknown("box_map50", "ratio", reason),
+                   unknown("training_convergence", "state", reason)]
+        return metrics, _training_unavailable(reason)
+
     params = {**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})}
     source = relpath(scan.run.results_csv, scan.root)
-    return [
+    convergence = convergence_metric(rows, primary, params, source)
+    metrics = [
         *accuracy_metrics(scan, rows, primary, recorded_split_hash(scan), scan.config.get("baselines", [])),
-        convergence_metric(rows, primary, params, source),
+        convergence,
     ]
+    state = convergence["value"] if convergence["status"] == "MEASURED" else "UNKNOWN"
+    progress = training_progress(rows, primary, source, state)
+    if progress is None:
+        column = ACCURACY_COLUMNS[primary]
+        return metrics, _training_unavailable(f"primary metric column '{column}' is missing or empty in results.csv")
+    return metrics, progress
 
 
 def inspect_project(
@@ -99,8 +117,9 @@ def inspect_project(
     scaling = analyze_scaling(scan.root)
     memory, activity = gpu_metrics(runner, samples=gpu_samples, interval=gpu_interval, now=now, sleep=sleep)
 
+    training_metrics, training_bar = _training(scan, config["primary_metric"])
     metrics = [
-        *_training_metrics(scan, config["primary_metric"]),
+        *training_metrics,
         scaling.metric,
         memory,
         activity,
@@ -120,6 +139,7 @@ def inspect_project(
         data_profile_reason=dataset.reason,
         findings=dataset.findings,
         data_scaling=scaling.details,
+        progress={"training": training_bar},
         runs={"count": scan.run_count, "selected": relpath(scan.run.results_csv, scan.root) if scan.run else None},
         generated_at=now(),
     )

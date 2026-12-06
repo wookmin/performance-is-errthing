@@ -19,6 +19,7 @@ VAL_LOSS_COLUMNS = ("val/box_loss", "val/cls_loss", "val/dfl_loss")
 THROUGHPUT_CONDITIONS = ("device", "imgsz", "precision", "batch", "includes_pre_post")
 SUPPORTED_ULTRALYTICS_MAJOR = 8
 TORCH_MINIMUM = (1, 8)
+TRAINING_PROGRESS_INPUTS = ("an Ultralytics results.csv for the analyzed run with the primary metric column filled",)
 
 Row = dict[str, float | None]
 
@@ -258,6 +259,28 @@ def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], so
         state,
         provenance={"source": source, "method": "window_max_improvement_and_rise", "conditions": conditions},
     )
+
+
+def training_progress(rows: list[Row], primary: str, source: str, convergence: str) -> dict[str, Any] | None:
+    """First logged and best values of the primary metric for the training bar (PRD §9.2); None without values."""
+    column = ACCURACY_COLUMNS[primary]
+    logged = [(index, row[column]) for index, row in enumerate(rows) if row.get(column) is not None]
+    best = _best_index(rows, column)
+    if not logged or best is None:
+        return None
+    first_index, first_value = logged[0]
+    best_value = rows[best][column]
+    assert first_value is not None and best_value is not None
+    return {
+        "metric_id": primary,
+        "source": source,
+        "start": {"epoch": _epoch(rows[first_index], first_index), "value": first_value},
+        "best": {"epoch": _epoch(rows[best], best), "value": best_value},
+        "gain_pp": round(100 * (best_value - first_value), 4),
+        "epochs_logged": len(rows),
+        "convergence": convergence,
+        "best_is_last_epoch": best == len(rows) - 1,
+    }
 
 
 def _version_tuple(version: str) -> tuple[int, ...]:

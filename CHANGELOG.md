@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - `TROUBLESHOOTING.md` for installation problems, error messages, and common report questions, and `SECURITY.md` with private vulnerability reporting.
 - Release tooling: `VERSION`, `scripts/release.sh`, reviewed release notes under `docs/releases/`, and a tag-triggered workflow that verifies the tag and publishes the GitHub Release from those notes.
+- Training progress bar: the report's new `progress.training` section and a Training Progress section in Markdown show the primary metric from the first logged epoch to the best epoch, with the gain in pp, the convergence result, and whether the best epoch is the last. The report `schema_version` is now `0.3.0`; the section is an addition, so 0.2.0 reports still validate.
 - Analysis host details on macOS (CPU or Apple chip name, RAM, thread and core counts via `sysctl`) and Windows (processor name and RAM from the registry and an operating system API). CI now also runs on macOS and Windows.
 
 ### Fixed

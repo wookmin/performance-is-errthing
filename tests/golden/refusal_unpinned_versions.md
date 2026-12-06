@@ -23,6 +23,17 @@ Primary metric: `box_map50_95`; secondary: `box_map50`.
 | throughput | — | UNKNOWN | N/A | no throughput_measurements in inspector.yaml |
 | runtime_compatibility | — | UNKNOWN | N/A | no exact ultralytics or torch version declared in a lockfile, pinned requirements, or project virtualenv |
 
+## Training Progress
+
+`box_map50_95` · `runs/detect/train/results.csv`
+
+```text
+first epoch 30.0% → best 82.0% (epoch 14 of 30, +52.0pp)
+0% ▓▓▓▓▓▓▓▓▓▓▓▓█████████████████████░░░░░░░ 100%
+```
+
+▓ value after the first logged epoch (epoch 1) · █ gain from further training · convergence: MET
+
 ## Data Profile
 
 Source: `data.yaml`
