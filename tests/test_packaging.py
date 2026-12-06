@@ -40,12 +40,27 @@ def test_versions_are_consistent() -> None:
         "marketplace.json plugin": marketplace["plugins"][0]["version"],
         "SKILL.md metadata": _frontmatter()["metadata"]["version"],
         "common.TOOL_VERSION": TOOL_VERSION,
+        "VERSION": (REPO / "VERSION").read_text().strip(),
     }
     assert len(set(versions.values())) == 1, versions
 
 
 def test_changelog_has_entry_for_current_version() -> None:
     assert f"## [{TOOL_VERSION}]" in (REPO / "CHANGELOG.md").read_text()
+
+
+def test_changelog_keeps_an_unreleased_section() -> None:
+    assert "## [Unreleased]" in (REPO / "CHANGELOG.md").read_text()
+
+
+def test_readme_names_current_release() -> None:
+    assert f"**Current release:** {TOOL_VERSION} " in (REPO / "README.md").read_text()
+
+
+def test_reviewed_release_notes_exist_for_current_version() -> None:
+    notes = REPO / "docs" / "releases" / TOOL_VERSION / "release-notes.md"
+    assert notes.is_file(), notes
+    assert notes.read_text().strip()
 
 
 def test_skill_is_in_default_plugin_skills_directory() -> None:
