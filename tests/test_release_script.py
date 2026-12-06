@@ -24,7 +24,7 @@ def _git(cwd: Path, *args: str) -> str:
 
 def _release(cwd: Path, version: str) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, **GIT_ENV, "RELEASE_SKIP_CHECKS": "1"}
-    return subprocess.run(["bash", "scripts/release.sh", version], cwd=cwd, capture_output=True, text=True, env=env)
+    return subprocess.run(["bash", "scripts/release.sh", version], check=False, cwd=cwd, capture_output=True, text=True, env=env)
 
 
 @pytest.fixture
