@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `TROUBLESHOOTING.md` for installation problems, error messages, and common report questions, and `SECURITY.md` with private vulnerability reporting.
+- Release tooling: `VERSION`, `scripts/release.sh`, reviewed release notes under `docs/releases/`, and a tag-triggered workflow that verifies the tag and publishes the GitHub Release from those notes.
+
 ## [0.2.4] - 2026-12-06
 
 ### Fixed

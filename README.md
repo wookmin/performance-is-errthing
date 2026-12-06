@@ -208,11 +208,13 @@ Pose estimation, segmentation, other accelerators, and other frameworks are not 
 | [Configuration](skills/performance-is-errthing/references/configuration.md) | `inspector.yaml` and `scaling_runs.yaml` reference |
 | [Product requirements](docs/PRD.en.md) ([한국어](docs/PRD.md)) | Design, policies, and acceptance criteria |
 | Schemas | [Report](skills/performance-is-errthing/assets/schemas/report.schema.json) · [Device](skills/performance-is-errthing/assets/schemas/hardware.schema.json) · [Configuration](skills/performance-is-errthing/assets/schemas/inspector-config.schema.json) · [Scaling runs](skills/performance-is-errthing/assets/schemas/scaling-runs.schema.json) |
-| [Changelog](CHANGELOG.md) | Release history |
+| [Troubleshooting](TROUBLESHOOTING.md) | Installation problems, error messages, and common report questions |
+| [Changelog](CHANGELOG.md) · [Release notes](docs/releases) | Release history |
+| [Security policy](SECURITY.md) | Supported versions and private vulnerability reporting |
 
 ## Contributing
 
-Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, test requirements, and release process.
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the development setup, test requirements, documentation rules, and release process. Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

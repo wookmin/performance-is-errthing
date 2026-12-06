@@ -4,6 +4,7 @@
 
 ```
 .claude-plugin/                 Plugin and marketplace manifests
+.github/                        CI and release workflows, issue and PR templates, Dependabot
 skills/performance-is-errthing/ The skill (Agent Skills format)
 ├── SKILL.md                    Entry point and instructions for Claude
 ├── scripts/                    Python collection and computation (run_inspection.py is the entry point)
@@ -11,6 +12,9 @@ skills/performance-is-errthing/ The skill (Agent Skills format)
 └── assets/schemas/             JSON Schemas for the report, devices, and inspector.yaml
 tests/                          pytest suite; fixtures are generated per test in conftest.py
 docs/                           Product requirements (EN/KO)
+docs/releases/<version>/        Reviewed release notes, published as the GitHub Release body
+scripts/release.sh              Version bump, changelog dating, release commit and tag
+VERSION                         The current version
 ```
 
 The skill directory must stay self-contained: it is copied as-is when installed as a personal skill.
@@ -45,19 +49,35 @@ Coverage must stay at or above 80%. New behavior starts with a failing test.
 
 Changes must keep the rules in [docs/PRD.en.md](docs/PRD.en.md): read-only execution, no composite score, `UNKNOWN` with a reason instead of a guess, and gaps only under matching conditions. If a change needs a new report field, update `report.schema.json` and its tests first.
 
+## Documentation
+
+| Document | Update when |
+|---|---|
+| `CHANGELOG.md` | Every user-visible change, under `## [Unreleased]`, in the same pull request |
+| `README.md` | Installation, options, metrics, or supported environments change |
+| `skills/performance-is-errthing/references/` | Report fields, statuses, or configuration change (Claude reads these) |
+| `TROUBLESHOOTING.md` | A user-facing error message or a common question appears |
+| `docs/PRD.en.md`, `docs/PRD.md` | Policies or acceptance criteria change; keep both languages in step |
+| `docs/releases/<version>/release-notes.md` | Before each release |
+| `SECURITY.md` | The supported version line changes |
+
 ## Versioning and releases
 
-The project follows [Semantic Versioning](https://semver.org/). The version appears in five places, and `tests/test_packaging.py` fails if they disagree:
+The project follows [Semantic Versioning](https://semver.org/). `VERSION` holds the current version, and `scripts/release.sh` keeps these fields in step with it; `tests/test_packaging.py` fails if any disagree:
 
+- `VERSION`
 - `.claude-plugin/plugin.json` → `version`
 - `.claude-plugin/marketplace.json` → `metadata.version` and `plugins[0].version`
 - `skills/performance-is-errthing/SKILL.md` → `metadata.version`
 - `skills/performance-is-errthing/scripts/common.py` → `TOOL_VERSION`
+- `README.md` → the "Current release" line
 
 To release:
 
-1. Update all five version fields.
-2. Move the `Unreleased` changes in `CHANGELOG.md` under the new version with today's date.
-3. Commit as `chore: release vX.Y.Z`, then tag `vX.Y.Z`.
+1. On `main`, make sure `CHANGELOG.md` lists the changes under `## [Unreleased]`, and write reviewed release notes at `docs/releases/X.Y.Z/release-notes.md`. Commit both.
+2. Run `scripts/release.sh X.Y.Z`. It checks for a clean `main`, the notes, and unreleased changes; bumps every version field; dates the changelog entry; runs ruff, mypy, and pytest; makes the `chore: release vX.Y.Z` commit; and creates an annotated tag.
+3. Push with `git push origin main vX.Y.Z`. The [release workflow](.github/workflows/release.yml) verifies the tag format, that the tagged commit equals `origin/main`, that `VERSION` matches the tag, and that the notes exist, runs the checks again, and creates the GitHub Release from the reviewed notes. Tags with a pre-release suffix (`-rc.1`) become pre-releases.
+
+Published tags and GitHub Releases are immutable. Never move or re-tag a published version; ship a new patch version instead.
 
 A change to `report.schema.json` that rejects previously valid reports is a breaking change; bump `SCHEMA_VERSION` along with the major version (or the minor version while below 1.0).
