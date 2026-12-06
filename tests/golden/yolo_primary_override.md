@@ -6,7 +6,7 @@ Primary metric: `box_map50` (overridden in inspector.yaml); secondary: `box_map5
 
 | Role | Source | Details |
 |---|---|---|
-| analysis_host | DETECTED | Linux 27.0.0; arm; no NVIDIA GPU detected |
+| analysis_host | DETECTED | Ubuntu 24.04; AMD Ryzen 7 7700X; no NVIDIA GPU detected; 62.5 GiB RAM |
 | training_device | DECLARED | cuda:0 |
 | deployment_device | UNKNOWN | not specified in inspector.yaml |
 

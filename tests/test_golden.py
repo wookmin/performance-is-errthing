@@ -16,7 +16,7 @@ import yaml
 from common import schema_errors
 from conftest import FakeRunner, ProjectSpec, build_project, rising_curve
 from generate_report import render_markdown
-from profile_hardware import GPU_SPEC_COMMAND, GPU_USAGE_COMMAND
+from profile_hardware import GPU_SPEC_COMMAND, GPU_USAGE_COMMAND, LSCPU_COMMAND
 from run_inspection import inspect_project
 from test_analyze_scaling import ScalingProject, _full
 
@@ -24,14 +24,20 @@ GOLDEN_DIR = Path(__file__).parent / "golden"
 UPDATE = os.environ.get("UPDATE_GOLDEN") == "1"
 NOW = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
 TOOL_VERSION_PLACEHOLDER = "<tool-version>"
-GPU = FakeRunner({
+NO_GPU: dict[tuple[str, ...], str] = {}
+GPU = {
     GPU_SPEC_COMMAND: "0, NVIDIA GeForce RTX 4090, 24564, 550.54.14\n",
     GPU_USAGE_COMMAND: "78, 10342\n",
-})
+}
+HOST_COMMANDS = {LSCPU_COMMAND: "CPU(s): 16\nModel name: AMD Ryzen 7 7700X\nCore(s) per socket: 8\nSocket(s): 1\n"}
+HOST_FILES = {
+    "/etc/os-release": 'NAME="Ubuntu"\nVERSION_ID="24.04"\n',
+    "/proc/meminfo": "MemTotal:       65536000 kB\n",
+}
 
 
 def _val_split_hash(root: Path) -> str:
-    report = _inspect(root, FakeRunner({}))
+    report = _inspect(root)
     return report["data_profile"]["val_split_hash"]
 
 
@@ -79,29 +85,30 @@ def _corrupted_results(root: Path) -> None:
     (root / "runs/detect/train/results.csv").write_text("epoch,metrics/mAP50-95(B)\n1,not-a-number\n")
 
 
-YOLO_SCENARIOS: dict[str, tuple[dict, Callable[[Path], None] | None, FakeRunner]] = {
-    "yolo_baseline": ({}, None, FakeRunner({})),
+YOLO_SCENARIOS: dict[str, tuple[dict, Callable[[Path], None] | None, dict[tuple[str, ...], str]]] = {
+    "yolo_baseline": ({}, None, NO_GPU),
     "yolo_with_gpu": ({}, None, GPU),
-    "yolo_same_conditions_baseline": ({}, _same_conditions_baseline, FakeRunner({})),
-    "yolo_mismatched_baseline": ({}, _mismatched_baseline, FakeRunner({})),
-    "yolo_changed_validation_split": ({}, _changed_split, FakeRunner({})),
-    "yolo_primary_override": ({"inspector_config": {"version": 1, "primary_metric": "box_map50"}}, None, FakeRunner({})),
-    "yolo_not_converged": ({"map50_95": rising_curve()}, None, FakeRunner({})),
-    "yolo_duplicate_leakage": ({}, _duplicate_across_splits, FakeRunner({})),
-    "refusal_missing_results": ({"include_results": False}, None, FakeRunner({})),
-    "refusal_missing_primary_column": ({"include_map50_95_column": False}, None, FakeRunner({})),
-    "refusal_corrupted_results": ({}, _corrupted_results, FakeRunner({})),
-    "refusal_corrupted_data_yaml": ({"data_yaml_text": "names: [unclosed"}, None, FakeRunner({})),
+    "yolo_same_conditions_baseline": ({}, _same_conditions_baseline, NO_GPU),
+    "yolo_mismatched_baseline": ({}, _mismatched_baseline, NO_GPU),
+    "yolo_changed_validation_split": ({}, _changed_split, NO_GPU),
+    "yolo_primary_override": ({"inspector_config": {"version": 1, "primary_metric": "box_map50"}}, None, NO_GPU),
+    "yolo_not_converged": ({"map50_95": rising_curve()}, None, NO_GPU),
+    "yolo_duplicate_leakage": ({}, _duplicate_across_splits, NO_GPU),
+    "refusal_missing_results": ({"include_results": False}, None, NO_GPU),
+    "refusal_missing_primary_column": ({"include_map50_95_column": False}, None, NO_GPU),
+    "refusal_corrupted_results": ({}, _corrupted_results, NO_GPU),
+    "refusal_corrupted_data_yaml": ({"data_yaml_text": "names: [unclosed"}, None, NO_GPU),
     "refusal_dataset_outside_root": ({"data_yaml_text": yaml.safe_dump({
         "path": "/outside", "train": "images/train", "val": "images/val", "names": {0: "a"},
-    })}, None, FakeRunner({})),
-    "refusal_unpinned_versions": ({"lockfile": "requirements-range"}, None, FakeRunner({})),
+    })}, None, NO_GPU),
+    "refusal_unpinned_versions": ({"lockfile": "requirements-range"}, None, NO_GPU),
 }
 
 
-def _inspect(root: Path, runner: FakeRunner) -> dict:
-    return inspect_project(root, runner=runner, reader=lambda _: None, now=lambda: NOW,
-                           sleep=lambda _: None, system="Linux")
+def _inspect(root: Path, gpu: dict[tuple[str, ...], str] = NO_GPU) -> dict:
+    """Run with a fixed Linux host, so no value depends on the machine running the tests."""
+    return inspect_project(root, runner=FakeRunner({**HOST_COMMANDS, **gpu}), reader=HOST_FILES.get,
+                           now=lambda: NOW, sleep=lambda _: None, system="Linux")
 
 
 def _normalize(report: dict) -> dict:
@@ -128,11 +135,11 @@ def _check(name: str, report: dict) -> None:
 
 @pytest.mark.parametrize("name", sorted(YOLO_SCENARIOS))
 def test_yolo_report_matches_golden(name: str, tmp_path: Path) -> None:
-    overrides, mutate, runner = YOLO_SCENARIOS[name]
+    overrides, mutate, gpu = YOLO_SCENARIOS[name]
     root = build_project(tmp_path / "project", ProjectSpec(**overrides))
     if mutate is not None:
         mutate(root)
-    _check(name, _inspect(root, runner))
+    _check(name, _inspect(root, gpu))
 
 
 def _scaling_estimate(project: ScalingProject) -> None:
@@ -160,7 +167,7 @@ SCALING_SCENARIOS: dict[str, Callable[[ScalingProject], None]] = {
 def test_scaling_report_matches_golden(name: str, tmp_path: Path) -> None:
     project = ScalingProject(tmp_path / "project")
     SCALING_SCENARIOS[name](project)
-    _check(name, _inspect(project.root, FakeRunner({})))
+    _check(name, _inspect(project.root))
 
 
 def test_every_golden_file_belongs_to_a_scenario() -> None:

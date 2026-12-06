@@ -17,16 +17,17 @@
     {
       "accessible": true,
       "cpu": {
-        "model": "arm",
-        "threads": 8
+        "cores": 8,
+        "model": "AMD Ryzen 7 7700X",
+        "threads": 16
       },
       "cuda_toolkit_version": null,
       "gpus": [],
       "os": {
-        "name": "Linux",
-        "version": "27.0.0"
+        "name": "Ubuntu",
+        "version": "24.04"
       },
-      "ram_gib": null,
+      "ram_gib": 62.5,
       "role": "analysis_host",
       "source": "DETECTED"
     },

@@ -6,7 +6,7 @@ Primary metric: `box_map50_95`; secondary: `box_map50`.
 
 | Role | Source | Details |
 |---|---|---|
-| analysis_host | DETECTED | Linux 27.0.0; arm; NVIDIA GeForce RTX 4090 |
+| analysis_host | DETECTED | Ubuntu 24.04; AMD Ryzen 7 7700X; NVIDIA GeForce RTX 4090; 62.5 GiB RAM |
 | training_device | DECLARED | cuda:0 |
 | deployment_device | UNKNOWN | not specified in inspector.yaml |
 
