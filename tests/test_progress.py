@@ -84,6 +84,32 @@ class TestTrainingProgress:
         assert "non-numeric" in _training(_inspect(root))["reason"]
 
 
+class TestOutOfRangeValues:
+    @pytest.mark.parametrize("curve", [[-0.1] + [0.82] * 29, [0.3] + [1.7] * 29])
+    def test_out_of_range_accuracy_is_refused_not_crashed(self, make_project, curve) -> None:
+        report = _inspect(make_project(map50_95=curve))
+        assert schema_errors("report.schema.json", report) == []
+        metrics = {m["metric_id"]: m for m in report["metrics"]}
+        for metric_id in ("box_map50_95", "box_map50", "training_convergence"):
+            assert metrics[metric_id]["status"] == "UNKNOWN"
+            assert "outside [0, 1]" in metrics[metric_id]["reason"]
+        assert "outside [0, 1]" in report["progress"]["training"]["reason"]
+
+    def test_out_of_range_secondary_column_refuses_the_run(self, make_project) -> None:
+        root = make_project()
+        path = root / "runs/detect/train/results.csv"
+        lines = path.read_text().splitlines()
+        header = [h.strip() for h in lines[0].split(",")]
+        column = header.index("metrics/mAP50(B)")
+        fields = lines[1].split(",")
+        fields[column] = "1.5"
+        lines[1] = ",".join(fields)
+        path.write_text("\n".join(lines) + "\n")
+        report = _inspect(root)
+        assert schema_errors("report.schema.json", report) == []
+        assert "outside [0, 1]" in report["progress"]["training"]["reason"]
+
+
 class TestSchema:
     def test_report_uses_new_schema_version(self, make_project) -> None:
         report = _inspect(make_project())

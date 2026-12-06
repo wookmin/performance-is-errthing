@@ -351,7 +351,7 @@ class TestRefusals:
     def test_asymptote_above_one_is_refused(self, scaling_project) -> None:
         project = scaling_project()
         for size in SIZES:
-            project.add_run(size, value=1.4 - 8 * size ** -0.5)
+            project.add_run(size, value=1.3 - 8 * size ** -0.5)
         result = project.analyze()
         self._assert_unknown(result, "unstable_fit", "100%")
         assert result.details["fit"] is None
@@ -373,6 +373,16 @@ def _inspect(root: Path) -> dict:
 
 def _sufficiency(report: dict) -> dict:
     return next(m for m in report["metrics"] if m["metric_id"] == "data_sufficiency")
+
+
+class TestOutOfRange:
+    def test_accuracy_outside_unit_interval_is_unreadable(self, scaling_project) -> None:
+        project = _full(scaling_project(), (40, 80, 120, 160))
+        project.add_run(200, curve=[0.3, 1.2, 0.4])
+        result = project.analyze()
+        assert result.metric["status"] == "UNKNOWN"
+        assert result.metric["reason"].startswith("unreadable_run")
+        assert "outside [0, 1]" in result.metric["reason"]
 
 
 class TestReportIntegration:

@@ -25,6 +25,7 @@ from analyze_training import (
     ACCURACY_COLUMNS,
     TRAINING_PROGRESS_INPUTS,
     accuracy_metrics,
+    accuracy_range_error,
     convergence_metric,
     read_results_csv,
     recorded_split_hash,
@@ -42,7 +43,7 @@ from common import (
     unknown,
 )
 from generate_report import build_report, render_markdown
-from profile_hardware import analysis_host, deployment_device, gpu_metrics, read_allowed, run_allowed, training_device
+from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
 from scan_project import ProjectScan, scan_project
 
 CONVERGENCE_DEFAULTS = {"min_epochs": 10, "window": 10, "delta": 0.002}
@@ -77,7 +78,7 @@ def _training(scan: ProjectScan, primary: str) -> tuple[list[dict[str, Any]], di
     else:
         try:
             rows = read_results_csv(scan.run.results_csv)
-            reason = ""
+            reason = accuracy_range_error(rows) or ""
         except ValueError as error:
             reason = str(error)
     if scan.run is None or reason:
@@ -103,7 +104,7 @@ def _training(scan: ProjectScan, primary: str) -> tuple[list[dict[str, Any]], di
 def inspect_project(
     root: Path,
     *,
-    runner: Callable[[tuple[str, ...]], str | None] = run_allowed,
+    runner: Callable[[tuple[str, ...]], str | None] | None = None,
     reader: Callable[[str], str | None] = read_allowed,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     sleep: Callable[[float], None] = time.sleep,
@@ -111,6 +112,7 @@ def inspect_project(
     gpu_samples: int = 3,
     gpu_interval: float = 1.0,
 ) -> dict[str, Any]:
+    runner = runner or make_runner(Path(root).resolve())
     scan = scan_project(root)
     config = _metric_config(scan)
     dataset = _dataset(scan)

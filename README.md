@@ -204,7 +204,7 @@ Pose estimation, segmentation, other accelerators, and other frameworks are not 
 
 - Paths that resolve outside the project root, through absolute paths, `..`, or symbolic links, are never read.
 - Hidden files and directories (such as `.env` or `.aws/`) and credential files are never read.
-- Only an allowlist of exact commands (`nvidia-smi` queries, `lscpu`, `sysctl` queries on macOS, `nvcc --version`) may run, without a shell and with a timeout. On Windows, CPU and memory details come from the registry and an operating system API, without running any command.
+- Only an allowlist of exact commands (`nvidia-smi` queries, `lscpu`, `sysctl` queries on macOS, `nvcc --version`) may run, without a shell and with a timeout. Each runs by an absolute path from `PATH`; executables inside the project or the current directory, and relative `PATH` entries, are never used. On Windows, CPU and memory details come from the registry and an operating system API, without running any command.
 - Validation errors never echo input values, and the report never contains absolute paths.
 
 ## Documentation

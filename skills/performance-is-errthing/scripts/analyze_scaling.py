@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from analyze_dataset import DatasetRefused, train_split
-from analyze_training import ACCURACY_COLUMNS, read_results_csv
+from analyze_training import ACCURACY_COLUMNS, accuracy_range_error, read_results_csv
 from common import ConfigError, contained_file, load_yaml, metric, schema_errors, sha256_lines, unknown
 
 SCALING_FILE = "scaling_runs.yaml"
@@ -169,6 +169,8 @@ def _read_run(root: Path, entry: dict[str, Any], metric_id: str) -> ScalingRun:
         args = load_yaml(args_path)
     except ValueError as error:
         raise ScalingUnavailable("unreadable_run", f"{results}: {error}") from error
+    if range_error := accuracy_range_error(rows):
+        raise ScalingUnavailable("unreadable_run", f"{results}: {range_error}")
     if not isinstance(args, dict) or not args.get("data"):
         raise ScalingUnavailable("unreadable_run", f"args.yaml for {results} has no data entry")
     scored = [(value, index) for index, row in enumerate(rows) if (value := row.get(column)) is not None]

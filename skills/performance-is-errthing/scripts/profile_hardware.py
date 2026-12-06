@@ -1,7 +1,8 @@
 """Device profiles for the analysis host and the declared training and deployment devices.
 
-Only the exact commands in ALLOWED_COMMANDS may run, without a shell and with a timeout. Other host facts come only
-from the files and operating system queries in ALLOWED_SOURCES.
+Only the exact commands in ALLOWED_COMMANDS may run, without a shell and with a timeout. Each runs by the absolute
+path found on PATH, skipping relative PATH entries and anything inside the project or the current directory. Other
+host facts come only from the files and operating system queries in ALLOWED_SOURCES.
 """
 
 from __future__ import annotations
@@ -9,7 +10,6 @@ from __future__ import annotations
 import os
 import platform
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from common import metric, unknown
+from common import is_within, metric, unknown
 
 GPU_SPEC_COMMAND = (
     "nvidia-smi", "--query-gpu=index,name,memory.total,driver_version", "--format=csv,noheader,nounits",
@@ -52,20 +52,55 @@ Runner = Callable[[tuple[str, ...]], "str | None"]
 Reader = Callable[[str], "str | None"]
 
 
-def run_allowed(command: tuple[str, ...]) -> str | None:
+def _candidates(directory: Path, name: str) -> list[Path]:
+    if sys.platform != "win32":
+        return [directory / name]
+    extensions = [e for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep) if e]
+    return [directory / (name + extension.lower()) for extension in extensions]
+
+
+def _inside(path: Path, root: Path) -> bool:
+    """True if the path, before resolving symbolic links, lies under the root."""
+    return Path(os.path.abspath(path)).is_relative_to(Path(os.path.abspath(root)))
+
+
+def find_executable(name: str, forbidden_roots: tuple[Path, ...]) -> Path | None:
+    """Absolute path of an executable on PATH, ignoring relative entries and anything that resolves inside a
+    forbidden root or the current directory, so a project cannot substitute its own binary for a system tool."""
+    forbidden = (*forbidden_roots, Path.cwd())
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if not entry or not os.path.isabs(entry):
+            continue
+        for candidate in _candidates(Path(entry), name):
+            if not (candidate.is_file() and os.access(candidate, os.X_OK)):
+                continue
+            resolved = candidate.resolve()
+            if not any(_inside(candidate, root) or is_within(resolved, root) for root in forbidden):
+                return resolved
+    return None
+
+
+def run_allowed(command: tuple[str, ...], forbidden_roots: tuple[Path, ...] = ()) -> str | None:
     """Run an allowlisted command and return stdout, or None if it is unavailable or fails."""
     if command not in ALLOWED_COMMANDS:
         raise PermissionError(f"command not in allowlist: {command[0]}")
-    if shutil.which(command[0]) is None:
+    executable = find_executable(command[0], forbidden_roots)
+    if executable is None:
         return None
     try:
         completed = subprocess.run(
-            list(command), capture_output=True, encoding="utf-8", errors="replace",
+            [str(executable), *command[1:]], capture_output=True, encoding="utf-8", errors="replace",
             timeout=COMMAND_TIMEOUT_S, check=False,
         )
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
     return completed.stdout if completed.returncode == 0 else None
+
+
+def make_runner(project_root: Path) -> Runner:
+    """A runner that also refuses executables inside the analyzed project."""
+    root = Path(project_root)
+    return lambda command: run_allowed(command, (root,))
 
 
 def _windows_cpu_name() -> str | None:

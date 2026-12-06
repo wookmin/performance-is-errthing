@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import os
+import stat
+import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 from conftest import FakeRunner
@@ -24,7 +28,9 @@ from profile_hardware import (
     WINDOWS_RELEASE,
     analysis_host,
     deployment_device,
+    find_executable,
     gpu_metrics,
+    make_runner,
     read_allowed,
     run_allowed,
     training_device,
@@ -77,7 +83,7 @@ class TestAllowlist:
             run_allowed(("nvidia-smi", "--query-gpu=name", "--format=csv"))
 
     def test_missing_binary_returns_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("profile_hardware.shutil.which", lambda _: None)
+        monkeypatch.setenv("PATH", "")
         assert run_allowed(NVCC_COMMAND) is None
 
     def test_rejects_sources_outside_allowlist(self) -> None:
@@ -105,6 +111,62 @@ class TestAllowlist:
         analysis_host(runner, _reader(LINUX_FILES), system="Linux")
         gpu_metrics(runner, samples=2, interval=0, now=lambda: NOW, sleep=lambda _: None)
         assert runner.calls and all(call in ALLOWED_COMMANDS for call in runner.calls)
+
+
+def _fake_executable(directory: Path, name: str = "nvidia-smi") -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / (name + (".exe" if sys.platform == "win32" else ""))
+    marker = directory / "EXECUTED"
+    path.write_text(f"#!/bin/sh\ntouch '{marker}'\necho '0, FAKE, 1, 1'\n")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return path
+
+
+class TestExecutableResolution:
+    def test_relative_path_entries_are_ignored(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        _fake_executable(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("PATH", os.pathsep.join([".", "", "bin"]))
+        assert find_executable("nvidia-smi", ()) is None
+
+    def test_executable_inside_a_forbidden_root_is_skipped(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        project, system = tmp_path / "project", tmp_path / "system"
+        _fake_executable(project / "bin")
+        real = _fake_executable(system)
+        monkeypatch.setenv("PATH", os.pathsep.join([str(project / "bin"), str(system)]))
+        assert find_executable("nvidia-smi", (project,)) == real.resolve()
+
+    def test_current_directory_is_always_forbidden(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        _fake_executable(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("PATH", str(tmp_path))
+        assert find_executable("nvidia-smi", ()) is None
+
+    def test_symlink_into_a_forbidden_root_is_skipped(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        project, system = tmp_path / "project", tmp_path / "system"
+        target = _fake_executable(project / "tools")
+        system.mkdir()
+        link = system / target.name
+        try:
+            link.symlink_to(target)
+        except OSError:
+            pytest.skip("symbolic links are not available")
+        monkeypatch.setenv("PATH", str(system))
+        assert find_executable("nvidia-smi", (project,)) is None
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="uses a POSIX shell script as the stand-in executable")
+    def test_project_runner_never_executes_a_project_binary(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        project = tmp_path / "project"
+        fake = _fake_executable(project / ".venv" / "bin")
+        monkeypatch.setenv("PATH", str(fake.parent))
+        assert make_runner(project)(GPU_SPEC_COMMAND) is None
+        assert not (fake.parent / "EXECUTED").exists()
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="uses a POSIX shell script as the stand-in executable")
+    def test_runner_executes_the_resolved_absolute_path(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        fake = _fake_executable(tmp_path / "system")
+        monkeypatch.setenv("PATH", str(fake.parent))
+        assert make_runner(tmp_path / "project")(GPU_SPEC_COMMAND) == "0, FAKE, 1, 1\n"
 
 
 class TestAnalysisHost:

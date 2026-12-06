@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Allowlisted commands such as `nvidia-smi` were run by name, so a binary inside the analyzed project (for example in an activated project virtualenv), in the current directory, or on a relative `PATH` entry could be executed in place of the system tool. Commands now run by an absolute path found on `PATH`, and executables that resolve inside the project or the current directory, or that are reached through such a `PATH` entry, are skipped.
+- An accuracy value outside [0, 1] in `results.csv`, such as a negative first-epoch mAP, made the report fail schema validation and exit with code 3. Such a run is now refused: its accuracy, convergence, and training bar are `UNKNOWN` with the column and epoch, and a scaling run with such values is `unreadable_run`.
 - On consoles with a legacy encoding, such as cp1252 on Windows, printing a report with non-ASCII class names crashed. Reports are now printed and written as UTF-8.
 - The analysis host's CPU and OS version no longer fall back to values read outside the allowlisted sources.
 

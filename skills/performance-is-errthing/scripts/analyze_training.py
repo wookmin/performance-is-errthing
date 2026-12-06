@@ -44,6 +44,16 @@ def read_results_csv(path: Path) -> list[Row]:
     return rows
 
 
+def accuracy_range_error(rows: list[Row]) -> str | None:
+    """Reason to refuse a results.csv whose accuracy columns hold values outside [0, 1]; None if all are in range."""
+    for column in ACCURACY_COLUMNS.values():
+        for index, row in enumerate(rows):
+            value = row.get(column)
+            if value is not None and not 0 <= value <= 1:
+                return f"column '{column}' has a value outside [0, 1] at epoch {_epoch(row, index)}"
+    return None
+
+
 def _to_float(value: str, path: Path, line_number: int) -> float | None:
     text = value.strip()
     if text == "":
