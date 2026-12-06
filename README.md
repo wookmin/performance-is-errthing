@@ -15,7 +15,7 @@
 
 **performance-is-errthing** answers *"how well is my model doing, and what is holding it back?"* with numbers you can trace. It inspects a YOLO project's dataset, training logs, and hardware. For any other model, such as a classifier or a regressor, it reads the evaluation results you record in `evaluations.json`. In both cases it compares against a baseline only when the evaluation conditions provably match. When the evidence is missing or incomparable, it says so instead of guessing.
 
-> **Current release:** 0.2.4 (2026-12-06). See the [changelog](CHANGELOG.md).
+> **Current release:** 0.3.0 (2026-12-06). See the [changelog](CHANGELOG.md).
 
 ## Contents
 
