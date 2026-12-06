@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- The `validation_split_changed` guidance suggested re-running validation and updating the run's split hash. A standalone validation does not update the run's `results.csv`, so that would attach the old accuracy to the new split and compare it with the new split's baselines. It now says to train a new run and record its hash, and to keep the old run's hash.
+- The personal-skill instructions now create `~/.claude/skills` before copying. Without it, `cp -R` copied the skill's files directly into `~/.claude/skills`, with no `performance-is-errthing` folder.
+- jsonschema older than 4.18 installed alongside a separate `referencing` package passed the dependency check and then crashed. The check now tests the validator's `registry` support directly.
+
 ## [0.2.3] - 2026-12-06
 
 ### Added

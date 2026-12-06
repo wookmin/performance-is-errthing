@@ -451,3 +451,19 @@ def test_jsonschema_without_referencing_exits_with_install_hint(monkeypatch: pyt
     with pytest.raises(SystemExit, match=r"jsonschema>=4\.18"):
         schema_errors("inspector-config.schema.json", {})
     schema_registry.cache_clear()
+
+
+def test_jsonschema_without_registry_support_exits_with_install_hint(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+    import types
+
+    class LegacyValidator:
+        def __init__(self, schema, resolver=None, format_checker=None) -> None: ...
+
+    legacy = types.ModuleType("jsonschema")
+    legacy.Draft202012Validator = LegacyValidator
+    legacy.FormatChecker = object
+    monkeypatch.setitem(sys.modules, "referencing", types.ModuleType("referencing"))
+    monkeypatch.setitem(sys.modules, "jsonschema", legacy)
+    with pytest.raises(SystemExit, match=r"jsonschema>=4\.18"):
+        schema_errors("inspector-config.schema.json", {})

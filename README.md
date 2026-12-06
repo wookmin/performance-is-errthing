@@ -95,6 +95,10 @@ git clone https://github.com/wookmin/performance-is-errthing.git
 ```
 
 ```bash
+mkdir -p ~/.claude/skills
+```
+
+```bash
 cp -R performance-is-errthing/skills/performance-is-errthing ~/.claude/skills/
 ```
 
@@ -141,7 +145,7 @@ Each report also contains a dataset profile, train/val leakage findings, device 
 ### [WARNING] validation_split_changed
 - Observed: The validation split recorded for the analyzed run differs from the current one; ...
 - Possible causes: validation images or labels were added, removed, or edited after training
-- Verify by: re-run validation or training on the current split and record its split hash under training_runs
+- Verify by: train a new run on the current split and record that run's split hash under training_runs; ...
 ```
 
 ### Metrics

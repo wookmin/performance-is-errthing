@@ -180,7 +180,8 @@ def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] |
         f"The validation split recorded for the analyzed run differs from the current one; "
         f"{', '.join(stale)} were computed on the recorded split, not the current split.",
         ["validation images or labels were added, removed, or edited after training"],
-        "re-run validation or training on the current split and record its split hash under training_runs",
+        ("train a new run on the current split and record that run's split hash under training_runs; "
+         "keep the hash recorded for this run, since a standalone validation does not update its results.csv"),
         stale,
     )]
 

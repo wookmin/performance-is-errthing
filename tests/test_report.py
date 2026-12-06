@@ -141,6 +141,8 @@ class TestObservations:
         observation = next(o for o in report["observations"] if o["id"] == "validation_split_changed")
         assert observation["severity"] == "WARNING"
         assert set(observation["evidence"]) == {"box_map50_95", "box_map50"}
+        assert "train a new run" in observation["verification"]
+        assert "keep the hash recorded for this run" in observation["verification"]
         assert schema_errors("report.schema.json", report) == []
         assert "validation_split_changed" in render_markdown(report)
 

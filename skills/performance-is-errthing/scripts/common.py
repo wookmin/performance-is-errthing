@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import re
 from collections.abc import Iterable
@@ -18,6 +19,7 @@ except ImportError as error:  # pragma: no cover - exercised only without depend
 TOOL_NAME = "performance-is-errthing"
 TOOL_VERSION = "0.2.3"
 SCHEMA_VERSION = "0.2.0"
+JSONSCHEMA_HINT = "performance-is-errthing requires jsonschema>=4.18: pip install -r scripts/requirements.txt"
 
 PRIMARY_METRIC_DEFAULT = "box_map50_95"
 SECONDARY_METRIC_DEFAULT = "box_map50"
@@ -225,7 +227,9 @@ def schema_errors(schema_file: str, instance: Any) -> list[str]:
         import referencing  # noqa: F401  # shipped with jsonschema 4.18+
         from jsonschema import Draft202012Validator, FormatChecker
     except ImportError as error:
-        raise SystemExit("performance-is-errthing requires jsonschema>=4.18: pip install -r scripts/requirements.txt") from error
+        raise SystemExit(JSONSCHEMA_HINT) from error
+    if "registry" not in inspect.signature(Draft202012Validator).parameters:
+        raise SystemExit(JSONSCHEMA_HINT)
 
     schema = json.loads((SCHEMA_DIR / schema_file).read_text())
     validator = Draft202012Validator(schema, registry=schema_registry(), format_checker=FormatChecker())
