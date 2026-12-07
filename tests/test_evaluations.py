@@ -373,9 +373,35 @@ class TestMeasurementScope:
         assert any("includes_pre_post" in reason for reason in comparison["reasons"])
 
     @pytest.mark.parametrize("metric_id", ["latency_p50", "latency_p95", "throughput"])
-    def test_timing_metrics_require_the_pre_post_scope(self, metric_id: str) -> None:
+    def test_timing_metrics_require_the_pre_post_scope_and_input_size(self, metric_id: str) -> None:
         from metric_definitions import STANDARD_DEFINITIONS
-        assert "includes_pre_post" in STANDARD_DEFINITIONS[metric_id]["required_conditions"]
+        required = STANDARD_DEFINITIONS[metric_id]["required_conditions"]
+        assert "includes_pre_post" in required and "input_size" in required
+
+    def test_timing_comparison_without_an_input_size_is_partial(self, tmp_path: Path) -> None:
+        conditions = {"batch_size": 1, "precision": "fp16", "device": "A100", "includes_pre_post": False}
+        record = _record(conditions=conditions, metrics=[{"metric_id": "throughput", "raw_value": 900.0}])
+        baseline = _baseline(metric_id="throughput", raw_value=850.0, conditions=dict(conditions))
+        comparison = _metric(analyze_evaluations(_write(tmp_path, [record], [baseline])))["comparisons"][0]
+        assert comparison["comparability"] == "PARTIAL"
+        assert any("input_size" in reason for reason in comparison["reasons"])
+
+
+class TestMagnitude:
+    def test_values_too_large_to_subtract_are_refused(self, tmp_path: Path) -> None:
+        record = _record(task="regression", conditions={},
+                         metrics=[{"metric_id": "rmse", "raw_value": 1e308}])
+        baseline = _baseline(metric_id="rmse", raw_value=-1e308, conditions={})
+        report = _inspect(_write(tmp_path, [record], [baseline]))
+        rmse = report["evaluations"]["records"][0]["metrics"][0]
+        assert rmse["status"] == "UNKNOWN" and "too large" in rmse["reason"]
+        json.dumps(report, allow_nan=False)
+
+    def test_baselines_without_records_are_not_an_error(self, tmp_path: Path) -> None:
+        tmp_path.joinpath(EVALUATIONS_FILE).write_text(json.dumps({"version": 1, "evaluations": [],
+                                                                   "baselines": [_baseline()]}))
+        section = _inspect(tmp_path)["evaluations"]
+        assert "no evaluation records" in section["reason"]
 
 
 class TestSupportLevels:

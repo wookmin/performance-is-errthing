@@ -25,7 +25,8 @@
         "version": "8.4.226"
       },
       "conditions": {
-        "input_size": 320
+        "input_size": 320,
+        "precision": "int8"
       },
       "metrics": [
         {
@@ -35,7 +36,7 @@
       ],
       "source": {
         "kind": "USER_DECLARED",
-        "method": "yolo val on the fixed validation split"
+        "method": "INT8 model compiled for the device, evaluated on the fixed validation split"
       }
     },
     {
@@ -105,7 +106,8 @@
         "version": "8.4.226"
       },
       "conditions": {
-        "input_size": 320
+        "input_size": 320,
+        "precision": "int8"
       },
       "metrics": [
         {
@@ -115,7 +117,7 @@
       ],
       "source": {
         "kind": "USER_DECLARED",
-        "method": "yolo val on the fixed validation split"
+        "method": "INT8 model compiled for the device, evaluated on the fixed validation split"
       }
     },
     {
@@ -185,7 +187,8 @@
         "version": "8.4.226"
       },
       "conditions": {
-        "input_size": 640
+        "input_size": 640,
+        "precision": "int8"
       },
       "metrics": [
         {
@@ -195,7 +198,7 @@
       ],
       "source": {
         "kind": "USER_DECLARED",
-        "method": "yolo val on the fixed validation split"
+        "method": "INT8 model compiled for the device, evaluated on the fixed validation split"
       }
     },
     {
@@ -265,7 +268,8 @@
         "version": "8.4.226"
       },
       "conditions": {
-        "input_size": 320
+        "input_size": 320,
+        "precision": "int8"
       },
       "metrics": [
         {
@@ -275,7 +279,7 @@
       ],
       "source": {
         "kind": "USER_DECLARED",
-        "method": "yolo val on the fixed validation split"
+        "method": "INT8 model compiled for the device, evaluated on the fixed validation split"
       }
     }
   ],

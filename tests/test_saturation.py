@@ -276,3 +276,22 @@ class TestSupportedRange:
         assert saturation["saturation"]["images"] == {"less_than": SIZES[0]}
         assert saturation["data_status"] == "at_or_above_saturation"
         assert saturation["additional_images"]["value"] == 0
+
+
+class TestObservedRange:
+    def test_curve_is_not_read_below_the_smallest_scale(self, tmp_path: Path) -> None:
+        saturation = _saturation(_project(tmp_path, analyzed_size=20))
+        assert saturation["observed"]["images"] == 20
+        assert saturation["curve_at_observed"] is None and saturation["doubling_gain_pp"] is None
+        assert saturation["below_scaling_curve"] is False
+        assert saturation["accuracy_gap_pp"] is not None
+
+    def test_doubling_beyond_the_supported_range_is_not_estimated(self, tmp_path: Path) -> None:
+        saturation = _saturation(_project(tmp_path, max_extrapolation=1))
+        assert saturation["observed"]["images"] == 120
+        assert saturation["curve_at_observed"] is not None
+        assert saturation["doubling_gain_pp"] is None
+
+    def test_markdown_says_why_the_curve_values_are_missing(self, tmp_path: Path) -> None:
+        markdown = render_markdown(_report(_project(tmp_path, analyzed_size=20)))
+        assert "outside the curve's supported range" in markdown

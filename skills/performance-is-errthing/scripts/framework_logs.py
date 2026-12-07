@@ -135,9 +135,12 @@ def read_evaluations(path: Path, log: LogFormat) -> list[Evaluation]:
 
 
 def _number(raw: Any) -> float | None:
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw):
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
-    return raw
+    try:
+        return float(raw) if math.isfinite(raw) else None
+    except OverflowError:
+        return None
 
 
 def _ratio(raw: Any, log: LogFormat) -> tuple[float | None, str | None]:

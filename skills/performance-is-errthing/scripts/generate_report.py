@@ -427,14 +427,17 @@ def _saturation_rows(progress: dict[str, Any]) -> list[str]:
                  f"- Data: saturation point about {_image_count(point['images'])} images{_image_range(point['images_interval'])}"]
     else:
         curve, gain, extra = bar["curve_at_observed"], bar["doubling_gain_pp"], bar["additional_images"]
+        curve_text = (f"curve at the same data size {_percent(curve['value'])} ({_percent_range(curve['interval'])})"
+                      if curve else f"{OUT_OF_RANGE} at this data size")
+        gain_text = (f"{_signed(gain['value'])}pp ({gain['interval']['lower']:.1f}–{gain['interval']['upper']:.1f}pp)"
+                     if gain else OUT_OF_RANGE)
         rows += [
-            (f"- Accuracy: current {_percent(observed['value'])} (`{observed['source']}`) · curve at the same data size "
-             f"{_percent(curve['value'])} ({_percent_range(curve['interval'])}) · {saturation_text}, "
-             f"gap {_signed(bar['accuracy_gap_pp'])}pp"),
+            (f"- Accuracy: current {_percent(observed['value'])} (`{observed['source']}`) · {curve_text} · "
+             f"{saturation_text}, gap {_signed(bar['accuracy_gap_pp'])}pp"),
             (f"- Data: current {observed['images']:,} images · saturation point about {_image_count(point['images'])} "
              f"images{_image_range(point['images_interval'])}, {DATA_STATUS[bar['data_status']]} · doubling the data: "
-             f"{_signed(gain['value'])}pp ({gain['interval']['lower']:.1f}–{gain['interval']['upper']:.1f}pp) · "
-             f"images to the saturation point: {_image_count(extra['value'])}{_image_range(extra['interval'])}"),
+             f"{gain_text} · images to the saturation point: {_image_count(extra['value'])}"
+             f"{_image_range(extra['interval'])}"),
         ]
         if bar["below_scaling_curve"]:
             rows.append("- **WARNING** the current measurement is below the curve's prediction interval at the same "
@@ -519,6 +522,9 @@ def _observation_rows(observations: list[dict[str, Any]]) -> list[str]:
             "",
         ]
     return rows
+
+
+OUT_OF_RANGE = "not read: outside the curve's supported range"
 
 
 def _framework_rows(framework: dict[str, Any] | None) -> list[str]:

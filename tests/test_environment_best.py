@@ -24,11 +24,12 @@ BENCH_EVALUATOR = {"package": "hailo-bench", "version": "4.20.0"}
 
 
 def _accuracy(evaluation_id: str, value: float, *, metric_id: str = "box_map50_95", split_hash: str = HASH,
-              evaluator: dict | None = None, input_size: int = 320) -> dict[str, Any]:
+              evaluator: dict | None = None, input_size: int = 320, precision: str | None = "int8") -> dict[str, Any]:
+    conditions = {"input_size": input_size} | ({"precision": precision} if precision else {})
     return {
         "evaluation_id": evaluation_id, "model": {"id": evaluation_id}, "task": "detection", "split": "val",
         "dataset": {"id": "parts", "split_hash": split_hash}, "evaluator": evaluator or dict(ACCURACY_EVALUATOR),
-        "conditions": {"input_size": input_size}, "metrics": [{"metric_id": metric_id, "raw_value": value}],
+        "conditions": conditions, "metrics": [{"metric_id": metric_id, "raw_value": value}],
         "source": {"kind": "USER_DECLARED"},
     }
 
@@ -186,7 +187,8 @@ class TestLinkedSetup:
     @pytest.mark.parametrize("bench, fragment", [
         (_bench("a-hw", model="yolo11s", latency_p95=10, peak_memory=1.0), "different model"),
         (_bench("a-hw", input_size=640, latency_p95=10, peak_memory=1.0), "input_size"),
-        (_bench("a-hw", extra={"threshold": 0.5}, latency_p95=10, peak_memory=1.0), None),
+        (_bench("a-hw", extra={"threshold": 0.5}, latency_p95=10, peak_memory=1.0), "threshold"),
+        (_bench("a-hw", extra={"includes_pre_post": False}, latency_p95=10, peak_memory=1.0), None),
     ])
     def test_measurement_must_describe_the_accuracy_setup(self, tmp_path: Path, bench: dict,
                                                            fragment: str | None) -> None:
@@ -197,6 +199,12 @@ class TestLinkedSetup:
             return
         assert [c["status"] for c in setting["constraints"]] == ["unmeasured", "unmeasured"]
         assert fragment in setting["constraints"][0]["reason"]
+        assert setting["eligible"] is False
+
+    def test_accuracy_without_the_measured_precision_is_a_different_setup(self, tmp_path: Path) -> None:
+        records = [_accuracy("a", 0.4, precision=None), _bench("a-hw", latency_p95=10, peak_memory=1.0)]
+        setting = _setting_out(_environment(_write(tmp_path, records, [_setting("a", "a", "a-hw")])), "a")
+        assert "precision" in setting["constraints"][0]["reason"]
         assert setting["eligible"] is False
 
     def test_shared_condition_that_differs_is_a_different_setup(self, tmp_path: Path) -> None:

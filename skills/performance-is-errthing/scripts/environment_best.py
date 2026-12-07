@@ -13,7 +13,7 @@ from saturation import saturation_point
 from scaling_fit import ScalingAnalysis
 
 ScalingReader = Callable[[Path, str], ScalingAnalysis]
-SETUP_INDEPENDENT = {"device", "batch_size"}
+SETUP_INDEPENDENT = {"device", "batch_size", "includes_pre_post"}
 
 ENVIRONMENT_INPUTS = [
     (f"a deployment section in {EVALUATIONS_FILE} naming the device, the accuracy metric, the constraints, and the "
@@ -57,16 +57,19 @@ def _passes(value: float, limit: float, direction: str) -> bool:
 
 
 def _setup_difference(record: dict[str, Any], accuracy: dict[str, Any], required: list[str]) -> str | None:
-    """Why a linked record may describe a different setup than the accuracy record, or None. The device and batch
-    size are left out: the accuracy may be measured on another machine than the deployment device."""
+    """Why a linked record may describe a different setup than the accuracy record, or None. Every condition the
+    record declares must be declared with the same value by the accuracy record, so an INT8 measurement is never
+    paired with an accuracy of unknown precision. The device, batch size, and timing scope are left out: they do not
+    change accuracy, and the accuracy may be measured on another machine than the deployment device."""
     if (record["model"]["id"], record["model"].get("version")) != (accuracy["model"]["id"],
                                                                    accuracy["model"].get("version")):
         return "is for a different model or model version than the accuracy record"
     mine, theirs = record.get("conditions", {}), accuracy.get("conditions", {})
-    shared = (set(mine) & set(theirs)) - SETUP_INDEPENDENT
-    for name in sorted(set(required) | shared):
-        if name not in mine or name not in theirs:
-            return f"and the accuracy record do not both declare {name}"
+    for name in sorted(set(required) | (set(mine) - SETUP_INDEPENDENT)):
+        if name not in theirs:
+            return f"declares {name}, but the accuracy record does not, so they may describe different setups"
+        if name not in mine:
+            return f"does not declare {name}, which the accuracy record requires"
         if mine[name] != theirs[name]:
             return f"has a different {name} than the accuracy record"
     return None

@@ -74,23 +74,33 @@ def _additional(images: int, d_star: Any, interval: dict[str, Any]) -> dict[str,
                          "upper": _remaining(interval["upper"], images)}}
 
 
-def _observed_effects(curve: ScalingFit, observed: dict[str, Any], scaling: ScalingAnalysis,
-                      saturation_value: float, d_interval: dict[str, Any]) -> dict[str, Any]:
-    fit, fits, noise = curve.fit, curve.fits, curve.noise
-    images, value = observed["images"], observed["value"]
-    prediction = rounded(percentile_interval([f.predict(images) + e for f, e in zip(fits, noise)]))
-    d_star = scaling.metric["value"]
+def _curve_at(curve: ScalingFit, images: int) -> dict[str, Any]:
+    prediction = rounded(percentile_interval([f.predict(images) + e for f, e in zip(curve.fits, curve.noise)]))
+    return {"value": round(curve.fit.predict(images), 6), "interval": prediction}
+
+
+def _doubling_gain(curve: ScalingFit, images: int) -> dict[str, Any]:
     return {
-        "curve_at_observed": {"value": round(fit.predict(images), 6), "interval": prediction},
+        "value": round(100 * (curve.fit.predict(2 * images) - curve.fit.predict(images)), 4),
+        "interval": rounded(percentile_interval(
+            [100 * (f.predict(2 * images) - f.predict(images)) for f in curve.fits]), 4),
+    }
+
+
+def _observed_effects(curve: ScalingFit, observed: dict[str, Any], scaling: ScalingAnalysis,
+                      saturation_value: float, d_interval: dict[str, Any], smallest: int,
+                      cap: float) -> dict[str, Any]:
+    """Values read from the curve at the observed size exist only inside the supported range [smallest, cap]."""
+    images, value = observed["images"], observed["value"]
+    readable = smallest <= images <= cap
+    curve_value = _curve_at(curve, images) if readable else None
+    return {
+        "curve_at_observed": curve_value,
         "accuracy_gap_pp": round(100 * (saturation_value - value), 4),
         "data_status": _data_status(images, d_interval),
-        "doubling_gain_pp": {
-            "value": round(100 * (fit.predict(2 * images) - fit.predict(images)), 4),
-            "interval": rounded(percentile_interval(
-                [100 * (f.predict(2 * images) - f.predict(images)) for f in fits]), 4),
-        },
-        "additional_images": _additional(images, d_star, d_interval),
-        "below_scaling_curve": round(value, 6) < prediction["lower"],
+        "doubling_gain_pp": _doubling_gain(curve, images) if readable and 2 * images <= cap else None,
+        "additional_images": _additional(images, scaling.metric["value"], d_interval),
+        "below_scaling_curve": curve_value is not None and round(value, 6) < curve_value["interval"]["lower"],
     }
 
 
@@ -144,7 +154,8 @@ def saturation_progress(scaling: ScalingAnalysis, observed: dict[str, Any] | Non
     fit, fits, config = curve.fit, curve.fits, curve.config
     epsilon = config["epsilon"]
     cap = config["max_extrapolation"] * max(r.images for r in curve.runs)
-    images_interval = _images_interval(curve, min(r.images for r in curve.runs), cap)
+    smallest = min(r.images for r in curve.runs)
+    images_interval = _images_interval(curve, smallest, cap)
     saturation_value, saturation_interval = saturation_point(curve)
     asymptote = {"value": round(fit.a_inf, 6), "interval": rounded(percentile_interval([f.a_inf for f in fits]))}
     reference = curve.runs[0].conditions
@@ -165,6 +176,6 @@ def saturation_progress(scaling: ScalingAnalysis, observed: dict[str, Any] | Non
             "interval": saturation_interval,
         },
         "asymptote": asymptote,
-        **(empty if observed is None else _observed_effects(curve, observed, scaling, saturation_value, images_interval)),
+        **(empty if observed is None else _observed_effects(curve, observed, scaling, saturation_value, images_interval, smallest, cap)),
         "target": _target(curve, cap, asymptote),
     }

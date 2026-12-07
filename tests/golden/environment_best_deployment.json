@@ -214,7 +214,8 @@
     "records": [
       {
         "conditions": {
-          "input_size": 320
+          "input_size": 320,
+          "precision": "int8"
         },
         "dataset": {
           "id": "factory-parts",
@@ -261,7 +262,7 @@
         },
         "source": {
           "kind": "USER_DECLARED",
-          "method": "yolo val on the fixed validation split"
+          "method": "INT8 model compiled for the device, evaluated on the fixed validation split"
         },
         "split": "val",
         "step": null,
@@ -296,6 +297,7 @@
               "kind": "latency",
               "origin": "standard",
               "required_conditions": [
+                "input_size",
                 "batch_size",
                 "precision",
                 "device",
@@ -305,7 +307,7 @@
             },
             "metric_id": "latency_p95",
             "next_level_inputs": [
-              "a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device, includes_pre_post)"
+              "a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (input_size, batch_size, precision, device, includes_pre_post)"
             ],
             "raw_scale": null,
             "raw_value": 18.4,
@@ -356,7 +358,8 @@
       },
       {
         "conditions": {
-          "input_size": 320
+          "input_size": 320,
+          "precision": "int8"
         },
         "dataset": {
           "id": "factory-parts",
@@ -403,7 +406,7 @@
         },
         "source": {
           "kind": "USER_DECLARED",
-          "method": "yolo val on the fixed validation split"
+          "method": "INT8 model compiled for the device, evaluated on the fixed validation split"
         },
         "split": "val",
         "step": null,
@@ -438,6 +441,7 @@
               "kind": "latency",
               "origin": "standard",
               "required_conditions": [
+                "input_size",
                 "batch_size",
                 "precision",
                 "device",
@@ -447,7 +451,7 @@
             },
             "metric_id": "latency_p95",
             "next_level_inputs": [
-              "a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device, includes_pre_post)"
+              "a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (input_size, batch_size, precision, device, includes_pre_post)"
             ],
             "raw_scale": null,
             "raw_value": 41.7,
@@ -498,7 +502,8 @@
       },
       {
         "conditions": {
-          "input_size": 640
+          "input_size": 640,
+          "precision": "int8"
         },
         "dataset": {
           "id": "factory-parts",
@@ -545,7 +550,7 @@
         },
         "source": {
           "kind": "USER_DECLARED",
-          "method": "yolo val on the fixed validation split"
+          "method": "INT8 model compiled for the device, evaluated on the fixed validation split"
         },
         "split": "val",
         "step": null,
@@ -580,6 +585,7 @@
               "kind": "latency",
               "origin": "standard",
               "required_conditions": [
+                "input_size",
                 "batch_size",
                 "precision",
                 "device",
@@ -589,7 +595,7 @@
             },
             "metric_id": "latency_p95",
             "next_level_inputs": [
-              "a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device, includes_pre_post)"
+              "a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (input_size, batch_size, precision, device, includes_pre_post)"
             ],
             "raw_scale": null,
             "raw_value": 137.2,
@@ -640,7 +646,8 @@
       },
       {
         "conditions": {
-          "input_size": 320
+          "input_size": 320,
+          "precision": "int8"
         },
         "dataset": {
           "id": "factory-parts",
@@ -687,7 +694,7 @@
         },
         "source": {
           "kind": "USER_DECLARED",
-          "method": "yolo val on the fixed validation split"
+          "method": "INT8 model compiled for the device, evaluated on the fixed validation split"
         },
         "split": "val",
         "step": null,
@@ -861,6 +868,7 @@
         "kind": "throughput",
         "origin": "standard",
         "required_conditions": [
+          "input_size",
           "batch_size",
           "precision",
           "device",

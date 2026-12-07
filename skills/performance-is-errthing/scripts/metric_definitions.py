@@ -13,7 +13,7 @@ from common import relpath
 HIGHER, LOWER = "higher_is_better", "lower_is_better"
 VISION = ["input_size"]
 RUNTIME = ["batch_size", "precision", "device"]
-TIMING = [*RUNTIME, "includes_pre_post"]
+TIMING = [*VISION, *RUNTIME, "includes_pre_post"]
 
 
 def _definition(kind: str, unit: str, direction: str | None, aggregation: str, required: list[str]) -> dict[str, Any]:

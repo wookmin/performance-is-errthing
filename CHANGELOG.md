@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- Environment best: every condition a measurement declares, other than `device`, `batch_size`, and `includes_pre_post`, must now be declared with the same value by the accuracy record. Before, an INT8 latency could be paired with an accuracy whose precision was not stated. The deployment example's accuracy records now declare `precision: "int8"`.
+- Latency and throughput now also require `input_size`, as PRD §6.3 does for throughput. A comparison without it is `PARTIAL`.
+- Saturation bar: when the current run's data size is outside the curve's supported range, the curve value, the below-the-curve check, and the doubling gain are no longer read from the curve there. The Markdown says so, and the report schema now allows `curve_at_observed` to be null while the current run is shown.
+- `evaluations.json` may now hold only baselines, so they can be compared with the record read from a Detectron2 or MMDetection log. Before, the file was rejected.
+- The Detectron2 and MMDetection adapter no longer stops the report on an integer too large for a float; the value is `UNKNOWN`.
+- `evaluations.json` values whose magnitude is above 1e12 are refused, so a gap between two finite values can no longer come out as infinity.
+
 ## [0.7.0] - 2026-12-07
 
 ### Added

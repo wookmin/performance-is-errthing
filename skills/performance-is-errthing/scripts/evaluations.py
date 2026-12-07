@@ -18,6 +18,7 @@ EVALUATIONS_INPUTS = [
     "(see references/configuration.md and the examples folder)"),
 ]
 NON_NEGATIVE_UNITS = {"ms", "fps", "GiB"}
+MAX_MAGNITUDE = 1e12
 GAP_UNITS = {"ratio": "pp", "ms": "ms", "fps": "fps", "GiB": "GiB", "unitless": "unitless"}
 DIAGNOSTICS_INPUT = "task-specific diagnostic rules, which this version does not provide"
 
@@ -101,6 +102,8 @@ def _validate(root: Path, content: dict[str, Any], definitions: dict[str, Any]) 
 
 def normalize(metric_id: str, raw: float, scale: str | None, unit: str) -> tuple[float | None, str | None]:
     """The value in the metric's unit, or None and the reason it was refused. Scales are never guessed."""
+    if abs(raw) > MAX_MAGNITUDE:
+        return None, f"the value's magnitude is above {MAX_MAGNITUDE:g}, too large to compare reliably"
     if unit != "ratio":
         if scale is not None:
             return None, "raw_scale applies only to ratio metrics"
@@ -290,11 +293,21 @@ def build_section(content: dict[str, Any], definitions: dict[str, dict[str, Any]
     }
 
 
-def unavailable_section() -> dict[str, Any]:
-    return {"reason": f"no {EVALUATIONS_FILE} in the project", "required_inputs": list(EVALUATIONS_INPUTS)}
+def unavailable_section(reason: str | None = None) -> dict[str, Any]:
+    return {"reason": reason or f"no {EVALUATIONS_FILE} in the project", "required_inputs": list(EVALUATIONS_INPUTS)}
+
+
+def evaluations_section(loaded: tuple[dict[str, Any], dict[str, dict[str, Any]]] | None,
+                        source: str = EVALUATIONS_FILE) -> dict[str, Any]:
+    """The report's evaluations section, or why there are no records to show."""
+    if loaded is None:
+        return unavailable_section()
+    if not loaded[0]["evaluations"]:
+        return unavailable_section(f"{EVALUATIONS_FILE} has no evaluation records, and no training log provided one")
+    return build_section(*loaded, source=source)
 
 
 def analyze_evaluations(root: Path) -> dict[str, Any]:
     """The report's evaluations section: the records with their comparisons, or why there are none."""
     loaded = load_evaluations(root)
-    return unavailable_section() if loaded is None else build_section(*loaded)
+    return evaluations_section(loaded)

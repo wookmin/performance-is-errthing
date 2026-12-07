@@ -152,6 +152,13 @@ class TestLogRobustness:
         assert metrics["box_map50_95"]["provenance"]["conditions"]["line"] == 22
         assert "no value" in metrics["box_map50"]["reason"]
 
+    def test_integer_too_large_for_a_float_is_unknown(self, tmp_path: Path) -> None:
+        root = _project(tmp_path, "detectron2")
+        _rewrite_last_line(root / D2_LOG, '{"bbox/AP": 1' + "0" * 400 + ', "bbox/AP50": 50.0, "iteration": 89999}')
+        report = _report(root)
+        assert _metrics(report)["box_map50_95"]["status"] == "UNKNOWN"
+        json.dumps(report, allow_nan=False)
+
     def test_oversize_log_is_unknown(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         import framework_logs
         monkeypatch.setattr(framework_logs, "MAX_LOG_BYTES", 100)
@@ -221,6 +228,17 @@ class TestEvaluationsMerge:
         final = next(r for r in section["records"] if r["evaluation_id"] == "detectron2-final")
         comparison = next(m for m in final["metrics"] if m["metric_id"] == "box_map50_95")["comparisons"][0]
         assert comparison["comparability"] == "PARTIAL"
+
+    def test_baselines_alone_are_compared_with_the_log(self, tmp_path: Path) -> None:
+        root = _project(tmp_path, "detectron2")
+        baseline = {"baseline_id": "zoo", "metric_id": "box_map50_95", "raw_value": 37.9, "raw_scale": "percent",
+                    "evaluator": {"package": "detectron2", "version": None},
+                    "dataset": {"id": "coco_2017_val", "split_hash": None},
+                    "source": {"kind": "USER_DECLARED", "reference": "model zoo table"}}
+        (root / EVALUATIONS_FILE).write_text(json.dumps({"version": 1, "evaluations": [], "baselines": [baseline]}))
+        record = _report(root)["evaluations"]["records"][0]
+        assert record["evaluation_id"] == "detectron2-final"
+        assert record["metrics"][0]["comparisons"][0]["baseline_id"] == "zoo"
 
     def test_user_record_may_not_take_the_adapter_id(self, tmp_path: Path) -> None:
         root = _project(tmp_path, "detectron2")

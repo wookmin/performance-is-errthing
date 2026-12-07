@@ -456,7 +456,7 @@
       "else": {
         "properties": {
           "observed_unavailable": { "type": "null" }, "accuracy_gap_pp": { "type": "number" },
-          "curve_at_observed": { "type": "object" }, "data_status": { "type": "string" }
+          "data_status": { "type": "string" }
         }
       }
     },

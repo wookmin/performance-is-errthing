@@ -219,7 +219,7 @@ Comparison against an accuracy baseline requires all of the following to match. 
 
 Throughput baselines require matching device, input size, precision (FP32/FP16/INT8), batch size, and inclusion or exclusion of pre- and post-processing.
 
-In `evaluations.json`, the standard latency and throughput metrics (`latency_p50`, `latency_p95`, `throughput`) require `batch_size`, `precision`, `device`, and `includes_pre_post`. A value whose measurement scope (pre- and post-processing included or not) is unknown is never compared as same-condition. Input size means different things across tasks, so it is not in the standard definition; when both sides declare it, it is compared too.
+In `evaluations.json`, the standard latency and throughput metrics (`latency_p50`, `latency_p95`, `throughput`) require `input_size`, `batch_size`, `precision`, `device`, and `includes_pre_post`. A value whose input specification or measurement scope (pre- and post-processing included or not) is unknown is never compared as same-condition. For a model that does not take images, `input_size` holds its input specification, such as a sequence length or feature count.
 
 ### 6.4 Evaluator Version
 
@@ -496,6 +496,7 @@ When a target is set, the report classifies it against the interval of $A_\infty
 
 - A value beyond `max_extrapolation` times the largest observed scale is shown as `> N (beyond the observed range)` ([8.5](#85-refusal-conditions)).
 - The bounds of the $D^*$ interval and the additional data needed follow the same rule. A bound outside the supported range (from the smallest observed scale to `max_extrapolation` times the largest) is shown as `> N` or `< N`, not a number, and the data status is "below" or "at or above" the saturation size only when the bounds establish it.
+- When the current run's data size is outside the supported range, the curve value, its prediction interval, and the below-the-curve check are not given at that size. When doubling the data would leave the supported range, the doubling gain is not given either. The accuracy gap and the data status do not read the curve at that size and are still given.
 - When $D^*$ is below the smallest observed scale, the curve is not extrapolated below the data: the saturation-point value is the curve at the smallest observed scale. The bootstrap refits follow the same rule.
 
 ### 9.5 Decline Detection (v0.4)
@@ -588,7 +589,7 @@ Setups are declared in an optional `deployment` section of `evaluations.json` ([
 | `unmeasured` | No value was measured on the deployment device (including measurements on another device or without `conditions.device`), the measurement record cannot be confirmed to describe the same setup as the accuracy record, it lacks a condition the constraint metric requires, or the metric was measured more than once and cannot be resolved to one value |
 
 - Only setups whose constraints are all `pass` and whose accuracy is `MEASURED` are ranked. `unmeasured` MUST NOT be treated as passing.
-- A measurement record MUST describe the same setup as the accuracy record: the same model id and version, the accuracy metric's required conditions (such as `input_size`) declared on both with the same value, and any other condition both declare (such as `precision`) equal. `device` and `batch_size` are left out of this check, because accuracy may be measured on another machine. Checkpoints are not compared, because export for deployment changes them.
+- A measurement record MUST describe the same setup as the accuracy record: the same model id and version, and the accuracy metric's required conditions (such as `input_size`) declared on both with the same value. Any other condition the measurement record declares (such as `precision`) must be declared by the accuracy record with the same value, so an accuracy of unknown precision is never paired with an INT8 measurement. `device`, `batch_size`, and `includes_pre_post` do not change accuracy and are left out of this check. Checkpoints are not compared, because export for deployment changes them.
 - A measurement record must declare every condition the constraint metric requires. For example, `latency_p95` without `includes_pre_post` is `unmeasured`.
 
 #### 9.9.3 Ranking

@@ -269,6 +269,7 @@
         "kind": "throughput",
         "origin": "standard",
         "required_conditions": [
+          "input_size",
           "batch_size",
           "precision",
           "device",

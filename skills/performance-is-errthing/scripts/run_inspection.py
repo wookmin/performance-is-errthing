@@ -23,7 +23,7 @@ from typing import Any
 from common import ConfigError, is_within, schema_errors
 from detection_rules import DATA_PROFILE_INPUTS, REQUIRED_INPUTS, detection_observations, run_observations
 from environment_best import analyze_environment
-from evaluations import EVALUATIONS_FILE, add_records, build_section, load_evaluations, unavailable_section
+from evaluations import EVALUATIONS_FILE, add_records, evaluations_section, load_evaluations
 from framework_logs import FRAMEWORK_LABELS, ULTRALYTICS, Selection, detect_framework, inspect_log
 from generate_report import build_report, render_markdown, saturation_observations, scaling_observations
 from metric_definitions import REPORT_DEFINITIONS, metric_config
@@ -125,7 +125,7 @@ def inspect_project(
     loaded = load_evaluations(adapter.root)
     merged = add_records(loaded, adapter.records)
     source = EVALUATIONS_FILE if loaded or not adapter.records else adapter.records[0]["source"]["path"]
-    evaluations = unavailable_section() if merged is None else build_section(*merged, source=source)
+    evaluations = evaluations_section(merged, source)
     environment = analyze_environment(adapter.root, merged, evaluations, read_scaling_runs)
     memory, activity = gpu_metrics(runner, samples=gpu_samples, interval=gpu_interval, now=now, sleep=sleep)
 

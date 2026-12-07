@@ -46,7 +46,7 @@ Evaluator: hailortcli 4.20.0 · Source: declared in evaluations.json
 | latency_p95 | 18.4 ms | MEASURED | read | — | N/A |
 | peak_memory | 0.62 GiB | MEASURED | read | — | N/A |
 
-- `latency_p95` next level needs: a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device, includes_pre_post)
+- `latency_p95` next level needs: a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (input_size, batch_size, precision, device, includes_pre_post)
 - `peak_memory` next level needs: a baseline in evaluations.json for peak_memory with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device)
 
 ### `s320-val` · detection · yolo11s · val split
@@ -68,7 +68,7 @@ Evaluator: hailortcli 4.20.0 · Source: declared in evaluations.json
 | latency_p95 | 41.7 ms | MEASURED | read | — | N/A |
 | peak_memory | 1.18 GiB | MEASURED | read | — | N/A |
 
-- `latency_p95` next level needs: a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device, includes_pre_post)
+- `latency_p95` next level needs: a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (input_size, batch_size, precision, device, includes_pre_post)
 - `peak_memory` next level needs: a baseline in evaluations.json for peak_memory with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device)
 
 ### `s640-val` · detection · yolo11s · val split
@@ -90,7 +90,7 @@ Evaluator: hailortcli 4.20.0 · Source: declared in evaluations.json
 | latency_p95 | 137.2 ms | MEASURED | read | — | N/A |
 | peak_memory | 1.94 GiB | MEASURED | read | — | N/A |
 
-- `latency_p95` next level needs: a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device, includes_pre_post)
+- `latency_p95` next level needs: a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (input_size, batch_size, precision, device, includes_pre_post)
 - `peak_memory` next level needs: a baseline in evaluations.json for peak_memory with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device)
 
 ### `m320-val` · detection · yolo11m · val split
