@@ -1,7 +1,7 @@
 <h1 align="center">performance-is-errthing</h1>
 
 <p align="center">
-  Read-only, evidence-based performance diagnostics for Ultralytics YOLO projects, packaged as a <a href="https://code.claude.com/docs/en/skills">Claude Code skill</a>.
+  Read-only, evidence-based performance diagnostics for machine learning models, packaged as a <a href="https://code.claude.com/docs/en/skills">Claude Code skill</a>.
 </p>
 
 <p align="center">
@@ -13,7 +13,13 @@
 
 ---
 
-**performance-is-errthing** answers *"how well is my model doing, and what is holding it back?"* with numbers you can trace. It inspects a YOLO project's dataset, training logs, and hardware. For any other model, such as a classifier or a regressor, it reads the evaluation results you record in `evaluations.json`. In both cases it compares against a baseline only when the evaluation conditions provably match. When the evidence is missing or incomparable, it says so instead of guessing.
+**performance-is-errthing** answers *"how well is my model doing, and what is holding it back?"* with numbers you can trace:
+
+- **Ultralytics YOLO:** full analysis of the dataset, training logs, data saturation, and hardware.
+- **Detectron2 and MMDetection 3.x:** COCO box AP from the training log.
+- **Any other model,** such as a classifier or a regressor: the evaluation results you record in `evaluations.json`.
+
+In every case it compares against a baseline only when the evaluation conditions provably match. When the evidence is missing or incomparable, it says so instead of guessing.
 
 > **Current release:** 0.7.1 (2026-12-07). See the [changelog](CHANGELOG.md).
 
@@ -55,7 +61,7 @@ Then, in Claude Code:
 /plugin install performance-is-errthing@performance-is-errthing
 ```
 
-Restart Claude Code, open your YOLO project, and ask *"How is my model performing?"*, or run:
+Restart Claude Code, open your project, and ask *"How is my model performing?"*, or run:
 
 ```
 /performance-is-errthing:performance-is-errthing
@@ -107,18 +113,26 @@ The command is then `/performance-is-errthing`. Install either the plugin or the
 ### Option 3: Command line, without Claude Code
 
 ```bash
-python3 skills/performance-is-errthing/scripts/run_inspection.py --project path/to/yolo-project
+python3 skills/performance-is-errthing/scripts/run_inspection.py --project path/to/project
 ```
 
 ## Usage
 
-The skill runs when you ask Claude about model accuracy, training convergence, dataset problems or leakage, or hardware use, or when you invoke the command directly. It passes an optional project directory to the analysis script, which prints a Markdown report; Claude then walks you through it.
+The skill runs when you ask Claude about model accuracy, comparisons with a baseline, training convergence, dataset problems or leakage, or hardware use, or when you invoke the command directly. It passes an optional project directory to the analysis script, which prints a Markdown report; Claude then walks you through it.
+
+The script looks for run files and analyzes the framework of the most recently modified one. The report's "Framework" line names that framework and the file read. Run files of other frameworks are counted there but not analyzed.
+
+| Framework | Run file |
+|---|---|
+| Ultralytics YOLO | `results.csv` |
+| Detectron2 | `metrics.json` |
+| MMDetection 3.x | `vis_data/scalars.json` |
 
 Command-line options:
 
 | Option | Default | Description |
 |---|---|---|
-| `--project PATH` | current directory | Root of the YOLO project to analyze |
+| `--project PATH` | current directory | Root of the project to analyze |
 | `--json` | off | Print the JSON report instead of Markdown |
 | `--output FILE` | none | Also write the JSON report to `FILE`. Must be outside the project. |
 | `--gpu-samples N` | `3` | Number of `nvidia-smi` samples |
@@ -159,13 +173,15 @@ Each report also contains a dataset profile, train/val leakage findings, device 
 
 | Metric | Description |
 |---|---|
-| `box_map50_95` | Primary accuracy: mAP over IoU 0.50–0.95 at the best epoch |
-| `box_map50` | Secondary accuracy: mAP at IoU 0.50 at the same epoch |
+| `box_map50_95` | Primary accuracy: mAP over IoU 0.50–0.95. YOLO: at the best epoch. Detectron2 and MMDetection: at the last evaluation in the log |
+| `box_map50` | Secondary accuracy: mAP at IoU 0.50, from the same epoch or evaluation |
 | `training_convergence` | Whether the primary metric has plateaued, with an overfitting flag |
 | `data_sufficiency` | Estimated training-set size $D^*$ past which doubling the data adds less than a set gain |
 | `gpu_memory_used`, `gpu_compute_activity` | GPU memory and kernel activity sampled with `nvidia-smi` |
-| `throughput` | Throughput you measured and recorded, with optional baselines |
-| `runtime_compatibility` | Whether installed `ultralytics` and `torch` versions are supported |
+| `throughput` | Throughput you measured and recorded, with optional baselines (YOLO projects) |
+| `runtime_compatibility` | Whether installed `ultralytics` and `torch` versions are supported (YOLO projects) |
+
+A Detectron2 or MMDetection project lists only the accuracy, convergence, and GPU metrics. The dataset profile, convergence check, and training bar are `UNKNOWN` there in this version, with the reason.
 
 ### Checks and observations
 
@@ -189,9 +205,47 @@ The Saturation Bar places the current run on the same curve. It shows accuracy a
 
 The saturation point is where doubling the data gains less than `epsilon`. It is not a maximum. If accuracy falls at a larger scale, the curve is not fitted and the decline is reported instead.
 
+### Evaluation records
+
+Records in `evaluations.json` describe one evaluation each: the model, split, split hash, evaluator and exact version, conditions, and metrics. Standard metrics have fixed definitions:
+
+- accuracy: `top1_accuracy`, `macro_f1`, and the box mAPs
+- error: `rmse` and `mae`
+- speed: latency and throughput
+- memory: `peak_memory`
+
+Anything else needs a `custom.` definition. The last evaluation of a Detectron2 or MMDetection log is added as a record too, so it can be compared with your baselines.
+
+```
+| Metric        | Value                                                 | Level   | Baseline            | Comparability   |
+|---------------|-------------------------------------------------------|---------|---------------------|-----------------|
+| top1_accuracy | current 91.3%, baseline 89.7%, gap +1.6pp (improved)  | compare | resnet50-flowers-v2 | SAME_CONDITIONS |
+| top1_accuracy | 91.3%                                                 | compare | published-resnet50  | NOT_COMPARABLE  |
+- top1_accuracy vs published-resnet50: evaluator package differs (torchmetrics vs timm); split_hash is unknown for one side
+```
+
+### Environment best
+
+An optional `deployment` section lists setups, a deployment device, and constraints such as `latency_p95 ≤ 50 ms`.
+
+- **Constraints.** Each constraint passes, fails, or is `unmeasured`. Only measurements taken on that device count. Each measurement must describe the same setup as the accuracy record: the same model, input size, precision, and so on.
+- **Rankings.** Setups that meet every constraint are ranked by measured accuracy. A separate saturation-point ranking appears when every setup has its own scaling runs. The two rankings are never merged.
+
+```
+| Setting       | box_map50_95 | latency_p95    | peak_memory    | Status                       |
+|---------------|--------------|----------------|----------------|------------------------------|
+| `yolo11n-320` | 41.2%        | 18.4 ms pass   | 0.62 GiB pass  | eligible                     |
+| `yolo11s-320` | 46.8%        | 41.7 ms pass   | 1.18 GiB pass  | eligible                     |
+| `yolo11s-640` | 53.1%        | 137.2 ms fail  | 1.94 GiB pass  | not ranked: latency_p95 fail |
+
+Measured accuracy ranking (best among measured setups that meet the constraints):
+1. `yolo11s-320` 46.8% (best)
+2. `yolo11n-320` 41.2% (−5.6pp)
+```
+
 ## Configuration
 
-All files are optional and live in the project root.
+All files are optional and live in the project root. Detectron2 and MMDetection projects need no configuration; see [how their logs are read](skills/performance-is-errthing/references/configuration.md#detectron2-and-mmdetection-projects).
 
 | File | Purpose |
 |---|---|
@@ -203,7 +257,7 @@ All files are optional and live in the project root.
 
 | Item | Support |
 |---|---|
-| Task | Object detection |
+| Task | Object detection (YOLO, Detectron2, MMDetection); any detection, classification, or regression model through `evaluations.json` |
 | Framework | Ultralytics YOLO (`ultralytics` 8.x): full analysis. Detectron2 (`metrics.json`) and MMDetection 3.x (`vis_data/scalars.json`): COCO box AP from the last evaluation in the training log |
 | Data format | YOLO (`data.yaml` + `labels/*.txt`) |
 | Analysis host | Linux, macOS, and Windows, with or without a GPU; CPU and RAM details on all three (tested in CI) |
@@ -223,10 +277,10 @@ Pose estimation, segmentation, other accelerators, MMDetection 2.x logs, and COC
 
 | Document | Contents |
 |---|---|
-| [Interpreting results](skills/performance-is-errthing/references/interpreting-results.md) | Status and comparability values, metric caveats, how to read the saturation estimate |
-| [Configuration](skills/performance-is-errthing/references/configuration.md) | `inspector.yaml` and `scaling_runs.yaml` reference |
+| [Interpreting results](skills/performance-is-errthing/references/interpreting-results.md) | Status and comparability values, metric caveats, evaluation records, environment best, and how to read the saturation estimate |
+| [Configuration](skills/performance-is-errthing/references/configuration.md) | `inspector.yaml`, `scaling_runs.yaml`, and `evaluations.json` reference, and how Detectron2 and MMDetection logs are read |
 | [Product requirements](docs/PRD.en.md) ([한국어](docs/PRD.md)) | Design, policies, and acceptance criteria |
-| Schemas | [Report](skills/performance-is-errthing/assets/schemas/report.schema.json) · [Device](skills/performance-is-errthing/assets/schemas/hardware.schema.json) · [Configuration](skills/performance-is-errthing/assets/schemas/inspector-config.schema.json) · [Scaling runs](skills/performance-is-errthing/assets/schemas/scaling-runs.schema.json) |
+| Schemas | [Report](skills/performance-is-errthing/assets/schemas/report.schema.json) · [Evaluations](skills/performance-is-errthing/assets/schemas/evaluations.schema.json) · [Device](skills/performance-is-errthing/assets/schemas/hardware.schema.json) · [Configuration](skills/performance-is-errthing/assets/schemas/inspector-config.schema.json) · [Scaling runs](skills/performance-is-errthing/assets/schemas/scaling-runs.schema.json) |
 | [Troubleshooting](TROUBLESHOOTING.md) | Installation problems, error messages, and common report questions |
 | [Changelog](CHANGELOG.md) · [Release notes](docs/releases) | Release history |
 | [Security policy](SECURITY.md) | Supported versions and private vulnerability reporting |
