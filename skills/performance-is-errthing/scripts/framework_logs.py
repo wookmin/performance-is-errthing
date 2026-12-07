@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from common import contained_file, metric, relpath, unknown
+from common import ConfigError, contained_file, is_within, metric, relpath, unknown
 from scan_project import find_package_version, walk_project
 
 ULTRALYTICS, DETECTRON2, MMDETECTION = "ultralytics", "detectron2", "mmdetection"
@@ -28,6 +28,8 @@ MAX_LOG_BYTES = 256 * 1024 * 1024
 MAX_FIRST_LINE = 1_000_000
 MAX_LOG_RECORDS = 500
 UNRECORDED = "unrecorded"
+RUN_FILES = ("results.csv", "metrics.json", "vis_data/scalars.json")
+COMMAND_LINE, INSPECTOR_YAML = "command_line", "inspector_yaml"
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,7 @@ class Selection:
     name: str
     path: Path | None
     detected: dict[str, int]
+    selected_by: str
 
 
 def _first_entry(path: Path) -> Any:
@@ -79,8 +82,38 @@ def _is_log(path: Path, log: LogFormat) -> bool:
     return isinstance(entry, dict) and log.marker in entry
 
 
-def detect_framework(root: Path) -> Selection:
-    """The framework whose newest run file is the most recent. Ultralytics when no log of another framework is found."""
+def _framework_of(path: Path) -> str | None:
+    if path.name == "results.csv":
+        return ULTRALYTICS
+    return next((name for name, log in FORMATS.items() if _is_log(path, log)), None)
+
+
+def _chosen_file(root: Path, run: str, label: str) -> Path:
+    """The run file the user named, or its single run file if a directory was named. Raises ConfigError."""
+    path = Path(run) if Path(run).is_absolute() else root / run
+    if path.is_dir():
+        if not is_within(path, root):
+            raise ConfigError(f"{label} is not inside the project")
+        files = [path / name for name in RUN_FILES if (path / name).is_file() and _framework_of(path / name)]
+        if not files:
+            raise ConfigError(f"{label} is a directory with no run file (results.csv, a Detectron2 metrics.json, or "
+                              "an MMDetection vis_data/scalars.json)")
+        if len(files) > 1:
+            raise ConfigError(f"{label} is a directory with more than one run file; name the file instead")
+        path = files[0]
+    elif not path.is_file():
+        raise ConfigError(f"{label} is not a file or directory")
+    if not contained_file(path, root):
+        raise ConfigError(f"{label} is not inside the project, or is a protected file")
+    if _framework_of(path) is None:
+        raise ConfigError(f"{label} is not a run file: name a results.csv, a Detectron2 metrics.json, or an "
+                          "MMDetection vis_data/scalars.json")
+    return path
+
+
+def detect_framework(root: Path, run: str | None = None, selected_by: str = INSPECTOR_YAML) -> Selection:
+    """The run named by the user, else the framework whose newest run file is the most recent. Ultralytics when
+    no run file is found. A named run that cannot be used raises ConfigError; the newest run never replaces it."""
     root = Path(root).resolve()
     candidates: dict[str, list[Path]] = {ULTRALYTICS: [], DETECTRON2: [], MMDETECTION: []}
     for directory, files in walk_project(root):
@@ -92,11 +125,15 @@ def detect_framework(root: Path) -> Selection:
                 if _is_log(path, log):
                     candidates[name_].append(path)
     detected = {name: len(paths) for name, paths in candidates.items()}
+    if run is not None:
+        label = "--run" if selected_by == COMMAND_LINE else "inspector.yaml: run"
+        path = _chosen_file(root, run, label)
+        return Selection(_framework_of(path) or ULTRALYTICS, path, detected, selected_by)
     newest = max(((p.stat().st_mtime, str(p), name) for name, paths in candidates.items() for p in paths),
                  default=None)
-    if newest is None or newest[2] == ULTRALYTICS:
-        return Selection(ULTRALYTICS, Path(newest[1]) if newest else None, detected)
-    return Selection(newest[2], Path(newest[1]), detected)
+    if newest is None:
+        return Selection(ULTRALYTICS, None, detected, "none")
+    return Selection(newest[2], Path(newest[1]), detected, "newest_modified")
 
 
 @dataclass(frozen=True)
@@ -237,7 +274,7 @@ def inspect_log(root: Path, selection: Selection) -> LogInspection:
         raise ValueError("the selected log is not a file inside the project")
     source = relpath(path, root)
     framework = {"name": log.framework, "label": FRAMEWORK_LABELS[log.framework], "source": source,
-                 "detected": selection.detected}
+                 "detected": selection.detected, "selected_by": selection.selected_by}
     evaluator = find_package_version(root, log.package)[0]
     try:
         evaluations = read_evaluations(path, log)

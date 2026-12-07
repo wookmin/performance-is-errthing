@@ -81,6 +81,7 @@
     },
     "label": "Ultralytics YOLO",
     "name": "ultralytics",
+    "selected_by": "newest_modified",
     "source": "runs/detect/train/results.csv"
   },
   "generated_at": "2026-12-01T07:00:00Z",
@@ -332,7 +333,7 @@
       ]
     }
   },
-  "schema_version": "0.8.0",
+  "schema_version": "0.9.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

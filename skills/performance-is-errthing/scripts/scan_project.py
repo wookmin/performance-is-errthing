@@ -239,7 +239,8 @@ def resolve_package_version(root: Path, package: str) -> dict[str, Any]:
     return find_package_version(root, package)[0]
 
 
-def scan_project(root: Path) -> ProjectScan:
+def scan_project(root: Path, results_csv: Path | None = None) -> ProjectScan:
+    """The project's YOLO run: the given results.csv, or else the most recently modified one."""
     root = Path(root).resolve()
     config, config_path = load_config(root)
 
@@ -250,7 +251,7 @@ def scan_project(root: Path) -> ProjectScan:
         yaml_files += [directory / f for f in files if f.endswith((".yaml", ".yml")) and f != "args.yaml"]
     yaml_files = [p for p in yaml_files if p.name != "inspector.yaml"]
 
-    latest = max(results, key=lambda p: (p.stat().st_mtime, str(p)), default=None)
+    latest = results_csv or max(results, key=lambda p: (p.stat().st_mtime, str(p)), default=None)
     run = _load_run(root, latest) if latest else None
     data_yaml, reason = _choose_data_yaml(run, yaml_files)
 

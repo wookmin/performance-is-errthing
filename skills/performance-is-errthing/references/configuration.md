@@ -5,6 +5,11 @@ Optional. Place it at the project root. Every field except `version` is optional
 ```yaml
 version: 1
 
+# The run to analyze. Default: the most recently modified run file in the project.
+# A results.csv, a Detectron2 metrics.json, an MMDetection vis_data/scalars.json,
+# or the directory holding one. --run on the command line overrides it.
+run: runs/detect/train3
+
 # Default is box_map50_95. Changing it is shown in the report.
 primary_metric: box_map50_95
 
@@ -83,9 +88,24 @@ runs:
 - To show the current run on the saturation bar, record the analyzed run's split hash under `training_runs` in `inspector.yaml`, pin the same evaluator version, and train it with the same conditions as the scaling runs.
 - Give each run the best-epoch value enough epochs to plateau; runs whose best epoch is their last are flagged.
 
+## Choosing the run
+
+Without a choice, the most recently modified run file in the project is analyzed, and its framework decides which adapter reads it. Modification times change when a project is copied, so name the run when several exist:
+
+```yaml
+run: runs/detect/train3                       # YOLO run directory (its results.csv)
+# run: output/metrics.json                    # Detectron2
+# run: work_dirs/rtmdet_tiny/20220902_112414   # MMDetection run (its vis_data/scalars.json)
+```
+
+- The path is relative to the project root. It may name the run file or the directory holding one. A directory holding more than one run file, such as a `results.csv` next to a Detectron2 `metrics.json`, must be named by file.
+- `--run PATH` on the command line takes precedence over `run` in `inspector.yaml`. A relative `--run` path is also read from the project root.
+- Nothing is moved or deleted. A choice that is missing, outside the project, a protected file, or not a run file is refused (exit code 2). The newest run is never used in its place.
+- The report's Framework line says how the run was chosen; the JSON has it in `framework.selected_by`. The "multiple runs" observation appears only when the newest run was chosen for you.
+
 ## Detectron2 and MMDetection projects
 
-No configuration is needed. The skill looks for these run files and analyzes the framework of the most recently modified one:
+No configuration is needed. The skill looks for these run files and analyzes the framework of the most recently modified one, unless `run` in `inspector.yaml` or `--run` names another:
 
 | Framework | File | What is read |
 |---|---|---|
@@ -93,7 +113,6 @@ No configuration is needed. The skill looks for these run files and analyzes the
 | Detectron2 | `metrics.json` (written to `OUTPUT_DIR`) | `bbox/AP` and `bbox/AP50` from every evaluation line (the report's metrics use the last), on Detectron2's 0–100 scale |
 | MMDetection 3.x | `vis_data/scalars.json` (under the run's `work_dir`) | `coco/bbox_mAP` and `coco/bbox_mAP_50` from every evaluation line (the report's metrics use the last), on MMDetection's 0–1 scale |
 
-- To analyze a different run, move or remove the newer run files, or point `--project` at a directory that holds only that run.
 - The evaluator version comes from pinned `detectron2==` or `mmdet==` versions in `requirements*.txt` or a lockfile, or from a project-local virtualenv.
 - Every evaluation line is added to the Evaluations section as a record: the last as `detectron2-final` or `mmdetection-final`, earlier ones as `detectron2-line-<n>` or `mmdetection-line-<n>`, where `<n>` is the line number. The diagnostic rules read them as a series, so an `evaluations.json` holding only `diagnostics` is enough to diagnose a log; declare `convergence` in `iteration` for Detectron2 and in `evaluation_index` for MMDetection. To compare with a baseline, add it with the same evaluator package. Do not use these IDs for your own records. A log with more than 500 evaluations keeps its last 500.
 - Python config files are never read, so the dataset and input size are not known. The data profile, convergence check, and training bar are `UNKNOWN` for these frameworks in this version.

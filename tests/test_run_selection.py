@@ -1,0 +1,170 @@
+"""Choosing the analyzed run explicitly, with `run` in inspector.yaml or `--run`, instead of by modification time.
+Nothing is moved or deleted, and an invalid choice is refused rather than replaced by the newest run."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+import yaml
+from common import ConfigError, schema_errors
+from conftest import FakeRunner
+from generate_report import render_markdown
+from run_inspection import inspect_project, main
+
+NOW = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
+FIXTURES = Path(__file__).parent / "fixtures" / "frameworks"
+D2_LOG = "output/metrics.json"
+MM_RUN = "work_dirs/rtmdet_tiny_8xb32-300e_coco/20220902_112414"
+OLDER = "runs/detect/older/results.csv"
+
+
+def _report(root: Path, run: str | None = None) -> dict:
+    report = inspect_project(root, runner=FakeRunner({}), reader=lambda _: None, now=lambda: NOW,
+                             sleep=lambda _: None, system="Linux", run=run)
+    assert schema_errors("report.schema.json", report) == []
+    return report
+
+
+def _with_older_run(root: Path) -> Path:
+    """A second YOLO run whose results.csv is older than the default run's."""
+    older = root / OLDER
+    older.parent.mkdir(parents=True)
+    shutil.copy(root / "runs/detect/train/args.yaml", older.parent / "args.yaml")
+    rows = (root / "runs/detect/train/results.csv").read_text().splitlines()
+    older.write_text("\n".join(rows[:11]) + "\n")
+    past = (root / "runs/detect/train/results.csv").stat().st_mtime - 3600
+    os.utime(older, (past, past))
+    return root
+
+
+def _config(root: Path, run: str) -> None:
+    (root / "inspector.yaml").write_text(yaml.safe_dump({"version": 1, "run": run}))
+
+
+def _listing(root: Path) -> list[tuple[str, int]]:
+    return sorted((str(p.relative_to(root)), p.stat().st_mtime_ns) for p in root.rglob("*"))
+
+
+class TestDefault:
+    def test_newest_run_is_analyzed_and_the_choice_is_named(self, make_project) -> None:
+        report = _report(_with_older_run(make_project()))
+        assert report["framework"]["source"] == "runs/detect/train/results.csv"
+        assert report["framework"]["selected_by"] == "newest_modified"
+        observation = next(o for o in report["observations"] if o["id"] == "multiple_runs")
+        assert "2 training runs" in observation["fact"]
+        assert "--run" in observation["verification"] and "inspector.yaml" in observation["verification"]
+        assert "remove" not in observation["verification"]
+
+    def test_project_without_runs_names_no_choice(self, tmp_path: Path) -> None:
+        assert _report(tmp_path)["framework"]["selected_by"] == "none"
+
+    def test_schema_version_is_0_9_0(self, make_project) -> None:
+        assert _report(make_project())["schema_version"] == "0.9.0"
+
+
+class TestInspectorYaml:
+    def test_older_results_csv_is_analyzed(self, make_project) -> None:
+        root = _with_older_run(make_project())
+        _config(root, OLDER)
+        before = _listing(root)
+        report = _report(root)
+        assert report["framework"]["source"] == OLDER and report["framework"]["selected_by"] == "inspector_yaml"
+        primary = next(m for m in report["metrics"] if m["metric_id"] == "box_map50_95")
+        assert primary["provenance"]["source"].startswith("runs/detect/older/")
+        assert not any(o["id"] == "multiple_runs" for o in report["observations"])
+        assert _listing(root) == before
+
+    def test_run_directory_is_accepted(self, make_project) -> None:
+        root = _with_older_run(make_project())
+        _config(root, "runs/detect/older")
+        assert _report(root)["framework"]["source"] == OLDER
+
+    def test_explicit_log_overrides_a_newer_yolo_run(self, make_project) -> None:
+        root = make_project()
+        shutil.copytree(FIXTURES / "detectron2" / "output", root / "output")
+        past = (root / "runs/detect/train/results.csv").stat().st_mtime - 3600
+        os.utime(root / D2_LOG, (past, past))
+        _config(root, D2_LOG)
+        framework = _report(root)["framework"]
+        assert framework["name"] == "detectron2" and framework["source"] == D2_LOG
+
+    def test_mmdetection_run_directory_finds_its_scalars(self, tmp_path: Path) -> None:
+        root = tmp_path / "project"
+        shutil.copytree(FIXTURES / "mmdetection", root)
+        _config(root, MM_RUN)
+        framework = _report(root)["framework"]
+        assert framework["name"] == "mmdetection" and framework["source"] == f"{MM_RUN}/vis_data/scalars.json"
+
+    def test_markdown_says_how_the_run_was_chosen(self, make_project) -> None:
+        root = _with_older_run(make_project())
+        _config(root, OLDER)
+        assert "selected by `run` in inspector.yaml" in render_markdown(_report(root))
+
+
+class TestCommandLine:
+    def test_run_argument_overrides_inspector_yaml(self, make_project) -> None:
+        root = _with_older_run(make_project())
+        _config(root, "runs/detect/train/results.csv")
+        framework = _report(root, run=OLDER)["framework"]
+        assert framework["source"] == OLDER and framework["selected_by"] == "command_line"
+
+    def test_main_accepts_run(self, make_project, capsys: pytest.CaptureFixture, monkeypatch) -> None:
+        import run_inspection
+        root = _with_older_run(make_project())
+        monkeypatch.setattr(run_inspection, "make_runner", lambda _: FakeRunner({}))
+        assert main(["--project", str(root), "--run", OLDER, "--json", "--gpu-samples", "1",
+                     "--gpu-interval", "0"]) == 0
+        assert json.loads(capsys.readouterr().out)["framework"]["source"] == OLDER
+
+    def test_invalid_run_argument_exits_2(self, make_project, capsys: pytest.CaptureFixture) -> None:
+        root = make_project()
+        assert main(["--project", str(root), "--run", "missing/results.csv"]) == 2
+        assert "--run" in capsys.readouterr().err
+
+
+class TestRefusals:
+    @pytest.mark.parametrize("run, fragment", [
+        ("missing/results.csv", "not a file or directory"),
+        ("data.yaml", "not a run file"),
+        ("datasets", "no run file"),
+    ])
+    def test_invalid_choice_is_refused_not_replaced(self, make_project, run: str, fragment: str) -> None:
+        root = make_project()
+        _config(root, run)
+        with pytest.raises(ConfigError, match=fragment):
+            _report(root)
+
+    def test_directory_with_two_run_files_is_ambiguous(self, make_project) -> None:
+        root = make_project()
+        shutil.copy(FIXTURES / "detectron2" / D2_LOG, root / "runs/detect/train/metrics.json")
+        _config(root, "runs/detect/train")
+        with pytest.raises(ConfigError, match="more than one run file"):
+            _report(root)
+
+    def test_parent_segments_fail_the_schema(self, make_project) -> None:
+        root = make_project()
+        _config(root, "../elsewhere/results.csv")
+        with pytest.raises(ConfigError):
+            _report(root)
+
+    def test_symlink_outside_the_project_is_refused(self, tmp_path: Path, make_project) -> None:
+        root = make_project()
+        outside = tmp_path / "outside"
+        shutil.copytree(FIXTURES / "detectron2" / "output", outside)
+        os.symlink(outside, root / "linked")
+        _config(root, "linked/metrics.json")
+        with pytest.raises(ConfigError, match="inside the project"):
+            _report(root)
+
+    def test_metrics_json_from_another_tool_is_not_a_run_file(self, make_project) -> None:
+        root = make_project()
+        (root / "other").mkdir()
+        (root / "other" / "metrics.json").write_text('{"accuracy": 0.9}\n')
+        _config(root, "other/metrics.json")
+        with pytest.raises(ConfigError, match="not a run file"):
+            _report(root)

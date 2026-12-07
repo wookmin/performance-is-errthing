@@ -33,12 +33,13 @@ Diagnose an AI project's performance from the evidence it already contains. A Py
 
    - Add `--json` when you need the structured report (field definitions: `assets/schemas/report.schema.json`).
    - GPU sampling takes about 3 seconds. `--gpu-samples 1` makes it faster.
+   - If the user names a run (a directory or a run file), add `--run <path relative to the project>`. Never move, rename, or delete run files to change which run is analyzed.
    - If it exits with `ModuleNotFoundError` or a "requires PyYAML/jsonschema" message, tell the user to run `pip install -r "${CLAUDE_SKILL_DIR}/scripts/requirements.txt"`. Do not install it yourself unless they ask.
    - Exit code 2 means invalid input (for example an invalid `inspector.yaml` or `evaluations.json`); show the error to the user. Exit code 3 is a bug in this skill; report it as one.
 
 3. **Present the report.** Show the Markdown output, including the Evaluations, Training Progress, Saturation Bar, and Environment Best sections exactly as printed, then explain it in the user's language. Read [references/interpreting-results.md](references/interpreting-results.md) before explaining metrics, statuses, or comparability for the first time.
 
-4. **Say which framework was analyzed.** The report's "Framework" line names it and the log it read. If it also lists run files of another framework, say those were not analyzed. For Detectron2 and MMDetection, the dataset, convergence, and training bar are `UNKNOWN` by design in this version; say they are not supported yet rather than listing them as problems.
+4. **Say which framework was analyzed.** The report's "Framework" line names it, the log it read, and how that run was chosen. If it was the most recently modified of several, say so and offer `--run` or `run` in `inspector.yaml`. If it also lists run files of another framework, say those were not analyzed. For Detectron2 and MMDetection, the dataset, convergence, and training bar are `UNKNOWN` by design in this version; say they are not supported yet rather than listing them as problems.
 
 5. **Explain what was not computed.** For each item under "Not Computed", say what input would make it computable. If the user wants baselines, throughput comparison, or device information, point them to [references/configuration.md](references/configuration.md) for `inspector.yaml`. For a model without YOLO training files (for example classification or regression), or to compare setups on a deployment device, point them to the `evaluations.json` section there and the files in `examples/`. When a comparison or diagnostic is not applied because a split hash, evaluator version, checkpoint hash, or condition is missing, point them to "Recording an evaluation" there: `scripts/record_evaluation.py`, run right after their next evaluation. Never compute a hash now for a past evaluation.
 

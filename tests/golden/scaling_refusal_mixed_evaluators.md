@@ -2,7 +2,7 @@
 
 Primary metric: `box_map50_95`; secondary: `box_map50`.
 
-Framework: Ultralytics YOLO (`runs/n200_o0_s0/results.csv`).
+Framework: Ultralytics YOLO (`runs/n200_o0_s0/results.csv`, the most recently modified run file).
 
 ## System Profile
 
@@ -73,7 +73,7 @@ D*: UNKNOWN (incomparable_runs: the runs were evaluated with different evaluator
 ### [INFO] multiple_runs
 - Observed: 5 training runs were found; the most recently modified one was analyzed: runs/n200_o0_s0/results.csv.
 - Possible causes: several experiments in the project; file modification times can change when the project is copied
-- Verify by: confirm the analyzed run is the one you meant, or remove or move older runs
+- Verify by: confirm the analyzed run is the one you meant; to analyze another without moving or deleting files, set run in inspector.yaml or pass --run
 
 ### [INFO] missing_labels
 - Observed: 201 image(s) have no label file.

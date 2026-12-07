@@ -150,8 +150,8 @@ class UltralyticsResult:
     saturation_inputs: list[str]
 
 
-def inspect_ultralytics(root: Path) -> UltralyticsResult:
-    scan = scan_project(root)
+def inspect_ultralytics(root: Path, results_csv: Path | None = None) -> UltralyticsResult:
+    scan = scan_project(root, results_csv)
     config = metric_config(scan.config, scan.config_path, scan.root)
     scaling = analyze_scaling(scan.root)
     training_metrics, training_bar = _training(scan, config["primary_metric"])

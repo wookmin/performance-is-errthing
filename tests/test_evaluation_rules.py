@@ -356,5 +356,6 @@ class TestReport:
         markdown = render_markdown(report)
         assert "Diagnostics" in markdown and "performance_degradation" in markdown
 
-    def test_report_uses_schema_0_8_0(self, tmp_path: Path) -> None:
-        assert _report(tmp_path, _series([0.8, 0.9]))["schema_version"] == "0.8.0"
+    def test_report_carries_diagnostics_from_schema_0_8_0(self, tmp_path: Path) -> None:
+        report = _report(tmp_path, _series([0.8, 0.9]))
+        assert report["schema_version"] == "0.9.0" and "diagnostics" in report["evaluations"]

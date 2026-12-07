@@ -164,13 +164,14 @@ def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] |
 
 
 def _run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:
-    if runs["count"] < 2:
+    if runs["count"] < 2 or runs["selected_by"] != "newest_modified":
         return []
     return [observation(
         "multiple_runs", "INFO",
         f"{runs['count']} training runs were found; the most recently modified one was analyzed: {runs['selected']}.",
         ["several experiments in the project; file modification times can change when the project is copied"],
-        "confirm the analyzed run is the one you meant, or remove or move older runs",
+        ("confirm the analyzed run is the one you meant; to analyze another without moving or deleting files, set "
+         "run in inspector.yaml or pass --run"),
         ["box_map50_95", "training_convergence"],
     )]
 

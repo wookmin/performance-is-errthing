@@ -63,7 +63,8 @@ class TestDetectron2:
     def test_report_names_the_framework_and_shows_only_its_metrics(self, tmp_path: Path) -> None:
         report = _report(_project(tmp_path, "detectron2"))
         assert report["framework"] == {"name": "detectron2", "label": "Detectron2", "source": D2_LOG,
-                                       "detected": {"ultralytics": 0, "detectron2": 1, "mmdetection": 0}}
+                                       "detected": {"ultralytics": 0, "detectron2": 1, "mmdetection": 0},
+                                       "selected_by": "newest_modified"}
         assert set(_metrics(report)) == {"box_map50_95", "box_map50", "training_convergence", "gpu_memory_used",
                                          "gpu_compute_activity"}
         assert not YOLO_ONLY & set(_metrics(report))

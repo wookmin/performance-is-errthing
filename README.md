@@ -120,7 +120,7 @@ python3 skills/performance-is-errthing/scripts/run_inspection.py --project path/
 
 The skill runs when you ask Claude about model accuracy, comparisons with a baseline, training convergence, dataset problems or leakage, or hardware use, or when you invoke the command directly. It passes an optional project directory to the analysis script, which prints a Markdown report; Claude then walks you through it.
 
-The script looks for run files and analyzes the framework of the most recently modified one. The report's "Framework" line names that framework and the file read. Run files of other frameworks are counted there but not analyzed.
+The script looks for run files and analyzes the framework of the most recently modified one, unless you name the run with `--run` or `run` in `inspector.yaml`. Nothing needs to be moved or deleted. The report's "Framework" line names the framework, the file read, and how it was chosen. Run files of other frameworks are counted there but not analyzed.
 
 | Framework | Run file |
 |---|---|
@@ -133,6 +133,7 @@ Command-line options:
 | Option | Default | Description |
 |---|---|---|
 | `--project PATH` | current directory | Root of the project to analyze |
+| `--run PATH` | `run` in `inspector.yaml`, else the newest run file | Run to analyze: a project-relative `results.csv`, `metrics.json`, `vis_data/scalars.json`, or the directory holding one |
 | `--json` | off | Print the JSON report instead of Markdown |
 | `--output FILE` | none | Also write the JSON report to `FILE`. Must be outside the project. |
 | `--gpu-samples N` | `3` | Number of `nvidia-smi` samples |

@@ -560,10 +560,15 @@ def _observation_rows(observations: list[dict[str, Any]]) -> list[str]:
 OUT_OF_RANGE = "not read: outside the curve's supported range"
 
 
+SELECTED_BY = {"command_line": "selected by --run", "inspector_yaml": "selected by `run` in inspector.yaml",
+               "newest_modified": "the most recently modified run file"}
+
+
 def _framework_rows(framework: dict[str, Any] | None) -> list[str]:
     if not framework:
         return []
-    source = f" (`{framework['source']}`)" if framework["source"] else ""
+    how = SELECTED_BY.get(framework.get("selected_by", ""))
+    source = f" (`{framework['source']}`{', ' + how if how else ''})" if framework["source"] else ""
     others = [f"{count} {name}" for name, count in framework["detected"].items()
               if name != framework["name"] and count]
     also = f"; also found: {', '.join(others)} run file(s), not analyzed" if others else ""

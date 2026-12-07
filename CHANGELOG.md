@@ -14,6 +14,12 @@ All notable changes to this project are documented here. The format follows [Kee
   - the conditions and metric values, checked as `evaluations.json` checks them
 
   It writes nothing into the project and never reads or runs a Python config. See "Recording an evaluation" in `references/configuration.md`.
+- Choose the analyzed run with `run` in `inspector.yaml` or `--run`, instead of moving or deleting newer run files. Either one accepts a `results.csv`, a Detectron2 `metrics.json`, an MMDetection `vis_data/scalars.json`, or the directory holding one, relative to the project root; `--run` takes precedence. An unusable choice is refused (exit code 2), never replaced by the newest run.
+- The report's `framework.selected_by` says how the run was chosen: `command_line`, `inspector_yaml`, `newest_modified`, or `none`. The Markdown Framework line says it too. The report `schema_version` is now `0.9.0`; 0.8.0 and earlier reports still validate.
+
+### Changed
+
+- The "multiple runs" observation appears only when the newest of several runs was chosen for you, and suggests `run` or `--run` instead of moving or removing older runs.
 
 ### Fixed
 

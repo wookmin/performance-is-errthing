@@ -2,7 +2,7 @@
 """Entry point: inspect a project and print a Markdown or JSON report.
 
 Usage:
-    python3 run_inspection.py [--project DIR] [--json] [--output FILE] [--gpu-samples N] [--gpu-interval S]
+    python3 run_inspection.py [--project DIR] [--run PATH] [--json] [--output FILE] [--gpu-samples N] [--gpu-interval S]
 
 The project is never modified. --output writes the JSON report to the given path.
 """
@@ -25,7 +25,7 @@ from detection_rules import DATA_PROFILE_INPUTS, REQUIRED_INPUTS, detection_obse
 from environment_best import analyze_environment
 from evaluation_rules import apply_rules
 from evaluations import EVALUATIONS_FILE, add_records, evaluations_section, load_evaluations
-from framework_logs import FRAMEWORK_LABELS, ULTRALYTICS, Selection, detect_framework, inspect_log
+from framework_logs import COMMAND_LINE, FRAMEWORK_LABELS, ULTRALYTICS, Selection, detect_framework, inspect_log
 from generate_report import build_report, render_markdown, saturation_observations, scaling_observations
 from metric_definitions import REPORT_DEFINITIONS, metric_config
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
@@ -57,11 +57,11 @@ class AdapterOutput:
 
 
 def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
-    yolo = inspect_ultralytics(root)
+    yolo = inspect_ultralytics(root, selection.path)
     return AdapterOutput(
         root=yolo.root,
         framework={"name": ULTRALYTICS, "label": FRAMEWORK_LABELS[ULTRALYTICS], "source": yolo.runs["selected"],
-                   "detected": selection.detected},
+                   "detected": selection.detected, "selected_by": selection.selected_by},
         config=yolo.config,
         leading_metrics=[*yolo.training_metrics, yolo.scaling.metric],
         trailing_metrics=yolo.project_metrics,
@@ -75,7 +75,7 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
         data_scaling=yolo.scaling.details,
         records=[],
         required_inputs=REQUIRED_INPUTS,
-        run_observations=run_observations(yolo.runs) + scaling_observations(yolo.scaling.details),
+        run_observations=scaling_observations(yolo.scaling.details),
     )
 
 
@@ -119,9 +119,16 @@ def inspect_project(
     system: str | None = None,
     gpu_samples: int = 3,
     gpu_interval: float = 1.0,
+    run: str | None = None,
 ) -> dict[str, Any]:
+    """The report for a project. `run` (from --run) names the analyzed run and takes precedence over `run` in
+    inspector.yaml; without either, the most recently modified run file is analyzed."""
     runner = runner or make_runner(Path(root).resolve())
-    selection = detect_framework(root)
+    config, _ = load_config(Path(root).resolve())
+    if run is not None:
+        selection = detect_framework(root, run, COMMAND_LINE)
+    else:
+        selection = detect_framework(root, config.get("run"))
     adapter = (_ultralytics if selection.name == ULTRALYTICS else _framework_log)(root, selection)
     loaded = load_evaluations(adapter.root)
     merged = add_records(loaded, adapter.records)
@@ -133,8 +140,11 @@ def inspect_project(
     metrics = [{**m, "definition": REPORT_DEFINITIONS[m["metric_id"]]}
                for m in (*adapter.leading_metrics, memory, activity, *adapter.trailing_metrics)]
     devices = [analysis_host(runner, reader, system=system), *adapter.devices]
+    runs = {"count": sum(selection.detected.values()), "selected": adapter.framework["source"],
+            "selected_by": selection.selected_by}
     observations = (
-        adapter.run_observations
+        run_observations(runs)
+        + adapter.run_observations
         + saturation_observations(adapter.progress)
         + detection_observations(metrics, adapter.data_profile, adapter.findings)
         + rule_observations
@@ -161,6 +171,9 @@ def inspect_project(
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Read-only, evidence-based performance diagnostics.")
     parser.add_argument("--project", type=Path, default=Path.cwd(), help="project root (default: current directory)")
+    parser.add_argument("--run", help=("the run to analyze: a project-relative results.csv, Detectron2 metrics.json, "
+                                       "MMDetection vis_data/scalars.json, or the directory holding one; "
+                                       "overrides run in inspector.yaml"))
     parser.add_argument("--json", action="store_true", help="print the JSON report instead of Markdown")
     parser.add_argument("--output", type=Path, help="also write the JSON report to this file (outside the project)")
     parser.add_argument("--gpu-samples", type=int, default=3, help="number of nvidia-smi samples (default: 3)")
@@ -187,7 +200,8 @@ def main(argv: list[str] | None = None) -> int:
         print("error: --gpu-samples must be >= 1 and --gpu-interval >= 0", file=sys.stderr)
         return 2
     try:
-        report = inspect_project(args.project, gpu_samples=args.gpu_samples, gpu_interval=args.gpu_interval)
+        report = inspect_project(args.project, gpu_samples=args.gpu_samples, gpu_interval=args.gpu_interval,
+                                 run=args.run)
     except ConfigError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2

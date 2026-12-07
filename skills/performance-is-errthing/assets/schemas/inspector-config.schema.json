@@ -12,6 +12,13 @@
     "version": {
       "const": 1
     },
+    "run": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!(.*[/\\\\])?\\.\\.([/\\\\]|$)).+$",
+      "description": "The run to analyze instead of the most recently modified one: a project-relative results.csv, Detectron2 metrics.json, MMDetection vis_data/scalars.json, or the directory holding one. Nothing is moved or deleted; an unusable choice is refused."
+    },
     "primary_metric": {
       "$ref": "report.schema.json#/$defs/accuracy_metric_id",
       "description": "Overrides the default primary metric (box_map50_95). See PRD §6.2."
