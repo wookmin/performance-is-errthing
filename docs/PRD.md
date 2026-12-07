@@ -758,7 +758,7 @@ v0.3에서 구현하는 2·4단계의 기준은 [12.3](#123-v03)에 있다. 이�
 
 - **프레임워크 선택.** 프로젝트에서 찾은 실행 파일(`results.csv`, `metrics.json`, `vis_data/scalars.json`) 중 가장 최근에 수정된 파일의 프레임워크를 분석한다. 다른 프레임워크의 파일 수는 리포트의 `framework.detected`에 남기며 분석하지 않는다. 아무것도 없으면 지금처럼 Ultralytics 기준으로 필요한 입력을 안내한다.
 - **표시 지표.** 선택한 프레임워크의 지표와 GPU 지표만 보인다. Detectron2·MMDetection 프로젝트에는 `data_sufficiency`, `throughput`, `runtime_compatibility`를 나열하지 않는다.
-- **값.** 마지막 평가 줄의 값을 쓰고, 원본 값과 척도를 함께 보존한다([10.4](#104-지표-정의와-단위)). 원본 척도로 [0, 1] 밖이거나(MMDetection의 −1 포함) 유한한 수가 아니면 `UNKNOWN`과 사유를 낸다. 마지막 평가는 `{framework}-final` 평가 기록으로도 `evaluations` 섹션에 추가되어 `evaluations.json`의 기준값과 비교할 수 있다. 이 `evaluation_id`는 예약되어 사용자가 쓸 수 없다.
+- **값.** 마지막 평가 줄의 값을 쓰고, 원본 값과 척도를 함께 보존한다([10.4](#104-지표-정의와-단위)). 원본 척도로 [0, 1] 밖이거나(MMDetection의 −1 포함) 유한한 수가 아니면 `UNKNOWN`과 사유를 낸다. 로그의 평가 줄은 모두 평가 기록으로 `evaluations` 섹션에 추가되어 진단 규칙([10.12](#1012-평가-기록-진단-규칙-v08))이 시점 계열로 읽고, `evaluations.json`의 기준값과도 비교할 수 있다. 마지막 평가는 `{framework}-final`, 그 이전 평가는 `{framework}-line-<줄 번호>`이며 이 `evaluation_id`들은 예약되어 사용자가 쓸 수 없다. 평가 줄이 500개를 넘으면 마지막 500개만 기록하고 기록의 `source.method`에 그 사실을 남긴다. Markdown은 이전 평가를 한 표로 줄여 보인다.
 - **평가 시점.** MMEngine은 검증 결과의 `step`을 러너 설정에 따라 epoch 또는 iteration으로 기록하지만, 그 설정은 로그에 남지 않는다. 따라서 `step`을 epoch로 간주하지 않고 평가 순번으로 기록한다([10.5](#105-평가-시점)). 같은 이유로 epoch 기준인 학습 수렴 판정과 학습 막대는 두 프레임워크 모두 `UNKNOWN`과 사유를 낸다.
 - **데이터.** COCO 주석 파서는 아직 없으므로 데이터 프로파일과 누수 점검은 `UNKNOWN`과 사유를 낸다. 평가 기록의 `dataset.id`는 로그에 없으므로 `unrecorded`이고 `split_hash`는 `null`이다.
 - **지원하지 않는 형식.** MMDetection 2.x의 `<timestamp>.log.json`, Detectron2의 TensorBoard 이벤트 파일, COCO 결과 JSON은 읽지 않는다.
@@ -786,14 +786,14 @@ RTMDet-tiny의 표 값(41.1)은 같은 학습 로그의 마지막 평가(40.9)�
 ]
 ```
 
-**계열.** 같은 지표를 가진 기록 중 모델 id·버전, 태스크, split, 데이터셋 id·`split_hash`, 평가기 패키지·버전, 조건, `training_run`, step 단위가 모두 같은 기록을 step 값 순서로 묶는다. step이 없거나 값이 `UNKNOWN`인 기록은 넣지 않는다. 같은 step이 둘 이상이면 어느 값인지 정할 수 없으므로 그 계열의 규칙을 적용하지 않는다. 모든 차이는 지표 단위이고, "나아짐"은 지표의 `direction`을 따른다(`lower_is_better`면 감소가 나아짐).
+**계열.** 같은 지표를 가진 기록 중 모델 id·버전, 태스크, split, 데이터셋 id·`split_hash`, 평가기 패키지·버전, 조건, `training_run`, step 단위가 모두 같은 기록을 step 값 순서로 묶는다. step이 없거나 값이 `UNKNOWN`인 기록은 넣지 않으며, 임계값을 선언한 지표에 step이 있는 기록이 없으면 그 이유를 낸다. 값이 없는 항목끼리 같다고 해서 같은 설정으로 보지 않는다. `training_run`이 없는 계열은 서로 다른 실행의 평가가 섞일 수 있으므로 적용하지 않는다. 평가기 정확한 버전, `split_hash`, 지표 정의의 필수 조건 중 하나라도 없는 계열도 적용하지 않는다. 다만 모든 기록이 같은 로그 파일 하나에서 읽힌 경우(`source.kind`가 `FILE`이고 경로가 같음)에는 한 실행이 한 평가기로 남긴 기록이므로 이 세 항목이 없어도 계열로 본다. 평가 간격은 고르지 않아도 되며, 구간은 평가 횟수가 아니라 step으로 센다. 같은 step이 둘 이상이면 어느 값인지 정할 수 없으므로 그 계열의 규칙을 적용하지 않는다. 모든 차이는 지표 단위이고, "나아짐"은 지표의 `direction`을 따른다(`lower_is_better`면 감소가 나아짐).
 
 | 규칙 | 적용 조건 | 관찰로 판정하는 경우 | 적용하지 않는 경우 |
 |---|---|---|---|
-| `performance_degradation` (WARNING) | 2점 이상인 계열, `degradation_tolerance` 선언 | 마지막 값이 계열의 최고값보다 tolerance를 넘게 나쁘다 | tolerance 없음, 2점 미만, step 중복 |
-| `still_improving` (INFO) | `convergence` 선언, 계열의 step 단위가 선언한 `unit`과 같음, 마지막 구간(마지막 step − `window` 초과 ~ 마지막 step)에 2점 이상, 그 이전에 1점 이상 | 구간 안 최고값이 구간 이전 최고값보다 `delta`를 넘게 나아졌거나, 구간 후반 평균이 전반 평균보다 `delta`를 넘게 나아졌다 ([6.6](#66-학습-수렴-판정)의 두 조건을 방향에 맞게 적용) | 선언 없음, 단위 불일치, 구간 안팎의 점 부족, step 중복 |
-| `train_val_gap` (WARNING) | `train_val_gap` 선언. train 기록과 val 기록이 같은 모델 id·버전·체크포인트 이름(해시가 있으면 해시까지), 같은 step, 같은 평가기 패키지와 정확한 버전, 같은 데이터셋 id, 같은 조건 | train 값이 val 값보다 `train_val_gap`을 넘게 낫다 | 선언 없음, 체크포인트 미기재 또는 다름, 평가기 버전 미상 또는 다름, step·조건·데이터셋 다름 |
-| `metric_relation` (INFO) | 한 기록에 짝 지표가 모두 측정됨, 아래 표의 두 번째 지표에 `relation_gap` 선언 | 차이가 `relation_gap`을 넘는다 | 선언 없음, 짝 중 하나가 없거나 `UNKNOWN` |
+| `performance_degradation` (WARNING) | 2점 이상인 계열, `degradation_tolerance` 선언 | 마지막 값이 계열의 최고값보다 tolerance를 넘게 나쁘다 | tolerance 없음, 2점 미만, step 중복, 설정 미기재 |
+| `still_improving` (INFO) | `convergence` 선언, 계열의 step 단위가 선언한 `unit`과 같음, 마지막 구간(마지막 step − `window` 초과 ~ 마지막 step)에 2점 이상, 그 이전에 1점 이상 | 구간 안 최고값이 구간 이전 최고값보다 `delta`를 넘게 나아졌거나, 구간 후반 평균이 전반 평균보다 `delta`를 넘게 나아졌다 ([6.6](#66-학습-수렴-판정)의 두 조건을 방향에 맞게 적용) | 선언 없음, 단위 불일치, 구간 안팎의 점 부족, step 중복, 설정 미기재 |
+| `train_val_gap` (WARNING) | `train_val_gap` 선언. train 기록과 val 기록이 같은 모델 id·버전·체크포인트 이름(해시가 있으면 해시까지, 해시가 없으면 같은 `training_run`), 같은 step, 같은 평가기 패키지와 정확한 버전, 같은 데이터셋 id, 같은 조건(지표 정의의 필수 조건 포함) | train 값이 val 값보다 `train_val_gap`을 넘게 낫다 | 선언 없음, 체크포인트 미기재 또는 다름, 해시 없는 체크포인트의 `training_run` 미기재 또는 다름, 평가기 버전 미상 또는 다름, step·조건·데이터셋 다름, 필수 조건 미기재 |
+| `metric_relation` (INFO) | 한 기록에 짝 지표가 모두 측정됨, 아래 표의 두 번째 지표에 `relation_gap` 선언. 시점 계열에 속한 기록은 그 설정의 마지막 step 기록만 본다 | 차이가 `relation_gap`을 넘는다 | 선언 없음, 짝 중 하나가 없거나 `UNKNOWN` |
 
 | 짝 | 차이 | 확인 방법 |
 |---|---|---|

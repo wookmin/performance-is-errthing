@@ -90,12 +90,12 @@ No configuration is needed. The skill looks for these run files and analyzes the
 | Framework | File | What is read |
 |---|---|---|
 | Ultralytics YOLO | `results.csv` | The full analysis described above |
-| Detectron2 | `metrics.json` (written to `OUTPUT_DIR`) | `bbox/AP` and `bbox/AP50` from the last evaluation line, on Detectron2's 0–100 scale |
-| MMDetection 3.x | `vis_data/scalars.json` (under the run's `work_dir`) | `coco/bbox_mAP` and `coco/bbox_mAP_50` from the last evaluation line, on MMDetection's 0–1 scale |
+| Detectron2 | `metrics.json` (written to `OUTPUT_DIR`) | `bbox/AP` and `bbox/AP50` from every evaluation line (the report's metrics use the last), on Detectron2's 0–100 scale |
+| MMDetection 3.x | `vis_data/scalars.json` (under the run's `work_dir`) | `coco/bbox_mAP` and `coco/bbox_mAP_50` from every evaluation line (the report's metrics use the last), on MMDetection's 0–1 scale |
 
 - To analyze a different run, move or remove the newer run files, or point `--project` at a directory that holds only that run.
 - The evaluator version comes from pinned `detectron2==` or `mmdet==` versions in `requirements*.txt` or a lockfile, or from a project-local virtualenv.
-- The last evaluation is added to the Evaluations section as `detectron2-final` or `mmdetection-final`. To compare it with a baseline, add the baseline to `evaluations.json` with the same evaluator package. Do not use those two IDs for your own records.
+- Every evaluation line is added to the Evaluations section as a record: the last as `detectron2-final` or `mmdetection-final`, earlier ones as `detectron2-line-<n>` or `mmdetection-line-<n>`, where `<n>` is the line number. The diagnostic rules read them as a series, so an `evaluations.json` holding only `diagnostics` is enough to diagnose a log; declare `convergence` in `iteration` for Detectron2 and in `evaluation_index` for MMDetection. To compare with a baseline, add it with the same evaluator package. Do not use these IDs for your own records. A log with more than 500 evaluations keeps its last 500.
 - Python config files are never read, so the dataset and input size are not known. The data profile, convergence check, and training bar are `UNKNOWN` for these frameworks in this version.
 
 ## evaluations.json
@@ -163,6 +163,10 @@ Declare thresholds under `diagnostics` to let the report diagnose your records. 
 | `relation_gap` | `metric_relation`: the gap to the pair's first metric exceeds this. Declare it on `macro_f1` (vs `top1_accuracy`), `box_map50_95` (vs `box_map50`), or `mae` (vs `rmse`) | Both metrics in one record |
 
 - A series is the records of one metric that share the model id and version, task, split, dataset and `split_hash`, evaluator version, conditions, `training_run`, and step unit. Put each evaluation point in its own record with a `step`.
+- A series is diagnosed only when its records give a `training_run`, the exact evaluator version, the `split_hash`, and the metric's required conditions. Missing values never count as equal. Records read from one log file need only the `training_run`.
+- Evaluations may be unevenly spaced: the convergence window is counted in steps.
+- For `train_val_gap`, a checkpoint without `sha256` must come with the same `training_run` on both records.
+- `metric_relation` reads only the last step of a series.
 - "Better" follows the metric's direction, so for `rmse` a decrease is better.
 - `metric_relation` reports the fact and how to check it, without a cause.
 

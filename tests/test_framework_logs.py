@@ -39,6 +39,10 @@ def _metrics(report: dict) -> dict[str, dict]:
     return {m["metric_id"]: m for m in report["metrics"]}
 
 
+def _final(report: dict) -> dict:
+    return report["evaluations"]["records"][-1]
+
+
 def _rewrite_last_line(path: Path, line: str) -> None:
     lines = path.read_text().splitlines()
     path.write_text("\n".join([*lines[:-1], line]) + "\n")
@@ -69,8 +73,8 @@ class TestDetectron2:
         assert convergence["status"] == "UNKNOWN" and "iteration" in convergence["reason"]
 
     def test_final_evaluation_becomes_an_evaluation_record(self, tmp_path: Path) -> None:
-        section = _report(_project(tmp_path, "detectron2"))["evaluations"]
-        record = section["records"][0]
+        report = _report(_project(tmp_path, "detectron2"))
+        section, record = report["evaluations"], _final(report)
         assert section["source"] == D2_LOG
         assert record["evaluation_id"] == "detectron2-final"
         assert record["step"] == {"value": 89999, "unit": "iteration"}
@@ -106,7 +110,7 @@ class TestMMDetection:
 
     def test_logged_step_is_not_taken_as_an_epoch(self, tmp_path: Path) -> None:
         report = _report(_project(tmp_path, "mmdetection"))
-        assert report["evaluations"]["records"][0]["step"] == {"value": 49, "unit": "evaluation_index"}
+        assert _final(report)["step"] == {"value": 49, "unit": "evaluation_index"}
         assert report["framework"]["name"] == "mmdetection"
         assert "epoch" in _metrics(report)["training_convergence"]["reason"]
 
@@ -236,7 +240,7 @@ class TestEvaluationsMerge:
                     "dataset": {"id": "coco_2017_val", "split_hash": None},
                     "source": {"kind": "USER_DECLARED", "reference": "model zoo table"}}
         (root / EVALUATIONS_FILE).write_text(json.dumps({"version": 1, "evaluations": [], "baselines": [baseline]}))
-        record = _report(root)["evaluations"]["records"][0]
+        record = _final(_report(root))
         assert record["evaluation_id"] == "detectron2-final"
         assert record["metrics"][0]["comparisons"][0]["baseline_id"] == "zoo"
 
@@ -248,3 +252,73 @@ class TestEvaluationsMerge:
         (root / EVALUATIONS_FILE).write_text(json.dumps({"version": 1, "evaluations": [record]}))
         with pytest.raises(ConfigError, match="detectron2-final"):
             _report(root)
+
+
+D2_STEPS = [4999, 9999, 14999, 19999, 24999, 29999, 34999, 39999, 44999, 49999, 54999, 59999, 64999, 69999, 74999,
+            79999, 84999, 89999]
+
+
+def _declare(root: Path, diagnostics: list[dict]) -> None:
+    (root / EVALUATIONS_FILE).write_text(json.dumps({"version": 1, "evaluations": [], "diagnostics": diagnostics}))
+
+
+class TestEvaluationHistory:
+    def test_every_evaluation_line_becomes_a_record(self, tmp_path: Path) -> None:
+        records = _report(_project(tmp_path, "detectron2"))["evaluations"]["records"]
+        assert [r["step"]["value"] for r in records] == D2_STEPS
+        assert records[0]["evaluation_id"] == "detectron2-line-4"
+        assert records[0]["source"]["method"] == "evaluation line of metrics.json"
+        assert [r["evaluation_id"] for r in records].count("detectron2-final") == 1
+        assert {r["training_run"] for r in records} == {D2_LOG}
+
+    def test_mmdetection_history_is_counted_by_evaluation(self, tmp_path: Path) -> None:
+        records = _report(_project(tmp_path, "mmdetection"))["evaluations"]["records"]
+        assert [r["step"]["value"] for r in records] == list(range(1, 50))
+
+    def test_detectron2_series_is_diagnosed_in_iterations(self, tmp_path: Path) -> None:
+        root = _project(tmp_path, "detectron2")
+        _declare(root, [{"metric_id": "box_map50_95", "degradation_tolerance": 0.005,
+                         "convergence": {"window": 20000, "unit": "iteration", "delta": 0.002}}])
+        report = _report(root)
+        results = {d["rule"]: d for d in report["evaluations"]["diagnostics"] if d["metric_id"] == "box_map50_95"}
+        assert results["performance_degradation"]["status"] == "not_observed"
+        assert "is 37.9%, the best of the series" in results["performance_degradation"]["fact"]
+        assert results["still_improving"]["status"] == "observed"
+        assert "iteration 70000–89999 (4 evaluations)" in results["still_improving"]["fact"]
+        assert any(o["id"] == "still_improving" for o in report["observations"])
+        final_metric = next(m for m in _final(report)["metrics"] if m["metric_id"] == "box_map50_95")
+        assert final_metric["support_level"] == "diagnose"
+
+    def test_epoch_window_is_refused_for_an_iteration_log(self, tmp_path: Path) -> None:
+        root = _project(tmp_path, "detectron2")
+        _declare(root, [{"metric_id": "box_map50_95", "convergence": {"window": 5, "unit": "epoch", "delta": 0.002}}])
+        result = next(d for d in _report(root)["evaluations"]["diagnostics"]
+                      if d["rule"] == "still_improving" and d["metric_id"] == "box_map50_95")
+        assert result["status"] == "not_applied" and "iteration" in result["reason"]
+
+    def test_relation_is_checked_on_the_final_evaluation_only(self, tmp_path: Path) -> None:
+        root = _project(tmp_path, "mmdetection")
+        _declare(root, [{"metric_id": "box_map50_95", "relation_gap": 0.1}])
+        results = [d for d in _report(root)["evaluations"]["diagnostics"] if d["rule"] == "metric_relation"]
+        assert [r["evaluation_ids"] for r in results] == [["mmdetection-final"]]
+
+    def test_markdown_lists_earlier_evaluations_in_one_table(self, tmp_path: Path) -> None:
+        markdown = render_markdown(_report(_project(tmp_path, "detectron2")))
+        assert markdown.count("### `") == 1
+        assert "Earlier evaluations" in markdown and "| `detectron2-line-4` | iteration 4999 |" in markdown
+        assert markdown.count("next level needs") == 2
+        assert "next level needs: \n" not in markdown
+
+    def test_long_log_keeps_the_last_evaluations(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import framework_logs
+        monkeypatch.setattr(framework_logs, "MAX_LOG_RECORDS", 5)
+        records = _report(_project(tmp_path, "detectron2"))["evaluations"]["records"]
+        assert [r["step"]["value"] for r in records] == D2_STEPS[-5:]
+        assert "last 5 of 18" in records[0]["source"]["method"]
+
+    def test_log_records_over_the_record_limit_are_refused(self, tmp_path: Path,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+        import evaluations
+        monkeypatch.setattr(evaluations, "MAX_RECORDS", 10)
+        with pytest.raises(ConfigError, match="more than 10"):
+            _report(_project(tmp_path, "detectron2"))

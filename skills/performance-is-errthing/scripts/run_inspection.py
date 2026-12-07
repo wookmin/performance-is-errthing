@@ -103,7 +103,7 @@ def _framework_log(root: Path, selection: Selection) -> AdapterOutput:
         data_profile_inputs=LOG_DATA_PROFILE_INPUTS,
         findings=[],
         data_scaling=None,
-        records=[log.record] if log.record else [],
+        records=log.records,
         required_inputs={**REQUIRED_INPUTS, **log.required_inputs},
         run_observations=[],
     )

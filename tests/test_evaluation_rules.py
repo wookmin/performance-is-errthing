@@ -22,12 +22,16 @@ EVALUATOR = {"package": "torchmetrics", "version": "1.4.2"}
 
 def _rec(evaluation_id: str, values: dict[str, float], step: int | None = None, *, unit: str = "epoch",
          split: str = "val", checkpoint: dict | None = None, evaluator: dict | None = None,
-         conditions: dict | None = None, task: str = "classification", model_version: str = "v1") -> dict[str, Any]:
+         conditions: dict | None = None, task: str = "classification", model_version: str = "v1",
+         training_run: str | None = "run-1", split_hash: str | None = HASH,
+         source: dict | None = None) -> dict[str, Any]:
     record: dict[str, Any] = {
         "evaluation_id": evaluation_id, "model": {"id": "resnet", "version": model_version, "checkpoint": checkpoint},
-        "task": task, "split": split, "dataset": {"id": "flowers", "split_hash": HASH},
-        "evaluator": evaluator or dict(EVALUATOR), "conditions": conditions or {"input_size": 224},
-        "metrics": [{"metric_id": m, "raw_value": v} for m, v in values.items()], "source": {"kind": "USER_DECLARED"},
+        "task": task, "split": split, "dataset": {"id": "flowers", "split_hash": split_hash},
+        "training_run": training_run, "evaluator": evaluator or dict(EVALUATOR),
+        "conditions": {"input_size": 224} if conditions is None else conditions,
+        "metrics": [{"metric_id": m, "raw_value": v} for m, v in values.items()],
+        "source": source or {"kind": "USER_DECLARED"},
     }
     return record | ({"step": {"value": step, "unit": unit}} if step is not None else {})
 
@@ -118,10 +122,56 @@ class TestDegradation:
         assert {r["status"] for r in results} == {"not_applied"}
         assert all("fewer than 2" in r["reason"] for r in results)
 
-    def test_records_without_steps_have_no_series_rule(self, tmp_path: Path) -> None:
+    def test_declared_metric_without_steps_says_a_step_is_needed(self, tmp_path: Path) -> None:
         report = _report(tmp_path, [_rec("a", {"top1_accuracy": 0.9})],
                          [{"metric_id": "top1_accuracy", "degradation_tolerance": 0.02}])
+        result = _one(report, "performance_degradation")
+        assert result["status"] == "not_applied" and "step" in result["reason"]
+        assert result["evaluation_ids"] == ["a"]
+
+    def test_undeclared_metric_without_steps_has_no_series_rule(self, tmp_path: Path) -> None:
+        report = _report(tmp_path, [_rec("a", {"top1_accuracy": 0.9})])
         assert _results(report, "performance_degradation") == []
+
+
+DEGRADATION = [{"metric_id": "top1_accuracy", "degradation_tolerance": 0.02}]
+LOG_SOURCE = {"kind": "FILE", "path": "runs/a/log.json", "method": "evaluation line"}
+
+
+class TestSeriesNeedsKnownSetup:
+    def test_records_without_a_training_run_are_not_a_series(self, tmp_path: Path) -> None:
+        report = _report(tmp_path, _series([0.80, 0.86, 0.83], training_run=None), DEGRADATION)
+        result = _one(report, "performance_degradation")
+        assert result["status"] == "not_applied" and "training_run" in result["reason"]
+        assert "diagnose" not in _levels(report)
+
+    def test_records_of_different_training_runs_are_separate_series(self, tmp_path: Path) -> None:
+        records = [_rec("a5", {"top1_accuracy": 0.86}, 5, training_run="a"),
+                   _rec("b10", {"top1_accuracy": 0.70}, 10, training_run="b")]
+        results = _results(_report(tmp_path, records, DEGRADATION), "performance_degradation")
+        assert [r["status"] for r in results] == ["not_applied", "not_applied"]
+
+    @pytest.mark.parametrize("kwargs, fragment", [
+        ({"evaluator": {"package": "torchmetrics", "version": None}}, "evaluator version"),
+        ({"split_hash": None}, "split_hash"),
+    ])
+    def test_unknown_evaluator_or_split_is_not_a_series(self, tmp_path: Path, kwargs: dict, fragment: str) -> None:
+        result = _one(_report(tmp_path, _series([0.80, 0.86, 0.83], **kwargs), DEGRADATION), "performance_degradation")
+        assert result["status"] == "not_applied" and fragment in result["reason"]
+
+    def test_missing_required_condition_is_not_a_series(self, tmp_path: Path) -> None:
+        records = _series([0.30, 0.36, 0.33], "box_map50_95", task="detection", conditions={})
+        report = _report(tmp_path, records, [{"metric_id": "box_map50_95", "degradation_tolerance": 0.02}])
+        result = _one(report, "performance_degradation")
+        assert result["status"] == "not_applied" and "input_size" in result["reason"]
+
+    def test_one_log_file_vouches_for_its_unknown_setup(self, tmp_path: Path) -> None:
+        tmp_path.joinpath("runs", "a").mkdir(parents=True)
+        tmp_path.joinpath("runs", "a", "log.json").write_text("{}")
+        records = _series([0.30, 0.36, 0.33], "box_map50_95", task="detection", conditions={}, split_hash=None,
+                          evaluator={"package": "mmdet", "version": None}, source=LOG_SOURCE)
+        report = _report(tmp_path, records, [{"metric_id": "box_map50_95", "degradation_tolerance": 0.02}])
+        assert _one(report, "performance_degradation")["status"] == "observed"
 
 
 CONVERGENCE = [{"metric_id": "top1_accuracy", "convergence": {"window": 10, "unit": "epoch", "delta": 0.002}}]
@@ -160,6 +210,18 @@ class TestStillImproving:
     def test_sparse_evaluations_leave_too_few_points_in_the_window(self, tmp_path: Path) -> None:
         report = _report(tmp_path, _series([0.5, 0.6, 0.7], every=10), CONVERGENCE)
         result = _one(report, "still_improving")
+        assert result["status"] == "not_applied" and "1 evaluation" in result["reason"]
+
+    def test_irregular_intervals_are_counted_in_steps(self, tmp_path: Path) -> None:
+        steps = [1, 2, 3, 15, 18, 20]
+        values = [0.50, 0.60, 0.70, 0.80, 0.81, 0.82]
+        records = [_rec(f"e{s}", {"top1_accuracy": v}, s) for s, v in zip(steps, values, strict=True)]
+        result = _one(_report(tmp_path, records, CONVERGENCE), "still_improving")
+        assert result["status"] == "observed" and "epoch 11–20 (3 evaluations)" in result["fact"]
+
+    def test_irregular_gap_before_the_last_point_leaves_one_point(self, tmp_path: Path) -> None:
+        records = [_rec(f"e{s}", {"top1_accuracy": v}, s) for s, v in ((1, 0.5), (2, 0.6), (3, 0.7), (20, 0.8))]
+        result = _one(_report(tmp_path, records, CONVERGENCE), "still_improving")
         assert result["status"] == "not_applied" and "1 evaluation" in result["reason"]
 
     def test_window_needs_an_earlier_point(self, tmp_path: Path) -> None:
@@ -203,6 +265,36 @@ class TestTrainValGap:
         result = _one(_report(tmp_path, self._pair(train, val), GAP), "train_val_gap")
         assert result["status"] == "not_applied" and fragment in result["reason"]
 
+    @pytest.mark.parametrize("train_run, val_run, status", [
+        (None, None, "not_applied"),
+        ("run-1", "run-2", "not_applied"),
+        ("run-1", "run-1", "observed"),
+    ])
+    def test_checkpoint_without_a_hash_needs_the_same_training_run(self, tmp_path: Path, train_run: str | None,
+                                                                   val_run: str | None, status: str) -> None:
+        name_only = {"checkpoint": {"name": "last.pt"}}
+        records = self._pair(name_only | {"training_run": train_run}, name_only | {"training_run": val_run})
+        result = _one(_report(tmp_path, records, GAP), "train_val_gap")
+        assert result["status"] == status
+        if status == "not_applied":
+            assert "training_run" in result["reason"]
+
+    def test_missing_required_condition_is_not_applied(self, tmp_path: Path) -> None:
+        records = [_rec("train", {"box_map50": 0.9}, 30, split="train", checkpoint=CHECKPOINT, task="detection",
+                        conditions={}),
+                   _rec("val", {"box_map50": 0.6}, 30, checkpoint=CHECKPOINT, task="detection", conditions={})]
+        result = _one(_report(tmp_path, records, [{"metric_id": "box_map50", "train_val_gap": 0.05}]), "train_val_gap")
+        assert result["status"] == "not_applied" and "input_size" in result["reason"]
+
+    def test_without_a_declared_gap_the_rule_is_not_applied(self, tmp_path: Path) -> None:
+        result = _one(_report(tmp_path, self._pair()), "train_val_gap")
+        assert result["status"] == "not_applied" and "train_val_gap" in result["reason"]
+
+    def test_records_of_different_models_are_not_paired(self, tmp_path: Path) -> None:
+        records = self._pair()
+        records[0]["model"]["id"] = "other"
+        assert _results(_report(tmp_path, records, GAP), "train_val_gap") == []
+
     def test_different_steps_are_not_applied(self, tmp_path: Path) -> None:
         records = self._pair()
         records[0]["step"]["value"] = 29
@@ -220,6 +312,12 @@ class TestMetricRelation:
         assert observation["severity"] == "INFO" and observation["possible_causes"] == []
         assert "per-class F1" in observation["verification"]
         assert "diagnose" not in _levels(report)
+
+    def test_only_the_latest_record_of_a_series_is_checked(self, tmp_path: Path) -> None:
+        records = [_rec("e5", {"top1_accuracy": 0.80, "macro_f1": 0.60}, 5),
+                   _rec("e10", {"top1_accuracy": 0.90, "macro_f1": 0.88}, 10)]
+        result = _one(_report(tmp_path, records, [{"metric_id": "macro_f1", "relation_gap": 0.05}]), "metric_relation")
+        assert result["evaluation_ids"] == ["e10"] and result["status"] == "not_observed"
 
     def test_regression_pair_uses_the_target_unit(self, tmp_path: Path) -> None:
         record = _rec("a", {"rmse": 3.2, "mae": 1.1}, task="regression", conditions={})

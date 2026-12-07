@@ -19,6 +19,7 @@ EVALUATIONS_INPUTS = [
 ]
 NON_NEGATIVE_UNITS = {"ms", "fps", "GiB"}
 MAX_MAGNITUDE = 1e12
+MAX_RECORDS = 1000
 GAP_UNITS = {"ratio": "pp", "ms": "ms", "fps": "fps", "GiB": "GiB", "unitless": "unitless"}
 DIAGNOSTICS_INPUT = "the inputs a diagnostic rule needs (see diagnostics in evaluations.json and its results)"
 
@@ -275,7 +276,11 @@ def add_records(loaded: tuple[dict[str, Any], dict[str, dict[str, Any]]] | None,
     for index, record in enumerate(content["evaluations"]):
         if record["evaluation_id"] in reserved:
             raise ConfigError(f"{EVALUATIONS_FILE}: evaluations/{index} uses evaluation_id {record['evaluation_id']}, "
-                              "which is reserved for the record read from the training log")
+                              "which is reserved for the records read from the training log")
+    total = len(content["evaluations"]) + len(records)
+    if total > MAX_RECORDS:
+        raise ConfigError(f"{EVALUATIONS_FILE} has {len(content['evaluations'])} evaluation records; with the "
+                          f"{len(records)} read from the training log there are more than {MAX_RECORDS}")
     merged = {**content, "evaluations": [*content["evaluations"], *records]}
     errors = schema_errors("evaluations.schema.json", merged)
     if errors:

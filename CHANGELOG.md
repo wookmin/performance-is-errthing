@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Detectron2 and MMDetection logs now give every evaluation line as a record, not only the last, so the diagnostic rules can read a log as a series. Earlier evaluations are `{framework}-line-<n>`; the last is still `{framework}-final`. A log with more than 500 evaluations keeps its last 500. The Markdown shows earlier evaluations in one table.
+
+### Fixed
+
+- Diagnostic rules no longer take missing values as equal. A series needs a `training_run`, and records not read from one log file also need the exact evaluator version, the `split_hash`, and the metric's required conditions. Before, records without these were grouped into one series.
+- `train_val_gap`: a checkpoint known only by name now needs the same `training_run` on both records, and the metric's required conditions must be recorded.
+- `metric_relation` reads only the last step of a series, so a log's earlier evaluations do not each produce a result.
+- A metric with a declared threshold whose records have no step now says so, instead of giving no result.
+- `performance_degradation` says the last value is the best of the series instead of "0.0pp worse". The Markdown no longer prints an empty "next level needs" line.
+
 ## [0.8.0] - 2026-12-07
 
 ### Added

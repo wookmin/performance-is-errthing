@@ -214,7 +214,7 @@ Records in `evaluations.json` describe one evaluation each: the model, split, sp
 - speed: latency and throughput
 - memory: `peak_memory`
 
-Anything else needs a `custom.` definition. The last evaluation of a Detectron2 or MMDetection log is added as a record too, so it can be compared with your baselines.
+Anything else needs a `custom.` definition. Every evaluation in a Detectron2 or MMDetection log is added as a record too, so the diagnostic rules can read the log as a series and the last evaluation can be compared with your baselines.
 
 With thresholds you declare per metric under `diagnostics`, the report also diagnoses the records. It flags a series that ended worse than its best, a metric still improving in the last window of steps, and a train/val gap for one checkpoint. It also notes gaps between related metrics, such as top-1 vs macro-F1. Rules without a declared threshold are not applied; there are no default thresholds.
 
@@ -260,7 +260,7 @@ All files are optional and live in the project root. Detectron2 and MMDetection 
 | Item | Support |
 |---|---|
 | Task | Object detection (YOLO, Detectron2, MMDetection); any detection, classification, or regression model through `evaluations.json` |
-| Framework | Ultralytics YOLO (`ultralytics` 8.x): full analysis. Detectron2 (`metrics.json`) and MMDetection 3.x (`vis_data/scalars.json`): COCO box AP from the last evaluation in the training log |
+| Framework | Ultralytics YOLO (`ultralytics` 8.x): full analysis. Detectron2 (`metrics.json`) and MMDetection 3.x (`vis_data/scalars.json`): COCO box AP from the last evaluation in the training log, and every evaluation as a series for the diagnostic rules |
 | Data format | YOLO (`data.yaml` + `labels/*.txt`) |
 | Analysis host | Linux, macOS, and Windows, with or without a GPU; CPU and RAM details on all three (tested in CI) |
 | GPU metrics | NVIDIA GPUs via `nvidia-smi` on Linux and Windows |

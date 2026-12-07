@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from datetime import datetime, timezone
 from typing import Any
 
@@ -331,8 +332,25 @@ def _evaluation_record_rows(record: dict[str, Any]) -> list[str]:
                 notes.append(f"- `{metric['metric_id']}` vs `{baseline}`: {'; '.join(comparison['reasons'])}")
         if metric["reason"]:
             notes.append(f"- `{metric['metric_id']}`: {metric['reason']}")
-        notes.append(f"- `{metric['metric_id']}` next level needs: {'; '.join(metric['next_level_inputs'])}")
+        if metric["next_level_inputs"]:
+            notes.append(f"- `{metric['metric_id']}` next level needs: {'; '.join(metric['next_level_inputs'])}")
     return [*rows, "", *notes, ""]
+
+
+def _earlier_rows(records: list[dict[str, Any]]) -> list[str]:
+    rows = [f"Earlier evaluations in `{records[0]['source']['path']}` ({len(records)}); the last one follows in full.",
+            "", "| Evaluation | Step | Values | Level |", "|---|---|---|---|"]
+    for record in records:
+        values = " · ".join(f"{m['metric_id']} {_evaluation_value(m, None)}" for m in record["metrics"])
+        levels = ", ".join(dict.fromkeys(m["support_level"] for m in record["metrics"]))
+        rows.append(f"| `{record['evaluation_id']}` | {record['step']['unit']} {record['step']['value']} | "
+                    f"{values} | {levels} |")
+    return [*rows, ""]
+
+
+def _series_file(record: dict[str, Any]) -> str | None:
+    source = record["source"]
+    return source["path"] if source["kind"] == "FILE" and record["step"] else None
 
 
 def _evaluation_rows(evaluations: dict[str, Any]) -> list[str]:
@@ -340,8 +358,13 @@ def _evaluation_rows(evaluations: dict[str, Any]) -> list[str]:
         return [(f"Evaluation records not read: {evaluations['reason']}. "
                 f"Needs: {'; '.join(evaluations['required_inputs'])}")]
     rows = []
-    for record in evaluations["records"]:
-        rows += _evaluation_record_rows(record)
+    for path, group in itertools.groupby(evaluations["records"], key=_series_file):
+        records = list(group)
+        if path is not None and len(records) > 1:
+            rows += _earlier_rows(records[:-1])
+            records = records[-1:]
+        for record in records:
+            rows += _evaluation_record_rows(record)
     return rows[:-1] + _diagnostic_rows(evaluations.get("diagnostics", []))
 
 

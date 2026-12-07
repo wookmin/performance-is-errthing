@@ -1,4 +1,4 @@
-"""Detectron2 and MMDetection input adapters: read the last COCO evaluation from their JSON-lines training logs.
+"""Detectron2 and MMDetection input adapters: read the COCO evaluations in their JSON-lines training logs.
 
 Supported formats (PRD §10.9, stage 5), checked against published model-zoo logs and read by hand:
 - Detectron2 `metrics.json`, written by JSONWriter. COCO box AP is reported on 0-100, and each line carries its
@@ -26,6 +26,7 @@ ULTRALYTICS, DETECTRON2, MMDETECTION = "ultralytics", "detectron2", "mmdetection
 FRAMEWORK_LABELS = {ULTRALYTICS: "Ultralytics YOLO", DETECTRON2: "Detectron2", MMDETECTION: "MMDetection"}
 MAX_LOG_BYTES = 256 * 1024 * 1024
 MAX_FIRST_LINE = 1_000_000
+MAX_LOG_RECORDS = 500
 UNRECORDED = "unrecorded"
 
 
@@ -159,7 +160,7 @@ def _ratio(raw: Any, log: LogFormat) -> tuple[float | None, str | None]:
 class LogInspection:
     framework: dict[str, Any]
     metrics: list[dict[str, Any]]
-    record: dict[str, Any] | None
+    records: list[dict[str, Any]]
     reason: str | None
     step_unit: str
     required_inputs: dict[str, list[str]]
@@ -189,14 +190,14 @@ def _run_name(path: Path, log: LogFormat) -> str:
     return directory.name or UNRECORDED
 
 
-def _record(evaluation: Evaluation, log: LogFormat, path: Path, source: str,
-            evaluator: dict[str, Any]) -> dict[str, Any] | None:
+def _record(evaluation: Evaluation, log: LogFormat, path: Path, source: str, evaluator: dict[str, Any],
+            evaluation_id: str, method: str) -> dict[str, Any] | None:
     metrics = [{"metric_id": m, "raw_value": raw, "raw_scale": log.raw_scale}
                for m, raw in evaluation.values.items() if _number(raw) is not None]
     if not metrics:
         return None
     return {
-        "evaluation_id": f"{log.framework}-final",
+        "evaluation_id": evaluation_id,
         "model": {"id": _run_name(path, log)},
         "task": "detection",
         "evaluated_at": None,
@@ -206,13 +207,29 @@ def _record(evaluation: Evaluation, log: LogFormat, path: Path, source: str,
         "step": {"value": evaluation.step, "unit": log.step_unit},
         "evaluator": {"package": evaluator["package"], "version": evaluator["version"]},
         "metrics": metrics,
-        "source": {"kind": "FILE", "path": source, "row": evaluation.line,
-                   "method": f"last evaluation line of {log.file_name}"},
+        "source": {"kind": "FILE", "path": source, "row": evaluation.line, "method": method},
     }
 
 
+def _records(evaluations: list[Evaluation], log: LogFormat, path: Path, source: str,
+             evaluator: dict[str, Any]) -> list[dict[str, Any]]:
+    """One record per evaluation line, so the diagnostic rules can read the series. The last line is
+    `{framework}-final`; a log longer than MAX_LOG_RECORDS keeps its last evaluations."""
+    kept = evaluations[-MAX_LOG_RECORDS:]
+    scope = f" (last {len(kept)} of {len(evaluations)} kept)" if len(kept) < len(evaluations) else ""
+    records = []
+    for evaluation in kept:
+        final = evaluation is evaluations[-1]
+        evaluation_id = f"{log.framework}-final" if final else f"{log.framework}-line-{evaluation.line}"
+        method = f"{'last ' if final else ''}evaluation line of {log.file_name}{scope}"
+        record = _record(evaluation, log, path, source, evaluator, evaluation_id, method)
+        if record:
+            records.append(record)
+    return records
+
+
 def inspect_log(root: Path, selection: Selection) -> LogInspection:
-    """Accuracy metrics and an evaluation record from the last evaluation in the selected log."""
+    """Accuracy metrics from the last evaluation in the selected log, and a record for each evaluation."""
     root = Path(root).resolve()
     log = FORMATS[selection.name]
     path = selection.path
@@ -230,8 +247,8 @@ def inspect_log(root: Path, selection: Selection) -> LogInspection:
     convergence = unknown("training_convergence", "state", log.convergence_reason)
     if reason:
         metrics = [*(unknown(m, "ratio", reason) for m in log.keys), convergence]
-        return LogInspection(framework, metrics, None, reason, log.step_unit, _required_inputs(log))
+        return LogInspection(framework, metrics, [], reason, log.step_unit, _required_inputs(log))
     final = evaluations[-1]
     metrics = [*(_accuracy(m, final, log, source, evaluator) for m in log.keys), convergence]
-    return LogInspection(framework, metrics, _record(final, log, path, source, evaluator), None, log.step_unit,
-                         _required_inputs(log))
+    return LogInspection(framework, metrics, _records(evaluations, log, path, source, evaluator), None,
+                         log.step_unit, _required_inputs(log))
