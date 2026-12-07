@@ -1213,15 +1213,19 @@
     },
     "coco_split_profile": {
       "type": "object",
-      "required": ["images", "annotated_images", "background_images", "instances", "crowd_instances"],
+      "required": ["images", "annotations_provided", "annotated_images", "background_images", "instances", "crowd_instances"],
       "additionalProperties": false,
       "properties": {
         "images": { "type": "integer", "minimum": 0 },
-        "annotated_images": { "type": "integer", "minimum": 0 },
-        "background_images": { "type": "integer", "minimum": 0 },
-        "instances": { "type": "integer", "minimum": 0, "description": "Annotations with a known image, a known category, and a valid box." },
-        "crowd_instances": { "type": "integer", "minimum": 0 }
-      }
+        "annotations_provided": { "type": "boolean", "description": "False when the annotation file has no annotations list, as for an unlabeled test split; the annotation counts are then unknown, not zero." },
+        "annotated_images": { "type": ["integer", "null"], "minimum": 0 },
+        "background_images": { "type": ["integer", "null"], "minimum": 0 },
+        "instances": { "type": ["integer", "null"], "minimum": 0, "description": "Annotations with a known image, a known category, and a valid box." },
+        "crowd_instances": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "if": { "properties": { "annotations_provided": { "const": true } } },
+      "then": { "properties": { "annotated_images": { "type": "integer" }, "background_images": { "type": "integer" }, "instances": { "type": "integer" }, "crowd_instances": { "type": "integer" } } },
+      "else": { "properties": { "annotated_images": { "type": "null" }, "background_images": { "type": "null" }, "instances": { "type": "null" }, "crowd_instances": { "type": "null" } } }
     },
     "split_profile": {
       "type": "object",

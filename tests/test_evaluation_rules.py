@@ -279,6 +279,19 @@ class TestTrainValGap:
         if status == "not_applied":
             assert "training_run" in result["reason"]
 
+    @pytest.mark.parametrize("checkpoint, status", [
+        ({"name": "best.pt"}, "not_applied"),
+        (CHECKPOINT, "observed"),
+    ])
+    def test_records_without_a_step_need_the_checkpoint_hash(self, tmp_path: Path, checkpoint: dict,
+                                                             status: str) -> None:
+        records = [_rec("train", {"top1_accuracy": 0.97}, split="train", checkpoint=checkpoint),
+                   _rec("val", {"top1_accuracy": 0.86}, checkpoint=checkpoint)]
+        result = _one(_report(tmp_path, records, GAP), "train_val_gap")
+        assert result["status"] == status
+        if status == "not_applied":
+            assert "step" in result["reason"] and "sha256" in result["reason"]
+
     def test_missing_required_condition_is_not_applied(self, tmp_path: Path) -> None:
         records = [_rec("train", {"box_map50": 0.9}, 30, split="train", checkpoint=CHECKPOINT, task="detection",
                         conditions={}),

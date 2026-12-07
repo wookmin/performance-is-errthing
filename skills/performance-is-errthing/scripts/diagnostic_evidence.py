@@ -7,6 +7,7 @@ given only when the evidence agrees with the recorded metrics.
 
 from __future__ import annotations
 
+import math
 import statistics
 from collections import Counter
 from typing import Any
@@ -176,22 +177,46 @@ def _ap_cause(evidence: dict[str, Any], map50: float, map50_95: float) -> tuple[
                   f"{_pp(ap50 - last)} from IoU 0.50 to {last_iou:.2f}, most between {low:.2f} and {high:.2f}")
 
 
+def _short(value: float) -> str:
+    return f"{value:.3g}"
+
+
+def _without_largest(count: int, rmse: float, mae: float, largest: list[dict[str, Any]]) -> float | None:
+    """RMSE − MAE of the samples left after removing the largest errors, or None if the totals contradict them."""
+    errors = [e["abs_error"] for e in largest]
+    rest = count - len(errors)
+    squared = count * rmse ** 2 - sum(e ** 2 for e in errors)
+    absolute = count * mae - sum(errors)
+    if squared < -RELATIVE_TOLERANCE * count * rmse ** 2 or absolute < -RELATIVE_TOLERANCE * count * mae:
+        return None
+    if not rest:
+        return 0.0
+    rest_rmse, rest_mae = math.sqrt(max(squared, 0.0) / rest), max(absolute, 0.0) / rest
+    return None if rest_mae > rest_rmse * (1 + RELATIVE_TOLERANCE) else rest_rmse - rest_mae
+
+
 def _error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> tuple[str, str | None]:
     item = evidence["abs_error"]
     q, count, largest = item["quantiles"], item["count"], item.get("largest", [])
     text = (f"absolute errors over {count} samples: p50 {_num(q['p50'])}, p90 {_num(q['p90'])}, p99 {_num(q['p99'])}, "
             f"max {_num(q['max'])}; RMSE² − MAE² = {_num(rmse ** 2 - mae ** 2)} is their variance")
     limit = q["max"] * (1 + RELATIVE_TOLERANCE)
-    if largest:
-        text += "; largest: " + ", ".join(f"{e['sample']} {_num(e['abs_error'])}" for e in largest[:5])
-    share = sum(e["abs_error"] ** 2 for e in largest) / (count * rmse ** 2) if rmse else 0.0
-    if mae > limit or rmse > limit or share > 1 + RELATIVE_TOLERANCE:
+    if mae > limit or rmse > limit:
         return text + MISMATCH, None
-    if largest:
-        return text, (f"a few samples have large errors: the {len(largest)} largest errors "
-                      f"({_pct(len(largest) / count)} of samples) make up {_pct(share)} of the squared error")
-    tail = f"{q['p99'] / q['p50']:.1f}× the median" if q["p50"] else f"{_num(q['p99'])} while the median is 0"
-    return text, f"a small share of samples has much larger errors than the rest: p99 is {tail}"
+    if not largest:
+        return text + "; without the largest errors, how much of the gap they cause cannot be told", None
+    text += "; largest: " + ", ".join(f"{e['sample']} {_num(e['abs_error'])}" for e in largest[:5])
+    rest_gap = _without_largest(count, rmse, mae, largest)
+    if rest_gap is None:
+        return text + MISMATCH, None
+    gap, share = rmse - mae, sum(e["abs_error"] ** 2 for e in largest) / (count * rmse ** 2)
+    if gap - rest_gap < rest_gap:
+        return text + (f"; without the {len(largest)} largest errors, RMSE − MAE would still be {_short(rest_gap)} "
+                       f"of {_short(gap)}, so they do not explain the gap"), None
+    text += f"; without the {len(largest)} largest errors, RMSE − MAE would be {_short(rest_gap)}"
+    return text, (f"a few samples have large errors: the {len(largest)} largest errors "
+                  f"({_pct(len(largest) / count)} of samples) make up {_pct(share)} of the squared error, and without "
+                  f"them RMSE − MAE would be {_short(rest_gap)} instead of {_short(gap)}")
 
 
 CAUSES = {"macro_f1": _f1_cause, "box_map50_95": _ap_cause, "mae": _error_cause}

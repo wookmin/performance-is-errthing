@@ -64,7 +64,7 @@ def _remaining(bound: Any, images: int) -> Any:
     if not isinstance(bound, dict):
         return max(0, bound - images)
     if "greater_than" in bound:
-        return {"greater_than": max(0, bound["greater_than"] - images)}
+        return {"greater_than": bound["greater_than"] - images} if images <= bound["greater_than"] else 0
     return 0 if images >= bound["less_than"] else {"less_than": bound["less_than"] - images}
 
 

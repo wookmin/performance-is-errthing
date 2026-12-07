@@ -83,9 +83,9 @@ class TestProfile:
         report = _report(_project(tmp_path))
         profile = report["data_profile"]
         assert profile["format"] == "coco" and profile["source"] == "inspector.yaml: coco"
-        assert profile["splits"]["train"] == {"images": 3, "annotated_images": 2, "background_images": 1,
+        assert profile["splits"]["train"] == {"images": 3, "annotations_provided": True, "annotated_images": 2, "background_images": 1,
                                               "instances": 4, "crowd_instances": 1}
-        assert profile["splits"]["val"] == {"images": 2, "annotated_images": 2, "background_images": 0,
+        assert profile["splits"]["val"] == {"images": 2, "annotations_provided": True, "annotated_images": 2, "background_images": 0,
                                             "instances": 2, "crowd_instances": 0}
         assert profile["class_counts"] == {"person": 4, "cup": 2}
         assert profile["val_split_hash"].startswith("sha256:")
@@ -113,7 +113,20 @@ class TestProfile:
     def test_test_split_without_annotations_is_accepted(self, tmp_path: Path) -> None:
         splits = _default() | {"test": {"images": [_image(1, "t.jpg")], "categories": CATEGORIES}}
         profile = _report(_project(tmp_path, splits))["data_profile"]
-        assert profile["splits"]["test"]["images"] == 1 and profile["splits"]["test"]["instances"] == 0
+        test = profile["splits"]["test"]
+        assert test["images"] == 1 and test["annotations_provided"] is False
+        assert test["annotated_images"] is None and test["background_images"] is None and test["instances"] is None
+
+    def test_split_without_annotations_is_not_checked_for_absent_classes(self, tmp_path: Path) -> None:
+        splits = _default() | {"test": {"images": [_image(1, "t.jpg")], "categories": CATEGORIES}}
+        report = _report(_project(tmp_path, splits))
+        assert "class_absent" not in _checks(report)
+        assert "not provided" in render_markdown(report)
+
+    def test_empty_annotation_list_counts_background_images(self, tmp_path: Path) -> None:
+        splits = _default() | {"test": {"images": [_image(1, "t.jpg")], "categories": CATEGORIES, "annotations": []}}
+        test = _report(_project(tmp_path, splits))["data_profile"]["splits"]["test"]
+        assert test["annotations_provided"] is True and test["background_images"] == 1
 
 
 class TestChecks:
@@ -199,6 +212,28 @@ class TestRefusals:
         assert report["data_profile"] is None
         reason = report["data_profile_unavailable"]["reason"]
         assert fragment in reason and SECRET_VALUE not in reason
+
+    def test_unreadable_annotation_file_leaves_the_report(self, tmp_path: Path,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+        root = _project(tmp_path)
+        original = Path.read_bytes
+
+        def read_bytes(path: Path) -> bytes:
+            if path.name.startswith("instances_"):
+                raise PermissionError("denied")
+            return original(path)
+        monkeypatch.setattr(Path, "read_bytes", read_bytes)
+        report = _report(root)
+        assert report["data_profile"] is None and "could not be read" in report["data_profile_unavailable"]["reason"]
+
+    def test_unreadable_image_leaves_the_report(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import coco_dataset
+
+        def denied(_: Path) -> str:
+            raise PermissionError("denied")
+        monkeypatch.setattr(coco_dataset, "sha256_file", denied)
+        report = _report(_project(tmp_path))
+        assert report["data_profile"] is None and "could not be read" in report["data_profile_unavailable"]["reason"]
 
     def test_oversize_annotation_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         import coco_dataset

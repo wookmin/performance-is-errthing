@@ -98,7 +98,7 @@ run: runs/detect/train3                       # YOLO run directory (its results.
 # run: work_dirs/rtmdet_tiny/20220902_112414   # MMDetection run (its vis_data/scalars.json)
 ```
 
-- The path is relative to the project root. It may name the run file or the directory holding one. A directory holding more than one run file, such as a `results.csv` next to a Detectron2 `metrics.json`, must be named by file.
+- The path is relative to the project root. It may name the run file or the directory holding one. A run file in the named directory that resolves outside the project or to a protected file is refused before it is read. A directory holding more than one run file, such as a `results.csv` next to a Detectron2 `metrics.json`, must be named by file.
 - `--run PATH` on the command line takes precedence over `run` in `inspector.yaml`. A relative `--run` path is also read from the project root.
 - Nothing is moved or deleted. A choice that is missing, outside the project, a protected file, or not a run file is refused (exit code 2). The newest run is never used in its place.
 - The report's Framework line says how the run was chosen; the JSON has it in `framework.selected_by`. The "multiple runs" observation appears only when the newest run was chosen for you.
@@ -125,7 +125,7 @@ Name each split's COCO annotation JSON and the image directory its `file_name` e
 coco:
   train: {annotations: annotations/instances_train2017.json, images: data/coco/train2017}
   val:   {annotations: annotations/instances_val2017.json,   images: data/coco/val2017}
-  # test: a file without "annotations" is read as having none
+  # test: a file without "annotations" gives unknown (null) annotation counts, not zero
 ```
 
 The Data Profile then shows, per split, images, annotated and background images, instances, and crowd instances, with instances per class, and these checks:
@@ -208,7 +208,7 @@ python3 scripts/record_evaluation.py --project . \
 
 | Evidence | Option | What is recorded |
 |---|---|---|
-| Evaluation set | `--split-path` (repeat for images, annotations, and so on) | `split_hash`: every file's path, relative to the given path and prefixed with its name, and its bytes. Moving the set does not change it; renaming, adding, removing, or editing a file does. The set may be outside the project. |
+| Evaluation set | `--split-path` (repeat for images, annotations, and so on) | `split_hash`: every file's bytes and its path relative to the deepest directory holding every given path, so `batch_01/images` and `batch_02/images` stay apart. Moving the whole set does not change it, and a file reached through two given paths counts once; renaming, adding, removing, or editing a file does. The set may be outside the project. |
 | | `--data-yaml` (YOLO) | `split_hash` of `--split`, computed exactly as the report's `data_profile.val_split_hash`. |
 | Evaluator version | `--evaluator PACKAGE==VERSION`, or `--evaluator PACKAGE` | The exact version given, else the version installed in the Python running the script, else a pinned version in the project's lockfile. The source is printed as a note. |
 | Checkpoint | `--checkpoint` | Its file name and `sha256`. |
@@ -242,7 +242,7 @@ Declare thresholds under `diagnostics` to let the report diagnose your records. 
 - A series is the records of one metric that share the model id and version, task, split, dataset and `split_hash`, evaluator version, conditions, `training_run`, and step unit. Put each evaluation point in its own record with a `step`.
 - A series is diagnosed only when its records give a `training_run`, the exact evaluator version, the `split_hash`, and the metric's required conditions. Missing values never count as equal. Records read from one log file need only the `training_run`.
 - Evaluations may be unevenly spaced: the convergence window is counted in steps.
-- For `train_val_gap`, a checkpoint without `sha256` must come with the same `training_run` on both records.
+- For `train_val_gap`, a checkpoint without `sha256` must come with the same `training_run` and a step on both records: a file such as `best.pt` can change between two evaluations without one.
 - `metric_relation` reads only the last step of a series.
 - "Better" follows the metric's direction, so for `rmse` a decrease is better.
 - `metric_relation` reports the fact and how to check it. It gives a cause only with diagnostic evidence on the record.
@@ -268,8 +268,8 @@ To let `metric_relation` say why a gap appears, add an optional `evidence` objec
 }
 ```
 
-- Evidence is checked against the record's metrics: the mean per-class F1 against `macro_f1`, a confusion matrix's accuracy against `top1_accuracy`, the AP at IoU 0.50 against `box_map50`, and with all ten thresholds their mean against `box_map50_95` (each within 0.5pp). For regression, `mae` and `rmse` must not exceed `max`, and the squared largest errors must not exceed `count` × RMSE². Evidence that does not agree is reported as such, and no cause is given.
-- A cause is given only when the gap is observed, that is above the declared `relation_gap`. It is computed from the evidence, with no other thresholds: the support-weighted F1, the largest fall in AP between adjacent IoU thresholds, and the largest errors' share of the squared error.
+- Evidence is checked against the record's metrics: the mean per-class F1 against `macro_f1`, a confusion matrix's accuracy against `top1_accuracy`, the AP at IoU 0.50 against `box_map50`, and with all ten thresholds their mean against `box_map50_95` (each within 0.5pp). For regression, `mae` and `rmse` must not exceed `max`, the squared largest errors must not exceed `count` × RMSE², and the largest errors must not exceed `count` × MAE. Evidence that does not agree is reported as such, and no cause is given.
+- A cause is given only when the gap is observed, that is above the declared `relation_gap`. It is computed from the evidence, with no other thresholds: the support-weighted F1, the largest fall in AP between adjacent IoU thresholds, and RMSE − MAE recomputed without the largest errors. A regression cause needs `largest`, and is given only when removing them closes at least as much of the gap as remains; quantiles alone give no cause.
 - A confusion matrix is used instead of `per_class` when both are given. Classes with neither samples nor predictions are left out.
 - Evidence of another task's kind, repeated class names, labels, or IoU thresholds, a matrix that is not square, no samples, an F1 or AP above 1 after its scale, decreasing quantiles, or a largest error above `max` is refused.
 - `record_evaluation.py --evidence FILE` attaches an evidence JSON object and checks it by the same rules.

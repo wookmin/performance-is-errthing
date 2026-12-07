@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import sys
 from datetime import datetime, timezone
@@ -39,16 +40,20 @@ SCALES = ("fraction", "percent")
 REFERENCE = "recorded by record_evaluation.py"
 
 
-def _files(path: Path) -> list[tuple[str, Path]]:
+def _files(path: Path) -> list[Path]:
     if path.is_file():
-        return [(path.name, path)]
-    return [(f"{path.name}/{f.relative_to(path).as_posix()}", f) for f in sorted(path.rglob("*")) if f.is_file()]
+        return [path.resolve()]
+    return [f.resolve() for f in sorted(path.rglob("*")) if f.is_file()]
 
 
 def directory_split_hash(paths: list[Path]) -> str:
-    """Digest of an evaluation set given as files and directories: each file's path, relative to the given path and
-    prefixed with its name, and the file's bytes. Moving the set elsewhere does not change it."""
-    return sha256_lines(sorted(f"{name}\t{sha256_file(f)}" for p in paths for name, f in _files(Path(p))))
+    """Digest of an evaluation set given as files and directories: each file's bytes and its path relative to the
+    deepest directory holding every given path, so same-named directories stay apart and moving the whole set does
+    not change it. A file reached through more than one given path counts once."""
+    given = [Path(p).resolve() for p in paths]
+    base = Path(os.path.commonpath([p.parent for p in given]))
+    files = {f for p in given for f in _files(p)}
+    return sha256_lines(sorted(f"{f.relative_to(base).as_posix()}\t{sha256_file(f)}" for f in files))
 
 
 def _metric(text: str, index: int, notes: list[str]) -> dict[str, Any]:

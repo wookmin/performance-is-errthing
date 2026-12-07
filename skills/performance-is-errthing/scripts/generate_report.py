@@ -184,8 +184,15 @@ def _yolo_split_rows(profile: dict[str, Any]) -> list[str]:
 def _coco_split_rows(profile: dict[str, Any]) -> list[str]:
     rows = ["| Split | Images | Annotated | Background | Instances | Crowd |", "|---|---|---|---|---|---|"]
     for split, d in profile["splits"].items():
+        if not d["annotations_provided"]:
+            rows.append(f"| {split} | {d['images']} | — | — | — | — |")
+            continue
         rows.append(f"| {split} | {d['images']} | {d['annotated_images']} | {d['background_images']} | "
                     f"{d['instances']} | {d['crowd_instances']} |")
+    missing = [split for split, d in profile["splits"].items() if not d["annotations_provided"]]
+    if missing:
+        rows += ["", (f"Annotations not provided for {', '.join(missing)}: the annotation file has no annotations "
+                      "list, so annotated and background images are unknown.")]
     return rows
 
 

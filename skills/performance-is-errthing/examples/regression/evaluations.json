@@ -24,13 +24,18 @@
       "evidence": {
         "abs_error": {
           "count": 2000,
-          "quantiles": {"p50": 15.2, "p90": 44.0, "p99": 120.5, "max": 310.0},
+          "quantiles": {"p50": 15.2, "p90": 44.0, "p99": 120.5, "max": 320.0},
           "largest": [
-            {"sample": "listing-4471", "abs_error": 310.0},
-            {"sample": "listing-0932", "abs_error": 280.0},
-            {"sample": "listing-1785", "abs_error": 250.0},
-            {"sample": "listing-3310", "abs_error": 230.0},
-            {"sample": "listing-0057", "abs_error": 205.0}
+            {"sample": "listing-4471", "abs_error": 320.0},
+            {"sample": "listing-0932", "abs_error": 315.0},
+            {"sample": "listing-1785", "abs_error": 310.0},
+            {"sample": "listing-3310", "abs_error": 305.0},
+            {"sample": "listing-0057", "abs_error": 300.0},
+            {"sample": "listing-2604", "abs_error": 300.0},
+            {"sample": "listing-1148", "abs_error": 295.0},
+            {"sample": "listing-3902", "abs_error": 290.0},
+            {"sample": "listing-0721", "abs_error": 285.0},
+            {"sample": "listing-2216", "abs_error": 280.0}
           ]
         }
       }

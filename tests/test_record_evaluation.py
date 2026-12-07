@@ -146,6 +146,27 @@ class TestSplitHash:
         assert combined != directory_split_hash([split])
         assert combined == directory_split_hash([annotations, split])
 
+    def test_split_paths_with_the_same_name_are_told_apart(self, tmp_path: Path) -> None:
+        def batches(root: Path, first: dict[str, bytes], second: dict[str, bytes]) -> list[Path]:
+            paths = [root / "batch_01" / "images", root / "batch_02" / "images"]
+            for path, files in zip(paths, (first, second)):
+                path.mkdir(parents=True)
+                for name, content in files.items():
+                    (path / name).write_bytes(content)
+            return paths
+        one = batches(tmp_path / "one", {"1.jpg": b"x"}, {"2.jpg": b"y"})
+        two = batches(tmp_path / "two", {"2.jpg": b"y"}, {"1.jpg": b"x"})
+        assert directory_split_hash(one) != directory_split_hash(two)
+        moved = tmp_path / "three"
+        shutil.copytree(tmp_path / "one", moved)
+        assert directory_split_hash(one) == directory_split_hash([moved / "batch_01" / "images",
+                                                                  moved / "batch_02" / "images"])
+
+    def test_overlapping_split_paths_count_each_file_once(self, tmp_path: Path) -> None:
+        split = _split(tmp_path)
+        assert directory_split_hash([split, split / "a"]) == directory_split_hash([split])
+        assert directory_split_hash([split, split]) == directory_split_hash([split])
+
     def test_yolo_split_matches_the_report(self, make_project, capsys: pytest.CaptureFixture) -> None:
         root = make_project()
         args = [*BASE[:5], "detection", *BASE[6:11], "ultralytics==8.3.40", "--metric", "box_map50_95=0.5",

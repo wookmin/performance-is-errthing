@@ -131,22 +131,52 @@ class TestDetection:
 
 
 class TestRegression:
-    def test_share_of_squared_error_from_the_largest_errors(self, tmp_path: Path) -> None:
+    def test_largest_errors_that_explain_the_gap_are_the_cause(self, tmp_path: Path) -> None:
+        largest = [{"sample": f"s{i}", "abs_error": e} for i, e in enumerate([42.0, 41.0, 40.0, 39.0, 38.0])]
+        evidence = {"abs_error": {"count": 1000, "quantiles": {**QUANTILES, "max": 42.0}, "largest": largest}}
+        report = _report(tmp_path, [_regression(evidence)], ERROR_GAP)
+        result = _one(report, "metric_relation")
+        assert "variance" in result["evidence"] and "p99 9.5" in result["evidence"] and "s0" in result["evidence"]
+        assert "5 largest errors (0.5% of samples)" in result["cause"]
+        assert "0.593" in result["cause"] and "78.2%" in result["cause"]
+        assert _metric(report, "mae")["support_level"] == "diagnose"
+
+    def test_largest_errors_that_do_not_explain_the_gap_give_no_cause(self, tmp_path: Path) -> None:
         largest = [{"sample": f"s{i}", "abs_error": e} for i, e in enumerate([40.0, 35.0, 30.0, 25.0, 20.0])]
         report = _report(tmp_path, [_regression(_errors(largest=largest))], ERROR_GAP)
         result = _one(report, "metric_relation")
-        assert "variance" in result["evidence"] and "p99 9.5" in result["evidence"]
-        assert "5 largest errors (0.5% of samples)" in result["cause"] and "46.4%" in result["cause"]
-        assert "s0" in result["evidence"]
+        assert result["cause"] is None and "would still be 1.39" in result["evidence"]
+        assert "diagnose" not in _levels(report)
 
-    def test_without_largest_the_tail_is_described(self, tmp_path: Path) -> None:
-        result = _one(_report(tmp_path, [_regression(_errors())], ERROR_GAP), "metric_relation")
-        assert "11.9×" in result["cause"]
+    def test_quantiles_alone_give_no_cause(self, tmp_path: Path) -> None:
+        report = _report(tmp_path, [_regression(_errors())], ERROR_GAP)
+        result = _one(report, "metric_relation")
+        assert result["cause"] is None and "p99 9.5" in result["evidence"]
+        assert any("largest" in n for n in _metric(report, "mae")["next_level_inputs"])
 
     def test_share_above_all_of_the_squared_error_disagrees(self, tmp_path: Path) -> None:
         largest = [{"sample": "s0", "abs_error": 40.0}]
         evidence = {"abs_error": {"count": 10, "quantiles": dict(QUANTILES), "largest": largest}}
         result = _one(_report(tmp_path, [_regression(evidence)], ERROR_GAP), "metric_relation")
+        assert result["cause"] is None and "does not match" in result["evidence"]
+
+    def test_largest_errors_above_the_absolute_total_disagree(self, tmp_path: Path) -> None:
+        largest = [{"sample": f"s{i}", "abs_error": 40.0} for i in range(5)]
+        evidence = {"abs_error": {"count": 1000, "quantiles": dict(QUANTILES), "largest": largest}}
+        result = _one(_report(tmp_path, [_regression(evidence, rmse=3.2, mae=0.1)], ERROR_GAP), "metric_relation")
+        assert result["cause"] is None and "does not match" in result["evidence"]
+
+
+    def test_every_sample_listed_explains_the_whole_gap(self, tmp_path: Path) -> None:
+        largest = [{"sample": "a", "abs_error": 1.0}, {"sample": "b", "abs_error": 3.0}]
+        evidence = {"abs_error": {"count": 2, "quantiles": {"p50": 2.0, "p90": 2.8, "p99": 2.98, "max": 3.0},
+                                  "largest": largest}}
+        result = _one(_report(tmp_path, [_regression(evidence, rmse=5 ** 0.5, mae=2.0)],
+                              [{"metric_id": "mae", "relation_gap": 0.1}]), "metric_relation")
+        assert "would be 0 instead" in result["cause"]
+
+    def test_mae_above_the_largest_error_disagrees(self, tmp_path: Path) -> None:
+        result = _one(_report(tmp_path, [_regression(_errors(), rmse=50.0, mae=45.0)], ERROR_GAP), "metric_relation")
         assert result["cause"] is None and "does not match" in result["evidence"]
 
 

@@ -131,11 +131,11 @@
         "status": "not_applied"
       },
       {
-        "cause": "a few samples have large errors: the 5 largest errors (0.2% of samples) make up 16.4% of the squared error",
+        "cause": "a few samples have large errors: the 10 largest errors (0.5% of samples) make up 44.6% of the squared error, and without them RMSE − MAE would be 3.73 instead of 10.4",
         "evaluation_ids": [
           "housing-gbm-val"
         ],
-        "evidence": "absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 310; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 310, listing-0932 280, listing-1785 250, listing-3310 230, listing-0057 205",
+        "evidence": "absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 320; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 320, listing-0932 315, listing-1785 310, listing-3310 305, listing-0057 300; without the 10 largest errors, RMSE − MAE would be 3.73",
         "fact": "rmse 31.8 unitless and mae 21.4 unitless in housing-gbm-val: RMSE − MAE = 10.4 unitless (relation_gap 5 unitless)",
         "metric_id": "mae",
         "needs": null,
@@ -456,10 +456,10 @@
       "evidence": [
         "housing-gbm-val"
       ],
-      "fact": "rmse 31.8 unitless and mae 21.4 unitless in housing-gbm-val: RMSE − MAE = 10.4 unitless (relation_gap 5 unitless). Evidence: absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 310; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 310, listing-0932 280, listing-1785 250, listing-3310 230, listing-0057 205",
+      "fact": "rmse 31.8 unitless and mae 21.4 unitless in housing-gbm-val: RMSE − MAE = 10.4 unitless (relation_gap 5 unitless). Evidence: absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 320; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 320, listing-0932 315, listing-1785 310, listing-3310 305, listing-0057 300; without the 10 largest errors, RMSE − MAE would be 3.73",
       "id": "metric_relation",
       "possible_causes": [
-        "a few samples have large errors: the 5 largest errors (0.2% of samples) make up 16.4% of the squared error"
+        "a few samples have large errors: the 10 largest errors (0.5% of samples) make up 44.6% of the squared error, and without them RMSE − MAE would be 3.73 instead of 10.4"
       ],
       "severity": "INFO",
       "verification": "check the error distribution and the samples with the largest errors"

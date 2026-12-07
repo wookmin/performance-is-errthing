@@ -295,3 +295,18 @@ class TestObservedRange:
     def test_markdown_says_why_the_curve_values_are_missing(self, tmp_path: Path) -> None:
         markdown = render_markdown(_report(_project(tmp_path, analyzed_size=20)))
         assert "outside the curve's supported range" in markdown
+
+
+class TestRemainingBounds:
+    @pytest.mark.parametrize("bound, images, expected", [
+        ({"greater_than": 800}, 120, {"greater_than": 680}),
+        ({"greater_than": 800}, 800, {"greater_than": 0}),
+        ({"greater_than": 800}, 900, 0),
+        ({"less_than": 50}, 120, 0),
+        ({"less_than": 500}, 120, {"less_than": 380}),
+        (500, 120, 380),
+        (100, 120, 0),
+    ])
+    def test_remaining_images_keep_a_true_bound(self, bound: object, images: int, expected: object) -> None:
+        from saturation import _remaining
+        assert _remaining(bound, images) == expected

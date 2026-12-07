@@ -169,3 +169,19 @@ class TestRefusals:
         _config(root, "other/metrics.json")
         with pytest.raises(ConfigError, match="not a run file"):
             _report(root)
+
+    def test_run_directory_reads_no_file_outside_the_project(self, tmp_path: Path, make_project,
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+        import framework_logs
+        root = make_project()
+        outside = tmp_path / "outside"
+        shutil.copytree(FIXTURES / "detectron2" / "output", outside)
+        (root / "chosen").mkdir()
+        os.symlink(outside / "metrics.json", root / "chosen" / "metrics.json")
+        _config(root, "chosen")
+        read: list[Path] = []
+        original = framework_logs._first_entry
+        monkeypatch.setattr(framework_logs, "_first_entry", lambda p: read.append(Path(p).resolve()) or original(p))
+        with pytest.raises(ConfigError, match="inside the project"):
+            _report(root)
+        assert (outside / "metrics.json").resolve() not in read

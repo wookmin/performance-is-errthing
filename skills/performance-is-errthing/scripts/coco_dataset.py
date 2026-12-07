@@ -66,7 +66,8 @@ class _SplitData:
     name: str
     images_dir: Path
     files: dict[int, Path]
-    profile: dict[str, int]
+    profile: dict[str, Any]
+    annotated: bool
     class_counts: Counter
     categories: frozenset[tuple[int, str]]
     category_names: tuple[str, ...]
@@ -85,10 +86,12 @@ def _load(root: Path, split: str, entry: dict[str, str]) -> tuple[dict[str, Any]
         raise DatasetRefused(f"the {split} image directory is not inside the project")
     if not images.is_dir():
         raise DatasetRefused(f"the {split} image directory does not exist")
-    if annotations.stat().st_size > MAX_ANNOTATION_BYTES:
-        raise DatasetRefused(f"the {split} annotation file is larger than {MAX_ANNOTATION_BYTES} bytes")
     try:
+        if annotations.stat().st_size > MAX_ANNOTATION_BYTES:
+            raise DatasetRefused(f"the {split} annotation file is larger than {MAX_ANNOTATION_BYTES} bytes")
         content = json.loads(annotations.read_bytes())
+    except OSError as error:
+        raise DatasetRefused(f"the {split} annotation file could not be read") from error
     except (ValueError, RecursionError) as error:
         raise DatasetRefused(f"the {split} annotation file is not valid JSON") from error
     if not isinstance(content, dict):
@@ -151,6 +154,7 @@ def _read_split(root: Path, split: str, entry: dict[str, str], issues: _Issues) 
     content, images_dir = _load(root, split, entry)
     images = _records(content, split, "images", IMAGE_KEYS)
     categories = _records(content, split, "categories", CATEGORY_KEYS)
+    annotated = "annotations" in content
     annotations = _records(content, split, "annotations", {})
     if len(images) > MAX_IMAGES:
         raise DatasetRefused(f"the {split} split has more than {MAX_IMAGES} images")
@@ -180,11 +184,14 @@ def _read_split(root: Path, split: str, entry: dict[str, str], issues: _Issues) 
         crowd += is_crowd
         counts[names[category_id]] += 1
         boxes.setdefault(image["id"], []).append(json.dumps([names[category_id], box, is_crowd]))
-    profile = {"images": len(images), "annotated_images": len(boxes), "background_images": len(images) - len(boxes),
-               "instances": sum(len(b) for b in boxes.values()), "crowd_instances": crowd}
+    profile: dict[str, Any] = {"images": len(images), "annotations_provided": annotated, "annotated_images": len(boxes),
+                               "background_images": len(images) - len(boxes),
+                               "instances": sum(len(b) for b in boxes.values()), "crowd_instances": crowd}
+    if not annotated:
+        profile |= dict.fromkeys(("annotated_images", "background_images", "instances", "crowd_instances"))
     entries = tuple((image["file_name"], image["id"], sha256_lines(sorted(boxes.get(image["id"], []))))
                     for image in images)
-    return _SplitData(split, images_dir, _files(root, split, images_dir, images, issues), profile, counts,
+    return _SplitData(split, images_dir, _files(root, split, images_dir, images, issues), profile, annotated, counts,
                       frozenset(names.items()), tuple(names.values()), entries)
 
 
@@ -198,7 +205,7 @@ def _split_checks(splits: list[_SplitData], issues: _Issues) -> None:
         return
     for name, count in train.class_counts.items():
         for split in splits:
-            if split.name != "train" and count and not split.class_counts.get(name):
+            if split.name != "train" and split.annotated and count and not split.class_counts.get(name):
                 issues.add("class_absent", f"{name}: {split.name}")
 
 
@@ -232,11 +239,14 @@ def analyze_coco(root: Path, config: dict[str, dict[str, str]], session_pattern:
     _split_checks(splits, issues)
     cache: dict[Path, str] = {}
     images = [Split(s.name, s.images_dir, tuple(sorted(set(s.files.values())))) for s in splits]
-    leakage = [f for f in (
-        duplicate_finding(images, cache),
-        session_finding(images, session_pattern or DEFAULT_SESSION_PATTERN, explicit=session_pattern is not None),
-    ) if f]
     val = next((s for s in splits if s.name == "val"), None)
-    val_hash = _val_hash(val, cache) if val else None
+    try:
+        leakage = [f for f in (
+            duplicate_finding(images, cache),
+            session_finding(images, session_pattern or DEFAULT_SESSION_PATTERN, explicit=session_pattern is not None),
+        ) if f]
+        val_hash = _val_hash(val, cache) if val else None
+    except OSError:
+        return DatasetAnalysis(profile=None, reason="an image file named by the COCO annotations could not be read")
     return DatasetAnalysis(profile=_profile(splits, issues.findings(), val_hash), findings=leakage,
                            val_split_hash=val_hash)

@@ -239,6 +239,9 @@ def _checkpoint_issue(train_record: dict[str, Any], val_record: dict[str, Any]) 
     if run is None or run != val_record.get("training_run"):
         return ("the checkpoint is known only by name, and the records do not record the same training_run; "
                 "record its sha256 or the training_run")
+    if _step(train_record) is None:
+        return ("the checkpoint is known only by name and the records have no step, so a file such as best.pt may "
+                "have changed between the evaluations; record its sha256 or the step")
     return None
 
 

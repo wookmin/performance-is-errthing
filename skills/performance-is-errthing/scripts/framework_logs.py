@@ -94,7 +94,10 @@ def _chosen_file(root: Path, run: str, label: str) -> Path:
     if path.is_dir():
         if not is_within(path, root):
             raise ConfigError(f"{label} is not inside the project")
-        files = [path / name for name in RUN_FILES if (path / name).is_file() and _framework_of(path / name)]
+        present = [path / name for name in RUN_FILES if (path / name).is_file()]
+        if any(not contained_file(f, root) for f in present):
+            raise ConfigError(f"{label} holds a run file that is not inside the project, or is a protected file")
+        files = [f for f in present if _framework_of(f)]
         if not files:
             raise ConfigError(f"{label} is a directory with no run file (results.csv, a Detectron2 metrics.json, or "
                               "an MMDetection vis_data/scalars.json)")

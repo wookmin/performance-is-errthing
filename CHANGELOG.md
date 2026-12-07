@@ -10,14 +10,22 @@ All notable changes to this project are documented here. The format follows [Kee
   - The Data Profile shows, per split, images, annotated and background images, instances, crowd instances, and instances per class, with a `val_split_hash` over each val image's file name, bytes, and annotations.
   - Checks: `missing_image_file`, `orphan_annotation`, `unknown_category`, `duplicate_id`, `invalid_box`, `category_mismatch` (ERROR), and `box_out_of_bounds`, `class_absent` (WARNING). They go to `data_profile.checks` and are reported as observations.
   - Identical images and session overlap across splits are checked as for YOLO datasets.
+  - A split whose annotation file has no `annotations` list, such as an unlabeled test split, has `annotations_provided: false` and unknown (`null`) annotation counts, and is not checked for absent classes. An unreadable annotation or image file gives a `null` data profile with a reason instead of stopping the report.
 - Diagnostic evidence on evaluation records. Add `evidence` to a record in `evaluations.json` with breakdowns from the same evaluation, and `metric_relation` gives the cause of an observed gap:
   - `per_class` (F1 and sample count per class) or `confusion_matrix` for top-1 vs macro-F1: whether low-F1 classes are small, or some classes absorb predictions for others, with the lowest-F1 classes and the most confused pairs.
   - `ap_by_iou` for mAP50 vs mAP50-95: the largest fall in AP between IoU thresholds.
-  - `abs_error` (count, quantiles, largest errors) for RMSE vs MAE: the largest errors' share of the squared error, or how far p99 is from the median.
+  - `abs_error` (count, quantiles, largest errors) for RMSE vs MAE: whether the largest errors explain the gap, from RMSE − MAE recomputed without them. Quantiles alone give no cause.
 
   Evidence that does not agree with the recorded metrics gives no cause. A cause raises the metric's support level to `diagnose`. `record_evaluation.py --evidence FILE` attaches evidence. See "Diagnostic evidence" in `references/configuration.md`.
 - Report evaluation records list their `evidence`, and diagnostic results carry `evidence` and `cause`.
 - `data_profile.format` is `yolo` or `coco`. The report `schema_version` is now `0.10.0`; 0.9.0 and earlier reports still validate.
+
+### Fixed
+
+- `--run` or `run` naming a directory: a run file in it that resolves outside the project or to a protected file is refused before it is read. Before, its first line was read to detect the framework.
+- `record_evaluation.py`: `--split-path` directories with the same name, such as `batch_01/images` and `batch_02/images`, no longer give the same split hash when their files are swapped. Paths are now relative to the deepest directory holding every given path, and a file reached through two given paths counts once. The hash of a single path is unchanged.
+- `train_val_gap`: a checkpoint known only by name now also needs a step on both records. Before, two evaluations of `best.pt` without a step were taken as the same checkpoint.
+- Data saturation: when the analyzed run is beyond a lower bound on the saturation point, the remaining images' lower bound is 0 instead of "more than 0".
 
 ## [0.9.0] - 2026-12-07
 

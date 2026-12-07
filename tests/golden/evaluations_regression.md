@@ -44,8 +44,8 @@ Diagnostics:
 - `performance_degradation` · `rmse` · not_applied: no degradation_tolerance is declared; needs degradation_tolerance for rmse under diagnostics in evaluations.json
 - `still_improving` · `rmse` · not_applied: no convergence is declared; needs convergence for rmse under diagnostics in evaluations.json
 - `metric_relation` · `mae` · observed: rmse 31.8 unitless and mae 21.4 unitless in housing-gbm-val: RMSE − MAE = 10.4 unitless (relation_gap 5 unitless)
-  - Evidence: absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 310; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 310, listing-0932 280, listing-1785 250, listing-3310 230, listing-0057 205
-  - Possible cause: a few samples have large errors: the 5 largest errors (0.2% of samples) make up 16.4% of the squared error
+  - Evidence: absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 320; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 320, listing-0932 315, listing-1785 310, listing-3310 305, listing-0057 300; without the 10 largest errors, RMSE − MAE would be 3.73
+  - Possible cause: a few samples have large errors: the 10 largest errors (0.5% of samples) make up 44.6% of the squared error, and without them RMSE − MAE would be 3.73 instead of 10.4
 
 ## Training Progress
 
@@ -70,8 +70,8 @@ Convergence: UNKNOWN (no results.csv from a training run found in the project)
 ## Observations
 
 ### [INFO] metric_relation
-- Observed: rmse 31.8 unitless and mae 21.4 unitless in housing-gbm-val: RMSE − MAE = 10.4 unitless (relation_gap 5 unitless). Evidence: absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 310; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 310, listing-0932 280, listing-1785 250, listing-3310 230, listing-0057 205
-- Possible causes: a few samples have large errors: the 5 largest errors (0.2% of samples) make up 16.4% of the squared error
+- Observed: rmse 31.8 unitless and mae 21.4 unitless in housing-gbm-val: RMSE − MAE = 10.4 unitless (relation_gap 5 unitless). Evidence: absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 320; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 320, listing-0932 315, listing-1785 310, listing-3310 305, listing-0057 300; without the 10 largest errors, RMSE − MAE would be 3.73
+- Possible causes: a few samples have large errors: the 10 largest errors (0.5% of samples) make up 44.6% of the squared error, and without them RMSE − MAE would be 3.73 instead of 10.4
 - Verify by: check the error distribution and the samples with the largest errors
 
 ## Not Computed
