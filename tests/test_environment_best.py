@@ -33,10 +33,13 @@ def _accuracy(evaluation_id: str, value: float, *, metric_id: str = "box_map50_9
     }
 
 
-def _bench(evaluation_id: str, *, device: str | None = DEVICE, **metrics: float) -> dict[str, Any]:
-    conditions = {"batch_size": 1, "precision": "int8"} | ({"device": device} if device else {})
+def _bench(evaluation_id: str, *, device: str | None = DEVICE, model: str | None = None, input_size: int = 320,
+           extra: dict | None = None, **metrics: float) -> dict[str, Any]:
+    conditions = ({"input_size": input_size, "batch_size": 1, "precision": "int8", "includes_pre_post": True}
+                  | ({"device": device} if device else {}) | (extra or {}))
     return {
-        "evaluation_id": evaluation_id, "model": {"id": evaluation_id}, "task": "detection", "split": "val",
+        "evaluation_id": evaluation_id, "model": {"id": model or evaluation_id.removesuffix("-hw")},
+        "task": "detection", "split": "val",
         "dataset": {"id": "parts", "split_hash": HASH}, "evaluator": dict(BENCH_EVALUATOR), "conditions": conditions,
         "metrics": [{"metric_id": k, "raw_value": v} for k, v in metrics.items()], "source": {"kind": "USER_DECLARED"},
     }
@@ -54,7 +57,7 @@ def _standard_records() -> tuple[list[dict], list[dict]]:
     records = [
         _accuracy("n320", 0.40), _bench("n320-hw", latency_p95=20, peak_memory=0.8),
         _accuracy("s320", 0.46, input_size=320), _bench("s320-hw", latency_p95=45, peak_memory=1.5),
-        _accuracy("s640", 0.52, input_size=640), _bench("s640-hw", latency_p95=140, peak_memory=1.9),
+        _accuracy("s640", 0.52, input_size=640), _bench("s640-hw", input_size=640, latency_p95=140, peak_memory=1.9),
     ]
     settings = [_setting("yolo11n-320", "n320", "n320-hw"), _setting("yolo11s-320", "s320", "s320-hw"),
                 _setting("yolo11s-640", "s640", "s640-hw")]
@@ -123,8 +126,8 @@ class TestConstraints:
         assert setting["eligible"] is False
 
     def test_metric_measured_twice_is_unmeasured(self, tmp_path: Path) -> None:
-        records = [_accuracy("a", 0.4), _bench("a-hw1", latency_p95=10, peak_memory=1.0),
-                   _bench("a-hw2", latency_p95=12)]
+        records = [_accuracy("a", 0.4), _bench("a-hw1", model="a", latency_p95=10, peak_memory=1.0),
+                   _bench("a-hw2", model="a", latency_p95=12)]
         environment = _environment(_write(tmp_path, records, [_setting("a", "a", "a-hw1", "a-hw2")]))
         latency = _setting_out(environment, "a")["constraints"][0]
         assert latency["status"] == "unmeasured" and "more than once" in latency["reason"]
@@ -179,6 +182,48 @@ class TestMeasuredRanking:
         assert "scaling_runs" in ranking["reason"]
 
 
+class TestLinkedSetup:
+    @pytest.mark.parametrize("bench, fragment", [
+        (_bench("a-hw", model="yolo11s", latency_p95=10, peak_memory=1.0), "different model"),
+        (_bench("a-hw", input_size=640, latency_p95=10, peak_memory=1.0), "input_size"),
+        (_bench("a-hw", extra={"threshold": 0.5}, latency_p95=10, peak_memory=1.0), None),
+    ])
+    def test_measurement_must_describe_the_accuracy_setup(self, tmp_path: Path, bench: dict,
+                                                           fragment: str | None) -> None:
+        environment = _environment(_write(tmp_path, [_accuracy("a", 0.4), bench], [_setting("a", "a", "a-hw")]))
+        setting = _setting_out(environment, "a")
+        if fragment is None:
+            assert setting["eligible"] is True
+            return
+        assert [c["status"] for c in setting["constraints"]] == ["unmeasured", "unmeasured"]
+        assert fragment in setting["constraints"][0]["reason"]
+        assert setting["eligible"] is False
+
+    def test_shared_condition_that_differs_is_a_different_setup(self, tmp_path: Path) -> None:
+        accuracy = _accuracy("a", 0.4)
+        accuracy["conditions"]["precision"] = "fp32"
+        records = [accuracy, _bench("a-hw", latency_p95=10, peak_memory=1.0)]
+        setting = _setting_out(_environment(_write(tmp_path, records, [_setting("a", "a", "a-hw")])), "a")
+        assert "precision" in setting["constraints"][0]["reason"]
+        assert setting["eligible"] is False
+
+    def test_accuracy_measured_on_another_device_is_still_the_same_setup(self, tmp_path: Path) -> None:
+        accuracy = _accuracy("a", 0.4)
+        accuracy["conditions"] |= {"device": "A100", "batch_size": 32}
+        records = [accuracy, _bench("a-hw", latency_p95=10, peak_memory=1.0)]
+        setting = _setting_out(_environment(_write(tmp_path, records, [_setting("a", "a", "a-hw")])), "a")
+        assert setting["eligible"] is True
+
+    def test_timing_without_pre_post_scope_is_unmeasured(self, tmp_path: Path) -> None:
+        bench = _bench("a-hw", latency_p95=10, peak_memory=1.0)
+        del bench["conditions"]["includes_pre_post"]
+        setting = _setting_out(_environment(_write(tmp_path, [_accuracy("a", 0.4), bench],
+                                                   [_setting("a", "a", "a-hw")])), "a")
+        latency, memory = setting["constraints"]
+        assert latency["status"] == "unmeasured" and "includes_pre_post" in latency["reason"]
+        assert memory["status"] == "pass"
+
+
 class TestSaturationRanking:
     def _project(self, tmp_path: Path, shift: float = 0.1) -> Path:
         project = ScalingProject(tmp_path / "project")
@@ -204,6 +249,16 @@ class TestSaturationRanking:
         assert ranking["ranked"][1]["difference_pp"] == pytest.approx(-10.0, abs=0.01)
         assert ranking["order_established"] is True
         assert _setting_out(environment, "a")["saturation"]["status"] == "ESTIMATED"
+
+    def test_estimate_outside_the_supported_range_is_not_ranked(self, tmp_path: Path) -> None:
+        root = self._project(tmp_path)
+        path = root / "experiments" / "b.yaml"
+        path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), "epsilon": 0.001}))
+        environment = _environment(root)
+        saturation = _setting_out(environment, "b")["saturation"]
+        assert saturation["status"] == "UNKNOWN" and saturation["value"] is None
+        assert "D*" in saturation["reason"]
+        assert "UNKNOWN" in environment["rankings"]["saturation_point"]["reason"]
 
     def test_rankings_stay_separate(self, tmp_path: Path) -> None:
         rankings = _environment(self._project(tmp_path))["rankings"]

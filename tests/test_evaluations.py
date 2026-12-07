@@ -348,10 +348,11 @@ class TestRejectedInput:
         with pytest.raises(ConfigError, match="nested"):
             analyze_evaluations(tmp_path)
 
-    @pytest.mark.parametrize("text", ['{"version": 1, "evaluations": NaN}', "{not json", '{"a": Infinity}'])
+    @pytest.mark.parametrize("text", ['{"version": 1, "evaluations": NaN}', "{not json", '{"a": Infinity}',
+                                      '{"a": 1e999}', '{"a": -1e999}', '{"a": 1' + "0" * 400 + "}"])
     def test_malformed_json_is_refused(self, tmp_path: Path, text: str) -> None:
         tmp_path.joinpath(EVALUATIONS_FILE).write_text(text)
-        with pytest.raises(ConfigError, match="not valid JSON"):
+        with pytest.raises(ConfigError, match="not valid JSON|non-finite number"):
             analyze_evaluations(tmp_path)
 
     def test_errors_never_echo_input_values(self, tmp_path: Path) -> None:
@@ -360,6 +361,21 @@ class TestRejectedInput:
         with pytest.raises(ConfigError) as caught:
             analyze_evaluations(tmp_path)
         assert SECRET_VALUE not in str(caught.value)
+
+
+class TestMeasurementScope:
+    def test_timing_comparison_without_pre_post_scope_is_partial(self, tmp_path: Path) -> None:
+        conditions = {"batch_size": 1, "precision": "fp16", "device": "A100"}
+        record = _record(conditions=conditions, metrics=[{"metric_id": "throughput", "raw_value": 900.0}])
+        baseline = _baseline(metric_id="throughput", raw_value=850.0, conditions=dict(conditions))
+        comparison = _metric(analyze_evaluations(_write(tmp_path, [record], [baseline])))["comparisons"][0]
+        assert comparison["comparability"] == "PARTIAL"
+        assert any("includes_pre_post" in reason for reason in comparison["reasons"])
+
+    @pytest.mark.parametrize("metric_id", ["latency_p50", "latency_p95", "throughput"])
+    def test_timing_metrics_require_the_pre_post_scope(self, metric_id: str) -> None:
+        from metric_definitions import STANDARD_DEFINITIONS
+        assert "includes_pre_post" in STANDARD_DEFINITIONS[metric_id]["required_conditions"]
 
 
 class TestSupportLevels:

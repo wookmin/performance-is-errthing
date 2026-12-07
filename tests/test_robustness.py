@@ -467,3 +467,11 @@ def test_jsonschema_without_registry_support_exits_with_install_hint(monkeypatch
     monkeypatch.setitem(sys.modules, "jsonschema", legacy)
     with pytest.raises(SystemExit, match=r"jsonschema>=4\.18"):
         schema_errors("inspector-config.schema.json", {})
+
+
+@pytest.mark.parametrize("text", ["epsilon: .inf\n", "limits: [-.inf]\n", "value: .nan\n"])
+def test_yaml_with_a_non_finite_number_is_refused(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "inspector.yaml"
+    path.write_text(text)
+    with pytest.raises(ValueError, match="non-finite"):
+        load_yaml(path)

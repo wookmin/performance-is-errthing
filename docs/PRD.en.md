@@ -218,6 +218,8 @@ Comparison against an accuracy baseline requires all of the following to match. 
 
 Throughput baselines require matching device, input size, precision (FP32/FP16/INT8), batch size, and inclusion or exclusion of pre- and post-processing.
 
+In `evaluations.json`, the standard latency and throughput metrics (`latency_p50`, `latency_p95`, `throughput`) require `batch_size`, `precision`, `device`, and `includes_pre_post`. A value whose measurement scope (pre- and post-processing included or not) is unknown is never compared as same-condition. Input size means different things across tasks, so it is not in the standard definition; when both sides declare it, it is compared too.
+
 ### 6.4 Evaluator Version
 
 The evaluator MUST be recorded as a package name and an **exact version**, because the AP computation can change even within the same major version ([Ultralytics documentation](https://docs.ultralytics.com/guides/yolo-performance-metrics/#object-detection-metrics)).
@@ -492,6 +494,8 @@ When a target is set, the report classifies it against the interval of $A_\infty
 | target > interval upper bound | The current fit does not predict reaching it by adding data (shown with the upper bound), noting that changing the setup, such as model or input size, changes the curve itself |
 
 - A value beyond `max_extrapolation` times the largest observed scale is shown as `> N (beyond the observed range)` ([8.5](#85-refusal-conditions)).
+- The bounds of the $D^*$ interval and the additional data needed follow the same rule. A bound outside the supported range (from the smallest observed scale to `max_extrapolation` times the largest) is shown as `> N` or `< N`, not a number, and the data status is "below" or "at or above" the saturation size only when the bounds establish it.
+- When $D^*$ is below the smallest observed scale, the curve is not extrapolated below the data: the saturation-point value is the curve at the smallest observed scale. The bootstrap refits follow the same rule.
 
 ### 9.5 Decline Detection (v0.4)
 
@@ -580,9 +584,11 @@ Setups are declared in an optional `deployment` section of `evaluations.json` ([
 |---|---|
 | `pass` | The value measured on the deployment device meets the limit |
 | `fail` | The value measured on the deployment device does not meet the limit |
-| `unmeasured` | No value was measured on the deployment device (including measurements on another device or without `conditions.device`), or the metric was measured more than once and cannot be resolved to one value |
+| `unmeasured` | No value was measured on the deployment device (including measurements on another device or without `conditions.device`), the measurement record cannot be confirmed to describe the same setup as the accuracy record, it lacks a condition the constraint metric requires, or the metric was measured more than once and cannot be resolved to one value |
 
 - Only setups whose constraints are all `pass` and whose accuracy is `MEASURED` are ranked. `unmeasured` MUST NOT be treated as passing.
+- A measurement record MUST describe the same setup as the accuracy record: the same model id and version, the accuracy metric's required conditions (such as `input_size`) declared on both with the same value, and any other condition both declare (such as `precision`) equal. `device` and `batch_size` are left out of this check, because accuracy may be measured on another machine. Checkpoints are not compared, because export for deployment changes them.
+- A measurement record must declare every condition the constraint metric requires. For example, `latency_p95` without `includes_pre_post` is `unmeasured`.
 
 #### 9.9.3 Ranking
 
@@ -593,6 +599,7 @@ The two bases are ranked separately and MUST NOT be merged into one ranking.
 | Measured accuracy (default) | Every candidate's accuracy record has the same evaluator package, exact version, and `split_hash` | The accuracy ranking, the difference from the best in the metric's unit, and "best among measured setups" |
 | Saturation-point performance | Every candidate has `scaling_runs`, every estimate is `ESTIMATED`, and all share the metric, $\epsilon$, evaluator version, and `split_hash` | The $A(D^*)$ ranking with intervals. If a candidate's interval overlaps the best one's, the order is reported as not established |
 
+- An estimate whose $D^*$ lies outside the supported range is `UNKNOWN` for the saturation-point ranking, because $A(D^*)$ there is an extrapolation.
 - If a basis's condition is not met, its ranking is `UNKNOWN` with the reason. Differences in the setup itself, such as input size, are what is being compared and are not part of the condition.
 - If several setups share the best value, all are shown as best.
 - The report MUST NOT use wording that covers setups that were not measured, such as "maximum performance for this environment" or "optimal setup".

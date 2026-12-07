@@ -279,7 +279,8 @@
         "required_conditions": [
           "batch_size",
           "precision",
-          "device"
+          "device",
+          "includes_pre_post"
         ],
         "unit": "fps"
       },

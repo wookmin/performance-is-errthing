@@ -63,6 +63,7 @@
         "input_size": 320,
         "batch_size": 1,
         "precision": "int8",
+        "includes_pre_post": true,
         "device": "RPi 5 + Hailo-8L"
       },
       "metrics": [
@@ -142,6 +143,7 @@
         "input_size": 320,
         "batch_size": 1,
         "precision": "int8",
+        "includes_pre_post": true,
         "device": "RPi 5 + Hailo-8L"
       },
       "metrics": [
@@ -221,6 +223,7 @@
         "input_size": 640,
         "batch_size": 1,
         "precision": "int8",
+        "includes_pre_post": true,
         "device": "RPi 5 + Hailo-8L"
       },
       "metrics": [

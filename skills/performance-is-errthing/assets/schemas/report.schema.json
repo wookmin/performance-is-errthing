@@ -336,7 +336,7 @@
     },
     "saturation_progress": {
       "type": "object",
-      "description": "Values behind the saturation bar (PRD §9.3, §9.4). The data-size status and the accuracy gap are separate judgments and are never combined. The saturation point is not a maximum: the asymptote lies above it by epsilon / (1 − 2^−b).",
+      "description": "Values behind the saturation bar (PRD §9.3, §9.4). The data-size status and the accuracy gap are separate judgments and are never combined. The saturation point is not a maximum: the asymptote lies above it by epsilon / (1 − 2^−b). Image counts and interval bounds outside the supported range are bounds, not counts. When D* is below the smallest observed scale, the saturation value is the curve at that scale.",
       "required": ["metric_id", "epsilon", "model", "imgsz", "observed", "observed_unavailable", "saturation", "asymptote",
                    "curve_at_observed", "accuracy_gap_pp", "data_status", "doubling_gain_pp", "additional_images",
                    "below_scaling_curve", "target"],

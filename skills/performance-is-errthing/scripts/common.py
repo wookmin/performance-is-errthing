@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import math
 import re
 from collections.abc import Iterable
 from functools import lru_cache
@@ -188,7 +189,8 @@ def _reject_constant(name: str) -> Any:
 
 
 def load_json(path: Path) -> Any:
-    """Parse a JSON file under the same size and nesting limits as YAML input. NaN and Infinity are refused.
+    """Parse a JSON file under the same size and nesting limits as YAML input. NaN, Infinity, and numbers that
+    overflow to them, such as 1e999, are refused.
     Raises ValueError on unreadable, oversize, or malformed content without echoing the content."""
     try:
         size = path.stat().st_size
@@ -204,6 +206,13 @@ def load_json(path: Path) -> Any:
     return content
 
 
+def _is_finite(number: float) -> bool:
+    try:
+        return math.isfinite(number)
+    except OverflowError:
+        return False
+
+
 def _children(node: Any) -> list[Any]:
     return list(node.values()) if isinstance(node, dict) else node
 
@@ -216,6 +225,8 @@ def _check_structure(name: str, content: Any) -> None:
     stack: list[tuple[Any, bool]] = [(content, False)]
     while stack:
         node, leaving = stack.pop()
+        if isinstance(node, (int, float)) and not _is_finite(node):
+            raise ValueError(f"{name} contains a non-finite number")
         if not isinstance(node, (dict, list)) or id(node) in sizes:
             continue
         if leaving:

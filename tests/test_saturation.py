@@ -11,6 +11,8 @@ from common import schema_errors
 from conftest import FakeRunner
 from generate_report import BAR_WIDTH, render_markdown, saturation_bar
 from run_inspection import inspect_project
+from saturation import saturation_point
+from scaling_fit import PowerLaw, ScalingFit
 from test_analyze_scaling import A_COEF, A_INF, B_EXP, EVALUATOR, SIZES, SPLIT_HASH, ScalingProject, power_law
 
 NOW = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
@@ -130,8 +132,9 @@ class TestDataEffects:
         project.write_config(epsilon=0.01)
         saturation = _saturation(project)
         assert saturation["saturation"]["images"] == {"greater_than": 800}
-        assert saturation["saturation"]["images_interval"] is None
+        assert saturation["saturation"]["images_interval"]["upper"] == {"greater_than": 800}
         assert saturation["additional_images"]["value"] == {"greater_than": 800 - 120}
+        assert saturation["additional_images"]["interval"]["upper"] == {"greater_than": 800 - 120}
 
     def test_target_below_the_asymptote_interval_gives_the_data_needed(self, tmp_path: Path) -> None:
         target = _saturation(_project(tmp_path, target_value=0.45))["target"]
@@ -227,3 +230,49 @@ def test_previous_report_versions_still_validate() -> None:
         assert report["schema_version"] == "0.3.0"
         assert "saturation" not in report["progress"]
         assert schema_errors("report.schema.json", report) == [], path.name
+
+
+def _image_numbers(value: object) -> list[int]:
+    if isinstance(value, dict):
+        return [n for k, v in value.items() if k not in ("greater_than", "less_than", "level") for n in _image_numbers(v)]
+    return [value] if isinstance(value, int) and not isinstance(value, bool) else []
+
+
+class TestSupportedRange:
+    @staticmethod
+    def _curve(fit: PowerLaw) -> ScalingFit:
+        runs = [type("Run", (), {"images": size})() for size in SIZES]
+        return ScalingFit(fit=fit, fits=[fit] * 10, noise=[0.0] * 10, runs=runs, config={"epsilon": 0.005})
+
+    @pytest.mark.parametrize("fit", [
+        PowerLaw(a_inf=0.3, a=0.05, b=0.02, sse=0.0),
+        PowerLaw(a_inf=0.5, a=1e-9, b=0.02, sse=0.0),
+    ], ids=["negative_extrapolation", "d_star_underflows_to_zero"])
+    def test_saturation_point_below_the_smallest_scale_is_read_at_that_scale(self, fit: PowerLaw) -> None:
+        value, interval = saturation_point(self._curve(fit))
+        assert value == pytest.approx(fit.predict(SIZES[0]))
+        assert 0 <= interval["lower"] <= interval["upper"] <= 1
+
+    @pytest.mark.parametrize("epsilon", [0.001, 0.01, 0.05, 0.3])
+    def test_image_counts_never_leave_the_supported_range(self, tmp_path: Path, epsilon: float) -> None:
+        project = _project(tmp_path)
+        project.write_config(epsilon=epsilon)
+        report = _report(project)
+        saturation = report["progress"]["saturation"]
+        sufficiency = next(m for m in report["metrics"] if m["metric_id"] == "data_sufficiency")
+        for side in ("lower", "upper"):
+            if sufficiency.get("uncertainty"):
+                assert SIZES[0] <= sufficiency["uncertainty"][side] <= 800
+        point = saturation["saturation"]
+        for count in _image_numbers(point["images"]) + _image_numbers(point["images_interval"]):
+            assert SIZES[0] <= count <= 800
+        for count in _image_numbers(saturation["additional_images"]):
+            assert 0 <= count <= 800 - 120
+
+    def test_observed_at_or_beyond_a_lower_bound_is_at_or_above_saturation(self, tmp_path: Path) -> None:
+        project = _project(tmp_path)
+        project.write_config(epsilon=0.3)
+        saturation = _saturation(project)
+        assert saturation["saturation"]["images"] == {"less_than": SIZES[0]}
+        assert saturation["data_status"] == "at_or_above_saturation"
+        assert saturation["additional_images"]["value"] == 0

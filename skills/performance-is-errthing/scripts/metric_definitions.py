@@ -10,6 +10,7 @@ from typing import Any
 HIGHER, LOWER = "higher_is_better", "lower_is_better"
 VISION = ["input_size"]
 RUNTIME = ["batch_size", "precision", "device"]
+TIMING = [*RUNTIME, "includes_pre_post"]
 
 
 def _definition(kind: str, unit: str, direction: str | None, aggregation: str, required: list[str]) -> dict[str, Any]:
@@ -24,9 +25,9 @@ STANDARD_DEFINITIONS: dict[str, dict[str, Any]] = {
     "macro_f1": _definition("quality", "ratio", HIGHER, "macro", []),
     "rmse": _definition("quality", "unitless", LOWER, "mean", []),
     "mae": _definition("quality", "unitless", LOWER, "mean", []),
-    "latency_p50": _definition("latency", "ms", LOWER, "p50", RUNTIME),
-    "latency_p95": _definition("latency", "ms", LOWER, "p95", RUNTIME),
-    "throughput": _definition("throughput", "fps", HIGHER, "mean", RUNTIME),
+    "latency_p50": _definition("latency", "ms", LOWER, "p50", TIMING),
+    "latency_p95": _definition("latency", "ms", LOWER, "p95", TIMING),
+    "throughput": _definition("throughput", "fps", HIGHER, "mean", TIMING),
     "peak_memory": _definition("resource", "GiB", LOWER, "max", RUNTIME),
 }
 

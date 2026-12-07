@@ -272,6 +272,7 @@
         "conditions": {
           "batch_size": 1,
           "device": "RPi 5 + Hailo-8L",
+          "includes_pre_post": true,
           "input_size": 320,
           "precision": "int8"
         },
@@ -297,13 +298,14 @@
               "required_conditions": [
                 "batch_size",
                 "precision",
-                "device"
+                "device",
+                "includes_pre_post"
               ],
               "unit": "ms"
             },
             "metric_id": "latency_p95",
             "next_level_inputs": [
-              "a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device)"
+              "a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device, includes_pre_post)"
             ],
             "raw_scale": null,
             "raw_value": 18.4,
@@ -412,6 +414,7 @@
         "conditions": {
           "batch_size": 1,
           "device": "RPi 5 + Hailo-8L",
+          "includes_pre_post": true,
           "input_size": 320,
           "precision": "int8"
         },
@@ -437,13 +440,14 @@
               "required_conditions": [
                 "batch_size",
                 "precision",
-                "device"
+                "device",
+                "includes_pre_post"
               ],
               "unit": "ms"
             },
             "metric_id": "latency_p95",
             "next_level_inputs": [
-              "a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device)"
+              "a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device, includes_pre_post)"
             ],
             "raw_scale": null,
             "raw_value": 41.7,
@@ -552,6 +556,7 @@
         "conditions": {
           "batch_size": 1,
           "device": "RPi 5 + Hailo-8L",
+          "includes_pre_post": true,
           "input_size": 640,
           "precision": "int8"
         },
@@ -577,13 +582,14 @@
               "required_conditions": [
                 "batch_size",
                 "precision",
-                "device"
+                "device",
+                "includes_pre_post"
               ],
               "unit": "ms"
             },
             "metric_id": "latency_p95",
             "next_level_inputs": [
-              "a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device)"
+              "a baseline in evaluations.json for latency_p95 with the same evaluator package and exact version, split_hash, and conditions (batch_size, precision, device, includes_pre_post)"
             ],
             "raw_scale": null,
             "raw_value": 137.2,
@@ -847,7 +853,8 @@
         "required_conditions": [
           "batch_size",
           "precision",
-          "device"
+          "device",
+          "includes_pre_post"
         ],
         "unit": "fps"
       },

@@ -13,6 +13,7 @@ from saturation import saturation_point
 from scaling_fit import ScalingAnalysis
 
 ScalingReader = Callable[[Path, str], ScalingAnalysis]
+SETUP_INDEPENDENT = {"device", "batch_size"}
 
 ENVIRONMENT_INPUTS = [
     (f"a deployment section in {EVALUATIONS_FILE} naming the device, the accuracy metric, the constraints, and the "
@@ -55,16 +56,49 @@ def _passes(value: float, limit: float, direction: str) -> bool:
     return value >= limit if direction == HIGHER else value <= limit
 
 
-def _constraint(setting: dict[str, Any], constraint: dict[str, Any], device: str, raw: dict[str, Any],
-                out: dict[str, Any], definitions: dict[str, Any]) -> dict[str, Any]:
+def _setup_difference(record: dict[str, Any], accuracy: dict[str, Any], required: list[str]) -> str | None:
+    """Why a linked record may describe a different setup than the accuracy record, or None. The device and batch
+    size are left out: the accuracy may be measured on another machine than the deployment device."""
+    if (record["model"]["id"], record["model"].get("version")) != (accuracy["model"]["id"],
+                                                                   accuracy["model"].get("version")):
+        return "is for a different model or model version than the accuracy record"
+    mine, theirs = record.get("conditions", {}), accuracy.get("conditions", {})
+    shared = (set(mine) & set(theirs)) - SETUP_INDEPENDENT
+    for name in sorted(set(required) | shared):
+        if name not in mine or name not in theirs:
+            return f"and the accuracy record do not both declare {name}"
+        if mine[name] != theirs[name]:
+            return f"has a different {name} than the accuracy record"
+    return None
+
+
+def _measurement_issue(record: dict[str, Any], metric_id: str, device: str, accuracy: dict[str, Any],
+                       definitions: dict[str, Any], accuracy_metric: str) -> str | None:
+    conditions = record.get("conditions", {})
+    if conditions.get("device") != device:
+        return f"{metric_id} was measured on another device or without conditions.device"
+    difference = _setup_difference(record, accuracy, definitions[accuracy_metric]["required_conditions"])
+    if difference:
+        return f"the {metric_id} record {difference}"
+    missing = [name for name in definitions[metric_id]["required_conditions"] if name not in conditions]
+    if missing:
+        return f"the {metric_id} record does not declare {', '.join(missing)}"
+    return None
+
+
+def _constraint(setting: dict[str, Any], constraint: dict[str, Any], deployment: dict[str, Any],
+                raw: dict[str, Any], out: dict[str, Any], definitions: dict[str, Any]) -> dict[str, Any]:
     metric_id, limit = constraint["metric_id"], constraint["limit"]
-    found, foreign, refused = [], False, None
+    accuracy = raw[setting["accuracy"]]
+    found, issues, refused = [], [], None
     for evaluation_id in setting["measurements"]:
         measured = _metric_out(out[evaluation_id], metric_id)
         if measured is None:
             continue
-        if raw[evaluation_id].get("conditions", {}).get("device") != device:
-            foreign = True
+        issue = _measurement_issue(raw[evaluation_id], metric_id, deployment["device"], accuracy, definitions,
+                                   deployment["accuracy_metric"])
+        if issue:
+            issues.append(issue)
         elif measured["status"] != "MEASURED":
             refused = measured["reason"]
         else:
@@ -76,8 +110,8 @@ def _constraint(setting: dict[str, Any], constraint: dict[str, Any], device: str
     if not found:
         if refused:
             reason = f"the measured {metric_id} was refused: {refused}"
-        elif foreign:
-            reason = f"{metric_id} was measured on another device or without conditions.device"
+        elif issues:
+            reason = issues[0]
         else:
             reason = f"no measurement of {metric_id} on the deployment device"
         return {**result, "reason": reason}
@@ -90,7 +124,7 @@ def _saturation(root: Path, path: str | None, read_scaling: ScalingReader) -> di
     if path is None:
         return None
     analysis = read_scaling(root, path)
-    if analysis.curve is None:
+    if analysis.curve is None or isinstance(analysis.metric["value"], dict):
         return {"source": path, "status": "UNKNOWN", "value": None, "interval": None, "epsilon": None,
                 "reason": analysis.metric["reason"], "key": None}
     value, interval = saturation_point(analysis.curve)
@@ -104,7 +138,7 @@ def _saturation(root: Path, path: str | None, read_scaling: ScalingReader) -> di
 def _setting(root: Path, setting: dict[str, Any], deployment: dict[str, Any], raw: dict[str, Any],
              out: dict[str, Any], definitions: dict[str, Any], read_scaling: ScalingReader) -> dict[str, Any]:
     accuracy = _metric_out(out[setting["accuracy"]], deployment["accuracy_metric"]) or {}
-    constraints = [_constraint(setting, c, deployment["device"], raw, out, definitions)
+    constraints = [_constraint(setting, c, deployment, raw, out, definitions)
                    for c in deployment["constraints"]]
     reasons = [f"{c['metric_id']} {c['status']}" + (f" ({c['reason']})" if c["reason"] else "")
                for c in constraints if c["status"] != "pass"]

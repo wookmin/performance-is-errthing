@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+
+- Environment best: a measurement now counts for a setup only if its record describes the same setup as the accuracy record (model id and version, the accuracy metric's required conditions, and any other condition both records declare, except `device` and `batch_size`), and declares the constraint metric's required conditions. Before, a setup could combine one model's accuracy with another model's latency.
+- Latency and throughput now require `includes_pre_post`, as PRD §6.3 already did for throughput baselines. A comparison without it is `PARTIAL`, not same-condition.
+- Saturation: the curve is no longer read below the smallest observed scale. A small `D*` could give a negative saturation-point accuracy, or stop the report with a division by zero. The `D*` interval, "images to the saturation point", and the data status now treat values outside the supported range as bounds (`> N`, `< N`) instead of counts. A setup whose `D*` is outside that range is left out of the saturation-point ranking.
+- `evaluations.json` and YAML inputs refuse numbers that overflow to infinity, such as `1e999`, which used to pass as measured values.
+
 ### Changed
 
 - **Breaking (report schema 0.6.0):** every entry in `metrics` now carries `definition` (kind, unit, direction, aggregation, required conditions), `raw_value`, and `raw_scale`. Values, statuses, comparability, and reasons are unchanged; every golden report was checked field by field. The accuracy metrics declare `raw_scale: "fraction"`, and GPU activity keeps the `nvidia-smi` percent reading. Reports at 0.5.0 and earlier still validate.

@@ -281,9 +281,11 @@ def _estimate(config: dict[str, Any], runs: list[ScalingRun]) -> ScalingAnalysis
     epsilon = config["epsilon"]
     d_star = fit.d_star(epsilon)
     samples = [f.d_star(epsilon) for f in fits]
+    smallest, largest = min(r.images for r in runs), details["max_observed_images"]
     interval = percentile_interval(samples) if all(math.isfinite(v) for v in samples) else None
-    value, reason = d_star_value(
-        d_star, min(r.images for r in runs), details["max_observed_images"], config["max_extrapolation"])
+    if interval is not None and not smallest <= interval["lower"] <= interval["upper"] <= config["max_extrapolation"] * largest:
+        interval = None
+    value, reason = d_star_value(d_star, smallest, largest, config["max_extrapolation"])
     holdout, holdout_reason = _holdout(runs, config["min_sizes"])
     details.update({
         "fit": {
