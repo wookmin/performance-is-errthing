@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from coco_dataset import COCO_INPUT, analyze_coco
 from common import ConfigError, is_within, schema_errors
 from detection_rules import DATA_PROFILE_INPUTS, REQUIRED_INPUTS, detection_observations, run_observations
 from environment_best import analyze_environment
@@ -33,7 +34,7 @@ from saturation import saturation_progress
 from scan_project import load_config
 from ultralytics_adapter import SATURATION_INPUTS, inspect_ultralytics, read_scaling_runs
 
-LOG_DATA_PROFILE_INPUTS = ["a YOLO-format dataset YAML; COCO annotation files are not profiled in this version"]
+LOG_DATA_PROFILE_INPUTS = [COCO_INPUT]
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,11 @@ def _framework_log(root: Path, selection: Selection) -> AdapterOutput:
     label = log.framework["label"]
     training_reason = (f"the training bar is drawn per epoch; {label} records evaluations by {log.step_unit}"
                        if log.reason is None else log.reason)
+    dataset = (analyze_coco(root, config["coco"], config.get("leakage", {}).get("session_pattern"))
+               if "coco" in config else None)
+    dataset_reason = (dataset.reason if dataset else
+                      f"{label} datasets are registered in Python code, which is never read; name the COCO files "
+                      "under coco in inspector.yaml")
     return AdapterOutput(
         root=root,
         framework=log.framework,
@@ -98,10 +104,10 @@ def _framework_log(root: Path, selection: Selection) -> AdapterOutput:
             "saturation": {"reason": f"saturation estimates read Ultralytics runs; this is a {label} project",
                            "required_inputs": list(SATURATION_INPUTS)},
         },
-        data_profile=None,
-        data_profile_reason=f"dataset profiling reads YOLO-format datasets; this {label} project's dataset was not profiled",
+        data_profile=dataset.profile if dataset else None,
+        data_profile_reason=dataset_reason,
         data_profile_inputs=LOG_DATA_PROFILE_INPUTS,
-        findings=[],
+        findings=dataset.findings if dataset else [],
         data_scaling=None,
         records=log.records,
         required_inputs={**REQUIRED_INPUTS, **log.required_inputs},

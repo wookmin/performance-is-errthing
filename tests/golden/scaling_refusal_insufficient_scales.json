@@ -9,6 +9,7 @@
     "class_counts": {
       "obj": 0
     },
+    "format": "yolo",
     "source": "scaling/data_120_0.yaml",
     "splits": {
       "train": {
@@ -429,7 +430,7 @@
       }
     }
   },
-  "schema_version": "0.9.0",
+  "schema_version": "0.10.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

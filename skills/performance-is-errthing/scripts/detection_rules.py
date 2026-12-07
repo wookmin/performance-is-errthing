@@ -78,9 +78,48 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
     return observations
 
 
+COCO_OBSERVATIONS = {
+    "missing_image_file": ("{count} image(s) listed in the annotations have no file in the image directory.",
+                           ["images were moved, renamed, or not downloaded", "file_name points outside the image directory"],
+                           "compare the annotation file_name entries with the image directory"),
+    "orphan_annotation": ("{count} annotation(s) refer to an image id that the file does not list.",
+                          ["images were removed from the annotation file without their annotations"],
+                          "remove the annotations or restore their images, then re-run the evaluation"),
+    "unknown_category": ("{count} annotation(s) use a category id that the file does not define.",
+                         ["categories were renumbered or removed after annotation"],
+                         "check the categories list against the category ids used by annotations"),
+    "duplicate_id": ("{count} id(s) are repeated within one annotation file.",
+                     ["annotation files were merged without renumbering"],
+                     "renumber images, categories, and annotations so each id is unique in its file"),
+    "invalid_box": ("{count} annotation(s) have a box that is not four finite numbers with positive width and height.",
+                    ["annotation export errors", "boxes stored as corners instead of [x, y, width, height]"],
+                    "inspect the listed annotations and fix or remove their boxes"),
+    "category_mismatch": ("{count} split(s) define categories that differ from the first split's.",
+                          ["the splits were exported with different category lists"],
+                          "use one category list, with the same ids and names, for every split"),
+    "box_out_of_bounds": ("{count} annotation(s) have a box that extends more than one pixel outside its image.",
+                          ["the image width or height in the file is wrong", "boxes were not clipped to the image"],
+                          "check the listed images' sizes and clip or fix the boxes"),
+    "class_absent": ("{count} class(es) have training instances but none in an evaluation split.",
+                     ["the split was not stratified by class", "rare classes fell entirely into train"],
+                     "add evaluation instances of these classes, or report their accuracy as not evaluated"),
+}
+
+
+def _coco_observations(checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    observations = []
+    for check in checks:
+        fact, causes, verify = COCO_OBSERVATIONS[check["check"]]
+        observations.append(observation(check["check"], check["severity"], fact.format(count=check["count"]),
+                                        causes, verify, ["data_profile"]))
+    return observations
+
+
 def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
     if not profile:
         return []
+    if profile.get("format") == "coco":
+        return _coco_observations(profile["checks"])
     observations = []
     splits = profile["splits"]
     malformed = sum(s["malformed_labels"] for s in splits.values())

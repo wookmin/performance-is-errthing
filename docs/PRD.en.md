@@ -99,7 +99,8 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 | v0.6 | Separate the YOLO analysis into an Ultralytics adapter and unify metric definitions into `metrics` (stage 3 in [10.9](#109-implementation-stages), breaking) |
 | v0.7 | Detectron2 and MMDetection 3.x training-log adapters and framework detection ([10.11](#1011-supported-frameworks-v07), the first stage-5 integration) |
 | v0.8 | Diagnostic rules for evaluation records: degradation, convergence, train/val gap, and metric-relation observations ([10.12](#1012-diagnostic-rules-for-evaluation-records-v08), the first stage-6 scope) |
-| Future | COCO format parser and MMDetection 2.x logs, data-format diagnostics, and per-class metric and error-distribution inputs that can support causes ([10.9](#109-implementation-stages)), pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
+| v0.10 | COCO data checks: image-annotation links, class distribution, invalid boxes, and duplicates across splits ([10.13](#1013-coco-data-checks-v010)) |
+| Future | MMDetection 2.x logs, classification data checks, and per-class metric and error-distribution inputs that can support causes ([10.9](#109-implementation-stages)), pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
 
 The v0.1 report MUST be complete without the research database or saturation estimation.
 
@@ -639,7 +640,7 @@ flowchart LR
 |---|---|
 | Shared engine | Metric normalization, evidence handling, baseline comparison, report generation |
 | Input adapter | Converts framework outputs (such as Ultralytics `results.csv`) into evaluation records |
-| Data format parser | Per-format dataset profile and leakage checks (currently YOLO format) |
+| Data format parser | Per-format dataset profile and leakage checks (YOLO and COCO formats) |
 | Task-specific rules | A task's default metrics and the diagnostics that apply to it |
 | Hardware collection | System information by device role as in [4.3](#43-device-roles-and-sources) (unchanged) |
 
@@ -738,7 +739,7 @@ Every metric value is recorded with its definition.
 | 2. Shared contract | Evaluation record and metric definition schemas, `evaluations.json` input, unit, direction, and comparison engine | A valid report is produced from `evaluations.json` alone, with no adapter | v0.3 |
 | 3. Separate existing code | Move project discovery and `results.csv` parsing into an Ultralytics adapter | The shared engine contains no YOLO column names or AP defaults | v0.6 |
 | 4. Validate generality | Process detection, classification, and regression examples through the shared input | The general input criteria in [12.3](#123-v03) are met | v0.3 |
-| 5. Framework integrations | Detectron2 and MMDetection adapters, COCO format parser | Real logs are checked against hand-verified values and supported versions are stated | v0.7 (Detectron2 and MMDetection 3.x logs, [10.11](#1011-supported-frameworks-v07)); COCO parser later |
+| 5. Framework integrations | Detectron2 and MMDetection adapters, COCO format parser | Real logs are checked against hand-verified values and supported versions are stated | v0.7 (Detectron2 and MMDetection 3.x logs, [10.11](#1011-supported-frameworks-v07)); COCO parser in v0.10 ([10.13](#1013-coco-data-checks-v010)) |
 | 6. More diagnostics | Task-specific data checks, convergence, and regression rules | Each rule has applicability conditions, refusal conditions, and a reproduction test | v0.8 (series, train/val, and metric-relation rules for evaluation records, [10.12](#1012-diagnostic-rules-for-evaluation-records-v08)); data checks later |
 
 ### 10.10 Acceptance Criteria
@@ -765,7 +766,7 @@ The first stage-5 integration reads Detectron2 and MMDetection 3.x training logs
 - **Metrics shown.** Only the chosen framework's metrics and the GPU metrics. Detectron2 and MMDetection projects do not list `data_sufficiency`, `throughput`, or `runtime_compatibility`.
 - **Values.** The last evaluation line is used, and the raw value and scale are kept ([10.4](#104-metric-definitions-and-units)). A value outside [0, 1] on the raw scale (including MMDetection's −1) or a non-finite value is `UNKNOWN` with a reason. Every evaluation line of the log is also added to the `evaluations` section as a record, so the diagnostic rules ([10.12](#1012-diagnostic-rules-for-evaluation-records-v08)) read it as a series and baselines in `evaluations.json` can be compared with it. The last evaluation is `{framework}-final` and earlier ones are `{framework}-line-<line number>`; these `evaluation_id`s are reserved. A log with more than 500 evaluation lines keeps its last 500, and the records' `source.method` says so. The Markdown shows earlier evaluations in one table.
 - **Evaluation point.** MMEngine logs a validation result's `step` as an epoch or an iteration depending on a runner setting that the log does not record. The step is therefore not taken as an epoch; the evaluation's position is recorded instead ([10.5](#105-evaluation-points)). For the same reason, the epoch-based convergence check and training bar are `UNKNOWN` with a reason for both frameworks.
-- **Data.** There is no COCO annotation parser yet, so the data profile and leakage checks are `UNKNOWN` with a reason. The evaluation record's `dataset.id` is `unrecorded` because the log does not name it, and its `split_hash` is `null`.
+- **Data.** The data profile and leakage checks are produced only when `coco` in `inspector.yaml` names the COCO files ([10.13](#1013-coco-data-checks-v010)); otherwise they are `UNKNOWN` with a reason. The evaluation record's `dataset.id` is `unrecorded` because the log does not name it, and its `split_hash` is `null`.
 - **Not supported.** MMDetection 2.x `<timestamp>.log.json`, Detectron2 TensorBoard event files, and COCO result JSON are not read.
 
 **Checked against real logs.** Two published model-zoo logs were downloaded, trimmed to keep their evaluation lines unchanged, and stored as fixtures (`tests/fixtures/frameworks/`, with source URLs and sha256). The adapter output is checked against values read by hand.
@@ -811,6 +812,34 @@ The first stage-6 scope adds rules that read series of evaluation records over t
 - An observed rule is also reported as an observation in the fact → possible causes → how to verify form.
 
 **Results.** For each rule, the `evaluations` section's `diagnostics` records the `rule`, `metric_id`, the `evaluation_ids` it read, its `status` (`observed`, `not_observed`, or `not_applied`), the fact, and the reason it was not applied. A metric of a record that an applied rule (`observed` or `not_observed`) read reaches support level `diagnose`. Reports with these results use `schema_version` 0.8.0, and 0.7.0 and earlier reports still validate.
+
+### 10.13 COCO Data Checks (v0.10)
+
+A Detectron2 or MMDetection project registers its datasets in Python code, which is never read. Instead, `coco` in `inspector.yaml` names each split's COCO annotation JSON and image directory as project-relative paths, and a data-format parser (`coco_dataset`) profiles and checks them. No path is guessed, and every path MUST be inside the project.
+
+```yaml
+coco:
+  train: {annotations: annotations/instances_train2017.json, images: data/coco/train2017}
+  val:   {annotations: annotations/instances_val2017.json,   images: data/coco/val2017}
+```
+
+**Profile.** For each split: the number of images, of images with and without (background) annotations, of instances and of crowd instances, and instances per class. Only annotations that point to a known image and category and have a valid box are counted as instances. `val_split_hash` covers each image's `file_name`, its bytes, and its annotations (category name, box, crowd flag). The report's `data_profile.format` is `coco` (from 0.10.0, YOLO profiles carry `yolo`).
+
+| Check | Severity | Flags |
+|---|---|---|
+| `missing_image_file` | ERROR | The `file_name` has no file inside the image directory (one pointing outside it is not read and counts as missing) |
+| `orphan_annotation` | ERROR | An annotation's `image_id` is not in the file |
+| `unknown_category` | ERROR | An annotation's `category_id` is not defined |
+| `duplicate_id` | ERROR | An image, category, or annotation id repeats within one file |
+| `invalid_box` | ERROR | A `bbox` that is not four finite numbers, or has a width or height of 0 or less |
+| `category_mismatch` | ERROR | A split's category list (ids and names) differs from the first split's |
+| `box_out_of_bounds` | WARNING | A box extends more than one pixel outside its image (not checked without the image size) |
+| `class_absent` | WARNING | A class with training instances has none in val or test |
+
+- Identical images across splits (`exact_duplicate`) and session overlap (`session_overlap`) are reported in `leakage_findings`, as for YOLO.
+- Check results go to `data_profile.checks` with a count and up to 10 examples, and are also reported as observations in the fact → possible causes → how to verify form.
+- An annotation file that is missing, outside the project, over 512 MiB, not JSON, or whose `images` or `categories` entries lack the required fields makes the data profile `null` with a reason. The reason never quotes the file. A file without `annotations`, such as a test split, is read as having none.
+- Ultralytics projects still read their YOLO dataset YAML and do not use `coco`.
 
 ---
 

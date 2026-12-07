@@ -16,7 +16,7 @@
 **performance-is-errthing** answers *"how well is my model doing, and what is holding it back?"* with numbers you can trace:
 
 - **Ultralytics YOLO:** full analysis of the dataset, training logs, data saturation, and hardware.
-- **Detectron2 and MMDetection 3.x:** COCO box AP from the training log.
+- **Detectron2 and MMDetection 3.x:** COCO box AP from the training log, and COCO dataset checks when you name the annotation files.
 - **Any other model,** such as a classifier or a regressor: the evaluation results you record in `evaluations.json`.
 
 In every case it compares against a baseline only when the evaluation conditions provably match. When the evidence is missing or incomparable, it says so instead of guessing.
@@ -262,12 +262,12 @@ All files are optional and live in the project root. Detectron2 and MMDetection 
 |---|---|
 | Task | Object detection (YOLO, Detectron2, MMDetection); any detection, classification, or regression model through `evaluations.json` |
 | Framework | Ultralytics YOLO (`ultralytics` 8.x): full analysis. Detectron2 (`metrics.json`) and MMDetection 3.x (`vis_data/scalars.json`): COCO box AP from the last evaluation in the training log, and every evaluation as a series for the diagnostic rules |
-| Data format | YOLO (`data.yaml` + `labels/*.txt`) |
+| Data format | YOLO (`data.yaml` + `labels/*.txt`); COCO annotation JSON named under `coco` in `inspector.yaml` (Detectron2 and MMDetection projects) |
 | Analysis host | Linux, macOS, and Windows, with or without a GPU; CPU and RAM details on all three (tested in CI) |
 | GPU metrics | NVIDIA GPUs via `nvidia-smi` on Linux and Windows |
 | Python | 3.10, 3.11, 3.12, 3.13 (tested in CI) |
 
-Pose estimation, segmentation, other accelerators, MMDetection 2.x logs, and COCO-format datasets are not supported yet.
+Pose estimation, segmentation, other accelerators, MMDetection 2.x logs, and classification dataset checks are not supported yet.
 
 ## Security model
 

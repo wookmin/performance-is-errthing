@@ -115,7 +115,37 @@ No configuration is needed. The skill looks for these run files and analyzes the
 
 - The evaluator version comes from pinned `detectron2==` or `mmdet==` versions in `requirements*.txt` or a lockfile, or from a project-local virtualenv.
 - Every evaluation line is added to the Evaluations section as a record: the last as `detectron2-final` or `mmdetection-final`, earlier ones as `detectron2-line-<n>` or `mmdetection-line-<n>`, where `<n>` is the line number. The diagnostic rules read them as a series, so an `evaluations.json` holding only `diagnostics` is enough to diagnose a log; declare `convergence` in `iteration` for Detectron2 and in `evaluation_index` for MMDetection. To compare with a baseline, add it with the same evaluator package. Do not use these IDs for your own records. A log with more than 500 evaluations keeps its last 500.
-- Python config files are never read, so the dataset and input size are not known. The data profile, convergence check, and training bar are `UNKNOWN` for these frameworks in this version.
+- Python config files are never read, so the input size is not known, and the dataset is read only when `coco` names it (below). The convergence check and training bar are `UNKNOWN` for these frameworks in this version.
+
+### COCO datasets
+
+Name each split's COCO annotation JSON and the image directory its `file_name` entries are relative to. Both paths are relative to the project root and must stay inside it.
+
+```yaml
+coco:
+  train: {annotations: annotations/instances_train2017.json, images: data/coco/train2017}
+  val:   {annotations: annotations/instances_val2017.json,   images: data/coco/val2017}
+  # test: a file without "annotations" is read as having none
+```
+
+The Data Profile then shows, per split, images, annotated and background images, instances, and crowd instances, with instances per class, and these checks:
+
+| Check | Severity | Flags |
+|---|---|---|
+| `missing_image_file` | ERROR | A `file_name` with no file inside the image directory |
+| `orphan_annotation` | ERROR | An annotation whose `image_id` is not in the file |
+| `unknown_category` | ERROR | An annotation whose `category_id` is not defined |
+| `duplicate_id` | ERROR | An image, category, or annotation id repeated within one file |
+| `invalid_box` | ERROR | A `bbox` that is not four finite numbers with a positive width and height |
+| `category_mismatch` | ERROR | A split whose categories (ids and names) differ from the first split's |
+| `box_out_of_bounds` | WARNING | A box more than one pixel outside its image |
+| `class_absent` | WARNING | A class with training instances but none in val or test |
+
+- Identical images across splits and session overlap are checked as for YOLO datasets; `leakage.session_pattern` applies.
+- Only annotations with a known image, a known category, and a valid box are counted as instances.
+- `data_profile.val_split_hash` covers each val image's `file_name`, bytes, and annotations. Record it right after training, as for YOLO.
+- An annotation file larger than 512 MiB, not valid JSON, or whose `images` or `categories` entries lack `id` and `file_name` or `name` leaves the data profile `UNKNOWN` with a reason.
+- Ultralytics projects ignore `coco` and read their YOLO dataset YAML.
 
 ## evaluations.json
 

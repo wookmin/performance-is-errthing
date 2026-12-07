@@ -99,7 +99,8 @@ performance-is-errthing은 Claude Code Skill 형태의 읽기 전용 진단 도�
 | v0.6 | 기존 YOLO 분석을 Ultralytics 어댑터로 분리하고 `metrics`에 지표 정의를 통합 ([10.9](#109-구현-단계)의 3단계, breaking) |
 | v0.7 | Detectron2·MMDetection 3.x 학습 로그 어댑터와 프레임워크 감지 ([10.11](#1011-지원-프레임워크-v07), 5단계의 첫 연동) |
 | v0.8 | 평가 기록 진단 규칙: 성능 저하, 수렴, train/val 격차, 지표 관계 관찰 ([10.12](#1012-평가-기록-진단-규칙-v08), 6단계의 첫 범위) |
-| 향후 | COCO 형식 파서와 MMDetection 2.x 로그, 데이터 형식별 진단과 원인을 뒷받침하는 클래스별 지표·오차 분포 입력 ([10.9](#109-구현-단계)), 자세 추정(Pose), Raspberry Pi·Hailo 등 엣지 장치별 검증, 연구 근거 데이터베이스 확장 |
+| v0.10 | COCO 데이터 검사: 이미지·주석 연결, 클래스 분포, 잘못된 상자, split 간 중복 ([10.13](#1013-coco-데이터-검사-v010)) |
+| 향후 | MMDetection 2.x 로그, 분류 데이터 검사와 원인을 뒷받침하는 클래스별 지표·오차 분포 입력 ([10.9](#109-구현-단계)), 자세 추정(Pose), Raspberry Pi·Hailo 등 엣지 장치별 검증, 연구 근거 데이터베이스 확장 |
 
 v0.1 리포트는 연구 데이터베이스와 포화 규모 추정 없이 완결되어야 한다(MUST).
 
@@ -639,7 +640,7 @@ flowchart LR
 |---|---|
 | 공통 엔진 | 지표 정규화, 근거 관리, 기준값 비교, 리포트 생성 |
 | 입력 어댑터 | 프레임워크 결과물(Ultralytics `results.csv` 등)을 평가 기록으로 변환 |
-| 데이터 형식 파서 | 데이터 형식별 프로파일·누수 점검 (현재 YOLO 형식) |
+| 데이터 형식 파서 | 데이터 형식별 프로파일·누수 점검 (YOLO, COCO 형식) |
 | 태스크별 규칙 | 태스크의 기본 지표와 적용 가능한 진단 |
 | 하드웨어 수집 | [4.3](#43-장치-역할과-출처)의 장치 역할을 구분한 시스템 정보 수집 (변경 없음) |
 
@@ -738,7 +739,7 @@ flowchart LR
 | 2. 공통 계약 | 평가 기록·지표 정의 스키마, `evaluations.json` 입력, 단위·방향·비교 엔진 | 어댑터 없이 `evaluations.json`만으로 유효한 리포트 생성 | v0.3 |
 | 3. 기존 코드 분리 | 프로젝트 탐색과 `results.csv` 해석을 Ultralytics 어댑터로 이동 | 공통 엔진에 YOLO 열 이름이나 AP 기본값이 없음 | v0.6 |
 | 4. 범용성 검증 | 탐지·분류·회귀 예제를 공통 입력으로 처리 | [12.3](#123-v03)의 범용 입력 기준 충족 | v0.3 |
-| 5. 프레임워크 연동 | Detectron2·MMDetection 어댑터, COCO 형식 파서 | 실제 로그를 수작업 확인값과 대조하고 지원 버전 명시 | v0.7 (Detectron2·MMDetection 3.x 로그, [10.11](#1011-지원-프레임워크-v07)), COCO 파서는 향후 |
+| 5. 프레임워크 연동 | Detectron2·MMDetection 어댑터, COCO 형식 파서 | 실제 로그를 수작업 확인값과 대조하고 지원 버전 명시 | v0.7 (Detectron2·MMDetection 3.x 로그, [10.11](#1011-지원-프레임워크-v07)), COCO 파서는 v0.10 ([10.13](#1013-coco-데이터-검사-v010)) |
 | 6. 진단 확장 | 태스크별 데이터 검사·수렴·성능 저하 규칙 | 규칙마다 적용 조건·거절 조건·재현 테스트 | v0.8 (평가 기록의 시점 계열·train/val·지표 관계 규칙, [10.12](#1012-평가-기록-진단-규칙-v08)), 데이터 검사는 향후 |
 
 ### 10.10 검증 기준
@@ -765,7 +766,7 @@ v0.3에서 구현하는 2·4단계의 기준은 [12.3](#123-v03)에 있다. 이�
 - **표시 지표.** 선택한 프레임워크의 지표와 GPU 지표만 보인다. Detectron2·MMDetection 프로젝트에는 `data_sufficiency`, `throughput`, `runtime_compatibility`를 나열하지 않는다.
 - **값.** 마지막 평가 줄의 값을 쓰고, 원본 값과 척도를 함께 보존한다([10.4](#104-지표-정의와-단위)). 원본 척도로 [0, 1] 밖이거나(MMDetection의 −1 포함) 유한한 수가 아니면 `UNKNOWN`과 사유를 낸다. 로그의 평가 줄은 모두 평가 기록으로 `evaluations` 섹션에 추가되어 진단 규칙([10.12](#1012-평가-기록-진단-규칙-v08))이 시점 계열로 읽고, `evaluations.json`의 기준값과도 비교할 수 있다. 마지막 평가는 `{framework}-final`, 그 이전 평가는 `{framework}-line-<줄 번호>`이며 이 `evaluation_id`들은 예약되어 사용자가 쓸 수 없다. 평가 줄이 500개를 넘으면 마지막 500개만 기록하고 기록의 `source.method`에 그 사실을 남긴다. Markdown은 이전 평가를 한 표로 줄여 보인다.
 - **평가 시점.** MMEngine은 검증 결과의 `step`을 러너 설정에 따라 epoch 또는 iteration으로 기록하지만, 그 설정은 로그에 남지 않는다. 따라서 `step`을 epoch로 간주하지 않고 평가 순번으로 기록한다([10.5](#105-평가-시점)). 같은 이유로 epoch 기준인 학습 수렴 판정과 학습 막대는 두 프레임워크 모두 `UNKNOWN`과 사유를 낸다.
-- **데이터.** COCO 주석 파서는 아직 없으므로 데이터 프로파일과 누수 점검은 `UNKNOWN`과 사유를 낸다. 평가 기록의 `dataset.id`는 로그에 없으므로 `unrecorded`이고 `split_hash`는 `null`이다.
+- **데이터.** 데이터 프로파일과 누수 점검은 `inspector.yaml`의 `coco`에 COCO 파일을 적었을 때만 낸다([10.13](#1013-coco-데이터-검사-v010)). 없으면 `UNKNOWN`과 사유를 낸다. 평가 기록의 `dataset.id`는 로그에 없으므로 `unrecorded`이고 `split_hash`는 `null`이다.
 - **지원하지 않는 형식.** MMDetection 2.x의 `<timestamp>.log.json`, Detectron2의 TensorBoard 이벤트 파일, COCO 결과 JSON은 읽지 않는다.
 
 **실제 로그 대조.** 공개 모델 zoo 로그 두 개를 내려받아 평가 줄을 그대로 남긴 축약본을 fixture로 두고(`tests/fixtures/frameworks/`, 원본 URL과 sha256 기록), 어댑터 출력을 손으로 읽은 값과 대조한다.
@@ -811,6 +812,34 @@ RTMDet-tiny의 표 값(41.1)은 같은 학습 로그의 마지막 평가(40.9)�
 - 관찰로 판정한 규칙은 관측 사실 → 가능한 원인 → 확인 방법 형식의 관찰로도 낸다.
 
 **결과.** `evaluations` 섹션의 `diagnostics`에 규칙마다 `rule`, `metric_id`, 대상 `evaluation_ids`, `status`(`observed`, `not_observed`, `not_applied`), 사실, 적용하지 않은 이유를 기록한다. 규칙이 적용된(`observed` 또는 `not_observed`) 기록의 지표는 지원 수준이 `diagnose`가 된다. 이 결과를 담는 리포트는 `schema_version` 0.8.0이며, 0.7.0 이하 리포트도 계속 검증된다.
+
+### 10.13 COCO 데이터 검사 (v0.10)
+
+Detectron2·MMDetection 프로젝트의 데이터셋은 Python 코드에서 등록되므로 읽지 않는다. 대신 `inspector.yaml`의 `coco`에 split마다 COCO 주석 JSON과 이미지 디렉터리를 프로젝트 상대 경로로 적으면, 데이터 형식 파서(`coco_dataset`)가 프로파일과 검사를 낸다. 경로를 추측하지 않으며, 모든 경로는 프로젝트 안이어야 한다(MUST).
+
+```yaml
+coco:
+  train: {annotations: annotations/instances_train2017.json, images: data/coco/train2017}
+  val:   {annotations: annotations/instances_val2017.json,   images: data/coco/val2017}
+```
+
+**프로파일.** split마다 이미지 수, 주석이 있는 이미지와 없는(배경) 이미지 수, 인스턴스 수와 그중 crowd 수, 클래스별 인스턴스 수를 낸다. 인스턴스는 알려진 이미지·카테고리를 가리키고 상자가 올바른 주석만 센다. `val_split_hash`는 이미지마다 `file_name`, 이미지 바이트, 그 이미지의 주석(카테고리 이름·상자·crowd)으로 계산한다. 리포트의 `data_profile.format`은 `coco`이다(0.10.0부터 YOLO 프로파일도 `yolo`를 갖는다).
+
+| 검사 | 심각도 | 판정 |
+|---|---|---|
+| `missing_image_file` | ERROR | `file_name`의 파일이 이미지 디렉터리 안에 없다(디렉터리 밖을 가리키면 읽지 않고 없는 것으로 센다) |
+| `orphan_annotation` | ERROR | 주석의 `image_id`가 파일에 없다 |
+| `unknown_category` | ERROR | 주석의 `category_id`가 정의되지 않았다 |
+| `duplicate_id` | ERROR | 한 파일 안에서 이미지·카테고리·주석 id가 반복된다 |
+| `invalid_box` | ERROR | `bbox`가 유한한 수 네 개가 아니거나 너비·높이가 0 이하다 |
+| `category_mismatch` | ERROR | 첫 split과 카테고리 목록(id·이름)이 다르다 |
+| `box_out_of_bounds` | WARNING | 상자가 이미지 크기를 1픽셀 넘게 벗어난다(크기가 없으면 검사하지 않는다) |
+| `class_absent` | WARNING | train에 인스턴스가 있는 클래스가 val·test에 없다 |
+
+- split 간 같은 바이트의 이미지(`exact_duplicate`)와 세션 겹침(`session_overlap`)은 YOLO와 같은 방식으로 `leakage_findings`에 낸다.
+- 검사 결과는 `data_profile.checks`에 개수와 예시(최대 10개)로 남기고, 관측 사실 → 가능한 원인 → 확인 방법 형식의 관찰로도 낸다.
+- 주석 파일이 없거나, 프로젝트 밖이거나, 512 MiB를 넘거나, JSON이 아니거나, `images`·`categories` 항목이 필수 필드를 갖추지 않으면 데이터 프로파일은 `null`이고 사유를 낸다. 사유는 파일 내용을 옮겨 적지 않는다. test split처럼 `annotations`가 없는 파일은 주석 0개로 읽는다.
+- Ultralytics 프로젝트는 지금처럼 YOLO 데이터 YAML을 읽으며 `coco`를 쓰지 않는다.
 
 ---
 

@@ -49,7 +49,7 @@ def test_engine_module_imports_no_adapter(module: str) -> None:
 @pytest.mark.parametrize("golden", sorted(p.name for p in GOLDEN.glob("*.json")))
 def test_every_metric_carries_its_definition_with_the_same_unit(golden: str) -> None:
     report = json.loads((GOLDEN / golden).read_text(encoding="utf-8"))
-    assert report["schema_version"] == "0.9.0"
+    assert report["schema_version"] == "0.10.0"
     for entry in report["metrics"]:
         assert entry["definition"] == REPORT_DEFINITIONS[entry["metric_id"]]
         assert entry["definition"]["unit"] == entry["unit"], entry["metric_id"]
@@ -127,6 +127,21 @@ def test_0_8_0_reports_without_a_selection_still_validate() -> None:
         report = json.loads(path.read_text(encoding="utf-8"))
         assert "selected_by" not in report["framework"]
         assert schema_errors("report.schema.json", report) == [], path.name
+
+
+def test_0_9_0_reports_without_a_data_format_still_validate() -> None:
+    paths = sorted(FIXTURES.glob("report-0.9.0-*.json"))
+    assert paths
+    for path in paths:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        assert "format" not in (report.get("data_profile") or {})
+        assert schema_errors("report.schema.json", report) == [], path.name
+
+
+def test_new_reports_require_the_data_format(make_project) -> None:
+    report = _report(make_project())
+    del report["data_profile"]["format"]
+    assert any("format" in e for e in schema_errors("report.schema.json", report))
 
 
 def test_new_reports_require_the_selection(make_project) -> None:

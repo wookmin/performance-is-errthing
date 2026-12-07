@@ -171,7 +171,7 @@ def _hash(path: Path, cache: dict[Path, str]) -> str:
     return cache[path]
 
 
-def _duplicate_finding(splits: list[Split], cache: dict[Path, str]) -> dict[str, Any] | None:
+def duplicate_finding(splits: list[Split], cache: dict[Path, str]) -> dict[str, Any] | None:
     by_size: dict[int, list[tuple[Split, Path]]] = defaultdict(list)
     for split in splits:
         for image in split.images:
@@ -188,7 +188,7 @@ def _duplicate_finding(splits: list[Split], cache: dict[Path, str]) -> dict[str,
     return {"check": "exact_duplicate", "severity": "ERROR", "count": len(groups), "examples": examples[:MAX_EXAMPLES]}
 
 
-def _session_finding(splits: list[Split], pattern: str, explicit: bool) -> dict[str, Any] | None:
+def session_finding(splits: list[Split], pattern: str, explicit: bool) -> dict[str, Any] | None:
     """Sessions found in more than one split. The default pattern needs 2+ sessions to avoid matching a shared prefix."""
     regex = re.compile(pattern)
     sessions: dict[str, set[str]] = defaultdict(set)
@@ -262,6 +262,7 @@ def analyze_dataset(root: Path, data_yaml: Path, session_pattern: str | None = N
 
     counts: Counter = Counter({name: 0 for name in names})
     profile = {
+        "format": "yolo",
         "source": relpath(data_yaml, root),
         "splits": {split.name: _profile_split(split, root, names, counts) for split in splits},
         "class_counts": dict(counts),
@@ -269,8 +270,8 @@ def analyze_dataset(root: Path, data_yaml: Path, session_pattern: str | None = N
     cache: dict[Path, str] = {}
     findings = [
         f for f in (
-            _duplicate_finding(splits, cache),
-            _session_finding(splits, session_pattern or DEFAULT_SESSION_PATTERN, explicit=session_pattern is not None),
+            duplicate_finding(splits, cache),
+            session_finding(splits, session_pattern or DEFAULT_SESSION_PATTERN, explicit=session_pattern is not None),
         ) if f
     ]
     val = next((s for s in splits if s.name == "val"), None)

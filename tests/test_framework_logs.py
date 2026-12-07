@@ -88,7 +88,7 @@ class TestDetectron2:
     def test_dataset_and_training_bar_explain_what_is_missing(self, tmp_path: Path) -> None:
         report = _report(_project(tmp_path, "detectron2"))
         assert report["data_profile"] is None
-        assert "YOLO" in report["data_profile_unavailable"]["reason"]
+        assert "coco in inspector.yaml" in report["data_profile_unavailable"]["reason"]
         assert "iteration" in report["progress"]["training"]["reason"]
         assert report["data_scaling"] is None
 

@@ -174,6 +174,21 @@ def _metric_rows(metrics: list[dict[str, Any]]) -> list[str]:
     return rows
 
 
+def _yolo_split_rows(profile: dict[str, Any]) -> list[str]:
+    rows = ["| Split | Images | Labels | Empty | Malformed |", "|---|---|---|---|---|"]
+    for split, d in profile["splits"].items():
+        rows.append(f"| {split} | {d['images']} | {d['labels']} | {d['empty_labels']} | {d['malformed_labels']} |")
+    return rows
+
+
+def _coco_split_rows(profile: dict[str, Any]) -> list[str]:
+    rows = ["| Split | Images | Annotated | Background | Instances | Crowd |", "|---|---|---|---|---|---|"]
+    for split, d in profile["splits"].items():
+        rows.append(f"| {split} | {d['images']} | {d['annotated_images']} | {d['background_images']} | "
+                    f"{d['instances']} | {d['crowd_instances']} |")
+    return rows
+
+
 def _data_rows(
     profile: dict[str, Any] | None, findings: list[dict[str, Any]], unavailable: dict[str, Any] | None
 ) -> list[str]:
@@ -181,12 +196,11 @@ def _data_rows(
         if not unavailable:
             return ["Dataset could not be profiled."]
         return [f"Dataset could not be profiled: {unavailable['reason']}. Needs: {'; '.join(unavailable['required_inputs'])}"]
-    rows = [f"Source: `{profile['source']}`", f"Validation split hash: `{profile.get('val_split_hash') or '—'}`", "", "| Split | Images | Labels | Empty | Malformed |", "|---|---|---|---|---|"]
-    for split, data in profile["splits"].items():
-        rows.append(f"| {split} | {data['images']} | {data['labels']} | {data['empty_labels']} | {data['malformed_labels']} |")
+    rows = [f"Source: `{profile['source']}`", f"Validation split hash: `{profile.get('val_split_hash') or '—'}`", "",
+            *(_coco_split_rows(profile) if profile.get("format") == "coco" else _yolo_split_rows(profile))]
     counts = ", ".join(f"{name}: {count}" for name, count in profile["class_counts"].items())
     rows += ["", f"Instances per class: {counts}"]
-    for finding in findings:
+    for finding in [*profile.get("checks", []), *findings]:
         rows.append(f"- **{finding['severity']}** {finding['check']}: {finding['count']} ({', '.join(finding['examples'][:3])})")
     return rows
 

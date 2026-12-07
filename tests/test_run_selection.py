@@ -63,8 +63,9 @@ class TestDefault:
     def test_project_without_runs_names_no_choice(self, tmp_path: Path) -> None:
         assert _report(tmp_path)["framework"]["selected_by"] == "none"
 
-    def test_schema_version_is_0_9_0(self, make_project) -> None:
-        assert _report(make_project())["schema_version"] == "0.9.0"
+    def test_selection_is_recorded_from_schema_0_9_0(self, make_project) -> None:
+        report = _report(make_project())
+        assert report["schema_version"] == "0.10.0" and "selected_by" in report["framework"]
 
 
 class TestInspectorYaml:

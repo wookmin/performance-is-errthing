@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- COCO dataset checks for Detectron2 and MMDetection projects. Name each split's annotation JSON and image directory under `coco` in `inspector.yaml`; Python dataset registrations are never read.
+  - The Data Profile shows, per split, images, annotated and background images, instances, crowd instances, and instances per class, with a `val_split_hash` over each val image's file name, bytes, and annotations.
+  - Checks: `missing_image_file`, `orphan_annotation`, `unknown_category`, `duplicate_id`, `invalid_box`, `category_mismatch` (ERROR), and `box_out_of_bounds`, `class_absent` (WARNING). They go to `data_profile.checks` and are reported as observations.
+  - Identical images and session overlap across splits are checked as for YOLO datasets.
+- `data_profile.format` is `yolo` or `coco`. The report `schema_version` is now `0.10.0`; 0.9.0 and earlier reports still validate.
+
 ## [0.9.0] - 2026-12-07
 
 ### Added
