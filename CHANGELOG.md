@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-07
+
 ### Added
 
 - Diagnostic rules for evaluation records (PRD §10.12). Declare thresholds per metric under `diagnostics` in `evaluations.json`, in the metric's own unit; there are no defaults, and the YOLO convergence defaults are not reused. Every rule follows the metric's direction.
