@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-07
+
 ### Added
 
 - Detectron2 and MMDetection 3.x training logs. The skill reads `bbox/AP` and `bbox/AP50` from Detectron2's `metrics.json` (0–100 scale) and `coco/bbox_mAP` and `coco/bbox_mAP_50` from MMDetection's `vis_data/scalars.json` (0–1 scale). It uses the last evaluation and keeps the raw value and scale. The adapter was checked against values read by hand from published model-zoo logs; trimmed copies with their source and sha256 are in `tests/fixtures/frameworks/`. The last evaluation is also added to the Evaluations section as `detectron2-final` or `mmdetection-final`, so it can be compared with a baseline in `evaluations.json`. Python config files are never read.

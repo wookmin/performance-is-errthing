@@ -18,7 +18,7 @@ except ImportError as error:  # pragma: no cover - exercised only without depend
     raise SystemExit("performance-is-errthing requires PyYAML: pip install -r scripts/requirements.txt") from error
 
 TOOL_NAME = "performance-is-errthing"
-TOOL_VERSION = "0.6.0"
+TOOL_VERSION = "0.7.0"
 SCHEMA_VERSION = "0.7.0"
 JSONSCHEMA_HINT = "performance-is-errthing requires jsonschema>=4.18: pip install -r scripts/requirements.txt"
 
