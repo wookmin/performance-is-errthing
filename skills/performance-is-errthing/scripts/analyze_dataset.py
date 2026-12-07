@@ -243,6 +243,16 @@ def train_split(root: Path, data_yaml: Path) -> Split:
     return train
 
 
+def split_hash(root: Path, data_yaml: Path, name: str) -> str:
+    """The hash of one split of a dataset YAML, as the report's val_split_hash computes it. Raises DatasetRefused."""
+    root = Path(root).resolve()
+    _, splits = _load_splits(root, data_yaml)
+    split = next((s for s in splits if s.name == name), None)
+    if split is None:
+        raise DatasetRefused(f"{data_yaml.name} has no {name} split")
+    return _split_hash(split, root, {})
+
+
 def analyze_dataset(root: Path, data_yaml: Path, session_pattern: str | None = None) -> DatasetAnalysis:
     root = Path(root).resolve()
     try:

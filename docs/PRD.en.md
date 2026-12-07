@@ -667,6 +667,11 @@ The basic unit is **one evaluation**, not a training run. A model that was train
 
 - Evaluation records are append-only. A re-validation is added as a new record; it MUST NOT overwrite a past training run's record or its `split_hash`.
 - The source rules for `split_hash` in [6.3](#63-comparability-conditions) apply. A hash computed now is never attached as evidence for a past evaluation.
+- **Recording tool.** `scripts/record_evaluation.py` runs right after an evaluation, in the same environment, and prints one record with its evidence. It writes nothing into the project and MUST NOT read or run a Python config.
+  - Evaluation set hash: each file's path, relative to the given file or directory and prefixed with its name, and the file's bytes, so moving the set does not change it. Given a YOLO dataset YAML, it is computed as the report's `val_split_hash` is.
+  - Checkpoint: its name and sha256.
+  - Evaluator version: the command line, then the package metadata installed in the running Python, then a lockfile. The source is reported.
+  - Conditions and metric values are checked by the same rules as `evaluations.json`. Missing evidence is not an error: it is `null`, and the tool says which comparisons and diagnostics will not apply.
 
 ### 10.4 Metric Definitions and Units
 

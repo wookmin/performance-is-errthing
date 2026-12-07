@@ -143,6 +143,33 @@ An optional JSON file at the project root that records evaluation results direct
 - `evaluations` may be empty when you only declare baselines, for example to compare a baseline with the record read from a Detectron2 or MMDetection log. A value whose magnitude is above 1e12 is refused, because gaps between such values cannot be computed reliably.
 - The file has the same limits as the YAML inputs: at most 1 MB, at most 100 levels deep, and `NaN`, `Infinity`, and numbers too large to represent, such as `1e999`, are refused. Errors name the location in the file, never the value.
 
+### Recording an evaluation
+
+`scripts/record_evaluation.py` prints one record with the evidence that comparisons and diagnostic rules need. Run it right after the evaluation, in the same environment, before the evaluation set or checkpoint changes: the hashes describe the files as they are at that moment. It writes nothing into the project and never reads or runs a Python config. Add the printed record to `evaluations` in `evaluations.json`.
+
+```bash
+python3 scripts/record_evaluation.py --project . \
+  --evaluation-id flowers-v3-val-e30 --model-id resnet50-flowers --model-version v3 \
+  --checkpoint runs/flowers-v3/epoch_30.pt --task classification --split val --dataset-id flowers102 \
+  --split-path data/flowers102/val --training-run runs/flowers-v3 --step 30 --step-unit epoch \
+  --evaluator torchmetrics --condition input_size=224 \
+  --metric top1_accuracy=91.3:percent --metric macro_f1=88.4:percent \
+  --source outputs/eval_summary.json --method "top1 and macro_f1 from the evaluation summary"
+```
+
+| Evidence | Option | What is recorded |
+|---|---|---|
+| Evaluation set | `--split-path` (repeat for images, annotations, and so on) | `split_hash`: every file's path, relative to the given path and prefixed with its name, and its bytes. Moving the set does not change it; renaming, adding, removing, or editing a file does. The set may be outside the project. |
+| | `--data-yaml` (YOLO) | `split_hash` of `--split`, computed exactly as the report's `data_profile.val_split_hash`. |
+| Evaluator version | `--evaluator PACKAGE==VERSION`, or `--evaluator PACKAGE` | The exact version given, else the version installed in the Python running the script, else a pinned version in the project's lockfile. The source is printed as a note. |
+| Checkpoint | `--checkpoint` | Its file name and `sha256`. |
+| Input specification and other conditions | `--condition NAME=VALUE` | `true`/`false` become booleans, numbers become numbers, anything else stays text. |
+| Evaluation point | `--step` with `--step-unit` | One record per point, so the diagnostic rules can read the series. |
+
+- Metric values are checked as `evaluations.json` checks them: a ratio outside [0, 1] needs `:percent`, and an unknown metric must be a `custom.` metric defined in `evaluations.json`.
+- Missing evidence is not an error. The record then has `null` there, and a note says which comparisons and diagnostics will not apply.
+- Errors name the option and its position, never the value.
+
 ### Diagnostic rules
 
 Declare thresholds under `diagnostics` to let the report diagnose your records. Each threshold is in the metric's own unit: [0, 1] for ratios, ms for latency, the target's unit for `rmse` and `mae`. A rule without its threshold is not applied, and there are no defaults.

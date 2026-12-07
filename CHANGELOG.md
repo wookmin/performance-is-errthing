@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - Detectron2 and MMDetection logs now give every evaluation line as a record, not only the last, so the diagnostic rules can read a log as a series. Earlier evaluations are `{framework}-line-<n>`; the last is still `{framework}-final`. A log with more than 500 evaluations keeps its last 500. The Markdown shows earlier evaluations in one table.
+- `scripts/record_evaluation.py` prints one `evaluations.json` record with its evidence, to run right after an evaluation:
+  - the evaluation set's hash, from files and directories or from a YOLO dataset YAML (the same hash as the report's `val_split_hash`)
+  - the checkpoint's sha256
+  - the exact evaluator version, from the command line, the running Python's installed packages, or a lockfile
+  - the conditions and metric values, checked as `evaluations.json` checks them
+
+  It writes nothing into the project and never reads or runs a Python config. See "Recording an evaluation" in `references/configuration.md`.
 
 ### Fixed
 
