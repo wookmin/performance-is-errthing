@@ -5,7 +5,7 @@
 | 항목 | 내용 |
 |---|---|
 | 문서 버전 | 0.3.0 |
-| 대상 릴리스 | v0.6 |
+| 대상 릴리스 | v0.7 |
 | 최종 수정 | 2026-12-06 |
 | 상태 | Draft |
 
@@ -97,7 +97,8 @@ performance-is-errthing은 Claude Code Skill 형태의 읽기 전용 진단 도�
 | v0.4 | 포화 막대, 데이터 추가 효과, 성능 하락 감지 ([9.3](#93-포화-막대-v04)–[9.5](#95-성능-하락-감지-v04)) |
 | v0.5 | 배포 장치 제약 안에서의 환경 최선 ([9.9](#99-환경-최선-v05)) |
 | v0.6 | 기존 YOLO 분석을 Ultralytics 어댑터로 분리하고 `metrics`에 지표 정의를 통합 ([10.9](#109-구현-단계)의 3단계, breaking) |
-| 향후 | 기존 YOLO 분석의 어댑터 분리와 지표 구조 통합, Detectron2·MMDetection 연동 ([10.9](#109-구현-단계)), 자세 추정(Pose), Raspberry Pi·Hailo 등 엣지 장치별 검증, 연구 근거 데이터베이스 확장 |
+| v0.7 | Detectron2·MMDetection 3.x 학습 로그 어댑터와 프레임워크 감지 ([10.11](#1011-지원-프레임워크-v07), 5단계의 첫 연동) |
+| 향후 | COCO 형식 파서와 MMDetection 2.x 로그 ([10.9](#109-구현-단계)), 자세 추정(Pose), Raspberry Pi·Hailo 등 엣지 장치별 검증, 연구 근거 데이터베이스 확장 |
 
 v0.1 리포트는 연구 데이터베이스와 포화 규모 추정 없이 완결되어야 한다(MUST).
 
@@ -730,7 +731,7 @@ flowchart LR
 | 2. 공통 계약 | 평가 기록·지표 정의 스키마, `evaluations.json` 입력, 단위·방향·비교 엔진 | 어댑터 없이 `evaluations.json`만으로 유효한 리포트 생성 | v0.3 |
 | 3. 기존 코드 분리 | 프로젝트 탐색과 `results.csv` 해석을 Ultralytics 어댑터로 이동 | 공통 엔진에 YOLO 열 이름이나 AP 기본값이 없음 | v0.6 |
 | 4. 범용성 검증 | 탐지·분류·회귀 예제를 공통 입력으로 처리 | [12.3](#123-v03)의 범용 입력 기준 충족 | v0.3 |
-| 5. 프레임워크 연동 | Detectron2·MMDetection 어댑터, COCO 형식 파서 | 실제 로그를 수작업 확인값과 대조하고 지원 버전 명시 | 향후 |
+| 5. 프레임워크 연동 | Detectron2·MMDetection 어댑터, COCO 형식 파서 | 실제 로그를 수작업 확인값과 대조하고 지원 버전 명시 | v0.7 (Detectron2·MMDetection 3.x 로그, [10.11](#1011-지원-프레임워크-v07)), COCO 파서는 향후 |
 | 6. 진단 확장 | 태스크별 데이터 검사·수렴·성능 저하 규칙 | 규칙마다 적용 조건·거절 조건·재현 테스트 | 향후 |
 
 ### 10.10 검증 기준
@@ -740,9 +741,34 @@ v0.3에서 구현하는 2·4단계의 기준은 [12.3](#123-v03)에 있다. 이�
 | 범주 | 기준 |
 |---|---|
 | 회귀 | 3단계 후에도 v0.2 골든 fixture의 지표 값, 상태, 비교 가능성, 사유가 v0.2와 같다. 달라지는 것은 스키마 버전과 [10.4](#104-지표-정의와-단위)에서 추가된 필드뿐이다. |
-| 분리 | 공통 엔진 모듈(`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`)에 `ultralytics`, `results.csv`, `box_map` 문자열이 없고 어댑터·태스크 규칙 모듈을 import하지 않음을 테스트로 확인한다. 지표 정의와 태스크 기본 지표는 `metric_definitions`, 탐지 관찰 규칙은 `detection_rules`, YOLO 실행 해석은 `ultralytics_adapter`·`scan_project`·`analyze_training`·`analyze_scaling`이 맡는다. |
+| 분리 | 공통 엔진 모듈(`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`)에 `ultralytics`, `results.csv`, `box_map` 문자열이 없고 어댑터·태스크 규칙 모듈을 import하지 않음을 테스트로 확인한다. 지표 정의와 태스크 기본 지표는 `metric_definitions`, 탐지 관찰 규칙은 `detection_rules`, YOLO 실행 해석은 `ultralytics_adapter`·`scan_project`·`analyze_training`·`analyze_scaling`, Detectron2·MMDetection 로그 해석과 프레임워크 감지는 `framework_logs`가 맡는다. |
 | 포화 추정 범위 | `rmse` 등 검증되지 않은 지표로 포화 추정을 요청하면 `UNKNOWN`과 사유를 반환한다. |
 | 커버리지 | 테스트 커버리지 80% 이상 |
+
+### 10.11 지원 프레임워크 (v0.7)
+
+5단계의 첫 연동으로 Detectron2와 MMDetection 3.x의 학습 로그를 읽는다. 어댑터(`framework_logs`)는 로그 파일만 읽으며, Python 코드를 담을 수 있는 설정 파일(LazyConfig, MMEngine `.py` 설정)은 읽거나 실행하지 않는다.
+
+| 프레임워크 | 읽는 파일 | 지표 키 | 원본 척도 | 평가 시점 |
+|---|---|---|---|---|
+| Detectron2 | `metrics.json` (JSONWriter, 한 줄에 JSON 하나, 첫 줄에 `iteration`) | `bbox/AP` → `box_map50_95`, `bbox/AP50` → `box_map50` | `percent` (COCOEvaluator가 0–100으로 보고) | 각 줄의 `iteration` (`iteration` 단위) |
+| MMDetection 3.x | `vis_data/scalars.json` (MMEngine LocalVisBackend, 한 줄에 JSON 하나) | `coco/bbox_mAP` → `box_map50_95`, `coco/bbox_mAP_50` → `box_map50` | `fraction` (CocoMetric이 0–1로 보고) | 평가 순번 (`evaluation_index` 단위) |
+
+- **프레임워크 선택.** 프로젝트에서 찾은 실행 파일(`results.csv`, `metrics.json`, `vis_data/scalars.json`) 중 가장 최근에 수정된 파일의 프레임워크를 분석한다. 다른 프레임워크의 파일 수는 리포트의 `framework.detected`에 남기며 분석하지 않는다. 아무것도 없으면 지금처럼 Ultralytics 기준으로 필요한 입력을 안내한다.
+- **표시 지표.** 선택한 프레임워크의 지표와 GPU 지표만 보인다. Detectron2·MMDetection 프로젝트에는 `data_sufficiency`, `throughput`, `runtime_compatibility`를 나열하지 않는다.
+- **값.** 마지막 평가 줄의 값을 쓰고, 원본 값과 척도를 함께 보존한다([10.4](#104-지표-정의와-단위)). 원본 척도로 [0, 1] 밖이거나(MMDetection의 −1 포함) 유한한 수가 아니면 `UNKNOWN`과 사유를 낸다. 마지막 평가는 `{framework}-final` 평가 기록으로도 `evaluations` 섹션에 추가되어 `evaluations.json`의 기준값과 비교할 수 있다. 이 `evaluation_id`는 예약되어 사용자가 쓸 수 없다.
+- **평가 시점.** MMEngine은 검증 결과의 `step`을 러너 설정에 따라 epoch 또는 iteration으로 기록하지만, 그 설정은 로그에 남지 않는다. 따라서 `step`을 epoch로 간주하지 않고 평가 순번으로 기록한다([10.5](#105-평가-시점)). 같은 이유로 epoch 기준인 학습 수렴 판정과 학습 막대는 두 프레임워크 모두 `UNKNOWN`과 사유를 낸다.
+- **데이터.** COCO 주석 파서는 아직 없으므로 데이터 프로파일과 누수 점검은 `UNKNOWN`과 사유를 낸다. 평가 기록의 `dataset.id`는 로그에 없으므로 `unrecorded`이고 `split_hash`는 `null`이다.
+- **지원하지 않는 형식.** MMDetection 2.x의 `<timestamp>.log.json`, Detectron2의 TensorBoard 이벤트 파일, COCO 결과 JSON은 읽지 않는다.
+
+**실제 로그 대조.** 공개 모델 zoo 로그 두 개를 내려받아 평가 줄을 그대로 남긴 축약본을 fixture로 두고(`tests/fixtures/frameworks/`, 원본 URL과 sha256 기록), 어댑터 출력을 손으로 읽은 값과 대조한다.
+
+| 로그 | 손으로 읽은 마지막 평가 | 어댑터 출력 | 모델 zoo 표 |
+|---|---|---|---|
+| Detectron2 `faster_rcnn_R_50_FPN_1x` (run 137257794) | 21행, iteration 89999, `bbox/AP` 37.931116259843556 | `box_map50_95` 0.37931116259843556 (`percent`) | 37.9 |
+| MMDetection v3.0 RTMDet-tiny | 52행, 49번째 평가, `coco/bbox_mAP` 0.409 | `box_map50_95` 0.409 (`fraction`) | 41.1 |
+
+RTMDet-tiny의 표 값(41.1)은 같은 학습 로그의 마지막 평가(40.9)와 다르다. 리포트는 로그에 기록된 값을 낸다. 로그 형식은 2026-12-07 기준 각 저장소 `main` 브랜치의 JSONWriter·COCOEvaluator(Detectron2)와 LocalVisBackend·LoggerHook·CocoMetric(MMEngine·MMDetection) 소스로 확인했다.
 
 ---
 

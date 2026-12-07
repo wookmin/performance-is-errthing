@@ -83,6 +83,21 @@ runs:
 - To show the current run on the saturation bar, record the analyzed run's split hash under `training_runs` in `inspector.yaml`, pin the same evaluator version, and train it with the same conditions as the scaling runs.
 - Give each run the best-epoch value enough epochs to plateau; runs whose best epoch is their last are flagged.
 
+## Detectron2 and MMDetection projects
+
+No configuration is needed. The skill looks for these run files and analyzes the framework of the most recently modified one:
+
+| Framework | File | What is read |
+|---|---|---|
+| Ultralytics YOLO | `results.csv` | The full analysis described above |
+| Detectron2 | `metrics.json` (written to `OUTPUT_DIR`) | `bbox/AP` and `bbox/AP50` from the last evaluation line, on Detectron2's 0–100 scale |
+| MMDetection 3.x | `vis_data/scalars.json` (under the run's `work_dir`) | `coco/bbox_mAP` and `coco/bbox_mAP_50` from the last evaluation line, on MMDetection's 0–1 scale |
+
+- To analyze a different run, move or remove the newer run files, or point `--project` at a directory that holds only that run.
+- The evaluator version comes from pinned `detectron2==` or `mmdet==` versions in `requirements*.txt` or a lockfile, or from a project-local virtualenv.
+- The last evaluation is added to the Evaluations section as `detectron2-final` or `mmdetection-final`. To compare it with a baseline, add the baseline to `evaluations.json` with the same evaluator package. Do not use those two IDs for your own records.
+- Python config files are never read, so the dataset and input size are not known. The data profile, convergence check, and training bar are `UNKNOWN` for these frameworks in this version.
+
 ## evaluations.json
 
 An optional JSON file at the project root that records evaluation results directly, for any detection, classification, or regression model. No YOLO files are needed. The normative definition is `assets/schemas/evaluations.schema.json`; complete files are in `examples/classification/` and `examples/regression/`.

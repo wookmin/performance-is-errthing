@@ -262,10 +262,29 @@ def load_evaluations(root: Path) -> tuple[dict[str, Any], dict[str, dict[str, An
     return content, definitions
 
 
-def build_section(content: dict[str, Any], definitions: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def add_records(loaded: tuple[dict[str, Any], dict[str, dict[str, Any]]] | None,
+                records: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, dict[str, Any]]] | None:
+    """The evaluations content with records read by an input adapter appended. Their evaluation_ids are reserved."""
+    if not records:
+        return loaded
+    content, definitions = loaded or ({"version": 1, "evaluations": []}, dict(STANDARD_DEFINITIONS))
+    reserved = {r["evaluation_id"] for r in records}
+    for index, record in enumerate(content["evaluations"]):
+        if record["evaluation_id"] in reserved:
+            raise ConfigError(f"{EVALUATIONS_FILE}: evaluations/{index} uses evaluation_id {record['evaluation_id']}, "
+                              "which is reserved for the record read from the training log")
+    merged = {**content, "evaluations": [*content["evaluations"], *records]}
+    errors = schema_errors("evaluations.schema.json", merged)
+    if errors:
+        raise ValueError("internal error: an adapter record failed validation:\n  " + "\n  ".join(errors))
+    return merged, definitions
+
+
+def build_section(content: dict[str, Any], definitions: dict[str, dict[str, Any]],
+                  source: str = EVALUATIONS_FILE) -> dict[str, Any]:
     baselines = [_baseline(b, definitions) for b in content.get("baselines", [])]
     return {
-        "source": EVALUATIONS_FILE,
+        "source": source,
         "records": [_record(r, definitions, baselines) for r in content["evaluations"]],
         "baselines": baselines,
     }

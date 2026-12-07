@@ -80,6 +80,7 @@ def build_report(
     progress: dict[str, Any] | None = None,
     evaluations: dict[str, Any] | None = None,
     environment_best: dict[str, Any] | None = None,
+    framework: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     unavailable = (
         {"data_profile_unavailable": {
@@ -93,6 +94,7 @@ def build_report(
         "tool": {"name": TOOL_NAME, "version": TOOL_VERSION},
         "generated_at": generated_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "config": config,
+        **({"framework": framework} if framework else {}),
         "devices": devices,
         "metrics": metrics,
         "data_profile": data_profile,
@@ -519,6 +521,16 @@ def _observation_rows(observations: list[dict[str, Any]]) -> list[str]:
     return rows
 
 
+def _framework_rows(framework: dict[str, Any] | None) -> list[str]:
+    if not framework:
+        return []
+    source = f" (`{framework['source']}`)" if framework["source"] else ""
+    others = [f"{count} {name}" for name, count in framework["detected"].items()
+              if name != framework["name"] and count]
+    also = f"; also found: {', '.join(others)} run file(s), not analyzed" if others else ""
+    return [f"Framework: {framework['label']}{source}{also}.", ""]
+
+
 def render_markdown(report: dict[str, Any]) -> str:
     config = report["config"]
     override = " (overridden in inspector.yaml)" if config["primary_metric_overridden"] else ""
@@ -527,6 +539,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "",
         f"Primary metric: `{config['primary_metric']}`{override}; secondary: `{config['secondary_metric']}`.",
         "",
+        *_framework_rows(report.get("framework")),
         "## System Profile", "", *_device_rows(report["devices"]), "",
         "## Metrics", "", *_metric_rows(report["metrics"]), "",
         "## Evaluations", "", *_evaluation_rows(report["evaluations"]), "",

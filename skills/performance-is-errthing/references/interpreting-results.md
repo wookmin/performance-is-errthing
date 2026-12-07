@@ -37,6 +37,8 @@ Accuracy comes from the run's `results.csv`, so it was computed on the split rec
 
 If the primary metric was overridden in `inspector.yaml`, the report says so; mention it.
 
+For a Detectron2 or MMDetection project, `box_map50_95` and `box_map50` come from the **last** evaluation in the training log, not the best one. The provenance gives the log line and its step. Detectron2 steps are iterations. MMDetection steps are evaluation positions (`evaluation_index`): the 49th evaluation is `49`, whatever epoch or iteration it ran at. `raw_value` is what the log recorded (0–100 for Detectron2) and `value` is the ratio. A published model-zoo number can differ from the run's own log; quote the report's value.
+
 ## Evaluations
 
 Records from `evaluations.json`, one table per evaluation. Each metric shows its value, status, and support level:

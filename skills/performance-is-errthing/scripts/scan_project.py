@@ -52,7 +52,8 @@ class ProjectScan:
     run_count: int = 0
 
 
-def _walk(root: Path):
+def walk_project(root: Path):
+    """Directories under root with their contained files, skipping hidden, pruned, and too-deep directories."""
     root_depth = len(root.parts)
     for current, dirs, files in os.walk(root):
         current_path = Path(current)
@@ -135,7 +136,7 @@ def _choose_data_yaml(run: TrainingRun | None, yaml_files: list[Path]) -> tuple[
     return None, "no dataset YAML with train, val and names keys found"
 
 
-def _load_config(root: Path) -> tuple[dict[str, Any], Path | None]:
+def load_config(root: Path) -> tuple[dict[str, Any], Path | None]:
     path = root / "inspector.yaml"
     if not path.exists() and not path.is_symlink():
         return {"version": 1}, None
@@ -240,10 +241,10 @@ def resolve_package_version(root: Path, package: str) -> dict[str, Any]:
 
 def scan_project(root: Path) -> ProjectScan:
     root = Path(root).resolve()
-    config, config_path = _load_config(root)
+    config, config_path = load_config(root)
 
     results, yaml_files = [], []
-    for directory, files in _walk(root):
+    for directory, files in walk_project(root):
         if "results.csv" in files:
             results.append(directory / "results.csv")
         yaml_files += [directory / f for f in files if f.endswith((".yaml", ".yml")) and f != "args.yaml"]

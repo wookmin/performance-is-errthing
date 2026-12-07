@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Document version | 0.3.0 |
-| Target release | v0.6 |
+| Target release | v0.7 |
 | Last updated | 2026-12-06 |
 | Status | Draft |
 
@@ -97,7 +97,8 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 | v0.4 | Saturation bar, effect of more data, decline detection ([9.3](#93-saturation-bar-v04)–[9.5](#95-decline-detection-v04)) |
 | v0.5 | The best result within deployment device constraints ([9.9](#99-best-result-for-this-environment-v05)) |
 | v0.6 | Separate the YOLO analysis into an Ultralytics adapter and unify metric definitions into `metrics` (stage 3 in [10.9](#109-implementation-stages), breaking) |
-| Future | Moving the existing YOLO analysis into an adapter and unifying the metric structure, Detectron2 and MMDetection integrations ([10.9](#109-implementation-stages)), pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
+| v0.7 | Detectron2 and MMDetection 3.x training-log adapters and framework detection ([10.11](#1011-supported-frameworks-v07), the first stage-5 integration) |
+| Future | COCO format parser and MMDetection 2.x logs ([10.9](#109-implementation-stages)), pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
 
 The v0.1 report MUST be complete without the research database or saturation estimation.
 
@@ -730,7 +731,7 @@ Every metric value is recorded with its definition.
 | 2. Shared contract | Evaluation record and metric definition schemas, `evaluations.json` input, unit, direction, and comparison engine | A valid report is produced from `evaluations.json` alone, with no adapter | v0.3 |
 | 3. Separate existing code | Move project discovery and `results.csv` parsing into an Ultralytics adapter | The shared engine contains no YOLO column names or AP defaults | v0.6 |
 | 4. Validate generality | Process detection, classification, and regression examples through the shared input | The general input criteria in [12.3](#123-v03) are met | v0.3 |
-| 5. Framework integrations | Detectron2 and MMDetection adapters, COCO format parser | Real logs are checked against hand-verified values and supported versions are stated | Later |
+| 5. Framework integrations | Detectron2 and MMDetection adapters, COCO format parser | Real logs are checked against hand-verified values and supported versions are stated | v0.7 (Detectron2 and MMDetection 3.x logs, [10.11](#1011-supported-frameworks-v07)); COCO parser later |
 | 6. More diagnostics | Task-specific data checks, convergence, and regression rules | Each rule has applicability conditions, refusal conditions, and a reproduction test | Later |
 
 ### 10.10 Acceptance Criteria
@@ -740,9 +741,34 @@ The criteria for stages 2 and 4, delivered in v0.3, are in [12.3](#123-v03). The
 | Category | Criterion |
 |---|---|
 | Regression | After stage 3, metric values, statuses, comparability, and reasons for the v0.2 golden fixtures still match v0.2. Only the schema version and the fields added in [10.4](#104-metric-definitions-and-units) differ. |
-| Separation | A test confirms that the shared engine modules (`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`) contain no `ultralytics`, `results.csv`, or `box_map` strings and import no adapter or task-rule module. Metric definitions and task defaults live in `metric_definitions`, detection observations in `detection_rules`, and YOLO run interpretation in `ultralytics_adapter`, `scan_project`, `analyze_training`, and `analyze_scaling`. |
+| Separation | A test confirms that the shared engine modules (`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`) contain no `ultralytics`, `results.csv`, or `box_map` strings and import no adapter or task-rule module. Metric definitions and task defaults live in `metric_definitions`, detection observations in `detection_rules`, YOLO run interpretation in `ultralytics_adapter`, `scan_project`, `analyze_training`, and `analyze_scaling`, and Detectron2 and MMDetection log reading and framework detection in `framework_logs`. |
 | Saturation scope | A saturation estimate requested for an unvalidated metric such as `rmse` returns `UNKNOWN` with a reason. |
 | Coverage | Test coverage of 80% or more |
+
+### 10.11 Supported Frameworks (v0.7)
+
+The first stage-5 integration reads Detectron2 and MMDetection 3.x training logs. The adapter (`framework_logs`) reads log files only. It never reads or executes config files that can hold Python code (LazyConfig, MMEngine `.py` configs).
+
+| Framework | File read | Metric keys | Raw scale | Evaluation point |
+|---|---|---|---|---|
+| Detectron2 | `metrics.json` (JSONWriter, one JSON object per line, `iteration` on the first line) | `bbox/AP` → `box_map50_95`, `bbox/AP50` → `box_map50` | `percent` (COCOEvaluator reports 0–100) | Each line's `iteration` (unit `iteration`) |
+| MMDetection 3.x | `vis_data/scalars.json` (MMEngine LocalVisBackend, one JSON object per line) | `coco/bbox_mAP` → `box_map50_95`, `coco/bbox_mAP_50` → `box_map50` | `fraction` (CocoMetric reports 0–1) | The evaluation's position (unit `evaluation_index`) |
+
+- **Framework choice.** Of the run files found in the project (`results.csv`, `metrics.json`, `vis_data/scalars.json`), the most recently modified one decides the framework. Counts of the other frameworks' files are kept in the report's `framework.detected` and not analyzed. With none found, the report lists the Ultralytics inputs it needs, as before.
+- **Metrics shown.** Only the chosen framework's metrics and the GPU metrics. Detectron2 and MMDetection projects do not list `data_sufficiency`, `throughput`, or `runtime_compatibility`.
+- **Values.** The last evaluation line is used, and the raw value and scale are kept ([10.4](#104-metric-definitions-and-units)). A value outside [0, 1] on the raw scale (including MMDetection's −1) or a non-finite value is `UNKNOWN` with a reason. The last evaluation is also added to the `evaluations` section as the record `{framework}-final`, so it can be compared with baselines in `evaluations.json`. That `evaluation_id` is reserved.
+- **Evaluation point.** MMEngine logs a validation result's `step` as an epoch or an iteration depending on a runner setting that the log does not record. The step is therefore not taken as an epoch; the evaluation's position is recorded instead ([10.5](#105-evaluation-points)). For the same reason, the epoch-based convergence check and training bar are `UNKNOWN` with a reason for both frameworks.
+- **Data.** There is no COCO annotation parser yet, so the data profile and leakage checks are `UNKNOWN` with a reason. The evaluation record's `dataset.id` is `unrecorded` because the log does not name it, and its `split_hash` is `null`.
+- **Not supported.** MMDetection 2.x `<timestamp>.log.json`, Detectron2 TensorBoard event files, and COCO result JSON are not read.
+
+**Checked against real logs.** Two published model-zoo logs were downloaded, trimmed to keep their evaluation lines unchanged, and stored as fixtures (`tests/fixtures/frameworks/`, with source URLs and sha256). The adapter output is checked against values read by hand.
+
+| Log | Last evaluation, read by hand | Adapter output | Model zoo table |
+|---|---|---|---|
+| Detectron2 `faster_rcnn_R_50_FPN_1x` (run 137257794) | line 21, iteration 89999, `bbox/AP` 37.931116259843556 | `box_map50_95` 0.37931116259843556 (`percent`) | 37.9 |
+| MMDetection v3.0 RTMDet-tiny | line 52, evaluation 49, `coco/bbox_mAP` 0.409 | `box_map50_95` 0.409 (`fraction`) | 41.1 |
+
+The RTMDet-tiny table value (41.1) differs from the last evaluation in its own training log (40.9). The report gives the value the log records. The log formats were checked against the `main`-branch sources as of 2026-12-07: JSONWriter and COCOEvaluator (Detectron2), and LocalVisBackend, LoggerHook, and CocoMetric (MMEngine, MMDetection).
 
 ---
 

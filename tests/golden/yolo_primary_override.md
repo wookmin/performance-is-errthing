@@ -2,6 +2,8 @@
 
 Primary metric: `box_map50` (overridden in inspector.yaml); secondary: `box_map50_95`.
 
+Framework: Ultralytics YOLO (`runs/detect/train/results.csv`).
+
 ## System Profile
 
 | Role | Source | Details |

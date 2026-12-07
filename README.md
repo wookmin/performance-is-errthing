@@ -204,13 +204,13 @@ All files are optional and live in the project root.
 | Item | Support |
 |---|---|
 | Task | Object detection |
-| Framework | Ultralytics YOLO (`ultralytics` 8.x) |
+| Framework | Ultralytics YOLO (`ultralytics` 8.x): full analysis. Detectron2 (`metrics.json`) and MMDetection 3.x (`vis_data/scalars.json`): COCO box AP from the last evaluation in the training log |
 | Data format | YOLO (`data.yaml` + `labels/*.txt`) |
 | Analysis host | Linux, macOS, and Windows, with or without a GPU; CPU and RAM details on all three (tested in CI) |
 | GPU metrics | NVIDIA GPUs via `nvidia-smi` on Linux and Windows |
 | Python | 3.10, 3.11, 3.12, 3.13 (tested in CI) |
 
-Pose estimation, segmentation, other accelerators, and other frameworks are not supported yet.
+Pose estimation, segmentation, other accelerators, MMDetection 2.x logs, and COCO-format datasets are not supported yet.
 
 ## Security model
 

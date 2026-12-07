@@ -1,0 +1,234 @@
+"""Detectron2 and MMDetection input adapters: read the last COCO evaluation from their JSON-lines training logs.
+
+Supported formats (PRD §10.9, stage 5), checked against published model-zoo logs and read by hand:
+- Detectron2 `metrics.json`, written by JSONWriter. COCO box AP is reported on 0-100, and each line carries its
+  `iteration`.
+- MMDetection 3.x `vis_data/scalars.json`, written by MMEngine's LocalVisBackend. COCO box mAP is reported on 0-1.
+  The logged `step` is an epoch or an iteration depending on a runner setting the log does not record, so
+  evaluations are counted instead.
+
+Only these log files are read. Python config files (Detectron2 LazyConfig, MMEngine configs) are never read,
+imported, or executed.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from common import contained_file, metric, relpath, unknown
+from scan_project import find_package_version, walk_project
+
+ULTRALYTICS, DETECTRON2, MMDETECTION = "ultralytics", "detectron2", "mmdetection"
+FRAMEWORK_LABELS = {ULTRALYTICS: "Ultralytics YOLO", DETECTRON2: "Detectron2", MMDETECTION: "MMDetection"}
+MAX_LOG_BYTES = 256 * 1024 * 1024
+MAX_FIRST_LINE = 1_000_000
+UNRECORDED = "unrecorded"
+
+
+@dataclass(frozen=True)
+class LogFormat:
+    framework: str
+    package: str
+    file_name: str
+    parent: str | None
+    marker: str
+    keys: dict[str, str]
+    raw_scale: str
+    step_key: str | None
+    step_unit: str
+    convergence_reason: str
+
+
+FORMATS = {
+    DETECTRON2: LogFormat(
+        DETECTRON2, "detectron2", "metrics.json", None, "iteration",
+        {"box_map50_95": "bbox/AP", "box_map50": "bbox/AP50"}, "percent", "iteration", "iteration",
+        "training convergence is judged over epochs; Detectron2's metrics.json records evaluations by iteration"),
+    MMDETECTION: LogFormat(
+        MMDETECTION, "mmdet", "scalars.json", "vis_data", "step",
+        {"box_map50_95": "coco/bbox_mAP", "box_map50": "coco/bbox_mAP_50"}, "fraction", None, "evaluation_index",
+        ("training convergence is judged over epochs; MMDetection's scalars.json does not record whether an "
+         "evaluation's step is an epoch or an iteration")),
+}
+
+
+@dataclass(frozen=True)
+class Selection:
+    name: str
+    path: Path | None
+    detected: dict[str, int]
+
+
+def _first_entry(path: Path) -> Any:
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            return json.loads(handle.readline(MAX_FIRST_LINE))
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def _is_log(path: Path, log: LogFormat) -> bool:
+    if path.name != log.file_name or (log.parent is not None and path.parent.name != log.parent):
+        return False
+    entry = _first_entry(path)
+    return isinstance(entry, dict) and log.marker in entry
+
+
+def detect_framework(root: Path) -> Selection:
+    """The framework whose newest run file is the most recent. Ultralytics when no log of another framework is found."""
+    root = Path(root).resolve()
+    candidates: dict[str, list[Path]] = {ULTRALYTICS: [], DETECTRON2: [], MMDETECTION: []}
+    for directory, files in walk_project(root):
+        for name in files:
+            path = directory / name
+            if name == "results.csv":
+                candidates[ULTRALYTICS].append(path)
+            for name_, log in FORMATS.items():
+                if _is_log(path, log):
+                    candidates[name_].append(path)
+    detected = {name: len(paths) for name, paths in candidates.items()}
+    newest = max(((p.stat().st_mtime, str(p), name) for name, paths in candidates.items() for p in paths),
+                 default=None)
+    if newest is None or newest[2] == ULTRALYTICS:
+        return Selection(ULTRALYTICS, Path(newest[1]) if newest else None, detected)
+    return Selection(newest[2], Path(newest[1]), detected)
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    line: int
+    step: int
+    values: dict[str, Any]
+
+
+def _entry(text: str, number: int, log: LogFormat) -> dict[str, Any]:
+    try:
+        entry = json.loads(text)
+    except (ValueError, RecursionError) as error:
+        raise ValueError(f"line {number} of {log.file_name} is not valid JSON") from error
+    if isinstance(entry, dict):
+        return entry
+    raise ValueError(f"line {number} of {log.file_name} is not a JSON object")
+
+
+def read_evaluations(path: Path, log: LogFormat) -> list[Evaluation]:
+    """Every evaluation line of the log, in order. Raises ValueError with a reason that never echoes content."""
+    if path.stat().st_size > MAX_LOG_BYTES:
+        raise ValueError(f"{log.file_name} is larger than {MAX_LOG_BYTES} bytes")
+    evaluations: list[Evaluation] = []
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        for number, text in enumerate(handle, start=1):
+            if not text.strip():
+                continue
+            entry = _entry(text, number, log)
+            if not any(key in entry for key in log.keys.values()):
+                continue
+            step = entry.get(log.step_key) if log.step_key else len(evaluations) + 1
+            if isinstance(step, bool) or not isinstance(step, int) or step < 0:
+                raise ValueError(f"line {number} of {log.file_name} has no valid {log.step_key}")
+            evaluations.append(Evaluation(number, step, {m: entry.get(k) for m, k in log.keys.items()}))
+    return evaluations
+
+
+def _number(raw: Any) -> float | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw):
+        return None
+    return raw
+
+
+def _ratio(raw: Any, log: LogFormat) -> tuple[float | None, str | None]:
+    if raw is None:
+        return None, "the evaluation line has no value"
+    number = _number(raw)
+    if number is None:
+        return None, "the evaluator recorded a value that is not a finite number"
+    value = number / 100 if log.raw_scale == "percent" else number
+    if not 0 <= value <= 1:
+        return None, f"the value is outside [0, 1] on the evaluator's documented {log.raw_scale} scale"
+    return value, None
+
+
+@dataclass(frozen=True)
+class LogInspection:
+    framework: dict[str, Any]
+    metrics: list[dict[str, Any]]
+    record: dict[str, Any] | None
+    reason: str | None
+    step_unit: str
+    required_inputs: dict[str, list[str]]
+
+
+def _required_inputs(log: LogFormat) -> dict[str, list[str]]:
+    label = FRAMEWORK_LABELS[log.framework]
+    inputs = {metric_id: [f"{log.file_name} from a {label} training run with a COCO evaluation ({key})"]
+              for metric_id, key in log.keys.items()}
+    return {**inputs, "training_convergence": ["an evaluation series whose steps are known to be epochs"]}
+
+
+def _accuracy(metric_id: str, evaluation: Evaluation, log: LogFormat, source: str,
+              evaluator: dict[str, Any]) -> dict[str, Any]:
+    value, problem = _ratio(evaluation.values[metric_id], log)
+    if problem:
+        return unknown(metric_id, "ratio", f"{log.keys[metric_id]} at line {evaluation.line} of {source}: {problem}")
+    provenance = {"source": source, "evaluator": evaluator, "method": "final_evaluation",
+                  "conditions": {"line": evaluation.line, "step": evaluation.step, "step_unit": log.step_unit}}
+    return metric(metric_id, "ratio", value, provenance=provenance, raw_value=evaluation.values[metric_id],
+                  raw_scale=log.raw_scale)
+
+
+def _run_name(path: Path, log: LogFormat) -> str:
+    """The run's directory name: the output directory, or the MMDetection work_dir named after the config."""
+    directory = path.parents[2] if log.parent is not None and len(path.parents) > 2 else path.parent
+    return directory.name or UNRECORDED
+
+
+def _record(evaluation: Evaluation, log: LogFormat, path: Path, source: str,
+            evaluator: dict[str, Any]) -> dict[str, Any] | None:
+    metrics = [{"metric_id": m, "raw_value": raw, "raw_scale": log.raw_scale}
+               for m, raw in evaluation.values.items() if _number(raw) is not None]
+    if not metrics:
+        return None
+    return {
+        "evaluation_id": f"{log.framework}-final",
+        "model": {"id": _run_name(path, log)},
+        "task": "detection",
+        "evaluated_at": None,
+        "split": "val",
+        "dataset": {"id": UNRECORDED, "split_hash": None},
+        "training_run": source,
+        "step": {"value": evaluation.step, "unit": log.step_unit},
+        "evaluator": {"package": evaluator["package"], "version": evaluator["version"]},
+        "metrics": metrics,
+        "source": {"kind": "FILE", "path": source, "row": evaluation.line,
+                   "method": f"last evaluation line of {log.file_name}"},
+    }
+
+
+def inspect_log(root: Path, selection: Selection) -> LogInspection:
+    """Accuracy metrics and an evaluation record from the last evaluation in the selected log."""
+    root = Path(root).resolve()
+    log = FORMATS[selection.name]
+    path = selection.path
+    if path is None or not contained_file(path, root):
+        raise ValueError("the selected log is not a file inside the project")
+    source = relpath(path, root)
+    framework = {"name": log.framework, "label": FRAMEWORK_LABELS[log.framework], "source": source,
+                 "detected": selection.detected}
+    evaluator = find_package_version(root, log.package)[0]
+    try:
+        evaluations = read_evaluations(path, log)
+        reason = None if evaluations else f"no evaluation line with {log.keys['box_map50_95']} in {source}"
+    except ValueError as error:
+        evaluations, reason = [], f"{source}: {error}"
+    convergence = unknown("training_convergence", "state", log.convergence_reason)
+    if reason:
+        metrics = [*(unknown(m, "ratio", reason) for m in log.keys), convergence]
+        return LogInspection(framework, metrics, None, reason, log.step_unit, _required_inputs(log))
+    final = evaluations[-1]
+    metrics = [*(_accuracy(m, final, log, source, evaluator) for m in log.keys), convergence]
+    return LogInspection(framework, metrics, _record(final, log, path, source, evaluator), None, log.step_unit,
+                         _required_inputs(log))

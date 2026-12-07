@@ -5,7 +5,10 @@ The common engine looks definitions up here instead of naming task-specific metr
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
+
+from common import relpath
 
 HIGHER, LOWER = "higher_is_better", "lower_is_better"
 VISION = ["input_size"]
@@ -44,3 +47,16 @@ NON_NEGATIVE_METRICS = {"rmse", "mae"}
 TASK_DEFAULTS: dict[str, dict[str, str]] = {
     "detection": {"primary": "box_map50_95", "secondary": "box_map50"},
 }
+
+
+def metric_config(config: dict[str, Any], config_path: Path | None, root: Path, task: str = "detection") -> dict[str, Any]:
+    """The report's config section: the task's default metrics, or the primary metric set in inspector.yaml."""
+    defaults = TASK_DEFAULTS[task]
+    primary = config.get("primary_metric", defaults["primary"])
+    secondary = defaults["secondary"] if primary == defaults["primary"] else defaults["primary"]
+    return {
+        "primary_metric": primary,
+        "secondary_metric": secondary,
+        "primary_metric_overridden": "primary_metric" in config,
+        "config_file": relpath(config_path, root) if config_path else None,
+    }

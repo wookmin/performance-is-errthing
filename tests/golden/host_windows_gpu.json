@@ -79,6 +79,16 @@
       "an evaluations.json in the project root with evaluation records (see references/configuration.md and the examples folder)"
     ]
   },
+  "framework": {
+    "detected": {
+      "detectron2": 0,
+      "mmdetection": 0,
+      "ultralytics": 1
+    },
+    "label": "Ultralytics YOLO",
+    "name": "ultralytics",
+    "source": "runs/detect/train/results.csv"
+  },
   "generated_at": "2026-12-01T07:00:00Z",
   "leakage_findings": [],
   "metrics": [
@@ -402,7 +412,7 @@
       }
     }
   },
-  "schema_version": "0.6.0",
+  "schema_version": "0.7.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

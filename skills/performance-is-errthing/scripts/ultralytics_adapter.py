@@ -21,7 +21,7 @@ from analyze_training import (
     training_progress,
 )
 from common import relpath, unknown
-from metric_definitions import TASK_DEFAULTS
+from metric_definitions import metric_config
 from profile_hardware import deployment_device, training_device
 from scaling_fit import ScalingAnalysis, ScalingFit, ScalingRun, ScalingUnavailable, canonical
 from scan_project import ProjectScan, scan_project
@@ -93,18 +93,6 @@ def observed_run(scan: ProjectScan, scaling: ScalingAnalysis) -> tuple[dict[str,
 CONVERGENCE_DEFAULTS = {"min_epochs": 10, "window": 10, "delta": 0.002}
 
 
-def _metric_config(scan: ProjectScan) -> dict[str, Any]:
-    defaults = TASK_DEFAULTS["detection"]
-    primary = scan.config.get("primary_metric", defaults["primary"])
-    secondary = defaults["secondary"] if primary == defaults["primary"] else defaults["primary"]
-    return {
-        "primary_metric": primary,
-        "secondary_metric": secondary,
-        "primary_metric_overridden": "primary_metric" in scan.config,
-        "config_file": relpath(scan.config_path, scan.root) if scan.config_path else None,
-    }
-
-
 def _dataset(scan: ProjectScan) -> DatasetAnalysis:
     if scan.data_yaml is None:
         return DatasetAnalysis(profile=None, reason=scan.data_yaml_reason)
@@ -164,7 +152,7 @@ class UltralyticsResult:
 
 def inspect_ultralytics(root: Path) -> UltralyticsResult:
     scan = scan_project(root)
-    config = _metric_config(scan)
+    config = metric_config(scan.config, scan.config_path, scan.root)
     scaling = analyze_scaling(scan.root)
     training_metrics, training_bar = _training(scan, config["primary_metric"])
     return UltralyticsResult(

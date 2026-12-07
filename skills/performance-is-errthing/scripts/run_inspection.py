@@ -15,6 +15,7 @@ import json
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -22,12 +23,89 @@ from typing import Any
 from common import ConfigError, is_within, schema_errors
 from detection_rules import DATA_PROFILE_INPUTS, REQUIRED_INPUTS, detection_observations, run_observations
 from environment_best import analyze_environment
-from evaluations import build_section, load_evaluations, unavailable_section
+from evaluations import EVALUATIONS_FILE, add_records, build_section, load_evaluations, unavailable_section
+from framework_logs import FRAMEWORK_LABELS, ULTRALYTICS, Selection, detect_framework, inspect_log
 from generate_report import build_report, render_markdown, saturation_observations, scaling_observations
-from metric_definitions import REPORT_DEFINITIONS
-from profile_hardware import analysis_host, gpu_metrics, make_runner, read_allowed
+from metric_definitions import REPORT_DEFINITIONS, metric_config
+from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
 from saturation import saturation_progress
-from ultralytics_adapter import inspect_ultralytics, read_scaling_runs
+from scan_project import load_config
+from ultralytics_adapter import SATURATION_INPUTS, inspect_ultralytics, read_scaling_runs
+
+LOG_DATA_PROFILE_INPUTS = ["a YOLO-format dataset YAML; COCO annotation files are not profiled in this version"]
+
+
+@dataclass(frozen=True)
+class AdapterOutput:
+    """What one input adapter contributes to the report, before the common engine adds the rest."""
+    root: Path
+    framework: dict[str, Any]
+    config: dict[str, Any]
+    leading_metrics: list[dict[str, Any]]
+    trailing_metrics: list[dict[str, Any]]
+    devices: list[dict[str, Any]]
+    progress: dict[str, Any]
+    data_profile: dict[str, Any] | None
+    data_profile_reason: str | None
+    data_profile_inputs: list[str]
+    findings: list[dict[str, Any]]
+    data_scaling: dict[str, Any] | None
+    records: list[dict[str, Any]]
+    required_inputs: dict[str, list[str]]
+    run_observations: list[dict[str, Any]]
+
+
+def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
+    yolo = inspect_ultralytics(root)
+    return AdapterOutput(
+        root=yolo.root,
+        framework={"name": ULTRALYTICS, "label": FRAMEWORK_LABELS[ULTRALYTICS], "source": yolo.runs["selected"],
+                   "detected": selection.detected},
+        config=yolo.config,
+        leading_metrics=[*yolo.training_metrics, yolo.scaling.metric],
+        trailing_metrics=yolo.project_metrics,
+        devices=yolo.devices,
+        progress={"training": yolo.training_bar,
+                  "saturation": saturation_progress(yolo.scaling, *yolo.observed, yolo.saturation_inputs)},
+        data_profile=yolo.dataset.profile,
+        data_profile_reason=yolo.dataset.reason,
+        data_profile_inputs=DATA_PROFILE_INPUTS,
+        findings=yolo.dataset.findings,
+        data_scaling=yolo.scaling.details,
+        records=[],
+        required_inputs=REQUIRED_INPUTS,
+        run_observations=run_observations(yolo.runs) + scaling_observations(yolo.scaling.details),
+    )
+
+
+def _framework_log(root: Path, selection: Selection) -> AdapterOutput:
+    root = Path(root).resolve()
+    config, config_path = load_config(root)
+    log = inspect_log(root, selection)
+    label = log.framework["label"]
+    training_reason = (f"the training bar is drawn per epoch; {label} records evaluations by {log.step_unit}"
+                       if log.reason is None else log.reason)
+    return AdapterOutput(
+        root=root,
+        framework=log.framework,
+        config=metric_config(config, config_path, root),
+        leading_metrics=log.metrics,
+        trailing_metrics=[],
+        devices=[training_device({}, config), deployment_device(config)],
+        progress={
+            "training": {"reason": training_reason, "required_inputs": log.required_inputs["training_convergence"]},
+            "saturation": {"reason": f"saturation estimates read Ultralytics runs; this is a {label} project",
+                           "required_inputs": list(SATURATION_INPUTS)},
+        },
+        data_profile=None,
+        data_profile_reason=f"dataset profiling reads YOLO-format datasets; this {label} project's dataset was not profiled",
+        data_profile_inputs=LOG_DATA_PROFILE_INPUTS,
+        findings=[],
+        data_scaling=None,
+        records=[log.record] if log.record else [],
+        required_inputs={**REQUIRED_INPUTS, **log.required_inputs},
+        run_observations=[],
+    )
 
 
 def inspect_project(
@@ -42,37 +120,38 @@ def inspect_project(
     gpu_interval: float = 1.0,
 ) -> dict[str, Any]:
     runner = runner or make_runner(Path(root).resolve())
-    yolo = inspect_ultralytics(root)
-    loaded = load_evaluations(yolo.root)
-    evaluations = unavailable_section() if loaded is None else build_section(*loaded)
-    environment = analyze_environment(yolo.root, loaded, evaluations, read_scaling_runs)
+    selection = detect_framework(root)
+    adapter = (_ultralytics if selection.name == ULTRALYTICS else _framework_log)(root, selection)
+    loaded = load_evaluations(adapter.root)
+    merged = add_records(loaded, adapter.records)
+    source = EVALUATIONS_FILE if loaded or not adapter.records else adapter.records[0]["source"]["path"]
+    evaluations = unavailable_section() if merged is None else build_section(*merged, source=source)
+    environment = analyze_environment(adapter.root, merged, evaluations, read_scaling_runs)
     memory, activity = gpu_metrics(runner, samples=gpu_samples, interval=gpu_interval, now=now, sleep=sleep)
 
     metrics = [{**m, "definition": REPORT_DEFINITIONS[m["metric_id"]]}
-               for m in (*yolo.training_metrics, yolo.scaling.metric, memory, activity, *yolo.project_metrics)]
-    devices = [analysis_host(runner, reader, system=system), *yolo.devices]
-    progress = {"training": yolo.training_bar,
-                "saturation": saturation_progress(yolo.scaling, *yolo.observed, yolo.saturation_inputs)}
+               for m in (*adapter.leading_metrics, memory, activity, *adapter.trailing_metrics)]
+    devices = [analysis_host(runner, reader, system=system), *adapter.devices]
     observations = (
-        run_observations(yolo.runs)
-        + scaling_observations(yolo.scaling.details)
-        + saturation_observations(progress)
-        + detection_observations(metrics, yolo.dataset.profile, yolo.dataset.findings)
+        adapter.run_observations
+        + saturation_observations(adapter.progress)
+        + detection_observations(metrics, adapter.data_profile, adapter.findings)
     )
     return build_report(
-        config=yolo.config,
+        config=adapter.config,
+        framework=adapter.framework,
         devices=devices,
         metrics=metrics,
-        data_profile=yolo.dataset.profile,
-        data_profile_reason=yolo.dataset.reason,
-        findings=yolo.dataset.findings,
-        data_scaling=yolo.scaling.details,
-        progress=progress,
+        data_profile=adapter.data_profile,
+        data_profile_reason=adapter.data_profile_reason,
+        findings=adapter.findings,
+        data_scaling=adapter.data_scaling,
+        progress=adapter.progress,
         evaluations=evaluations,
         environment_best=environment,
         observations=observations,
-        required_inputs=REQUIRED_INPUTS,
-        data_profile_inputs=DATA_PROFILE_INPUTS,
+        required_inputs=adapter.required_inputs,
+        data_profile_inputs=adapter.data_profile_inputs,
         generated_at=now(),
     )
 

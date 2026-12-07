@@ -2,6 +2,8 @@
 
 Primary metric: `box_map50_95`; secondary: `box_map50`.
 
+Framework: Ultralytics YOLO (`runs/n120_o0_s0/results.csv`).
+
 ## System Profile
 
 | Role | Source | Details |
