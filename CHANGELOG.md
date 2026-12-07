@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-07
+
 ### Added
 
 - Detectron2 and MMDetection logs now give every evaluation line as a record, not only the last, so the diagnostic rules can read a log as a series. Earlier evaluations are `{framework}-line-<n>`; the last is still `{framework}-final`. A log with more than 500 evaluations keeps its last 500. The Markdown shows earlier evaluations in one table.
