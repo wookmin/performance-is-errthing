@@ -36,8 +36,15 @@ Evaluator: scikit-learn 1.5.2 · Source: declared in evaluations.json
 | rmse | current 31.8, baseline 35.2, gap −3.4 (improved) | MEASURED | compare | linear-baseline | SAME_CONDITIONS |
 | mae | 21.4 | MEASURED | read | — | N/A |
 
-- `rmse` next level needs: task-specific diagnostic rules, which this version does not provide
-- `mae` next level needs: a baseline in evaluations.json for mae with the same evaluator package and exact version, split_hash, and conditions (every condition either side declares)
+- `rmse` next level needs: the inputs a diagnostic rule needs (see diagnostics in evaluations.json and its results); degradation_tolerance for rmse under diagnostics in evaluations.json; convergence for rmse under diagnostics in evaluations.json
+- `mae` next level needs: a baseline in evaluations.json for mae with the same evaluator package and exact version, split_hash, and conditions (every condition either side declares); degradation_tolerance for mae under diagnostics in evaluations.json; convergence for mae under diagnostics in evaluations.json; relation_gap for mae under diagnostics in evaluations.json
+
+Diagnostics:
+- `performance_degradation` · `mae` · not_applied: no degradation_tolerance is declared; needs degradation_tolerance for mae under diagnostics in evaluations.json
+- `still_improving` · `mae` · not_applied: no convergence is declared; needs convergence for mae under diagnostics in evaluations.json
+- `performance_degradation` · `rmse` · not_applied: no degradation_tolerance is declared; needs degradation_tolerance for rmse under diagnostics in evaluations.json
+- `still_improving` · `rmse` · not_applied: no convergence is declared; needs convergence for rmse under diagnostics in evaluations.json
+- `metric_relation` · `mae` · not_applied: no relation_gap is declared; needs relation_gap for mae under diagnostics in evaluations.json
 
 ## Training Progress
 

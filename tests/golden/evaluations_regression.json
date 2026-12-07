@@ -77,6 +77,63 @@
         "value": 35.2
       }
     ],
+    "diagnostics": [
+      {
+        "evaluation_ids": [
+          "housing-gbm-val"
+        ],
+        "fact": null,
+        "metric_id": "mae",
+        "needs": "degradation_tolerance for mae under diagnostics in evaluations.json",
+        "reason": "no degradation_tolerance is declared",
+        "rule": "performance_degradation",
+        "status": "not_applied"
+      },
+      {
+        "evaluation_ids": [
+          "housing-gbm-val"
+        ],
+        "fact": null,
+        "metric_id": "mae",
+        "needs": "convergence for mae under diagnostics in evaluations.json",
+        "reason": "no convergence is declared",
+        "rule": "still_improving",
+        "status": "not_applied"
+      },
+      {
+        "evaluation_ids": [
+          "housing-gbm-val"
+        ],
+        "fact": null,
+        "metric_id": "rmse",
+        "needs": "degradation_tolerance for rmse under diagnostics in evaluations.json",
+        "reason": "no degradation_tolerance is declared",
+        "rule": "performance_degradation",
+        "status": "not_applied"
+      },
+      {
+        "evaluation_ids": [
+          "housing-gbm-val"
+        ],
+        "fact": null,
+        "metric_id": "rmse",
+        "needs": "convergence for rmse under diagnostics in evaluations.json",
+        "reason": "no convergence is declared",
+        "rule": "still_improving",
+        "status": "not_applied"
+      },
+      {
+        "evaluation_ids": [
+          "housing-gbm-val"
+        ],
+        "fact": null,
+        "metric_id": "mae",
+        "needs": "relation_gap for mae under diagnostics in evaluations.json",
+        "reason": "no relation_gap is declared",
+        "rule": "metric_relation",
+        "status": "not_applied"
+      }
+    ],
     "records": [
       {
         "conditions": {
@@ -116,7 +173,9 @@
             },
             "metric_id": "rmse",
             "next_level_inputs": [
-              "task-specific diagnostic rules, which this version does not provide"
+              "the inputs a diagnostic rule needs (see diagnostics in evaluations.json and its results)",
+              "degradation_tolerance for rmse under diagnostics in evaluations.json",
+              "convergence for rmse under diagnostics in evaluations.json"
             ],
             "raw_scale": null,
             "raw_value": 31.8,
@@ -137,7 +196,10 @@
             },
             "metric_id": "mae",
             "next_level_inputs": [
-              "a baseline in evaluations.json for mae with the same evaluator package and exact version, split_hash, and conditions (every condition either side declares)"
+              "a baseline in evaluations.json for mae with the same evaluator package and exact version, split_hash, and conditions (every condition either side declares)",
+              "degradation_tolerance for mae under diagnostics in evaluations.json",
+              "convergence for mae under diagnostics in evaluations.json",
+              "relation_gap for mae under diagnostics in evaluations.json"
             ],
             "raw_scale": null,
             "raw_value": 21.4,
@@ -397,7 +459,7 @@
       ]
     }
   },
-  "schema_version": "0.7.0",
+  "schema_version": "0.8.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

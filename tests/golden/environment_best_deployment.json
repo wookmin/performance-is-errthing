@@ -211,6 +211,7 @@
   },
   "evaluations": {
     "baselines": [],
+    "diagnostics": [],
     "records": [
       {
         "conditions": {
@@ -934,7 +935,7 @@
       ]
     }
   },
-  "schema_version": "0.7.0",
+  "schema_version": "0.8.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

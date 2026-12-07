@@ -1,0 +1,322 @@
+"""Task rules: diagnostic rules over evaluation records (PRD §10.12).
+
+Thresholds come only from the user's diagnostics declarations, in each metric's own unit. No rule borrows the YOLO
+convergence defaults.
+"""
+
+from __future__ import annotations
+
+import statistics
+from collections.abc import Iterable
+from typing import Any
+
+from common import ConfigError, observation
+from metric_definitions import HIGHER
+
+EVALUATIONS_FILE = "evaluations.json"
+RELATIONS = {
+    "macro_f1": ("top1_accuracy", "top-1 − macro-F1", "per-class F1 and per-class sample counts"),
+    "box_map50_95": ("box_map50", "mAP50 − mAP50-95", "AP at each IoU threshold"),
+    "mae": ("rmse", "RMSE − MAE", "the error distribution and the samples with the largest errors"),
+}
+SETUP_KEYS = ("task", "split", "training_run")
+
+
+def check_declarations(content: dict[str, Any], definitions: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The diagnostics declarations by metric_id. Raises ConfigError on an invalid declaration."""
+    declared: dict[str, dict[str, Any]] = {}
+    for index, entry in enumerate(content.get("diagnostics", [])):
+        where = f"{EVALUATIONS_FILE}: diagnostics/{index}"
+        metric_id = entry["metric_id"]
+        if metric_id not in definitions:
+            raise ConfigError(f"{where} uses a metric_id with no definition")
+        if metric_id in declared:
+            raise ConfigError(f"{where} is a duplicate declaration for its metric_id")
+        if "relation_gap" in entry and metric_id not in RELATIONS:
+            raise ConfigError(f"{where} declares relation_gap for a metric that is not the second metric of a pair")
+        thresholds = [entry.get(k) for k in ("degradation_tolerance", "train_val_gap", "relation_gap")]
+        thresholds.append(entry.get("convergence", {}).get("delta"))
+        if definitions[metric_id]["unit"] == "ratio" and any(t is not None and t > 1 for t in thresholds):
+            raise ConfigError(f"{where} declares a threshold outside [0, 1] for a ratio metric")
+        declared[metric_id] = entry
+    return declared
+
+
+def _sign(definition: dict[str, Any]) -> int:
+    return 1 if definition["direction"] == HIGHER else -1
+
+
+def _amount(value: float, unit: str) -> str:
+    return f"{100 * value:.1f}pp" if unit == "ratio" else f"{round(value, 6):g} {unit}".rstrip()
+
+
+def _value(value: float, unit: str) -> str:
+    return f"{100 * value:.1f}%" if unit == "ratio" else f"{round(value, 6):g} {unit}".rstrip()
+
+
+def _result(rule: str, metric_id: str, ids: Iterable[str], status: str, *, fact: str | None = None,
+            reason: str | None = None, needs: str | None = None) -> dict[str, Any]:
+    return {"rule": rule, "metric_id": metric_id, "evaluation_ids": list(ids), "status": status, "fact": fact,
+            "reason": reason, "needs": needs}
+
+
+def _measured(section: dict[str, Any]) -> dict[tuple[str, str], float]:
+    return {(r["evaluation_id"], m["metric_id"]): m["value"] for r in section["records"] for m in r["metrics"]
+            if m["status"] == "MEASURED"}
+
+
+def _step(record: dict[str, Any]) -> dict[str, Any] | None:
+    """The record's evaluation point: its own step, or the step its metrics share (one per record, PRD §10.5)."""
+    return record.get("step") or next((m["step"] for m in record["metrics"] if "step" in m), None)
+
+
+def _series_key(record: dict[str, Any], metric_id: str, step_unit: str) -> tuple[Any, ...]:
+    model, dataset, evaluator = record["model"], record["dataset"], record["evaluator"]
+    return (metric_id, model["id"], model.get("version"), *(record.get(k) for k in SETUP_KEYS), dataset["id"],
+            dataset["split_hash"], evaluator["package"], evaluator["version"],
+            tuple(sorted(record.get("conditions", {}).items())), step_unit)
+
+
+def _series(records: list[dict[str, Any]], values: dict[tuple[str, str], float]) -> dict[tuple, list]:
+    groups: dict[tuple, list[tuple[int, float, str]]] = {}
+    for record in records:
+        step = _step(record)
+        if not step:
+            continue
+        for item in record["metrics"]:
+            value = values.get((record["evaluation_id"], item["metric_id"]))
+            if value is not None:
+                key = _series_key(record, item["metric_id"], step["unit"])
+                groups.setdefault(key, []).append((step["value"], value, record["evaluation_id"]))
+    return {key: sorted(points) for key, points in groups.items()}
+
+
+def _repeated_step(points: list[tuple[int, float, str]]) -> int | None:
+    steps = [step for step, _, _ in points]
+    return next((step for step in steps if steps.count(step) > 1), None)
+
+
+def _degradation(metric_id: str, points: list, unit: str, definition: dict[str, Any], tolerance: float) -> dict:
+    ids = [eid for _, _, eid in points]
+    sign = _sign(definition)
+    best_step, best, _ = max(points, key=lambda p: (sign * p[1], -p[0]))
+    last_step, last, _ = points[-1]
+    drop = sign * (best - last)
+    ratio_unit = definition["unit"]
+    fact = (f"{metric_id} at {unit} {last_step} is {_value(last, ratio_unit)}, {_amount(drop, ratio_unit)} worse "
+            f"than the best {_value(best, ratio_unit)} at {unit} {best_step} "
+            f"(tolerance {_amount(tolerance, ratio_unit)})")
+    return _result("performance_degradation", metric_id, ids, "observed" if drop > tolerance else "not_observed",
+                   fact=fact)
+
+
+def _still_improving(metric_id: str, points: list, unit: str, definition: dict[str, Any],
+                     declared: dict[str, Any]) -> dict:
+    ids = [eid for _, _, eid in points]
+    rule = "still_improving"
+    if unit != declared["unit"]:
+        return _result(rule, metric_id, ids, "not_applied",
+                       reason=f"the series is in {unit} steps, but the convergence window is declared in {declared['unit']}",
+                       needs=f"a convergence window in {unit} for {metric_id}")
+    last_step = points[-1][0]
+    start = last_step - declared["window"]
+    inside = [v for step, v, _ in points if step > start]
+    before = [v for step, v, _ in points if step <= start]
+    if len(inside) < 2:
+        return _result(rule, metric_id, ids, "not_applied",
+                       reason=(f"the last window of {declared['window']} {unit}s holds {len(inside)} evaluation; "
+                               "2 or more are needed"),
+                       needs="more frequent evaluations, or a wider convergence window")
+    if not before:
+        return _result(rule, metric_id, ids, "not_applied", reason="no evaluation lies before the window",
+                       needs="evaluations before the last convergence window")
+    sign, delta, ratio_unit = _sign(definition), declared["delta"], definition["unit"]
+    improvement = max(sign * v for v in inside) - max(sign * v for v in before)
+    half = len(inside) // 2
+    rise = sign * (statistics.fmean(inside[-half:]) - statistics.fmean(inside[:half]))
+    fact = (f"over {unit} {start + 1}–{last_step} ({len(inside)} evaluations), the best {metric_id} improved on the "
+            f"earlier best by {_amount(improvement, ratio_unit)} and the later half improved on the earlier half by "
+            f"{_amount(rise, ratio_unit)} (delta {_amount(delta, ratio_unit)})")
+    status = "observed" if improvement > delta or rise > delta else "not_observed"
+    return _result(rule, metric_id, ids, status, fact=fact)
+
+
+def _series_rules(records: list[dict[str, Any]], values: dict, definitions: dict[str, Any],
+                  declared: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    series = _series(records, values)
+    stepped = {key[0] for key in series}
+    for metric_id in sorted(stepped):
+        entry = declared.get(metric_id, {})
+        for rule, field in (("performance_degradation", "degradation_tolerance"), ("still_improving", "convergence")):
+            if field not in entry:
+                ids = [eid for key, points in series.items() if key[0] == metric_id for _, _, eid in points]
+                results.append(_result(rule, metric_id, ids, "not_applied", reason=f"no {field} is declared",
+                                       needs=f"{field} for {metric_id} under diagnostics in {EVALUATIONS_FILE}"))
+    for key, points in series.items():
+        metric_id, unit, entry = key[0], key[-1], declared.get(key[0], {})
+        ids = [eid for _, _, eid in points]
+        repeated = _repeated_step(points)
+        for rule, field in (("performance_degradation", "degradation_tolerance"), ("still_improving", "convergence")):
+            if field not in entry:
+                continue
+            if repeated is not None:
+                results.append(_result(rule, metric_id, ids, "not_applied",
+                                       reason=f"more than one record at step {repeated} in one series",
+                                       needs="one record per step in each series"))
+            elif len(points) < 2:
+                results.append(_result(rule, metric_id, ids, "not_applied",
+                                       reason="the series has fewer than 2 evaluations",
+                                       needs="evaluations of the same setup at 2 or more steps"))
+            elif rule == "performance_degradation":
+                results.append(_degradation(metric_id, points, unit, definitions[metric_id], entry[field]))
+            else:
+                results.append(_still_improving(metric_id, points, unit, definitions[metric_id], entry[field]))
+    return results
+
+
+def _checkpoint_issue(train: dict[str, Any] | None, val: dict[str, Any] | None) -> str | None:
+    if not train or not val:
+        return "a checkpoint is not recorded for both records"
+    if train["name"] != val["name"]:
+        return "the records are for different checkpoints"
+    if ("sha256" in train or "sha256" in val) and train.get("sha256") != val.get("sha256"):
+        return "the checkpoint hashes differ or one is missing"
+    return None
+
+
+def _pair_issue(train: dict[str, Any], val: dict[str, Any]) -> str | None:
+    checkpoint = _checkpoint_issue(train["model"].get("checkpoint"), val["model"].get("checkpoint"))
+    if checkpoint:
+        return checkpoint
+    if train["model"].get("version") != val["model"].get("version"):
+        return "the model versions differ"
+    if _step(train) != _step(val):
+        return "the records are at different steps"
+    evaluators = train["evaluator"], val["evaluator"]
+    if any(e["version"] is None for e in evaluators) or evaluators[0] != evaluators[1]:
+        return "the evaluator package and exact version are not the same known version"
+    if train["dataset"]["id"] != val["dataset"]["id"]:
+        return "the dataset ids differ"
+    if train.get("conditions", {}) != val.get("conditions", {}):
+        return "the evaluation conditions differ"
+    return None
+
+
+def _train_val_rules(records: list[dict[str, Any]], values: dict, definitions: dict[str, Any],
+                     declared: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    trains = [r for r in records if r["split"] == "train"]
+    vals = [r for r in records if r["split"] == "val"]
+    for train in trains:
+        for val in vals:
+            if train["model"]["id"] != val["model"]["id"]:
+                continue
+            for metric_id in sorted({m["metric_id"] for m in train["metrics"]} & {m["metric_id"] for m in val["metrics"]}):
+                ids = [train["evaluation_id"], val["evaluation_id"]]
+                train_value, val_value = values.get((ids[0], metric_id)), values.get((ids[1], metric_id))
+                if train_value is None or val_value is None:
+                    continue
+                gap = declared.get(metric_id, {}).get("train_val_gap")
+                if gap is None:
+                    results.append(_result("train_val_gap", metric_id, ids, "not_applied",
+                                           reason="no train_val_gap is declared",
+                                           needs=f"train_val_gap for {metric_id} under diagnostics in {EVALUATIONS_FILE}"))
+                    continue
+                issue = _pair_issue(train, val)
+                if issue:
+                    results.append(_result("train_val_gap", metric_id, ids, "not_applied", reason=issue,
+                                           needs="train and val records of the same checkpoint, step, evaluator "
+                                                 "version, and conditions"))
+                    continue
+                unit = definitions[metric_id]["unit"]
+                difference = _sign(definitions[metric_id]) * (train_value - val_value)
+                fact = (f"{metric_id} is {_value(train_value, unit)} on train and {_value(val_value, unit)} on "
+                        f"val for the same checkpoint; train is better by {_amount(difference, unit)} "
+                        f"(threshold {_amount(gap, unit)})")
+                results.append(_result("train_val_gap", metric_id, ids,
+                                       "observed" if difference > gap else "not_observed", fact=fact))
+    return results
+
+
+def _relation_rules(records: list[dict[str, Any]], values: dict, definitions: dict[str, Any],
+                    declared: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for record in records:
+        eid = record["evaluation_id"]
+        for second, (first, label, _) in RELATIONS.items():
+            first_value, second_value = values.get((eid, first)), values.get((eid, second))
+            if first_value is None or second_value is None:
+                continue
+            gap = declared.get(second, {}).get("relation_gap")
+            if gap is None:
+                results.append(_result("metric_relation", second, [eid], "not_applied",
+                                       reason="no relation_gap is declared",
+                                       needs=f"relation_gap for {second} under diagnostics in {EVALUATIONS_FILE}"))
+                continue
+            unit = definitions[second]["unit"]
+            difference = first_value - second_value
+            fact = (f"{first} {_value(first_value, unit)} and {second} {_value(second_value, unit)} in {eid}: {label} = "
+                    f"{_amount(difference, unit)} (relation_gap {_amount(gap, unit)})")
+            results.append(_result("metric_relation", second, [eid], "observed" if difference > gap else "not_observed",
+                                   fact=fact))
+    return results
+
+
+OBSERVATIONS = {
+    "performance_degradation": ("WARNING", [
+        "the model kept training past its best point and started to overfit",
+        "the learning-rate schedule or another training setting changed late in training",
+    ], "evaluate the checkpoint at the best step and the last one on the same split, and compare their training curves"),
+    "still_improving": ("INFO", [
+        "training stopped while the metric was still improving by more than the declared delta",
+    ], "continue training from the last checkpoint and check whether the metric keeps improving"),
+    "train_val_gap": ("WARNING", [
+        "the model fits the training split more closely than it generalizes",
+        "the train and val splits differ in distribution",
+    ], "compare the train and val curves over steps, and inspect samples the model gets wrong on val but not on train"),
+}
+
+
+def _observation(result: dict[str, Any]) -> dict[str, Any]:
+    if result["rule"] == "metric_relation":
+        verify = RELATIONS[result["metric_id"]][2]
+        return observation("metric_relation", "INFO", result["fact"], [],
+                           f"check {verify}; this version does not infer a cause", result["evaluation_ids"])
+    severity, causes, verify = OBSERVATIONS[result["rule"]]
+    return observation(result["rule"], severity, result["fact"], causes, verify, result["evaluation_ids"])
+
+
+def _with_levels(section: dict[str, Any], results: list[dict[str, Any]]) -> dict[str, Any]:
+    applied = {(eid, r["metric_id"]) for r in results if r["status"] != "not_applied" and r["rule"] != "metric_relation"
+               for eid in r["evaluation_ids"]}
+    needs: dict[tuple[str, str], list[str]] = {}
+    for result in results:
+        if result["status"] == "not_applied" and result["needs"]:
+            for eid in result["evaluation_ids"]:
+                needs.setdefault((eid, result["metric_id"]), []).append(result["needs"])
+
+    def metric(eid: str, item: dict[str, Any]) -> dict[str, Any]:
+        key = (eid, item["metric_id"])
+        if key in applied:
+            return {**item, "support_level": "diagnose", "next_level_inputs": []}
+        extra = [n for n in dict.fromkeys(needs.get(key, [])) if n not in item["next_level_inputs"]]
+        return {**item, "next_level_inputs": [*item["next_level_inputs"], *extra]}
+
+    records = [{**r, "metrics": [metric(r["evaluation_id"], m) for m in r["metrics"]]} for r in section["records"]]
+    return {**section, "records": records, "diagnostics": results}
+
+
+def apply_rules(section: dict[str, Any], content: dict[str, Any] | None,
+                definitions: dict[str, dict[str, Any]] | None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The evaluations section with diagnostic results and support levels, and the observations of observed rules."""
+    if "records" not in section or content is None or definitions is None:
+        return section, []
+    declared = check_declarations(content, definitions)
+    values = _measured(section)
+    records = content["evaluations"]
+    results = (_series_rules(records, values, definitions, declared)
+               + _train_val_rules(records, values, definitions, declared)
+               + _relation_rules(records, values, definitions, declared))
+    observed = [_observation(r) for r in results if r["status"] == "observed"]
+    return _with_levels(section, results), observed

@@ -14,10 +14,37 @@
       "items": {"$ref": "#/$defs/custom_definition"}
     },
     "evaluations": {"type": "array", "description": "May be empty when only baselines are declared, for example to compare them with a record read from a training log.", "maxItems": 1000, "items": {"$ref": "#/$defs/record"}},
+    "diagnostics": {
+      "type": "array",
+      "description": "Thresholds for the diagnostic rules (PRD §10.12), per metric and in the metric's own unit. A rule without its threshold is not applied.",
+      "maxItems": 100,
+      "items": {"$ref": "#/$defs/diagnostic"}
+    },
     "baselines": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/baseline"}},
     "deployment": {"$ref": "#/$defs/deployment"}
   },
   "$defs": {
+    "diagnostic": {
+      "type": "object",
+      "required": ["metric_id"],
+      "additionalProperties": false,
+      "properties": {
+        "metric_id": {"$ref": "#/$defs/metric_id"},
+        "degradation_tolerance": {"type": "number", "minimum": 0, "description": "performance_degradation: how much worse than the series' best the last value may be"},
+        "train_val_gap": {"type": "number", "minimum": 0, "description": "train_val_gap: how much better train may be than val for the same checkpoint"},
+        "relation_gap": {"type": "number", "minimum": 0, "description": "metric_relation: allowed difference from the pair's first metric (macro_f1, box_map50_95, and mae only)"},
+        "convergence": {
+          "type": "object",
+          "required": ["window", "unit", "delta"],
+          "additionalProperties": false,
+          "properties": {
+            "window": {"type": "integer", "minimum": 1},
+            "unit": {"enum": ["epoch", "iteration", "evaluation_index"]},
+            "delta": {"type": "number", "minimum": 0}
+          }
+        }
+      }
+    },
     "deployment": {
       "type": "object",
       "description": "Setups to compare under the deployment device's constraints (PRD §9.9). Accuracy and device measurements are evaluation records referenced by evaluation_id.",

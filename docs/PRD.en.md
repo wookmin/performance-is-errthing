@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Document version | 0.3.0 |
-| Target release | v0.7 |
+| Target release | v0.8 |
 | Last updated | 2026-12-06 |
 | Status | Draft |
 
@@ -98,7 +98,8 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 | v0.5 | The best result within deployment device constraints ([9.9](#99-best-result-for-this-environment-v05)) |
 | v0.6 | Separate the YOLO analysis into an Ultralytics adapter and unify metric definitions into `metrics` (stage 3 in [10.9](#109-implementation-stages), breaking) |
 | v0.7 | Detectron2 and MMDetection 3.x training-log adapters and framework detection ([10.11](#1011-supported-frameworks-v07), the first stage-5 integration) |
-| Future | COCO format parser and MMDetection 2.x logs ([10.9](#109-implementation-stages)), pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
+| v0.8 | Diagnostic rules for evaluation records: degradation, convergence, train/val gap, and metric-relation observations ([10.12](#1012-diagnostic-rules-for-evaluation-records-v08), the first stage-6 scope) |
+| Future | COCO format parser and MMDetection 2.x logs, data-format diagnostics, and per-class metric and error-distribution inputs that can support causes ([10.9](#109-implementation-stages)), pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
 
 The v0.1 report MUST be complete without the research database or saturation estimation.
 
@@ -733,7 +734,7 @@ Every metric value is recorded with its definition.
 | 3. Separate existing code | Move project discovery and `results.csv` parsing into an Ultralytics adapter | The shared engine contains no YOLO column names or AP defaults | v0.6 |
 | 4. Validate generality | Process detection, classification, and regression examples through the shared input | The general input criteria in [12.3](#123-v03) are met | v0.3 |
 | 5. Framework integrations | Detectron2 and MMDetection adapters, COCO format parser | Real logs are checked against hand-verified values and supported versions are stated | v0.7 (Detectron2 and MMDetection 3.x logs, [10.11](#1011-supported-frameworks-v07)); COCO parser later |
-| 6. More diagnostics | Task-specific data checks, convergence, and regression rules | Each rule has applicability conditions, refusal conditions, and a reproduction test | Later |
+| 6. More diagnostics | Task-specific data checks, convergence, and regression rules | Each rule has applicability conditions, refusal conditions, and a reproduction test | v0.8 (series, train/val, and metric-relation rules for evaluation records, [10.12](#1012-diagnostic-rules-for-evaluation-records-v08)); data checks later |
 
 ### 10.10 Acceptance Criteria
 
@@ -742,7 +743,7 @@ The criteria for stages 2 and 4, delivered in v0.3, are in [12.3](#123-v03). The
 | Category | Criterion |
 |---|---|
 | Regression | After stage 3, metric values, statuses, comparability, and reasons for the v0.2 golden fixtures still match v0.2. Only the schema version and the fields added in [10.4](#104-metric-definitions-and-units) differ. |
-| Separation | A test confirms that the shared engine modules (`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`) contain no `ultralytics`, `results.csv`, or `box_map` strings and import no adapter or task-rule module. Metric definitions and task defaults live in `metric_definitions`, detection observations in `detection_rules`, YOLO run interpretation in `ultralytics_adapter`, `scan_project`, `analyze_training`, and `analyze_scaling`, and Detectron2 and MMDetection log reading and framework detection in `framework_logs`. |
+| Separation | A test confirms that the shared engine modules (`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`) contain no `ultralytics`, `results.csv`, or `box_map` strings and import no adapter or task-rule module. Metric definitions and task defaults live in `metric_definitions`, detection observations in `detection_rules`, YOLO run interpretation in `ultralytics_adapter`, `scan_project`, `analyze_training`, and `analyze_scaling`, Detectron2 and MMDetection log reading and framework detection in `framework_logs`, and diagnostic rules for evaluation records in `evaluation_rules`. |
 | Saturation scope | A saturation estimate requested for an unvalidated metric such as `rmse` returns `UNKNOWN` with a reason. |
 | Coverage | Test coverage of 80% or more |
 
@@ -770,6 +771,41 @@ The first stage-5 integration reads Detectron2 and MMDetection 3.x training logs
 | MMDetection v3.0 RTMDet-tiny | line 52, evaluation 49, `coco/bbox_mAP` 0.409 | `box_map50_95` 0.409 (`fraction`) | 41.1 |
 
 The RTMDet-tiny table value (41.1) differs from the last evaluation in its own training log (40.9). The report gives the value the log records. The log formats were checked against the `main`-branch sources as of 2026-12-07: JSONWriter and COCOEvaluator (Detectron2), and LocalVisBackend, LoggerHook, and CocoMetric (MMEngine, MMDetection).
+
+### 10.12 Diagnostic Rules for Evaluation Records (v0.8)
+
+The first stage-6 scope adds rules that read series of evaluation records over time, and train and val pairs. The rules live in a task-rules module (`evaluation_rules`); the common engine does not know them. Each rule has application conditions, refusal conditions, and a reproduction test ([10.6](#106-support-levels)).
+
+**Thresholds.** Rule thresholds have no defaults. Units and scales differ by metric, so the YOLO convergence defaults ([6.6](#66-training-convergence)) MUST NOT be applied to other metrics. The user declares thresholds per metric under `diagnostics` in `evaluations.json`, in the metric's unit ([0, 1] for ratios, ms for latency, and so on). A rule without its threshold is not applied, and the report gives the reason and the input it needs.
+
+```json
+"diagnostics": [
+  {"metric_id": "top1_accuracy", "degradation_tolerance": 0.005, "train_val_gap": 0.05,
+   "convergence": {"window": 10, "unit": "epoch", "delta": 0.002}},
+  {"metric_id": "macro_f1", "relation_gap": 0.05}
+]
+```
+
+**Series.** Records of one metric are grouped when they share the model id and version, task, split, dataset id and `split_hash`, evaluator package and version, conditions, `training_run`, and step unit, and are ordered by step value. Records without a step, or whose value is `UNKNOWN`, are left out. If two records share a step, the value at that step is ambiguous and the series' rules are not applied. Every difference is in the metric's unit, and "better" follows the metric's `direction` (for `lower_is_better`, a decrease is better).
+
+| Rule | Applies when | Observed when | Not applied when |
+|---|---|---|---|
+| `performance_degradation` (WARNING) | A series of 2 or more points, and `degradation_tolerance` is declared | The last value is worse than the series' best by more than the tolerance | No tolerance, fewer than 2 points, or a repeated step |
+| `still_improving` (INFO) | `convergence` is declared, the series' step unit equals its `unit`, the last window (steps above last step − `window`, up to the last step) holds 2 or more points, and 1 or more point precedes it | The best value in the window beats the best before it by more than `delta`, or the window's later-half mean beats its earlier-half mean by more than `delta` (the two conditions of [6.6](#66-training-convergence), applied in the metric's direction) | No declaration, a unit mismatch, too few points inside or before the window, or a repeated step |
+| `train_val_gap` (WARNING) | `train_val_gap` is declared, and a train record and a val record share the model id, version, and checkpoint name (and hash, if either has one), the step, the evaluator package and exact version, the dataset id, and the conditions | The train value is better than the val value by more than `train_val_gap` | No declaration, a missing or different checkpoint, an unknown or different evaluator version, or a different step, conditions, or dataset |
+| `metric_relation` (INFO) | One record holds both metrics of a pair, both measured, and `relation_gap` is declared for the pair's second metric | The difference exceeds `relation_gap` | No declaration, or one metric of the pair is missing or `UNKNOWN` |
+
+| Pair | Difference | How to verify |
+|---|---|---|
+| `top1_accuracy`, `macro_f1` | top-1 − macro-F1 | Per-class F1 and per-class sample counts |
+| `box_map50`, `box_map50_95` | mAP50 − mAP50-95 | AP at each IoU threshold |
+| `rmse`, `mae` | RMSE − MAE | The error distribution and the samples with the largest errors |
+
+- `metric_relation` gives the observation and a way to verify it, with no possible causes. Causes will be added once per-class metrics or an error distribution can be supplied as input.
+- When `still_improving` is not observed, the series converged in its last window by the declared `delta`. This is a verdict against the declared threshold, not a statement that training should stop.
+- An observed rule is also reported as an observation in the fact → possible causes → how to verify form.
+
+**Results.** For each rule, the `evaluations` section's `diagnostics` records the `rule`, `metric_id`, the `evaluation_ids` it read, its `status` (`observed`, `not_observed`, or `not_applied`), the fact, and the reason it was not applied. A metric of a record that an applied rule (`observed` or `not_observed`) read reaches support level `diagnose`. Reports with these results use `schema_version` 0.8.0, and 0.7.0 and earlier reports still validate.
 
 ---
 

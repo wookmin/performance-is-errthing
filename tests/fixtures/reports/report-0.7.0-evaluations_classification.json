@@ -1,0 +1,498 @@
+{
+  "config": {
+    "config_file": null,
+    "primary_metric": "box_map50_95",
+    "primary_metric_overridden": false,
+    "secondary_metric": "box_map50"
+  },
+  "data_profile": null,
+  "data_profile_unavailable": {
+    "reason": "no dataset YAML with train, val and names keys found",
+    "required_inputs": [
+      "a dataset YAML with train, val and names inside the project directory, referenced by the run's args.yaml data path or the only such YAML in the project"
+    ]
+  },
+  "data_scaling": null,
+  "devices": [
+    {
+      "accessible": true,
+      "cpu": {
+        "cores": 8,
+        "model": "AMD Ryzen 7 7700X",
+        "threads": 16
+      },
+      "cuda_toolkit_version": null,
+      "gpus": [],
+      "os": {
+        "name": "Ubuntu",
+        "version": "24.04"
+      },
+      "ram_gib": 62.5,
+      "role": "analysis_host",
+      "source": "DETECTED"
+    },
+    {
+      "accessible": false,
+      "reason": "no device in args.yaml or inspector.yaml",
+      "role": "training_device",
+      "source": "UNKNOWN"
+    },
+    {
+      "accessible": false,
+      "reason": "not specified in inspector.yaml",
+      "role": "deployment_device",
+      "source": "UNKNOWN"
+    }
+  ],
+  "environment_best": {
+    "reason": "no deployment section in evaluations.json",
+    "required_inputs": [
+      "a deployment section in evaluations.json naming the device, the accuracy metric, the constraints, and the setups to compare (see references/configuration.md)",
+      "for each setup: an evaluation record with its accuracy, and evaluation records measured on the deployment device with conditions.device set to that device"
+    ]
+  },
+  "evaluations": {
+    "baselines": [
+      {
+        "baseline_id": "resnet50-flowers-v2",
+        "conditions": {
+          "input_size": 224
+        },
+        "dataset": {
+          "id": "flowers102",
+          "split_hash": "sha256:4f6c1a0e9d3b2c7a8e5f1d0c9b8a7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a09"
+        },
+        "evaluator": {
+          "package": "torchmetrics",
+          "version": "1.4.2"
+        },
+        "metric_id": "top1_accuracy",
+        "raw_scale": null,
+        "raw_value": 0.897,
+        "reason": null,
+        "source": {
+          "kind": "USER_DECLARED",
+          "reference": "previous model v2 on the same test split"
+        },
+        "value": 0.897
+      },
+      {
+        "baseline_id": "published-resnet50",
+        "conditions": {
+          "input_size": 224
+        },
+        "dataset": {
+          "id": "flowers102",
+          "split_hash": null
+        },
+        "evaluator": {
+          "package": "timm",
+          "version": "1.0.9"
+        },
+        "metric_id": "top1_accuracy",
+        "raw_scale": "percent",
+        "raw_value": 92.1,
+        "reason": null,
+        "source": {
+          "kind": "USER_DECLARED",
+          "reference": "published result, different evaluator and unknown split"
+        },
+        "value": 0.9209999999999999
+      }
+    ],
+    "records": [
+      {
+        "conditions": {
+          "input_size": 224
+        },
+        "dataset": {
+          "id": "flowers102",
+          "split_hash": "sha256:4f6c1a0e9d3b2c7a8e5f1d0c9b8a7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a09",
+          "subset": null
+        },
+        "evaluated_at": "2026-11-30T10:00:00Z",
+        "evaluation_id": "flowers-resnet50-test",
+        "evaluator": {
+          "package": "torchmetrics",
+          "version": "1.4.2"
+        },
+        "metrics": [
+          {
+            "comparisons": [
+              {
+                "baseline_id": "resnet50-flowers-v2",
+                "baseline_value": 0.897,
+                "change": "improved",
+                "comparability": "SAME_CONDITIONS",
+                "gap": 1.6,
+                "gap_unit": "pp",
+                "reasons": []
+              },
+              {
+                "baseline_id": "published-resnet50",
+                "baseline_value": 0.9209999999999999,
+                "change": null,
+                "comparability": "NOT_COMPARABLE",
+                "gap": null,
+                "gap_unit": null,
+                "reasons": [
+                  "evaluator package differs (torchmetrics vs timm)",
+                  "split_hash is unknown for one side"
+                ]
+              }
+            ],
+            "definition": {
+              "aggregation": "micro",
+              "direction": "higher_is_better",
+              "kind": "quality",
+              "origin": "standard",
+              "required_conditions": [],
+              "unit": "ratio"
+            },
+            "metric_id": "top1_accuracy",
+            "next_level_inputs": [
+              "task-specific diagnostic rules, which this version does not provide"
+            ],
+            "raw_scale": "percent",
+            "raw_value": 91.3,
+            "reason": null,
+            "status": "MEASURED",
+            "support_level": "compare",
+            "value": 0.9129999999999999
+          },
+          {
+            "comparisons": [],
+            "definition": {
+              "aggregation": "macro",
+              "direction": "higher_is_better",
+              "kind": "quality",
+              "origin": "standard",
+              "required_conditions": [],
+              "unit": "ratio"
+            },
+            "metric_id": "macro_f1",
+            "next_level_inputs": [
+              "a baseline in evaluations.json for macro_f1 with the same evaluator package and exact version, split_hash, and conditions (every condition either side declares)"
+            ],
+            "raw_scale": "percent",
+            "raw_value": 88.4,
+            "reason": null,
+            "status": "MEASURED",
+            "support_level": "read",
+            "value": 0.884
+          }
+        ],
+        "model": {
+          "checkpoint": {
+            "name": "best.pt"
+          },
+          "id": "resnet50-flowers",
+          "version": "v3"
+        },
+        "source": {
+          "kind": "FILE",
+          "method": "top1 and macro_f1 from the evaluation summary",
+          "path": "outputs/eval_summary.json"
+        },
+        "split": "test",
+        "step": null,
+        "task": "classification",
+        "training_run": "runs/flowers-v3"
+      }
+    ],
+    "source": "evaluations.json"
+  },
+  "framework": {
+    "detected": {
+      "detectron2": 0,
+      "mmdetection": 0,
+      "ultralytics": 0
+    },
+    "label": "Ultralytics YOLO",
+    "name": "ultralytics",
+    "source": null
+  },
+  "generated_at": "2026-12-01T07:00:00Z",
+  "leakage_findings": [],
+  "metrics": [
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "definition": {
+        "aggregation": "mean",
+        "direction": "higher_is_better",
+        "kind": "quality",
+        "origin": "standard",
+        "required_conditions": [
+          "input_size"
+        ],
+        "unit": "ratio"
+      },
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "box_map50_95",
+      "provenance": null,
+      "raw_scale": null,
+      "raw_value": null,
+      "reason": "no results.csv from a training run found in the project",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "definition": {
+        "aggregation": "mean",
+        "direction": "higher_is_better",
+        "kind": "quality",
+        "origin": "standard",
+        "required_conditions": [
+          "input_size"
+        ],
+        "unit": "ratio"
+      },
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "box_map50",
+      "provenance": null,
+      "raw_scale": null,
+      "raw_value": null,
+      "reason": "no results.csv from a training run found in the project",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "definition": {
+        "aggregation": "window",
+        "direction": null,
+        "kind": "state",
+        "origin": "standard",
+        "required_conditions": [],
+        "unit": "state"
+      },
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "training_convergence",
+      "provenance": null,
+      "raw_scale": null,
+      "raw_value": null,
+      "reason": "no results.csv from a training run found in the project",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "state",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "definition": {
+        "aggregation": "power_law_fit",
+        "direction": null,
+        "kind": "data",
+        "origin": "standard",
+        "required_conditions": [],
+        "unit": "images"
+      },
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "data_sufficiency",
+      "provenance": null,
+      "raw_scale": null,
+      "raw_value": null,
+      "reason": "no scaling_runs.yaml with runs at several data scales",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "images",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "definition": {
+        "aggregation": "sum",
+        "direction": null,
+        "kind": "resource",
+        "origin": "standard",
+        "required_conditions": [],
+        "unit": "GiB"
+      },
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "gpu_memory_used",
+      "provenance": null,
+      "raw_scale": null,
+      "raw_value": null,
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "GiB",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "definition": {
+        "aggregation": "mean",
+        "direction": null,
+        "kind": "resource",
+        "origin": "standard",
+        "required_conditions": [],
+        "unit": "ratio"
+      },
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "gpu_compute_activity",
+      "provenance": null,
+      "raw_scale": null,
+      "raw_value": null,
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "definition": {
+        "aggregation": "mean",
+        "direction": "higher_is_better",
+        "kind": "throughput",
+        "origin": "standard",
+        "required_conditions": [
+          "input_size",
+          "batch_size",
+          "precision",
+          "device",
+          "includes_pre_post"
+        ],
+        "unit": "fps"
+      },
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "throughput",
+      "provenance": null,
+      "raw_scale": null,
+      "raw_value": null,
+      "reason": "no throughput_measurements in inspector.yaml",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "fps",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "definition": {
+        "aggregation": "per_check",
+        "direction": null,
+        "kind": "state",
+        "origin": "standard",
+        "required_conditions": [],
+        "unit": "state_by_check"
+      },
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "runtime_compatibility",
+      "provenance": null,
+      "raw_scale": null,
+      "raw_value": null,
+      "reason": "no exact ultralytics or torch version declared in a lockfile, pinned requirements, or project virtualenv",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "state_by_check",
+      "value": null
+    }
+  ],
+  "notes": [
+    "utilization.gpu is the fraction of the sampling period during which one or more GPU kernels were executing. It does not represent efficiency relative to peak compute.",
+    "High memory utilization does not by itself indicate good performance.",
+    "Gaps are reported in percentage points (accuracy) or fps (throughput) and only when evaluation conditions match. They are never expressed as a ratio of the baseline."
+  ],
+  "observations": [],
+  "progress": {
+    "saturation": {
+      "reason": "no scaling_runs.yaml with runs at several data scales",
+      "required_inputs": [
+        "a scaling_runs.yaml listing training runs at 4 or more distinct data scales (one more for holdout validation)",
+        "two or more repeats per scale with a different seed or data subset (recommended)",
+        "for every run: its results.csv and args.yaml, the validation split hash recorded right after training, and the exact evaluator version"
+      ]
+    },
+    "training": {
+      "reason": "no results.csv from a training run found in the project",
+      "required_inputs": [
+        "an Ultralytics results.csv for the analyzed run with the primary metric column filled"
+      ]
+    }
+  },
+  "schema_version": "0.7.0",
+  "tool": {
+    "name": "performance-is-errthing",
+    "version": "<tool-version>"
+  },
+  "uncomputed": [
+    {
+      "metric_id": "box_map50_95",
+      "reason": "no results.csv from a training run found in the project",
+      "required_inputs": [
+        "results.csv from an Ultralytics detection training run containing this metric"
+      ]
+    },
+    {
+      "metric_id": "box_map50",
+      "reason": "no results.csv from a training run found in the project",
+      "required_inputs": [
+        "results.csv from an Ultralytics detection training run containing this metric"
+      ]
+    },
+    {
+      "metric_id": "training_convergence",
+      "reason": "no results.csv from a training run found in the project",
+      "required_inputs": [
+        "results.csv with at least max(min_epochs, window + 1) epochs of the primary metric"
+      ]
+    },
+    {
+      "metric_id": "data_sufficiency",
+      "reason": "no scaling_runs.yaml with runs at several data scales",
+      "required_inputs": [
+        "scaling_runs.yaml listing training runs at min_sizes (default 4) or more data scales, trained under identical conditions and evaluated on one fixed evaluation split"
+      ]
+    },
+    {
+      "metric_id": "gpu_memory_used",
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "required_inputs": [
+        "an NVIDIA GPU on the analysis host with nvidia-smi available"
+      ]
+    },
+    {
+      "metric_id": "gpu_compute_activity",
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "required_inputs": [
+        "an NVIDIA GPU on the analysis host with nvidia-smi available"
+      ]
+    },
+    {
+      "metric_id": "throughput",
+      "reason": "no throughput_measurements in inspector.yaml",
+      "required_inputs": [
+        "throughput_measurements in inspector.yaml (and throughput_baselines for a comparison)"
+      ]
+    },
+    {
+      "metric_id": "runtime_compatibility",
+      "reason": "no exact ultralytics or torch version declared in a lockfile, pinned requirements, or project virtualenv",
+      "required_inputs": [
+        "exact ultralytics or torch versions in uv.lock, poetry.lock, Pipfile.lock, or pinned requirements"
+      ]
+    }
+  ]
+}

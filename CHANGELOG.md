@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Diagnostic rules for evaluation records (PRD §10.12). Declare thresholds per metric under `diagnostics` in `evaluations.json`, in the metric's own unit; there are no defaults, and the YOLO convergence defaults are not reused. Every rule follows the metric's direction.
+  - `performance_degradation`: the last value of a series is worse than its best by more than `degradation_tolerance`.
+  - `still_improving`: the metric still improved by more than `delta` in the last `window` of steps, in the declared step unit.
+  - `train_val_gap`: train beats val by more than `train_val_gap`. It applies only to records of the same checkpoint, step, evaluator version, dataset, and conditions.
+  - `metric_relation`: top-1 vs macro-F1, mAP50 vs mAP50-95, and RMSE vs MAE. These give the fact and a way to check it, with no cause.
+
+  Results are in the evaluations section's new `diagnostics` list, with a reason and the needed input when a rule is not applied. Observed rules are also reported as observations. Metrics that a rule read reach the new support level `diagnose`. The report `schema_version` is now `0.8.0`; 0.7.0 and earlier reports still validate.
+
 ## [0.7.1] - 2026-12-07
 
 ### Fixed

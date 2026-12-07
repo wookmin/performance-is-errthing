@@ -48,8 +48,11 @@ Records from `evaluations.json`, one table per evaluation. Each metric shows its
 | `read` | The value and its source are shown. No baseline matched every condition, so there is no gap. |
 | `compare` | At least one baseline matched every condition, and the gap is shown. |
 | `none` | The value was refused (for example a ratio outside [0, 1] without a declared scale). The raw value is shown with the reason. |
+| `diagnose` | A diagnostic rule read this value: a series over steps, or a train and val pair. Its result is under "Diagnostics". |
 
-"Next level needs" lists the input that would raise the level. This version has no diagnoses for these records, so explain values and comparisons only. A gap is in the metric's unit: percentage points for ratios, and the target's own unit for `rmse` and `mae`. "(improved)" for `rmse` means the error went down; the gap itself stays negative. Relay the reasons listed under the table for `PARTIAL` and `NOT_COMPARABLE` rows.
+"Next level needs" lists the input that would raise the level.
+
+The "Diagnostics" list shows each rule's status. `observed` rules also appear under Observations. `not_observed` means the rule ran and its threshold was not crossed. `not_applied` gives the reason and the input it needs. The thresholds are the user's own declarations, so quote them with the result ("worse than the best by 3.0pp, tolerance 2.0pp"). `still_improving` not observed means the metric converged by the declared `delta`, not that training should stop. `metric_relation` has no possible causes by design; give only the fact and the suggested check. A gap is in the metric's unit: percentage points for ratios, and the target's own unit for `rmse` and `mae`. "(improved)" for `rmse` means the error went down; the gap itself stays negative. Relay the reasons listed under the table for `PARTIAL` and `NOT_COMPARABLE` rows.
 
 ## Environment best
 

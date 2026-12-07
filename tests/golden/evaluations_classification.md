@@ -38,8 +38,11 @@ Evaluator: torchmetrics 1.4.2 · Source: `outputs/eval_summary.json`
 | macro_f1 | 88.4% | MEASURED | read | — | N/A |
 
 - `top1_accuracy` vs `published-resnet50`: evaluator package differs (torchmetrics vs timm); split_hash is unknown for one side
-- `top1_accuracy` next level needs: task-specific diagnostic rules, which this version does not provide
-- `macro_f1` next level needs: a baseline in evaluations.json for macro_f1 with the same evaluator package and exact version, split_hash, and conditions (every condition either side declares)
+- `top1_accuracy` next level needs: the inputs a diagnostic rule needs (see diagnostics in evaluations.json and its results)
+- `macro_f1` next level needs: a baseline in evaluations.json for macro_f1 with the same evaluator package and exact version, split_hash, and conditions (every condition either side declares); relation_gap for macro_f1 under diagnostics in evaluations.json
+
+Diagnostics:
+- `metric_relation` · `macro_f1` · not_applied: no relation_gap is declared; needs relation_gap for macro_f1 under diagnostics in evaluations.json
 
 ## Training Progress
 

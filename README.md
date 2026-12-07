@@ -216,6 +216,8 @@ Records in `evaluations.json` describe one evaluation each: the model, split, sp
 
 Anything else needs a `custom.` definition. The last evaluation of a Detectron2 or MMDetection log is added as a record too, so it can be compared with your baselines.
 
+With thresholds you declare per metric under `diagnostics`, the report also diagnoses the records. It flags a series that ended worse than its best, a metric still improving in the last window of steps, and a train/val gap for one checkpoint. It also notes gaps between related metrics, such as top-1 vs macro-F1. Rules without a declared threshold are not applied; there are no default thresholds.
+
 ```
 | Metric        | Value                                                 | Level   | Baseline            | Comparability   |
 |---------------|-------------------------------------------------------|---------|---------------------|-----------------|

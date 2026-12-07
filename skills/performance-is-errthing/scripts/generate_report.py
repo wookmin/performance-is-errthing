@@ -342,7 +342,17 @@ def _evaluation_rows(evaluations: dict[str, Any]) -> list[str]:
     rows = []
     for record in evaluations["records"]:
         rows += _evaluation_record_rows(record)
-    return rows[:-1]
+    return rows[:-1] + _diagnostic_rows(evaluations.get("diagnostics", []))
+
+
+def _diagnostic_rows(diagnostics: list[dict[str, Any]]) -> list[str]:
+    if not diagnostics:
+        return []
+    rows = ["", "Diagnostics:"]
+    for d in diagnostics:
+        detail = d["fact"] if d["status"] != "not_applied" else f"{d['reason']}; needs {d['needs']}"
+        rows.append(f"- `{d['rule']}` · `{d['metric_id']}` · {d['status']}: {detail}")
+    return rows
 
 
 def saturation_bar(observed: float | None, saturation: float, asymptote: float) -> str:
@@ -517,7 +527,7 @@ def _observation_rows(observations: list[dict[str, Any]]) -> list[str]:
         rows += [
             f"### [{o['severity']}] {o['id']}",
             f"- Observed: {o['fact']}",
-            f"- Possible causes: {'; '.join(o['possible_causes'])}",
+            *([f"- Possible causes: {'; '.join(o['possible_causes'])}"] if o["possible_causes"] else []),
             f"- Verify by: {o['verification']}",
             "",
         ]

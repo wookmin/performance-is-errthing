@@ -100,6 +100,19 @@
         "value": 0.9209999999999999
       }
     ],
+    "diagnostics": [
+      {
+        "evaluation_ids": [
+          "flowers-resnet50-test"
+        ],
+        "fact": null,
+        "metric_id": "macro_f1",
+        "needs": "relation_gap for macro_f1 under diagnostics in evaluations.json",
+        "reason": "no relation_gap is declared",
+        "rule": "metric_relation",
+        "status": "not_applied"
+      }
+    ],
     "records": [
       {
         "conditions": {
@@ -151,7 +164,7 @@
             },
             "metric_id": "top1_accuracy",
             "next_level_inputs": [
-              "task-specific diagnostic rules, which this version does not provide"
+              "the inputs a diagnostic rule needs (see diagnostics in evaluations.json and its results)"
             ],
             "raw_scale": "percent",
             "raw_value": 91.3,
@@ -172,7 +185,8 @@
             },
             "metric_id": "macro_f1",
             "next_level_inputs": [
-              "a baseline in evaluations.json for macro_f1 with the same evaluator package and exact version, split_hash, and conditions (every condition either side declares)"
+              "a baseline in evaluations.json for macro_f1 with the same evaluator package and exact version, split_hash, and conditions (every condition either side declares)",
+              "relation_gap for macro_f1 under diagnostics in evaluations.json"
             ],
             "raw_scale": "percent",
             "raw_value": 88.4,
@@ -432,7 +446,7 @@
       ]
     }
   },
-  "schema_version": "0.7.0",
+  "schema_version": "0.8.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

@@ -25,7 +25,7 @@ The skill directory must stay self-contained: it is copied as-is when installed 
 | Layer | Modules | Rule |
 |---|---|---|
 | Common engine | `common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report` | No framework names (`ultralytics`, `results.csv`, `box_map`) and no imports of adapter or rule modules. `tests/test_adapter_separation.py` enforces this. |
-| Task rules | `metric_definitions`, `detection_rules` | Fixed metric definitions, each task's default metrics, and detection observations |
+| Task rules | `metric_definitions`, `detection_rules`, `evaluation_rules` | Fixed metric definitions, each task's default metrics, detection observations, and diagnostic rules for evaluation records |
 | Ultralytics adapter | `ultralytics_adapter`, `scan_project`, `analyze_training`, `analyze_scaling`, `analyze_dataset` | Reads YOLO runs, datasets, and scaling runs, and hands the engine plain values |
 | Detectron2 and MMDetection adapter | `framework_logs` | Detects the framework from the newest run file and reads the last COCO evaluation from `metrics.json` or `vis_data/scalars.json` |
 | Hardware | `profile_hardware` | Allowlisted system queries |

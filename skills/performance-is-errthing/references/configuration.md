@@ -143,6 +143,29 @@ An optional JSON file at the project root that records evaluation results direct
 - `evaluations` may be empty when you only declare baselines, for example to compare a baseline with the record read from a Detectron2 or MMDetection log. A value whose magnitude is above 1e12 is refused, because gaps between such values cannot be computed reliably.
 - The file has the same limits as the YAML inputs: at most 1 MB, at most 100 levels deep, and `NaN`, `Infinity`, and numbers too large to represent, such as `1e999`, are refused. Errors name the location in the file, never the value.
 
+### Diagnostic rules
+
+Declare thresholds under `diagnostics` to let the report diagnose your records. Each threshold is in the metric's own unit: [0, 1] for ratios, ms for latency, the target's unit for `rmse` and `mae`. A rule without its threshold is not applied, and there are no defaults.
+
+```json
+"diagnostics": [
+  {"metric_id": "top1_accuracy", "degradation_tolerance": 0.005, "train_val_gap": 0.05,
+   "convergence": {"window": 10, "unit": "epoch", "delta": 0.002}},
+  {"metric_id": "macro_f1", "relation_gap": 0.05}
+]
+```
+
+| Field | Rule | Needs |
+|---|---|---|
+| `degradation_tolerance` | `performance_degradation`: the last value is worse than the series' best by more than this | Records of one setup at 2 or more steps |
+| `convergence` | `still_improving`: in the last `window` (in `unit` steps), the metric still improved by more than `delta` | Records whose step unit is `unit`, 2 or more inside the window and 1 or more before it |
+| `train_val_gap` | `train_val_gap`: train is better than val by more than this | A train and a val record with the same checkpoint name (and hash), step, evaluator version, dataset, and conditions |
+| `relation_gap` | `metric_relation`: the gap to the pair's first metric exceeds this. Declare it on `macro_f1` (vs `top1_accuracy`), `box_map50_95` (vs `box_map50`), or `mae` (vs `rmse`) | Both metrics in one record |
+
+- A series is the records of one metric that share the model id and version, task, split, dataset and `split_hash`, evaluator version, conditions, `training_run`, and step unit. Put each evaluation point in its own record with a `step`.
+- "Better" follows the metric's direction, so for `rmse` a decrease is better.
+- `metric_relation` reports the fact and how to check it, without a cause.
+
 ### Comparing setups on a deployment device
 
 An optional `deployment` section in `evaluations.json` picks the best among measured setups that meet the deployment device's constraints. A complete file is in `examples/deployment/`.

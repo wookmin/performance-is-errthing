@@ -42,14 +42,14 @@ def test_engine_module_has_no_framework_names(module: str) -> None:
 def test_engine_module_imports_no_adapter(module: str) -> None:
     source = (SCRIPTS / module).read_text(encoding="utf-8")
     for adapter in ("scan_project", "analyze_training", "analyze_scaling", "ultralytics_adapter", "detection_rules",
-                    "framework_logs"):
+                    "framework_logs", "evaluation_rules"):
         assert f"import {adapter}" not in source and f"from {adapter} " not in source, f"{module} imports {adapter}"
 
 
 @pytest.mark.parametrize("golden", sorted(p.name for p in GOLDEN.glob("*.json")))
 def test_every_metric_carries_its_definition_with_the_same_unit(golden: str) -> None:
     report = json.loads((GOLDEN / golden).read_text(encoding="utf-8"))
-    assert report["schema_version"] == "0.7.0"
+    assert report["schema_version"] == "0.8.0"
     for entry in report["metrics"]:
         assert entry["definition"] == REPORT_DEFINITIONS[entry["metric_id"]]
         assert entry["definition"]["unit"] == entry["unit"], entry["metric_id"]
@@ -108,6 +108,15 @@ def test_0_6_0_reports_without_a_framework_still_validate() -> None:
     for path in paths:
         report = json.loads(path.read_text(encoding="utf-8"))
         assert "framework" not in report
+        assert schema_errors("report.schema.json", report) == [], path.name
+
+
+def test_0_7_0_reports_without_diagnostics_still_validate() -> None:
+    paths = sorted(FIXTURES.glob("report-0.7.0-*.json"))
+    assert paths
+    for path in paths:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        assert "diagnostics" not in report.get("evaluations", {})
         assert schema_errors("report.schema.json", report) == [], path.name
 
 

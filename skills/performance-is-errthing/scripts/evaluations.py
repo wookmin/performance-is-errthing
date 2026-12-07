@@ -20,7 +20,7 @@ EVALUATIONS_INPUTS = [
 NON_NEGATIVE_UNITS = {"ms", "fps", "GiB"}
 MAX_MAGNITUDE = 1e12
 GAP_UNITS = {"ratio": "pp", "ms": "ms", "fps": "fps", "GiB": "GiB", "unitless": "unitless"}
-DIAGNOSTICS_INPUT = "task-specific diagnostic rules, which this version does not provide"
+DIAGNOSTICS_INPUT = "the inputs a diagnostic rule needs (see diagnostics in evaluations.json and its results)"
 
 
 def _load(root: Path) -> dict[str, Any] | None:

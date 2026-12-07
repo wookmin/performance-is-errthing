@@ -5,7 +5,7 @@
 | 항목 | 내용 |
 |---|---|
 | 문서 버전 | 0.3.0 |
-| 대상 릴리스 | v0.7 |
+| 대상 릴리스 | v0.8 |
 | 최종 수정 | 2026-12-06 |
 | 상태 | Draft |
 
@@ -98,7 +98,8 @@ performance-is-errthing은 Claude Code Skill 형태의 읽기 전용 진단 도�
 | v0.5 | 배포 장치 제약 안에서의 환경 최선 ([9.9](#99-환경-최선-v05)) |
 | v0.6 | 기존 YOLO 분석을 Ultralytics 어댑터로 분리하고 `metrics`에 지표 정의를 통합 ([10.9](#109-구현-단계)의 3단계, breaking) |
 | v0.7 | Detectron2·MMDetection 3.x 학습 로그 어댑터와 프레임워크 감지 ([10.11](#1011-지원-프레임워크-v07), 5단계의 첫 연동) |
-| 향후 | COCO 형식 파서와 MMDetection 2.x 로그 ([10.9](#109-구현-단계)), 자세 추정(Pose), Raspberry Pi·Hailo 등 엣지 장치별 검증, 연구 근거 데이터베이스 확장 |
+| v0.8 | 평가 기록 진단 규칙: 성능 저하, 수렴, train/val 격차, 지표 관계 관찰 ([10.12](#1012-평가-기록-진단-규칙-v08), 6단계의 첫 범위) |
+| 향후 | COCO 형식 파서와 MMDetection 2.x 로그, 데이터 형식별 진단과 원인을 뒷받침하는 클래스별 지표·오차 분포 입력 ([10.9](#109-구현-단계)), 자세 추정(Pose), Raspberry Pi·Hailo 등 엣지 장치별 검증, 연구 근거 데이터베이스 확장 |
 
 v0.1 리포트는 연구 데이터베이스와 포화 규모 추정 없이 완결되어야 한다(MUST).
 
@@ -733,7 +734,7 @@ flowchart LR
 | 3. 기존 코드 분리 | 프로젝트 탐색과 `results.csv` 해석을 Ultralytics 어댑터로 이동 | 공통 엔진에 YOLO 열 이름이나 AP 기본값이 없음 | v0.6 |
 | 4. 범용성 검증 | 탐지·분류·회귀 예제를 공통 입력으로 처리 | [12.3](#123-v03)의 범용 입력 기준 충족 | v0.3 |
 | 5. 프레임워크 연동 | Detectron2·MMDetection 어댑터, COCO 형식 파서 | 실제 로그를 수작업 확인값과 대조하고 지원 버전 명시 | v0.7 (Detectron2·MMDetection 3.x 로그, [10.11](#1011-지원-프레임워크-v07)), COCO 파서는 향후 |
-| 6. 진단 확장 | 태스크별 데이터 검사·수렴·성능 저하 규칙 | 규칙마다 적용 조건·거절 조건·재현 테스트 | 향후 |
+| 6. 진단 확장 | 태스크별 데이터 검사·수렴·성능 저하 규칙 | 규칙마다 적용 조건·거절 조건·재현 테스트 | v0.8 (평가 기록의 시점 계열·train/val·지표 관계 규칙, [10.12](#1012-평가-기록-진단-규칙-v08)), 데이터 검사는 향후 |
 
 ### 10.10 검증 기준
 
@@ -742,7 +743,7 @@ v0.3에서 구현하는 2·4단계의 기준은 [12.3](#123-v03)에 있다. 이�
 | 범주 | 기준 |
 |---|---|
 | 회귀 | 3단계 후에도 v0.2 골든 fixture의 지표 값, 상태, 비교 가능성, 사유가 v0.2와 같다. 달라지는 것은 스키마 버전과 [10.4](#104-지표-정의와-단위)에서 추가된 필드뿐이다. |
-| 분리 | 공통 엔진 모듈(`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`)에 `ultralytics`, `results.csv`, `box_map` 문자열이 없고 어댑터·태스크 규칙 모듈을 import하지 않음을 테스트로 확인한다. 지표 정의와 태스크 기본 지표는 `metric_definitions`, 탐지 관찰 규칙은 `detection_rules`, YOLO 실행 해석은 `ultralytics_adapter`·`scan_project`·`analyze_training`·`analyze_scaling`, Detectron2·MMDetection 로그 해석과 프레임워크 감지는 `framework_logs`가 맡는다. |
+| 분리 | 공통 엔진 모듈(`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`)에 `ultralytics`, `results.csv`, `box_map` 문자열이 없고 어댑터·태스크 규칙 모듈을 import하지 않음을 테스트로 확인한다. 지표 정의와 태스크 기본 지표는 `metric_definitions`, 탐지 관찰 규칙은 `detection_rules`, YOLO 실행 해석은 `ultralytics_adapter`·`scan_project`·`analyze_training`·`analyze_scaling`, Detectron2·MMDetection 로그 해석과 프레임워크 감지는 `framework_logs`, 평가 기록 진단 규칙은 `evaluation_rules`가 맡는다. |
 | 포화 추정 범위 | `rmse` 등 검증되지 않은 지표로 포화 추정을 요청하면 `UNKNOWN`과 사유를 반환한다. |
 | 커버리지 | 테스트 커버리지 80% 이상 |
 
@@ -770,6 +771,41 @@ v0.3에서 구현하는 2·4단계의 기준은 [12.3](#123-v03)에 있다. 이�
 | MMDetection v3.0 RTMDet-tiny | 52행, 49번째 평가, `coco/bbox_mAP` 0.409 | `box_map50_95` 0.409 (`fraction`) | 41.1 |
 
 RTMDet-tiny의 표 값(41.1)은 같은 학습 로그의 마지막 평가(40.9)와 다르다. 리포트는 로그에 기록된 값을 낸다. 로그 형식은 2026-12-07 기준 각 저장소 `main` 브랜치의 JSONWriter·COCOEvaluator(Detectron2)와 LocalVisBackend·LoggerHook·CocoMetric(MMEngine·MMDetection) 소스로 확인했다.
+
+### 10.12 평가 기록 진단 규칙 (v0.8)
+
+6단계의 첫 범위로, 평가 기록의 시점 계열과 train·val 짝을 읽는 규칙을 둔다. 규칙은 태스크 규칙 모듈(`evaluation_rules`)에 있고 공통 엔진은 규칙을 알지 못한다. 규칙마다 적용 조건, 거절 조건, 재현 테스트를 갖춘다([10.6](#106-지원-수준)).
+
+**임계값.** 규칙의 임계값에는 기본값이 없다. 지표마다 단위와 규모가 다르므로 YOLO 수렴 판정의 기본값([6.6](#66-학습-수렴-판정))을 다른 지표에 쓰지 않는다(MUST NOT). 사용자는 `evaluations.json`의 `diagnostics`에 지표별로 임계값을 그 지표의 단위(비율형은 [0, 1], 지연은 ms 등)로 선언한다. 선언하지 않은 규칙은 적용하지 않고, 그 이유와 필요한 입력을 낸다.
+
+```json
+"diagnostics": [
+  {"metric_id": "top1_accuracy", "degradation_tolerance": 0.005, "train_val_gap": 0.05,
+   "convergence": {"window": 10, "unit": "epoch", "delta": 0.002}},
+  {"metric_id": "macro_f1", "relation_gap": 0.05}
+]
+```
+
+**계열.** 같은 지표를 가진 기록 중 모델 id·버전, 태스크, split, 데이터셋 id·`split_hash`, 평가기 패키지·버전, 조건, `training_run`, step 단위가 모두 같은 기록을 step 값 순서로 묶는다. step이 없거나 값이 `UNKNOWN`인 기록은 넣지 않는다. 같은 step이 둘 이상이면 어느 값인지 정할 수 없으므로 그 계열의 규칙을 적용하지 않는다. 모든 차이는 지표 단위이고, "나아짐"은 지표의 `direction`을 따른다(`lower_is_better`면 감소가 나아짐).
+
+| 규칙 | 적용 조건 | 관찰로 판정하는 경우 | 적용하지 않는 경우 |
+|---|---|---|---|
+| `performance_degradation` (WARNING) | 2점 이상인 계열, `degradation_tolerance` 선언 | 마지막 값이 계열의 최고값보다 tolerance를 넘게 나쁘다 | tolerance 없음, 2점 미만, step 중복 |
+| `still_improving` (INFO) | `convergence` 선언, 계열의 step 단위가 선언한 `unit`과 같음, 마지막 구간(마지막 step − `window` 초과 ~ 마지막 step)에 2점 이상, 그 이전에 1점 이상 | 구간 안 최고값이 구간 이전 최고값보다 `delta`를 넘게 나아졌거나, 구간 후반 평균이 전반 평균보다 `delta`를 넘게 나아졌다 ([6.6](#66-학습-수렴-판정)의 두 조건을 방향에 맞게 적용) | 선언 없음, 단위 불일치, 구간 안팎의 점 부족, step 중복 |
+| `train_val_gap` (WARNING) | `train_val_gap` 선언. train 기록과 val 기록이 같은 모델 id·버전·체크포인트 이름(해시가 있으면 해시까지), 같은 step, 같은 평가기 패키지와 정확한 버전, 같은 데이터셋 id, 같은 조건 | train 값이 val 값보다 `train_val_gap`을 넘게 낫다 | 선언 없음, 체크포인트 미기재 또는 다름, 평가기 버전 미상 또는 다름, step·조건·데이터셋 다름 |
+| `metric_relation` (INFO) | 한 기록에 짝 지표가 모두 측정됨, 아래 표의 두 번째 지표에 `relation_gap` 선언 | 차이가 `relation_gap`을 넘는다 | 선언 없음, 짝 중 하나가 없거나 `UNKNOWN` |
+
+| 짝 | 차이 | 확인 방법 |
+|---|---|---|
+| `top1_accuracy`, `macro_f1` | top-1 − macro-F1 | 클래스별 F1과 클래스별 표본 수 |
+| `box_map50`, `box_map50_95` | mAP50 − mAP50-95 | IoU 임계값별 AP |
+| `rmse`, `mae` | RMSE − MAE | 오차 분포와 큰 오차 표본 |
+
+- `metric_relation`은 관찰과 확인 방법만 내고 가능한 원인을 내지 않는다. 원인을 뒷받침할 클래스별 지표나 오차 분포가 입력으로 들어온 뒤에 원인을 추가한다.
+- `still_improving`이 아니면 마지막 구간에서 선언한 `delta` 기준으로 수렴한 것이다. 이는 선언한 임계값에 대한 판정이며 학습이 끝나야 한다는 뜻이 아니다.
+- 관찰로 판정한 규칙은 관측 사실 → 가능한 원인 → 확인 방법 형식의 관찰로도 낸다.
+
+**결과.** `evaluations` 섹션의 `diagnostics`에 규칙마다 `rule`, `metric_id`, 대상 `evaluation_ids`, `status`(`observed`, `not_observed`, `not_applied`), 사실, 적용하지 않은 이유를 기록한다. 규칙이 적용된(`observed` 또는 `not_observed`) 기록의 지표는 지원 수준이 `diagnose`가 된다. 이 결과를 담는 리포트는 `schema_version` 0.8.0이며, 0.7.0 이하 리포트도 계속 검증된다.
 
 ---
 
