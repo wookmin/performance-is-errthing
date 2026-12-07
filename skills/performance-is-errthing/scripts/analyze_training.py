@@ -239,6 +239,15 @@ def _overfitting(rows: list[Row], window: int) -> tuple[bool, int | None]:
     return rising, _epoch(rows[minimum], minimum)
 
 
+CONVERGENCE_DEFAULTS = {"min_epochs": 10, "window": 10, "delta": 0.002}
+
+
+def is_converged(rows: list[Row], primary: str, params: dict[str, Any] = CONVERGENCE_DEFAULTS) -> bool | None:
+    """The §6.6 verdict for one run's results, or None when it cannot be judged (too few epochs)."""
+    result = convergence_metric(rows, primary, params, "")
+    return None if result["status"] != "MEASURED" else result["value"] == "MET"
+
+
 def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], source: str) -> dict[str, Any]:
     window, delta, min_epochs = params["window"], params["delta"], params["min_epochs"]
     column = ACCURACY_COLUMNS[primary]

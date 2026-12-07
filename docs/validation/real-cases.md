@@ -1,0 +1,88 @@
+# Diagnostic rules on real cases
+
+Validation of the diagnostic rules, the leakage and comparison checks, and the saturation estimate on real training runs (PRD §12.6). Run on 2026-12-08 against the code at this commit. `tests/test_real_cases.py` keeps the results below from changing unnoticed, and `python3 tests/real_cases.py` prints the two tables in "Checked against later evaluations".
+
+## Cases
+
+| Group | Runs | Evaluations | Source |
+|---|---|---|---|
+| Detectron2 model zoo | Faster R-CNN R50 1x, R50 3x, R101 3x; RetinaNet R50 1x, R50 3x | 18–54 per run, every 5,000 iterations | Published `metrics.json` ([fixtures](../../tests/fixtures/cases/README.md)) |
+| MMDetection 3.x model zoo | RTMDet-tiny, -s, -m, -l (300 epochs); DINO 12 epochs; Conditional DETR 50 epochs | 12–50 per run | Published logs |
+| VOC scaling | yolo11n, 5 data scales × 2 seeds | 30 epochs each | The PRD §12.2 runs |
+| VOC end-to-end | yolo11n on a 555-image VOC subset with 5 val images copied from train | 5 epochs | A local project; its images are not redistributed |
+
+No case was built for these rules. Expected results come from an independent implementation of each rule's definition (in `tests/real_cases.py`, with no code shared with the tool) or from what is known about the case, such as the 5 injected duplicates.
+
+## 1. The tool computes what the rules define
+
+| Check | Cases | Agreement |
+|---|---|---|
+| Final `box_map50_95` from the log, with its scale (Detectron2 percent, MMDetection fraction) | 9 zoo logs | 9 of 9 equal the last evaluation line |
+| `performance_degradation` (tolerance 0.5pp) and `still_improving` (window 10 evaluations, delta 0.2pp) on the full log | 9 zoo logs | 18 of 18 verdicts |
+| `training_convergence` (PRD §6.6 defaults) | 10 VOC runs | 10 of 10 verdicts, all `NOT_MET` |
+| Saturation holdout (largest scale held out) | VOC, 10 runs | Predicted 52.71%, measured 52.36% (+0.35pp), inside the 90% interval; A∞ 54.8% (52.8–59.9%). Same as PRD §12.2 |
+
+## 2. Checked against later evaluations
+
+A verdict made in the middle of a run can be checked against the rest of the real log. Each run was cut after every evaluation, and the rule was applied to what came before the cut.
+
+**`still_improving`** says the metric is still improving when, in the last window, it improved on the earlier best or its later half improved on its earlier half by more than delta. It counts as right when the next window of the real log improved on the best so far by more than delta. Only cuts with a full window after them are counted.
+
+| Series | Evaluations | Best | Last | TP | FP | FN | TN | Missed at |
+|---|---|---|---|---|---|---|---|---|
+| d2_frcnn_r101_3x | 54 | 42.15% | 42.04% | 34 | 0 | 0 | 0 | — |
+| d2_frcnn_r50_3x | 54 | 40.22% | 40.22% | 31 | 3 | 0 | 0 | — |
+| d2_retina_r50_1x | 18 | 37.42% | 37.42% | 0 | 0 | 0 | 0 | — |
+| d2_retina_r50_3x | 54 | 38.73% | 38.68% | 29 | 3 | 2 | 0 | 204999, 209999 |
+| mm_cdetr_50e | 50 | 41.10% | 41.10% | 30 | 0 | 0 | 0 | — |
+| mm_dino_12e | 12 | 49.00% | 49.00% | 0 | 0 | 0 | 0 | — |
+| mm_rtmdet_l | 49 | 51.30% | 51.20% | 29 | 0 | 0 | 0 | — |
+| mm_rtmdet_m | 49 | 49.10% | 49.10% | 29 | 0 | 0 | 0 | — |
+| mm_rtmdet_s | 49 | 44.50% | 44.50% | 29 | 0 | 0 | 0 | — |
+| voc_p100_s0 | 30 | 52.33% | 52.33% | 10 | 0 | 0 | 0 | — |
+| voc_p100_s1 | 30 | 52.39% | 52.39% | 10 | 0 | 0 | 0 | — |
+| voc_p20_s0 | 30 | 44.74% | 44.73% | 10 | 0 | 0 | 0 | — |
+| voc_p20_s1 | 30 | 46.16% | 45.89% | 9 | 1 | 0 | 0 | — |
+| voc_p40_s0 | 30 | 49.41% | 49.31% | 10 | 0 | 0 | 0 | — |
+| voc_p40_s1 | 30 | 50.03% | 50.03% | 10 | 0 | 0 | 0 | — |
+| voc_p60_s0 | 30 | 50.68% | 50.68% | 9 | 1 | 0 | 0 | — |
+| voc_p60_s1 | 30 | 51.36% | 51.36% | 10 | 0 | 0 | 0 | — |
+| voc_p80_s0 | 30 | 52.26% | 52.26% | 10 | 0 | 0 | 0 | — |
+| voc_p80_s1 | 30 | 52.23% | 52.12% | 10 | 0 | 0 | 0 | — |
+
+In total, 309 true positives, 8 false positives, 2 misses, and no true negatives. Six false positives are Detectron2 cuts whose window held an earlier jump (1.2–3.7pp, one of them the learning-rate step at 210,000) followed by a plateau, so the window improved on the earlier best but the next window did not. The other two are VOC cuts at epoch 11, where the window's later half had recovered from the dip after the first epoch (+2.0 and +2.2pp) without reaching a new best. Both misses are in RetinaNet R50 3x at iterations 204,999 and 209,999. The metric had flattened, and the learning-rate step at 210,000 then raised it.
+
+**`performance_degradation`** flags a cut whose last value is worse than the best so far by more than the tolerance. It counts as recovered when a later evaluation of the real log reached that best again.
+
+| Tolerance | Cuts flagged | Later recovered | Runs whose last value is flagged |
+|---|---|---|---|
+| 0.2pp | 276 | 267 | 1 |
+| 0.5pp | 226 | 224 | 0 |
+| 1.0pp | 181 | 181 | 0 |
+
+Most flags in the VOC runs come from fine-tuning a pretrained model: the first epoch scores highest, the next epochs score lower, and the metric passes the first epoch only between epochs 17 and 22. At the end of training, no run is worse than its best by more than 0.27pp.
+
+## 3. Leakage and comparisons
+
+| Case | Expected | Report |
+|---|---|---|
+| VOC end-to-end with the 5 injected duplicates | `exact_duplicate` ERROR, 5 groups | ERROR, 5 groups |
+| The same project after removing them | No leakage finding | None |
+| The same project after removing them, run evaluated before | The run's recorded split differs from the current one | `validation_split_changed` observation |
+| Baseline from another Ultralytics version (8.3.40 vs 8.4.226) | Not compared | `PARTIAL`, "evaluator version differs" |
+| Baseline with the same evaluator, split, and imgsz | Compared | `SAME_CONDITIONS`, +34.3pp |
+
+## Changes made from these results
+
+- **Saturation, unconverged runs.** The saturation section listed a run as possibly unconverged only when its best epoch was its last epoch. That listed 6 of the 10 VOC runs, while the convergence window (PRD §6.6) finds all 10 still improving. For example, `p20_s1` peaked at epoch 28 and still rose 2.2pp over its last 10 epochs. A run is now listed when either is true, so the two parts of the report agree.
+- **`performance_degradation`, possible causes.** The causes named only overfitting and a late schedule change. On real logs, almost every drop before the end of training recovered. The first cause is now a temporary dip that later evaluations may recover from, which is likely if training had not finished. The check starts by asking whether training had finished.
+
+## What this does not show
+
+- **Degradation at the end of training.** No real run ended degraded, so `performance_degradation` was never checked on a real true positive. The public logs come from published configurations, which do not overfit.
+- **Correct convergence verdicts.** No cut gave a correct "not improving" verdict, and the two cuts that gave one were wrong because a learning-rate step came next. A converged verdict says only that the metric did not improve by delta in the window under the schedule so far.
+- **`train_val_gap` and `metric_relation`.** None of these logs records train-split evaluations, per-IoU AP, per-class metrics, or error distributions, so these two rules have no real case.
+- **COCO annotation checks.** No real COCO annotation file was used. The checks are tested on built files only.
+- **Saturation.** Checked on one dataset and one model: VOC2007 with yolo11n, holding out one scale. Its accuracy on other data is unknown.
+- **Comparison across frameworks.** Detectron2 and MMDetection both compute box AP with pycocotools, but their logs name different evaluator packages, so their values are `NOT_COMPARABLE`. This refuses a comparison that may be valid; it never shows a gap that is not.
+- **Run-to-run noise.** The two VOC seeds differ by up to 1.4pp at the same data scale (20%: 44.7% vs 46.2%). A degradation tolerance or a baseline gap smaller than that can come from the seed alone.

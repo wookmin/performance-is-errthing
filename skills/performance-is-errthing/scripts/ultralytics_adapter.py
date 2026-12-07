@@ -10,6 +10,7 @@ from analyze_dataset import DatasetAnalysis, analyze_dataset
 from analyze_scaling import SAFE_FIELD_NAME, SCALING_FILE, analyze_scaling, read_scaling_run
 from analyze_training import (
     ACCURACY_COLUMNS,
+    CONVERGENCE_DEFAULTS,
     TRAINING_PROGRESS_INPUTS,
     accuracy_metrics,
     accuracy_range_error,
@@ -90,7 +91,6 @@ def observed_run(scan: ProjectScan, scaling: ScalingAnalysis) -> tuple[dict[str,
     return _observed(scan, scaling.curve)
 
 
-CONVERGENCE_DEFAULTS = {"min_epochs": 10, "window": 10, "delta": 0.002}
 
 
 def _dataset(scan: ProjectScan) -> DatasetAnalysis:
@@ -153,7 +153,7 @@ class UltralyticsResult:
 def inspect_ultralytics(root: Path, results_csv: Path | None = None) -> UltralyticsResult:
     scan = scan_project(root, results_csv)
     config = metric_config(scan.config, scan.config_path, scan.root)
-    scaling = analyze_scaling(scan.root)
+    scaling = analyze_scaling(scan.root, convergence={**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})})
     training_metrics, training_bar = _training(scan, config["primary_metric"])
     return UltralyticsResult(
         root=scan.root,

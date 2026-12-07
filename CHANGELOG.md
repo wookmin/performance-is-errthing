@@ -20,6 +20,15 @@ All notable changes to this project are documented here. The format follows [Kee
 - Report evaluation records list their `evidence`, and diagnostic results carry `evidence` and `cause`.
 - `data_profile.format` is `yolo` or `coco`. The report `schema_version` is now `0.10.0`; 0.9.0 and earlier reports still validate.
 
+### Changed
+
+- The data saturation warning lists a run as possibly unconverged when its best epoch is its last, or when the training convergence verdict (window and delta, PRD §6.6) is not met. On the real VOC scaling runs, the first test alone missed 4 of the 10 runs that were still rising.
+- `performance_degradation` names a temporary dip that later evaluations may recover from as its first possible cause, and its check asks first whether training had finished.
+
+### Validation
+
+- The diagnostic rules were checked on real cases: 9 published Detectron2 and MMDetection logs and the 10 VOC scaling runs, with every verdict compared with an independent implementation of the rules and with the evaluations that came after it in the real log. See `docs/validation/real-cases.md`.
+
 ### Fixed
 
 - `--run` or `run` naming a directory: a run file in it that resolves outside the project or to a protected file is refused before it is read. Before, its first line was read to detect the framework.

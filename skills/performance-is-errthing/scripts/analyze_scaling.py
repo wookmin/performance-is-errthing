@@ -8,7 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from analyze_dataset import DatasetRefused, train_split
-from analyze_training import ACCURACY_COLUMNS, accuracy_range_error, read_results_csv
+from analyze_training import (
+    ACCURACY_COLUMNS,
+    CONVERGENCE_DEFAULTS,
+    accuracy_range_error,
+    is_converged,
+    read_results_csv,
+)
 from common import ConfigError, contained_file, load_yaml, schema_errors, sha256_lines, unknown
 from scaling_fit import (
     ScalingAnalysis,
@@ -66,7 +72,8 @@ def _run_file(root: Path, relative: str, name: str, results: str) -> Path:
     return path
 
 
-def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str) -> ScalingRun:
+def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
+                     convergence: dict[str, Any] = CONVERGENCE_DEFAULTS) -> ScalingRun:
     results = entry["results"]
     csv_path = _run_file(root, results, "results.csv", results)
     args_path = _run_file(root, str(Path(results).parent / "args.yaml"), "args.yaml", results)
@@ -95,7 +102,7 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str) -> Scali
                       split_hash=entry["split_hash"],
                       evaluator=(evaluator["package"], evaluator["version"]) if evaluator else None,
                       missing=tuple(k for k in REQUIRED_FIELDS if args.get(k) is None),
-                      conditions=conditions)
+                      conditions=conditions, converged=is_converged(rows, metric_id, convergence))
 
 
 def _epoch(rows: list[dict[str, float | None]], index: int) -> int:
@@ -160,7 +167,8 @@ def _check_comparable(runs: list[ScalingRun]) -> None:
         seen[key] = run.results
 
 
-def analyze_scaling(root: Path, relative: str = SCALING_FILE) -> ScalingAnalysis:
+def analyze_scaling(root: Path, relative: str = SCALING_FILE,
+                    convergence: dict[str, Any] = CONVERGENCE_DEFAULTS) -> ScalingAnalysis:
     """The saturation estimate from a scaling_runs.yaml-format file; run paths in it are relative to the project."""
     root = Path(root).resolve()
     config = _load_config(root, relative)
@@ -175,7 +183,7 @@ def analyze_scaling(root: Path, relative: str = SCALING_FILE) -> ScalingAnalysis
                 "unsupported_metric", f"{config['metric_id']} is not a validated ratio accuracy metric; the saturation "
                 f"estimate applies only to {', '.join(ACCURACY_COLUMNS)}")
         for entry in config["runs"]:
-            runs.append(read_scaling_run(root, entry, config["metric_id"]))
+            runs.append(read_scaling_run(root, entry, config["metric_id"], convergence))
         _check_comparable(runs)
         return _estimate(config, runs)
     except ScalingUnavailable as unavailable:

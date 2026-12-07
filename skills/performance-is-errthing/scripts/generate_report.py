@@ -256,7 +256,8 @@ def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> lis
     else:
         rows.append(f"- Holdout: not run ({scaling['holdout_unavailable']})")
     if scaling["unconverged_runs"]:
-        rows.append(f"- **WARNING** best epoch is the last epoch in {len(scaling['unconverged_runs'])} run(s); their "
+        rows.append(f"- **WARNING** {len(scaling['unconverged_runs'])} run(s) had not converged (best epoch is the last "
+                    "epoch, or the metric still improved in the last convergence window); their "
                     f"accuracy may still have been rising, which may distort D*: {', '.join(scaling['unconverged_runs'])}")
     return rows
 

@@ -425,7 +425,7 @@ runs:
 
 - Intervals come from a residual bootstrap (400 resamples, fixed seed, residuals inflated by $\sqrt{n/(n-3)}$), reported as 90% percentile intervals. The output is deterministic.
 - With `min_sizes` + 1 or more scales, the largest scale is held out, predicted from the rest, and the error (pp) and the coverage of the 90% prediction interval are reported ([12.2](#122-v02)).
-- Runs whose best epoch is their last epoch are listed as possibly unconverged. Their accuracy may be underestimated, which can distort $D^*$ in either direction depending on which scales are unconverged.
+- Runs whose best epoch is their last epoch, or whose [6.6](#66-training-convergence) convergence verdict (with the `convergence` parameters in `inspector.yaml`) is not met, are listed as possibly unconverged: a run can peak before its last epoch and still be rising over its last window ([12.6](#126-real-cases)). With too few epochs for the verdict, only the best-epoch test applies. Their accuracy may be underestimated, which can distort $D^*$ in either direction depending on which scales are unconverged.
 - When `target_value` is set, the report says whether the best observed run and $A_\infty$ reach it.
 
 ---
@@ -930,7 +930,7 @@ To support a cause for `metric_relation`, an evaluation record may carry breakdo
 | Error predicting 5,011 images with it held out | +0.42pp | +0.35pp (predicted 52.71%, measured mean 52.36%) |
 | 90% prediction interval coverage | 1/1 | 2/2 |
 
-Limits: in 6 of the 10 runs the best epoch was the last, so longer training could raise their accuracy (the report flags this). This is one dataset and one held-out scale; it does not establish accuracy in general.
+Limits: in 6 of the 10 runs the best epoch was the last, and by the convergence verdict ([6.6](#66-training-convergence)) none of the 10 had converged, so longer training could raise their accuracy (the report flags this). This is one dataset and one held-out scale; it does not establish accuracy in general.
 
 ### 12.3 v0.3
 
@@ -981,6 +981,21 @@ Limits: in 6 of the 10 runs the best epoch was the last, so longer training coul
 | Compatibility | Without `deployment`, the report equals v0.4 apart from the new section, and reports at 0.4.0 or earlier validate against the new schema. |
 | Security | A `scaling_runs` path outside the project is rejected without echoing the input. |
 | Coverage | Test coverage of at least 80% |
+
+### 12.6 Real Cases
+
+The diagnostic rules, the leakage and comparison checks, and the saturation estimate were checked on real training runs (2026-12-08). Details are in [docs/validation/real-cases.md](validation/real-cases.md), and `tests/test_real_cases.py` keeps the results from changing unnoticed.
+
+| Category | Cases | Result |
+|---|---|---|
+| Implementation | 9 published model zoo logs (4 Detectron2, 5 MMDetection), 10 VOC runs | The final value (9/9), `performance_degradation` and `still_improving` (18/18), and `training_convergence` (10/10) equal an independent implementation of the rules |
+| Against later evaluations | The 19 series above, cut after every evaluation, with each verdict compared with the rest of the real log | `still_improving`: 309 true positives, 8 false positives, 2 misses (before a learning-rate step). All 181 drops of more than 1pp before the end of training later recovered |
+| Leakage and comparison | A VOC subset with 5 val duplicates injected | `exact_duplicate` with 5 groups; after removal none, with `validation_split_changed`; a baseline from another evaluator version is `PARTIAL` |
+| Saturation | 10 VOC runs | Holdout error +0.35pp, inside the 90% interval (as in [12.2](#122-v02)) |
+
+Two changes follow from the results. The saturation estimate lists a run as possibly unconverged when its best epoch is its last or when the [6.6](#66-training-convergence) verdict is not met (6 → 10 of the VOC runs). The first possible cause of `performance_degradation` is a temporary dip that later evaluations may recover from.
+
+Limits: there is no real run that degraded at the end of training, no train-split evaluation, no per-class or per-IoU evidence, and no real COCO annotation file. So a real true positive of `performance_degradation`, `train_val_gap`, `metric_relation`, and the COCO checks are not shown on real cases. Saturation is checked on one dataset and one model.
 
 ---
 

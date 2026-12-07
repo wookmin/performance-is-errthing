@@ -62,6 +62,7 @@ class ScalingRun:
     evaluator: tuple[str, str] | None
     missing: tuple[str, ...]
     conditions: dict[str, Any]
+    converged: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -244,7 +245,7 @@ def _base_details(config: dict[str, Any], runs: list[ScalingRun]) -> dict[str, A
         ],
         "distinct_scales": len({r.images for r in runs}),
         "max_observed_images": max((r.images for r in runs), default=None),
-        "unconverged_runs": [r.results for r in runs if r.best_epoch == r.last_epoch],
+        "unconverged_runs": [r.results for r in runs if r.best_epoch == r.last_epoch or r.converged is False],
         "decline": None,
         "fit": None,
         "d_star_out_of_range": None,

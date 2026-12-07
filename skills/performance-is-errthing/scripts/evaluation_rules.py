@@ -339,9 +339,12 @@ def _relation_rules(records: list[dict[str, Any]], values: dict, definitions: di
 
 OBSERVATIONS = {
     "performance_degradation": ("WARNING", [
+        ("the last evaluation is a temporary dip, from evaluation noise or a high learning-rate phase, and later "
+        "evaluations may recover; this is likely if training had not finished"),
         "the model kept training past its best point and started to overfit",
         "the learning-rate schedule or another training setting changed late in training",
-    ], "evaluate the checkpoint at the best step and the last one on the same split, and compare their training curves"),
+    ], ("check whether training had finished; if it had, evaluate the checkpoint at the best step and the last one on "
+       "the same split, and compare their training curves")),
     "still_improving": ("INFO", [
         "training stopped while the metric was still improving by more than the declared delta",
     ], "continue training from the last checkpoint and check whether the metric keeps improving"),

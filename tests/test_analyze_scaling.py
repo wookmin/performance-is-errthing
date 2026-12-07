@@ -232,6 +232,19 @@ class TestEstimate:
         rising = project.add_run(200, curve=[0.3, 0.35, power_law(200)])
         assert project.analyze().details["unconverged_runs"] == [rising]
 
+    def test_run_still_rising_in_its_last_window_is_unconverged(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:-1])
+        top = power_law(200)
+        curve = [top - 0.05 + 0.004 * i for i in range(12)] + [top, top - 0.001]
+        rising = project.add_run(200, curve=curve)
+        assert project.analyze().details["unconverged_runs"] == [rising]
+
+    def test_flat_last_window_is_converged_even_with_few_epochs_before(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:-1])
+        top = power_law(200)
+        project.add_run(200, curve=[top - 0.1] + [top] + [top - 0.001] * 10)
+        assert project.analyze().details["unconverged_runs"] == []
+
 
 class TestHoldout:
     def test_largest_scale_is_predicted_from_the_rest(self, scaling_project) -> None:

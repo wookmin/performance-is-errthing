@@ -78,6 +78,8 @@ class TestDegradation:
         result = _one(report, "performance_degradation")
         assert result["status"] == "observed"
         assert result["evaluation_ids"] == ["e5", "e10", "e15"]
+        causes = _observation(report, "performance_degradation")["possible_causes"]
+        assert "temporary dip" in causes[0] and "later evaluations" in causes[0]
         assert "epoch 15" in result["fact"] and "epoch 10" in result["fact"] and "3.0pp" in result["fact"]
         assert _observation(report, "performance_degradation")["severity"] == "WARNING"
         assert _levels(report) == {"diagnose"}
