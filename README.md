@@ -217,7 +217,7 @@ Records in `evaluations.json` describe one evaluation each: the model, split, sp
 
 Anything else needs a `custom.` definition. To write a record with its evidence, run `scripts/record_evaluation.py` right after the evaluation. It prints a record with the evaluation set's hash, the checkpoint's sha256, the exact evaluator version, and the conditions, and it writes nothing into your project. Every evaluation in a Detectron2 or MMDetection log is added as a record too, so the diagnostic rules can read the log as a series and the last evaluation can be compared with your baselines.
 
-With thresholds you declare per metric under `diagnostics`, the report also diagnoses the records. It flags a series that ended worse than its best, a metric still improving in the last window of steps, and a train/val gap for one checkpoint. It also notes gaps between related metrics, such as top-1 vs macro-F1. Rules without a declared threshold are not applied; there are no default thresholds.
+With thresholds you declare per metric under `diagnostics`, the report also diagnoses the records. It flags a series that ended worse than its best, a metric still improving in the last window of steps, and a train/val gap for one checkpoint. It also notes gaps between related metrics, such as top-1 vs macro-F1. Add per-class F1, a confusion matrix, AP by IoU threshold, or the absolute-error distribution to a record as `evidence`, and the report gives the gap's cause, after checking that the evidence agrees with the recorded metrics. Rules without a declared threshold are not applied; there are no default thresholds.
 
 ```
 | Metric        | Value                                                 | Level   | Baseline            | Comparability   |

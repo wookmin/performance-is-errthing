@@ -99,8 +99,8 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 | v0.6 | Separate the YOLO analysis into an Ultralytics adapter and unify metric definitions into `metrics` (stage 3 in [10.9](#109-implementation-stages), breaking) |
 | v0.7 | Detectron2 and MMDetection 3.x training-log adapters and framework detection ([10.11](#1011-supported-frameworks-v07), the first stage-5 integration) |
 | v0.8 | Diagnostic rules for evaluation records: degradation, convergence, train/val gap, and metric-relation observations ([10.12](#1012-diagnostic-rules-for-evaluation-records-v08), the first stage-6 scope) |
-| v0.10 | COCO data checks: image-annotation links, class distribution, invalid boxes, and duplicates across splits ([10.13](#1013-coco-data-checks-v010)) |
-| Future | MMDetection 2.x logs, classification data checks, and per-class metric and error-distribution inputs that can support causes ([10.9](#109-implementation-stages)), pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
+| v0.10 | COCO data checks: image-annotation links, class distribution, invalid boxes, and duplicates across splits ([10.13](#1013-coco-data-checks-v010)). Per-class F1, confusion matrices, AP by IoU, and error distributions as diagnostic evidence for the causes of metric relations ([10.14](#1014-diagnostic-evidence-v010)) |
+| Future | MMDetection 2.x logs, classification data checks ([10.9](#109-implementation-stages)), pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
 
 The v0.1 report MUST be complete without the research database or saturation estimation.
 
@@ -740,7 +740,7 @@ Every metric value is recorded with its definition.
 | 3. Separate existing code | Move project discovery and `results.csv` parsing into an Ultralytics adapter | The shared engine contains no YOLO column names or AP defaults | v0.6 |
 | 4. Validate generality | Process detection, classification, and regression examples through the shared input | The general input criteria in [12.3](#123-v03) are met | v0.3 |
 | 5. Framework integrations | Detectron2 and MMDetection adapters, COCO format parser | Real logs are checked against hand-verified values and supported versions are stated | v0.7 (Detectron2 and MMDetection 3.x logs, [10.11](#1011-supported-frameworks-v07)); COCO parser in v0.10 ([10.13](#1013-coco-data-checks-v010)) |
-| 6. More diagnostics | Task-specific data checks, convergence, and regression rules | Each rule has applicability conditions, refusal conditions, and a reproduction test | v0.8 (series, train/val, and metric-relation rules for evaluation records, [10.12](#1012-diagnostic-rules-for-evaluation-records-v08)); data checks later |
+| 6. More diagnostics | Task-specific data checks, convergence, and regression rules | Each rule has applicability conditions, refusal conditions, and a reproduction test | v0.8 (series, train/val, and metric-relation rules for evaluation records, [10.12](#1012-diagnostic-rules-for-evaluation-records-v08)); v0.10 (diagnostic evidence for the causes of metric relations, [10.14](#1014-diagnostic-evidence-v010)); classification data checks later |
 
 ### 10.10 Acceptance Criteria
 
@@ -749,7 +749,7 @@ The criteria for stages 2 and 4, delivered in v0.3, are in [12.3](#123-v03). The
 | Category | Criterion |
 |---|---|
 | Regression | After stage 3, metric values, statuses, comparability, and reasons for the v0.2 golden fixtures still match v0.2. Only the schema version and the fields added in [10.4](#104-metric-definitions-and-units) differ. |
-| Separation | A test confirms that the shared engine modules (`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`) contain no `ultralytics`, `results.csv`, or `box_map` strings and import no adapter or task-rule module. Metric definitions and task defaults live in `metric_definitions`, detection observations in `detection_rules`, YOLO run interpretation in `ultralytics_adapter`, `scan_project`, `analyze_training`, and `analyze_scaling`, Detectron2 and MMDetection log reading and framework detection in `framework_logs`, and diagnostic rules for evaluation records in `evaluation_rules`. |
+| Separation | A test confirms that the shared engine modules (`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`) contain no `ultralytics`, `results.csv`, or `box_map` strings and import no adapter or task-rule module. Metric definitions and task defaults live in `metric_definitions`, detection observations in `detection_rules`, YOLO run interpretation in `ultralytics_adapter`, `scan_project`, `analyze_training`, and `analyze_scaling`, Detectron2 and MMDetection log reading and framework detection in `framework_logs`, diagnostic rules for evaluation records in `evaluation_rules`, and diagnostic evidence in `diagnostic_evidence`. |
 | Saturation scope | A saturation estimate requested for an unvalidated metric such as `rmse` returns `UNKNOWN` with a reason. |
 | Coverage | Test coverage of 80% or more |
 
@@ -807,7 +807,7 @@ The first stage-6 scope adds rules that read series of evaluation records over t
 | `box_map50`, `box_map50_95` | mAP50 − mAP50-95 | AP at each IoU threshold |
 | `rmse`, `mae` | RMSE − MAE | The error distribution and the samples with the largest errors |
 
-- `metric_relation` gives the observation and a way to verify it, with no possible causes. Causes will be added once per-class metrics or an error distribution can be supplied as input.
+- `metric_relation` gives a possible cause only when the record carries evidence for the pair that agrees with the recorded metrics ([10.14](#1014-diagnostic-evidence-v010)). Without it, it gives the observation and a way to verify it.
 - When `still_improving` is not observed, the series converged in its last window by the declared `delta`. This is a verdict against the declared threshold, not a statement that training should stop.
 - An observed rule is also reported as an observation in the fact → possible causes → how to verify form.
 
@@ -840,6 +840,41 @@ coco:
 - Check results go to `data_profile.checks` with a count and up to 10 examples, and are also reported as observations in the fact → possible causes → how to verify form.
 - An annotation file that is missing, outside the project, over 512 MiB, not JSON, or whose `images` or `categories` entries lack the required fields makes the data profile `null` with a reason. The reason never quotes the file. A file without `annotations`, such as a test split, is read as having none.
 - Ultralytics projects still read their YOLO dataset YAML and do not use `coco`.
+
+### 10.14 Diagnostic Evidence (v0.10)
+
+To support a cause for `metric_relation`, an evaluation record may carry breakdowns from the same evaluation under `evidence` (optional). A task-rules module (`diagnostic_evidence`) reads them; the common engine only copies the kinds of evidence into the report.
+
+| Evidence | Task | Content | Pair |
+|---|---|---|---|
+| `per_class` | Classification | Each class's name, sample count (`support`), and F1 (optional `raw_scale`) | `top1_accuracy`, `macro_f1` |
+| `confusion_matrix` | Classification | `labels` and a square `counts` (rows: true, columns: predicted) | `top1_accuracy`, `macro_f1` |
+| `ap_by_iou` | Detection | AP at IoU thresholds from 0.50 to 0.95, 0.50 required (optional `raw_scale`) | `box_map50`, `box_map50_95` |
+| `abs_error` | Regression | Sample count, absolute-error p50, p90, p99, and max, and up to 20 samples with the largest errors | `rmse`, `mae` |
+
+```json
+"evidence": {
+  "per_class": {"classes": [{"name": "rose", "support": 900, "f1": 0.94}, {"name": "moon orchid", "support": 40, "f1": 0.786}]}
+}
+```
+
+**Validation.** Evidence is refused (exit code 2) when its kind does not fit the record's task, a class name, label, or IoU threshold repeats, a confusion matrix is not square with one row and column per label, there are no samples, an F1 or AP is outside [0, 1] after its scale, the quantiles decrease from p50 to max, or a largest error is above max. Errors give the location, never the value.
+
+**Agreement with the recorded metrics.** Nothing proves the evidence comes from the same evaluation, so it is checked against the recorded metrics. When it does not agree, the evidence summary says so and no cause is given.
+
+| Pair | Check (tolerance) |
+|---|---|
+| Classification | The mean per-class F1 equals `macro_f1`; with a confusion matrix, its accuracy equals `top1_accuracy` (0.5pp) |
+| Detection | The AP at IoU 0.50 equals `box_map50`; with all 10 thresholds, their mean equals `box_map50_95` (0.5pp) |
+| Regression | `mae` and `rmse` are at most max, and the squared largest errors sum to at most count × RMSE² (1%) |
+
+**Causes.** Only an observed `metric_relation` gets a cause. Causes are stated from values computed from the evidence, with no new thresholds.
+
+- Classification: the support-weighted F1 splits the gap in two. When weighted F1 − macro-F1 (the effect of class sizes) is at least top-1 − weighted F1, the cause is that classes with low F1 have few samples. Otherwise, some classes are predicted for samples of other classes, which lowers their F1. The three classes with the lowest F1 and their sample counts are listed, and with a confusion matrix, the most confused pairs and the classes predicted more often than they occur.
+- Detection: the AP at each IoU and the largest fall between adjacent thresholds are listed, and the cause is that objects are found at IoU 0.50 but boxes are not tightly placed.
+- Regression: RMSE² − MAE² is stated as the variance of the absolute errors. With the largest errors, the cause is their share of the squared error; without them, how many times the median p99 is.
+
+**Report.** An evaluation record lists its kinds of evidence under `evidence`, and a diagnostic result carries `evidence` (the summary) and `cause` (from 0.10.0; `null` for the other rules and without evidence). A `metric_relation` with a cause raises its metric's support level to `diagnose`, and the observation carries the cause. An observed gap without a cause names the evidence as the input for the next level. `record_evaluation.py --evidence FILE` checks an evidence JSON by the same rules and attaches it to the record.
 
 ---
 

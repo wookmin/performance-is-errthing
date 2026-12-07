@@ -330,7 +330,8 @@ def _evaluation_record_rows(record: dict[str, Any]) -> list[str]:
         f"### `{record['evaluation_id']}` · {record['task']} · {record['model']['id']} · {record['split']} split{step}",
         "",
         (f"Evaluator: {record['evaluator']['package']} {record['evaluator']['version'] or '(version unknown)'} · "
-        f"Source: {_evaluation_source(record['source'])}"),
+        f"Source: {_evaluation_source(record['source'])}"
+        + (f" · Evidence: {', '.join(record['evidence'])}" if record.get("evidence") else "")),
         "",
         "| Metric | Value | Status | Level | Baseline | Comparability |",
         "|---|---|---|---|---|---|",
@@ -389,6 +390,10 @@ def _diagnostic_rows(diagnostics: list[dict[str, Any]]) -> list[str]:
     for d in diagnostics:
         detail = d["fact"] if d["status"] != "not_applied" else f"{d['reason']}; needs {d['needs']}"
         rows.append(f"- `{d['rule']}` · `{d['metric_id']}` · {d['status']}: {detail}")
+        if d.get("evidence"):
+            rows.append(f"  - Evidence: {d['evidence']}")
+        if d.get("cause"):
+            rows.append(f"  - Possible cause: {d['cause']}")
     return rows
 
 

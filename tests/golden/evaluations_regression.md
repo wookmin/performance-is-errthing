@@ -29,22 +29,23 @@ Framework: Ultralytics YOLO.
 
 ### `housing-gbm-val` · regression · housing-gbm · val split · iteration 1200
 
-Evaluator: scikit-learn 1.5.2 · Source: declared in evaluations.json
+Evaluator: scikit-learn 1.5.2 · Source: declared in evaluations.json · Evidence: abs_error
 
 | Metric | Value | Status | Level | Baseline | Comparability |
 |---|---|---|---|---|---|
 | rmse | current 31.8, baseline 35.2, gap −3.4 (improved) | MEASURED | compare | linear-baseline | SAME_CONDITIONS |
-| mae | 21.4 | MEASURED | read | — | N/A |
+| mae | 21.4 | MEASURED | diagnose | — | N/A |
 
 - `rmse` next level needs: the inputs a diagnostic rule needs (see diagnostics in evaluations.json and its results); degradation_tolerance for rmse under diagnostics in evaluations.json; convergence for rmse under diagnostics in evaluations.json
-- `mae` next level needs: a baseline in evaluations.json for mae with the same evaluator package and exact version, split_hash, and conditions (every condition either side declares); degradation_tolerance for mae under diagnostics in evaluations.json; convergence for mae under diagnostics in evaluations.json; relation_gap for mae under diagnostics in evaluations.json
 
 Diagnostics:
 - `performance_degradation` · `mae` · not_applied: no degradation_tolerance is declared; needs degradation_tolerance for mae under diagnostics in evaluations.json
 - `still_improving` · `mae` · not_applied: no convergence is declared; needs convergence for mae under diagnostics in evaluations.json
 - `performance_degradation` · `rmse` · not_applied: no degradation_tolerance is declared; needs degradation_tolerance for rmse under diagnostics in evaluations.json
 - `still_improving` · `rmse` · not_applied: no convergence is declared; needs convergence for rmse under diagnostics in evaluations.json
-- `metric_relation` · `mae` · not_applied: no relation_gap is declared; needs relation_gap for mae under diagnostics in evaluations.json
+- `metric_relation` · `mae` · observed: rmse 31.8 unitless and mae 21.4 unitless in housing-gbm-val: RMSE − MAE = 10.4 unitless (relation_gap 5 unitless)
+  - Evidence: absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 310; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 310, listing-0932 280, listing-1785 250, listing-3310 230, listing-0057 205
+  - Possible cause: a few samples have large errors: the 5 largest errors (0.2% of samples) make up 16.4% of the squared error
 
 ## Training Progress
 
@@ -68,7 +69,11 @@ Convergence: UNKNOWN (no results.csv from a training run found in the project)
 
 ## Observations
 
-No rule-based observations.
+### [INFO] metric_relation
+- Observed: rmse 31.8 unitless and mae 21.4 unitless in housing-gbm-val: RMSE − MAE = 10.4 unitless (relation_gap 5 unitless). Evidence: absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 310; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 310, listing-0932 280, listing-1785 250, listing-3310 230, listing-0057 205
+- Possible causes: a few samples have large errors: the 5 largest errors (0.2% of samples) make up 16.4% of the squared error
+- Verify by: check the error distribution and the samples with the largest errors
+
 ## Not Computed
 
 - `box_map50_95`: no results.csv from a training run found in the project. Needs: results.csv from an Ultralytics detection training run containing this metric

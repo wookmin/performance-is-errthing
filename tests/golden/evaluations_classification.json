@@ -102,15 +102,17 @@
     ],
     "diagnostics": [
       {
+        "cause": "classes with low F1 have few samples: macro-F1 counts every class equally while top-1 counts every sample; weighted by class size, F1 is 94.0% instead of 88.4%",
         "evaluation_ids": [
           "flowers-resnet50-test"
         ],
-        "fact": null,
+        "evidence": "per-class F1 from the per-class list averages to 88.4% (recorded macro_f1 88.4%); support-weighted F1 is 94.0%. Lowest F1: moon orchid 78.6% (40 samples), bird of paradise 86.0% (60 samples), rose 94.0% (900 samples)",
+        "fact": "top1_accuracy 91.3% and macro_f1 88.4% in flowers-resnet50-test: top-1 − macro-F1 = 2.9pp (relation_gap 2.0pp)",
         "metric_id": "macro_f1",
-        "needs": "relation_gap for macro_f1 under diagnostics in evaluations.json",
-        "reason": "no relation_gap is declared",
+        "needs": null,
+        "reason": null,
         "rule": "metric_relation",
-        "status": "not_applied"
+        "status": "observed"
       }
     ],
     "records": [
@@ -129,6 +131,9 @@
           "package": "torchmetrics",
           "version": "1.4.2"
         },
+        "evidence": [
+          "per_class"
+        ],
         "metrics": [
           {
             "comparisons": [
@@ -184,15 +189,12 @@
               "unit": "ratio"
             },
             "metric_id": "macro_f1",
-            "next_level_inputs": [
-              "a baseline in evaluations.json for macro_f1 with the same evaluator package and exact version, split_hash, and conditions (every condition either side declares)",
-              "relation_gap for macro_f1 under diagnostics in evaluations.json"
-            ],
+            "next_level_inputs": [],
             "raw_scale": "percent",
             "raw_value": 88.4,
             "reason": null,
             "status": "MEASURED",
-            "support_level": "read",
+            "support_level": "diagnose",
             "value": 0.884
           }
         ],
@@ -430,7 +432,20 @@
     "High memory utilization does not by itself indicate good performance.",
     "Gaps are reported in percentage points (accuracy) or fps (throughput) and only when evaluation conditions match. They are never expressed as a ratio of the baseline."
   ],
-  "observations": [],
+  "observations": [
+    {
+      "evidence": [
+        "flowers-resnet50-test"
+      ],
+      "fact": "top1_accuracy 91.3% and macro_f1 88.4% in flowers-resnet50-test: top-1 − macro-F1 = 2.9pp (relation_gap 2.0pp). Evidence: per-class F1 from the per-class list averages to 88.4% (recorded macro_f1 88.4%); support-weighted F1 is 94.0%. Lowest F1: moon orchid 78.6% (40 samples), bird of paradise 86.0% (60 samples), rose 94.0% (900 samples)",
+      "id": "metric_relation",
+      "possible_causes": [
+        "classes with low F1 have few samples: macro-F1 counts every class equally while top-1 counts every sample; weighted by class size, F1 is 94.0% instead of 88.4%"
+      ],
+      "severity": "INFO",
+      "verification": "check per-class F1 and per-class sample counts"
+    }
+  ],
   "progress": {
     "saturation": {
       "reason": "no scaling_runs.yaml with runs at several data scales",

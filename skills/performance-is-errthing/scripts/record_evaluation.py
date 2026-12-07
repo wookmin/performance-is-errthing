@@ -19,7 +19,17 @@ from pathlib import Path
 from typing import Any
 
 from analyze_dataset import DatasetRefused, split_hash
-from common import ConfigError, contained_file, is_exact_version, relpath, schema_errors, sha256_file, sha256_lines
+from common import (
+    ConfigError,
+    contained_file,
+    is_exact_version,
+    load_json,
+    relpath,
+    schema_errors,
+    sha256_file,
+    sha256_lines,
+)
+from diagnostic_evidence import check_evidence
 from evaluations import EVALUATIONS_FILE, normalize
 from metric_definitions import STANDARD_DEFINITIONS
 from scan_project import find_package_version
@@ -154,6 +164,21 @@ def _source(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     return {"kind": "FILE", "path": relpath(args.source, root)} | ({"method": args.method} if args.method else {})
 
 
+def _evidence(path: Path | None, notes: list[str]) -> dict[str, Any]:
+    if path is None:
+        notes.append("no --evidence was given, so metric_relation can report a gap but not its cause")
+        return {}
+    if not path.is_file():
+        raise ConfigError("--evidence is not a file")
+    try:
+        content = load_json(path)
+    except ValueError as error:
+        raise ConfigError(f"--evidence: {error}") from error
+    if not isinstance(content, dict):
+        raise ConfigError("--evidence must hold a JSON object")
+    return {"evidence": content}
+
+
 def _step(args: argparse.Namespace) -> dict[str, Any] | None:
     if (args.step is None) != (args.step_unit is None):
         raise ConfigError("--step and --step-unit must be given together")
@@ -177,10 +202,12 @@ def build_record(args: argparse.Namespace, notes: list[str]) -> dict[str, Any]:
         "conditions": _conditions(args.condition),
         "metrics": metrics,
         "source": _source(args, root),
+        **_evidence(args.evidence, notes),
     }
     errors = schema_errors("evaluations.schema.json", {"version": 1, "evaluations": [record]})
     if errors:
         raise ConfigError("the record is invalid:\n  " + "\n  ".join(errors))
+    check_evidence([record], "the record")
     return record
 
 
@@ -210,6 +237,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--metric", action="append", required=True, help="METRIC_ID=VALUE[:fraction|percent]")
     parser.add_argument("--source", type=Path, help="the evaluation output file inside the project")
     parser.add_argument("--method", help="how the values were taken from the source")
+    parser.add_argument("--evidence", type=Path,
+                        help="JSON file with per_class, confusion_matrix, ap_by_iou, or abs_error from this evaluation")
     return parser.parse_args(argv)
 
 

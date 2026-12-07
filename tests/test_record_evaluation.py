@@ -192,3 +192,39 @@ class TestRefusals:
         _, record, err = _run(capsys, tmp_path, *BASE, "--metric", "custom.recall_at_5=0.8")
         assert record is not None and record["metrics"][-1] == {"metric_id": "custom.recall_at_5", "raw_value": 0.8}
         assert "metric_definitions" in err
+
+
+EVIDENCE = {"per_class": {"classes": [{"name": "rose", "support": 500, "f1": 0.95},
+                                      {"name": "orchid", "support": 20, "f1": 0.52}]}}
+
+
+class TestEvidence:
+
+    def _file(self, root: Path, content: object) -> Path:
+        path = root / "out" / "evidence.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(content))
+        return path
+
+    def test_evidence_file_is_attached(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+        path = self._file(tmp_path, EVIDENCE)
+        code, record, _ = _run(capsys, tmp_path, *BASE, "--evidence", str(path))
+        assert code == 0 and record is not None and record["evidence"] == EVIDENCE
+
+    def test_without_evidence_a_note_names_it(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+        _, record, err = _run(capsys, tmp_path, *BASE)
+        assert record is not None and "evidence" not in record and "--evidence" in err
+
+    @pytest.mark.parametrize("content, fragment", [
+        ({"ap_by_iou": {"values": [{"iou": 0.5, "ap": 0.7}, {"iou": 0.75, "ap": 0.5}]}}, "detection"),
+        ({"per_class": {"classes": []}}, "invalid"),
+        ([1, 2], "--evidence"),
+    ])
+    def test_invalid_evidence_exits_2(self, tmp_path: Path, capsys: pytest.CaptureFixture, content: object,
+                                      fragment: str) -> None:
+        code, _, err = _run(capsys, tmp_path, *BASE, "--evidence", str(self._file(tmp_path, content)))
+        assert code == 2 and fragment in err
+
+    def test_missing_evidence_file_exits_2(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+        code, _, err = _run(capsys, tmp_path, *BASE, "--evidence", "missing.json")
+        assert code == 2 and "--evidence" in err

@@ -229,6 +229,7 @@
           "package": "ultralytics",
           "version": "8.4.226"
         },
+        "evidence": [],
         "metrics": [
           {
             "comparisons": [],
@@ -289,6 +290,7 @@
           "package": "hailortcli",
           "version": "4.20.0"
         },
+        "evidence": [],
         "metrics": [
           {
             "comparisons": [],
@@ -373,6 +375,7 @@
           "package": "ultralytics",
           "version": "8.4.226"
         },
+        "evidence": [],
         "metrics": [
           {
             "comparisons": [],
@@ -433,6 +436,7 @@
           "package": "hailortcli",
           "version": "4.20.0"
         },
+        "evidence": [],
         "metrics": [
           {
             "comparisons": [],
@@ -517,6 +521,7 @@
           "package": "ultralytics",
           "version": "8.4.226"
         },
+        "evidence": [],
         "metrics": [
           {
             "comparisons": [],
@@ -577,6 +582,7 @@
           "package": "hailortcli",
           "version": "4.20.0"
         },
+        "evidence": [],
         "metrics": [
           {
             "comparisons": [],
@@ -661,6 +667,7 @@
           "package": "ultralytics",
           "version": "8.4.226"
         },
+        "evidence": [],
         "metrics": [
           {
             "comparisons": [],

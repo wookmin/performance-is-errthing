@@ -214,6 +214,7 @@ python3 scripts/record_evaluation.py --project . \
 | Checkpoint | `--checkpoint` | Its file name and `sha256`. |
 | Input specification and other conditions | `--condition NAME=VALUE` | `true`/`false` become booleans, numbers become numbers, anything else stays text. |
 | Evaluation point | `--step` with `--step-unit` | One record per point, so the diagnostic rules can read the series. |
+| Diagnostic evidence | `--evidence FILE` | A JSON object with `per_class`, `confusion_matrix`, `ap_by_iou`, or `abs_error` (see "Diagnostic evidence"). |
 
 - Metric values are checked as `evaluations.json` checks them: a ratio outside [0, 1] needs `:percent`, and an unknown metric must be a `custom.` metric defined in `evaluations.json`.
 - Missing evidence is not an error. The record then has `null` there, and a note says which comparisons and diagnostics will not apply.
@@ -244,7 +245,34 @@ Declare thresholds under `diagnostics` to let the report diagnose your records. 
 - For `train_val_gap`, a checkpoint without `sha256` must come with the same `training_run` on both records.
 - `metric_relation` reads only the last step of a series.
 - "Better" follows the metric's direction, so for `rmse` a decrease is better.
-- `metric_relation` reports the fact and how to check it, without a cause.
+- `metric_relation` reports the fact and how to check it. It gives a cause only with diagnostic evidence on the record.
+
+### Diagnostic evidence
+
+To let `metric_relation` say why a gap appears, add an optional `evidence` object to the record, with breakdowns from the same evaluation. `examples/classification/` and `examples/regression/` show it.
+
+| Evidence | Task | Fields | Explains |
+|---|---|---|---|
+| `per_class` | classification | `classes`: `name`, `support` (sample count), `f1`; optional `raw_scale` | top-1 − macro-F1 |
+| `confusion_matrix` | classification | `labels`, and `counts` with one row per true class and one column per predicted class | top-1 − macro-F1 |
+| `ap_by_iou` | detection | `values`: `iou` (0.50–0.95, 0.50 required), `ap`; optional `raw_scale` | mAP50 − mAP50-95 |
+| `abs_error` | regression | `count`, `quantiles` (`p50`, `p90`, `p99`, `max`, in the target's unit), optional `largest` (up to 20 `sample`, `abs_error`) | RMSE − MAE |
+
+```json
+"evidence": {
+  "abs_error": {
+    "count": 2000,
+    "quantiles": {"p50": 15.2, "p90": 44.0, "p99": 120.5, "max": 310.0},
+    "largest": [{"sample": "listing-4471", "abs_error": 310.0}, {"sample": "listing-0932", "abs_error": 280.0}]
+  }
+}
+```
+
+- Evidence is checked against the record's metrics: the mean per-class F1 against `macro_f1`, a confusion matrix's accuracy against `top1_accuracy`, the AP at IoU 0.50 against `box_map50`, and with all ten thresholds their mean against `box_map50_95` (each within 0.5pp). For regression, `mae` and `rmse` must not exceed `max`, and the squared largest errors must not exceed `count` × RMSE². Evidence that does not agree is reported as such, and no cause is given.
+- A cause is given only when the gap is observed, that is above the declared `relation_gap`. It is computed from the evidence, with no other thresholds: the support-weighted F1, the largest fall in AP between adjacent IoU thresholds, and the largest errors' share of the squared error.
+- A confusion matrix is used instead of `per_class` when both are given. Classes with neither samples nor predictions are left out.
+- Evidence of another task's kind, repeated class names, labels, or IoU thresholds, a matrix that is not square, no samples, an F1 or AP above 1 after its scale, decreasing quantiles, or a largest error above `max` is refused.
+- `record_evaluation.py --evidence FILE` attaches an evidence JSON object and checks it by the same rules.
 
 ### Comparing setups on a deployment device
 

@@ -1,0 +1,203 @@
+"""Diagnostic evidence on evaluation records: per-class F1 and sample counts, a confusion matrix, AP at each IoU
+threshold, and the absolute-error distribution. With evidence that agrees with the recorded metrics, metric_relation
+gives a cause; without it, or with evidence that disagrees, it gives none."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from common import ConfigError
+from generate_report import render_markdown
+from test_evaluation_rules import _levels, _observation, _one, _rec, _report
+
+F1_GAP = [{"metric_id": "macro_f1", "relation_gap": 0.05}]
+MAP_GAP = [{"metric_id": "box_map50_95", "relation_gap": 0.1}]
+ERROR_GAP = [{"metric_id": "mae", "relation_gap": 1.0}]
+IOUS = [round(0.5 + 0.05 * i, 2) for i in range(10)]
+AP = [0.70, 0.66, 0.62, 0.57, 0.51, 0.45, 0.37, 0.28, 0.20, 0.14]
+QUANTILES = {"p50": 0.8, "p90": 1.9, "p99": 9.5, "max": 40.0}
+
+
+def _with(record: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
+    return {**record, "evidence": evidence}
+
+
+def _classes(*rows: tuple[str, int, float], scale: str | None = None) -> dict[str, Any]:
+    per_class: dict[str, Any] = {"classes": [{"name": n, "support": s, "f1": f} for n, s, f in rows]}
+    return {"per_class": per_class | ({"raw_scale": scale} if scale else {})}
+
+
+IMBALANCED = _classes(("rose", 500, 0.95), ("tulip", 400, 0.93), ("orchid", 20, 0.52))
+
+
+def _classification(evidence: dict[str, Any] | None, top1: float = 0.91, macro: float = 0.80) -> dict[str, Any]:
+    record = _rec("a", {"top1_accuracy": top1, "macro_f1": macro})
+    return _with(record, evidence) if evidence else record
+
+
+def _detection(evidence: dict[str, Any], map50: float = 0.70, map50_95: float = 0.45) -> dict[str, Any]:
+    return _with(_rec("d", {"box_map50": map50, "box_map50_95": map50_95}, task="detection"), evidence)
+
+
+def _regression(evidence: dict[str, Any], rmse: float = 3.2, mae: float = 1.1) -> dict[str, Any]:
+    return _with(_rec("r", {"rmse": rmse, "mae": mae}, task="regression", conditions={}), evidence)
+
+
+def _ap(values: list[float] = AP, ious: list[float] = IOUS) -> dict[str, Any]:
+    return {"ap_by_iou": {"values": [{"iou": i, "ap": v} for i, v in zip(ious, values)]}}
+
+
+def _errors(**extra: Any) -> dict[str, Any]:
+    return {"abs_error": {"count": 1000, "quantiles": dict(QUANTILES), **extra}}
+
+
+def _metric(report: dict, metric_id: str) -> dict:
+    return next(m for r in report["evaluations"]["records"] for m in r["metrics"] if m["metric_id"] == metric_id)
+
+
+class TestClassification:
+    def test_low_f1_in_small_classes_is_the_cause(self, tmp_path: Path) -> None:
+        report = _report(tmp_path, [_classification(IMBALANCED)], F1_GAP)
+        result = _one(report, "metric_relation")
+        assert result["status"] == "observed"
+        assert "orchid 52.0% (20 samples)" in result["evidence"]
+        assert "support-weighted F1" in result["evidence"]
+        assert "few samples" in result["cause"]
+        assert _observation(report, "metric_relation")["possible_causes"] == [result["cause"]]
+        assert _metric(report, "macro_f1")["support_level"] == "diagnose"
+
+    def test_confusion_matrix_names_the_classes_that_absorb_others(self, tmp_path: Path) -> None:
+        matrix = {"labels": ["cat", "dog", "fox"], "counts": [[60, 0, 40], [0, 100, 0], [0, 0, 100]]}
+        record = _classification({"confusion_matrix": matrix}, top1=0.8667, macro=0.8611)
+        result = _one(_report(tmp_path, [record], [{"metric_id": "macro_f1", "relation_gap": 0.002}]),
+                      "metric_relation")
+        assert result["status"] == "observed"
+        assert "cat → fox 40" in result["evidence"]
+        assert "predicted for samples of other classes" in result["cause"] and "fox" in result["cause"]
+
+    def test_confusion_matrix_is_preferred_over_per_class(self, tmp_path: Path) -> None:
+        matrix = {"labels": ["cat", "dog", "fox"], "counts": [[60, 0, 40], [0, 100, 0], [0, 0, 100]]}
+        evidence = {"confusion_matrix": matrix, **_classes(("cat", 1, 0.1), ("dog", 1, 0.1))}
+        record = _classification(evidence, top1=0.8667, macro=0.8611)
+        result = _one(_report(tmp_path, [record], [{"metric_id": "macro_f1", "relation_gap": 0.002}]),
+                      "metric_relation")
+        assert "confusion matrix" in result["evidence"] and result["cause"]
+
+    def test_percent_scale_is_applied(self, tmp_path: Path) -> None:
+        evidence = _classes(("rose", 500, 95.0), ("tulip", 400, 93.0), ("orchid", 20, 52.0), scale="percent")
+        assert _one(_report(tmp_path, [_classification(evidence)], F1_GAP), "metric_relation")["cause"]
+
+    def test_evidence_that_disagrees_gives_no_cause(self, tmp_path: Path) -> None:
+        evidence = _classes(("rose", 500, 0.75), ("tulip", 400, 0.73), ("orchid", 20, 0.62))
+        report = _report(tmp_path, [_classification(evidence)], F1_GAP)
+        result = _one(report, "metric_relation")
+        assert result["cause"] is None and "does not match" in result["evidence"]
+        assert _observation(report, "metric_relation")["possible_causes"] == []
+        assert "diagnose" not in _levels(report)
+
+    def test_without_evidence_the_input_is_named(self, tmp_path: Path) -> None:
+        report = _report(tmp_path, [_classification(None)], F1_GAP)
+        result = _one(report, "metric_relation")
+        assert result["evidence"] is None and result["cause"] is None
+        assert any("per_class" in n for n in _metric(report, "macro_f1")["next_level_inputs"])
+
+    def test_gap_within_the_threshold_gives_no_cause(self, tmp_path: Path) -> None:
+        evidence = _classes(("rose", 500, 0.92), ("tulip", 400, 0.90), ("orchid", 20, 0.88))
+        result = _one(_report(tmp_path, [_classification(evidence, top1=0.91, macro=0.90)], F1_GAP),
+                      "metric_relation")
+        assert result["status"] == "not_observed" and result["cause"] is None and result["evidence"]
+
+
+class TestDetection:
+    def test_largest_fall_between_thresholds_is_named(self, tmp_path: Path) -> None:
+        report = _report(tmp_path, [_detection(_ap())], MAP_GAP)
+        result = _one(report, "metric_relation")
+        assert result["status"] == "observed"
+        assert "IoU 0.80 and 0.85" in result["evidence"] and "mean of 10 thresholds 45.0%" in result["evidence"]
+        assert "not tightly" in result["cause"]
+        assert _metric(report, "box_map50_95")["support_level"] == "diagnose"
+
+    def test_partial_thresholds_check_only_ap50(self, tmp_path: Path) -> None:
+        result = _one(_report(tmp_path, [_detection(_ap([0.70, 0.45, 0.10], [0.5, 0.75, 0.95]))], MAP_GAP),
+                      "metric_relation")
+        assert result["cause"] and "mean of" not in result["evidence"]
+
+    def test_ap50_that_disagrees_gives_no_cause(self, tmp_path: Path) -> None:
+        result = _one(_report(tmp_path, [_detection(_ap(), map50=0.80)], MAP_GAP), "metric_relation")
+        assert result["cause"] is None and "does not match" in result["evidence"]
+
+
+class TestRegression:
+    def test_share_of_squared_error_from_the_largest_errors(self, tmp_path: Path) -> None:
+        largest = [{"sample": f"s{i}", "abs_error": e} for i, e in enumerate([40.0, 35.0, 30.0, 25.0, 20.0])]
+        report = _report(tmp_path, [_regression(_errors(largest=largest))], ERROR_GAP)
+        result = _one(report, "metric_relation")
+        assert "variance" in result["evidence"] and "p99 9.5" in result["evidence"]
+        assert "5 largest errors (0.5% of samples)" in result["cause"] and "46.4%" in result["cause"]
+        assert "s0" in result["evidence"]
+
+    def test_without_largest_the_tail_is_described(self, tmp_path: Path) -> None:
+        result = _one(_report(tmp_path, [_regression(_errors())], ERROR_GAP), "metric_relation")
+        assert "11.9×" in result["cause"]
+
+    def test_share_above_all_of_the_squared_error_disagrees(self, tmp_path: Path) -> None:
+        largest = [{"sample": "s0", "abs_error": 40.0}]
+        evidence = {"abs_error": {"count": 10, "quantiles": dict(QUANTILES), "largest": largest}}
+        result = _one(_report(tmp_path, [_regression(evidence)], ERROR_GAP), "metric_relation")
+        assert result["cause"] is None and "does not match" in result["evidence"]
+
+
+class TestRefusals:
+    @pytest.mark.parametrize("record, fragment", [
+        (_regression(IMBALANCED), "classification"),
+        (_classification(_ap()), "detection"),
+        (_classification({"confusion_matrix": {"labels": ["a", "b"], "counts": [[1, 2]]}}), "square"),
+        (_classification({"confusion_matrix": {"labels": ["a", "b"], "counts": [[0, 0], [0, 0]]}}), "no samples"),
+        (_classification(_classes(("a", 1, 0.5), ("a", 2, 0.5))), "duplicate"),
+        (_classification(_classes(("a", 1, 50.0), ("b", 2, 0.5))), "[0, 1]"),
+        (_detection(_ap([0.4, 0.3], [0.75, 0.9])), "IoU 0.50"),
+        (_detection(_ap([0.7, 0.6], [0.5, 0.5])), "repeats"),
+        (_regression({"abs_error": {"count": 10, "quantiles": {**QUANTILES, "p90": 0.1}}}), "nondecreasing"),
+        (_regression(_errors(largest=[{"sample": "s", "abs_error": 41.0}])), "max"),
+        (_classification(_classes(("a", 0, 0.5), ("b", 0, 0.5))), "no samples"),
+        (_classification({"confusion_matrix": {"labels": ["a", "a"], "counts": [[1, 0], [0, 1]]}}), "duplicate"),
+        (_detection(_ap([70.0, 45.0], [0.5, 0.75])), "[0, 1]"),
+        (_regression({"abs_error": {"count": 1, "quantiles": QUANTILES,
+                                    "largest": [{"sample": "a", "abs_error": 1.0}, {"sample": "b", "abs_error": 2.0}]}}),
+         "count"),
+    ])
+    def test_invalid_evidence_is_refused(self, tmp_path: Path, record: dict, fragment: str) -> None:
+        with pytest.raises(ConfigError, match=fragment.replace("[", r"\[").replace("]", r"\]")):
+            _report(tmp_path, [record], F1_GAP)
+
+    def test_errors_never_echo_values(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigError) as error:
+            _report(tmp_path, [_classification(_classes(("secret-class", 1, 0.5), ("secret-class", 2, 0.5)))])
+        assert "secret-class" not in str(error.value)
+
+    def test_empty_evidence_fails_the_schema(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigError, match="invalid"):
+            _report(tmp_path, [_classification({"unknown": {}})])
+
+
+class TestReport:
+    def test_record_lists_its_evidence(self, tmp_path: Path) -> None:
+        report = _report(tmp_path, [_classification(IMBALANCED)], F1_GAP)
+        assert report["evaluations"]["records"][0]["evidence"] == ["per_class"]
+        markdown = render_markdown(report)
+        assert "Evidence: per_class" in markdown
+        assert "Possible cause:" in markdown
+
+    def test_other_rules_carry_no_cause(self, tmp_path: Path) -> None:
+        records = [_rec("e5", {"top1_accuracy": 0.8}, 5), _rec("e10", {"top1_accuracy": 0.7}, 10)]
+        report = _report(tmp_path, records, [{"metric_id": "top1_accuracy", "degradation_tolerance": 0.01}])
+        result = _one(report, "performance_degradation")
+        assert result["evidence"] is None and result["cause"] is None
+
+    def test_record_without_evidence_lists_none(self, tmp_path: Path) -> None:
+        report = _report(tmp_path, [_classification(None)])
+        assert report["evaluations"]["records"][0]["evidence"] == []
+        assert json.dumps(report)

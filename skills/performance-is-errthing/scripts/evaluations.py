@@ -251,6 +251,7 @@ def _record(record: dict[str, Any], definitions: dict[str, Any], baselines: list
         "evaluator": record["evaluator"],
         "conditions": record.get("conditions", {}),
         "source": record["source"],
+        "evidence": list(record.get("evidence", {})),
         "metrics": [_metric(record, item, definitions[item["metric_id"]], baselines) for item in record["metrics"]],
     }
 

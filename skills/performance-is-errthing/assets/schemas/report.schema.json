@@ -47,6 +47,20 @@
       "then": { "properties": { "framework": { "required": ["selected_by"] } } }
     },
     {
+      "description": "From 0.10.0 every evaluation record lists its diagnostic evidence and every diagnostic result carries evidence and cause (PRD §10.14); earlier reports predate them.",
+      "if": { "properties": { "schema_version": { "const": "0.10.0" }, "evaluations": { "required": ["records"] } }, "required": ["evaluations"] },
+      "then": {
+        "properties": {
+          "evaluations": {
+            "properties": {
+              "records": { "items": { "required": ["evidence"] } },
+              "diagnostics": { "items": { "required": ["evidence", "cause"] } }
+            }
+          }
+        }
+      }
+    },
+    {
       "description": "From 0.10.0 a data profile names its format (YOLO or COCO); earlier reports predate it.",
       "if": { "properties": { "schema_version": { "const": "0.10.0" }, "data_profile": { "type": "object" } }, "required": ["data_profile"] },
       "then": { "properties": { "data_profile": { "required": ["format"] } } }
@@ -502,11 +516,27 @@
         "status": { "enum": ["observed", "not_observed", "not_applied"] },
         "fact": { "type": ["string", "null"] },
         "reason": { "type": ["string", "null"] },
-        "needs": { "type": ["string", "null"] }
+        "needs": { "type": ["string", "null"] },
+        "evidence": { "type": ["string", "null"], "description": "What the record's evidence shows for metric_relation (PRD §10.14); null for the other rules and without evidence." },
+        "cause": { "type": ["string", "null"], "description": "The cause the evidence supports. Only an observed metric_relation whose evidence agrees with the recorded metrics has one." }
       },
       "if": { "properties": { "status": { "const": "not_applied" } } },
-      "then": { "properties": { "fact": { "type": "null" }, "reason": { "type": "string" }, "needs": { "type": "string" } } },
-      "else": { "properties": { "fact": { "type": "string" }, "reason": { "type": "null" }, "needs": { "type": "null" } } }
+      "then": { "properties": { "fact": { "type": "null" }, "reason": { "type": "string" }, "needs": { "type": "string" }, "evidence": { "type": "null" }, "cause": { "type": "null" } } },
+      "else": {
+        "properties": { "fact": { "type": "string" }, "reason": { "type": "null" }, "needs": { "type": "null" } },
+        "if": { "properties": { "status": { "const": "not_observed" } } },
+        "then": { "properties": { "cause": { "type": "null" } } }
+      },
+      "allOf": [
+        {
+          "if": { "not": { "properties": { "rule": { "const": "metric_relation" } } } },
+          "then": { "properties": { "evidence": { "type": "null" }, "cause": { "type": "null" } } }
+        },
+        {
+          "if": { "required": ["cause"], "properties": { "cause": { "type": "string" } } },
+          "then": { "required": ["evidence"], "properties": { "evidence": { "type": "string" } } }
+        }
+      ]
     },
     "evaluation_record": {
       "type": "object",
@@ -525,6 +555,12 @@
         "evaluator": { "$ref": "evaluations.schema.json#/$defs/evaluator" },
         "conditions": { "$ref": "evaluations.schema.json#/$defs/conditions" },
         "source": { "$ref": "evaluations.schema.json#/$defs/source" },
+        "evidence": {
+          "type": "array",
+          "description": "The kinds of diagnostic evidence the record carries (PRD §10.14).",
+          "uniqueItems": true,
+          "items": { "enum": ["per_class", "confusion_matrix", "ap_by_iou", "abs_error"] }
+        },
         "metrics": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/evaluation_metric" } }
       }
     },

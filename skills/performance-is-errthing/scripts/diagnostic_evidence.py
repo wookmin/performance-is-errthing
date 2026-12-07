@@ -1,0 +1,208 @@
+"""Task rules: diagnostic evidence on evaluation records and the causes it supports (PRD §10.14).
+
+Evidence is a breakdown from the same evaluation: per-class F1 and sample counts or a confusion matrix
+(classification), AP at each IoU threshold (detection), or the absolute-error distribution (regression). A cause is
+given only when the evidence agrees with the recorded metrics.
+"""
+
+from __future__ import annotations
+
+import statistics
+from collections import Counter
+from typing import Any
+
+from common import ConfigError
+
+EVIDENCE_TASKS = {
+    "per_class": "classification",
+    "confusion_matrix": "classification",
+    "ap_by_iou": "detection",
+    "abs_error": "regression",
+}
+RELATION_EVIDENCE = {
+    "macro_f1": ("confusion_matrix", "per_class"),
+    "box_map50_95": ("ap_by_iou",),
+    "mae": ("abs_error",),
+}
+EVIDENCE_NEEDS = {
+    "macro_f1": "per_class (F1 and sample count of each class) or confusion_matrix under evidence on the record",
+    "box_map50_95": "ap_by_iou (AP at each IoU threshold, including 0.50) under evidence on the record",
+    "mae": "abs_error (count, p50/p90/p99/max, and the largest errors) under evidence on the record",
+}
+RATIO_TOLERANCE = 0.005
+RELATIVE_TOLERANCE = 0.01
+COCO_IOUS = tuple(round(0.5 + 0.05 * i, 2) for i in range(10))
+LISTED = 3
+MISMATCH = "; this does not match the recorded metrics, so no cause is given"
+
+
+def _pct(value: float) -> str:
+    return f"{100 * value:.1f}%"
+
+
+def _pp(value: float) -> str:
+    return f"{100 * value:.1f}pp"
+
+
+def _num(value: float) -> str:
+    return f"{round(value, 6):g}"
+
+
+def _divisor(item: dict[str, Any]) -> float:
+    return 100.0 if item.get("raw_scale") == "percent" else 1.0
+
+
+def _check_per_class(per_class: dict[str, Any], where: str) -> None:
+    classes = per_class["classes"]
+    if len({c["name"] for c in classes}) != len(classes):
+        raise ConfigError(f"{where}/per_class has a duplicate class name")
+    if any(c["f1"] / _divisor(per_class) > 1 for c in classes):
+        raise ConfigError(f"{where}/per_class has an F1 outside [0, 1] after its raw_scale; declare raw_scale "
+                          "'percent' if the evaluator reports 0–100")
+    if not sum(c["support"] for c in classes):
+        raise ConfigError(f"{where}/per_class has no samples")
+
+
+def _check_matrix(matrix: dict[str, Any], where: str) -> None:
+    labels, counts = matrix["labels"], matrix["counts"]
+    if len(set(labels)) != len(labels):
+        raise ConfigError(f"{where}/confusion_matrix has a duplicate label")
+    if len(counts) != len(labels) or any(len(row) != len(labels) for row in counts):
+        raise ConfigError(f"{where}/confusion_matrix is not a square matrix with one row and column per label")
+    if not sum(map(sum, counts)):
+        raise ConfigError(f"{where}/confusion_matrix has no samples")
+
+
+def _check_ap(ap_by_iou: dict[str, Any], where: str) -> None:
+    ious = [round(v["iou"], 2) for v in ap_by_iou["values"]]
+    if len(set(ious)) != len(ious):
+        raise ConfigError(f"{where}/ap_by_iou repeats an IoU threshold")
+    if 0.5 not in ious:
+        raise ConfigError(f"{where}/ap_by_iou needs the AP at IoU 0.50")
+    if any(v["ap"] / _divisor(ap_by_iou) > 1 for v in ap_by_iou["values"]):
+        raise ConfigError(f"{where}/ap_by_iou has an AP outside [0, 1] after its raw_scale; declare raw_scale "
+                          "'percent' if the evaluator reports 0–100")
+
+
+def _check_errors(errors: dict[str, Any], where: str) -> None:
+    q = errors["quantiles"]
+    if not q["p50"] <= q["p90"] <= q["p99"] <= q["max"]:
+        raise ConfigError(f"{where}/abs_error quantiles must be nondecreasing from p50 to max")
+    largest = errors.get("largest", [])
+    if any(e["abs_error"] > q["max"] for e in largest):
+        raise ConfigError(f"{where}/abs_error lists a largest error above its max")
+    if len(largest) > errors["count"]:
+        raise ConfigError(f"{where}/abs_error lists more largest errors than its count")
+
+
+CHECKS = {"per_class": _check_per_class, "confusion_matrix": _check_matrix, "ap_by_iou": _check_ap,
+          "abs_error": _check_errors}
+
+
+def check_evidence(records: list[dict[str, Any]], file: str = "evaluations.json") -> None:
+    """Raises ConfigError when a record's evidence does not fit its task or is inconsistent in itself."""
+    for index, record in enumerate(records):
+        where = f"{file}: evaluations/{index}/evidence"
+        for kind, item in record.get("evidence", {}).items():
+            if EVIDENCE_TASKS[kind] != record["task"]:
+                raise ConfigError(f"{where}/{kind} applies only to {EVIDENCE_TASKS[kind]} records")
+            CHECKS[kind](item, where)
+
+
+def _classes(evidence: dict[str, Any]) -> tuple[str, list[tuple[str, int, float]], float | None]:
+    """The evidence's name, each class's (name, support, F1), and the accuracy when a confusion matrix gives it."""
+    matrix = evidence.get("confusion_matrix")
+    if matrix:
+        counts = matrix["counts"]
+        rows, cols = [sum(r) for r in counts], [sum(c) for c in zip(*counts)]
+        classes = [(label, rows[i], 2 * counts[i][i] / (rows[i] + cols[i]))
+                   for i, label in enumerate(matrix["labels"]) if rows[i] + cols[i]]
+        return "the confusion matrix", classes, sum(counts[i][i] for i in range(len(counts))) / sum(rows)
+    per_class = evidence["per_class"]
+    divisor = _divisor(per_class)
+    return "the per-class list", [(c["name"], c["support"], c["f1"] / divisor) for c in per_class["classes"]], None
+
+
+def _confusions(matrix: dict[str, Any]) -> tuple[str, str]:
+    labels, counts = matrix["labels"], matrix["counts"]
+    pairs = sorted(((counts[i][j], labels[i], labels[j]) for i in range(len(labels)) for j in range(len(labels))
+                    if i != j and counts[i][j]), key=lambda p: -p[0])[:LISTED]
+    excess = Counter({labels[j]: sum(r[j] for r in counts) - sum(counts[j]) for j in range(len(labels))})
+    absorbing = [(label, extra) for label, extra in excess.most_common(LISTED) if extra > 0]
+    confused = ", ".join(f"{t} → {p} {n}" for n, t, p in pairs)
+    return (f". Most confused: {confused}" if confused else "",
+            ", ".join(f"{label} (+{extra})" for label, extra in absorbing))
+
+
+def _f1_cause(evidence: dict[str, Any], top1: float, macro: float) -> tuple[str, str | None]:
+    source, classes, accuracy = _classes(evidence)
+    mean = statistics.fmean(f for _, _, f in classes)
+    weighted = sum(s * f for _, s, f in classes) / sum(s for _, s, _ in classes)
+    lowest = ", ".join(f"{n} {_pct(f)} ({s} samples)" for n, s, f in sorted(classes, key=lambda c: c[2])[:LISTED])
+    text = (f"per-class F1 from {source} averages to {_pct(mean)} (recorded macro_f1 {_pct(macro)}); "
+            f"support-weighted F1 is {_pct(weighted)}. Lowest F1: {lowest}")
+    if accuracy is not None:
+        text += f". Accuracy {_pct(accuracy)} (recorded top1_accuracy {_pct(top1)})"
+    matrix = evidence.get("confusion_matrix")
+    confused, absorbing = _confusions(matrix) if matrix else ("", "")
+    text += confused
+    if abs(mean - macro) > RATIO_TOLERANCE or (accuracy is not None and abs(accuracy - top1) > RATIO_TOLERANCE):
+        return text + MISMATCH, None
+    if weighted - macro >= top1 - weighted:
+        return text, (f"classes with low F1 have few samples: macro-F1 counts every class equally while top-1 counts "
+                      f"every sample; weighted by class size, F1 is {_pct(weighted)} instead of {_pct(macro)}")
+    cause = (f"some classes are predicted for samples of other classes, which lowers their F1 but not top-1; "
+             f"weighted by class size, F1 is still {_pct(weighted)}, so class sizes do not explain the gap")
+    return text, cause + (f". Predicted more often than they occur: {absorbing}" if absorbing else "")
+
+
+def _ap_cause(evidence: dict[str, Any], map50: float, map50_95: float) -> tuple[str, str | None]:
+    item = evidence["ap_by_iou"]
+    divisor = _divisor(item)
+    points = sorted((round(v["iou"], 2), v["ap"] / divisor) for v in item["values"])
+    ap50 = points[0][1]
+    falls = [(points[i][1] - points[i + 1][1], points[i][0], points[i + 1][0]) for i in range(len(points) - 1)]
+    fall, low, high = max(falls, key=lambda f: f[0])
+    text = ("AP at IoU " + ", ".join(f"{iou:.2f} {_pct(ap)}" for iou, ap in points)
+            + f"; the largest fall, {_pp(fall)}, is between IoU {low:.2f} and {high:.2f}")
+    full = tuple(iou for iou, _ in points) == COCO_IOUS
+    mean = statistics.fmean(ap for _, ap in points)
+    if full:
+        text += f"; mean of 10 thresholds {_pct(mean)} (recorded box_map50_95 {_pct(map50_95)})"
+    if abs(ap50 - map50) > RATIO_TOLERANCE or (full and abs(mean - map50_95) > RATIO_TOLERANCE):
+        return text + MISMATCH, None
+    last_iou, last = points[-1]
+    return text, (f"objects are found at IoU 0.50 but many boxes are not tightly placed: AP falls by "
+                  f"{_pp(ap50 - last)} from IoU 0.50 to {last_iou:.2f}, most between {low:.2f} and {high:.2f}")
+
+
+def _error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> tuple[str, str | None]:
+    item = evidence["abs_error"]
+    q, count, largest = item["quantiles"], item["count"], item.get("largest", [])
+    text = (f"absolute errors over {count} samples: p50 {_num(q['p50'])}, p90 {_num(q['p90'])}, p99 {_num(q['p99'])}, "
+            f"max {_num(q['max'])}; RMSE² − MAE² = {_num(rmse ** 2 - mae ** 2)} is their variance")
+    limit = q["max"] * (1 + RELATIVE_TOLERANCE)
+    if largest:
+        text += "; largest: " + ", ".join(f"{e['sample']} {_num(e['abs_error'])}" for e in largest[:5])
+    share = sum(e["abs_error"] ** 2 for e in largest) / (count * rmse ** 2) if rmse else 0.0
+    if mae > limit or rmse > limit or share > 1 + RELATIVE_TOLERANCE:
+        return text + MISMATCH, None
+    if largest:
+        return text, (f"a few samples have large errors: the {len(largest)} largest errors "
+                      f"({_pct(len(largest) / count)} of samples) make up {_pct(share)} of the squared error")
+    tail = f"{q['p99'] / q['p50']:.1f}× the median" if q["p50"] else f"{_num(q['p99'])} while the median is 0"
+    return text, f"a small share of samples has much larger errors than the rest: p99 is {tail}"
+
+
+CAUSES = {"macro_f1": _f1_cause, "box_map50_95": _ap_cause, "mae": _error_cause}
+
+
+def explain(metric_id: str, record: dict[str, Any], first: float, second: float,
+            observed: bool) -> tuple[str | None, str | None]:
+    """The evidence summary for a metric_relation pair, and its cause when the gap was observed and the evidence
+    agrees with the recorded metrics. Both are None when the record has no evidence for the pair."""
+    evidence = record.get("evidence", {})
+    if not any(kind in evidence for kind in RELATION_EVIDENCE[metric_id]):
+        return None, None
+    text, cause = CAUSES[metric_id](evidence, first, second)
+    return text, cause if observed else None

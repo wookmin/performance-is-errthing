@@ -214,7 +214,105 @@
         "evaluator": {"$ref": "#/$defs/evaluator"},
         "conditions": {"$ref": "#/$defs/conditions"},
         "metrics": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"$ref": "#/$defs/metric_value"}},
-        "source": {"$ref": "#/$defs/source"}
+        "source": {"$ref": "#/$defs/source"},
+        "evidence": {"$ref": "#/$defs/evidence"}
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "description": "Breakdowns from the same evaluation that let metric_relation give a cause (PRD §10.14). per_class and confusion_matrix are for classification, ap_by_iou for detection, abs_error for regression.",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "per_class": {
+          "type": "object",
+          "required": ["classes"],
+          "additionalProperties": false,
+          "properties": {
+            "raw_scale": {"enum": ["fraction", "percent"]},
+            "classes": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 1000,
+              "items": {
+                "type": "object",
+                "required": ["name", "support", "f1"],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {"$ref": "#/$defs/text"},
+                  "support": {"type": "integer", "minimum": 0},
+                  "f1": {"type": "number", "minimum": 0}
+                }
+              }
+            }
+          }
+        },
+        "confusion_matrix": {
+          "type": "object",
+          "description": "Rows are true classes, columns are predicted classes, in the order of labels.",
+          "required": ["labels", "counts"],
+          "additionalProperties": false,
+          "properties": {
+            "labels": {"type": "array", "minItems": 2, "maxItems": 200, "items": {"$ref": "#/$defs/text"}},
+            "counts": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {"type": "array", "maxItems": 200, "items": {"type": "integer", "minimum": 0}}
+            }
+          }
+        },
+        "ap_by_iou": {
+          "type": "object",
+          "required": ["values"],
+          "additionalProperties": false,
+          "properties": {
+            "raw_scale": {"enum": ["fraction", "percent"]},
+            "values": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 10,
+              "items": {
+                "type": "object",
+                "required": ["iou", "ap"],
+                "additionalProperties": false,
+                "properties": {
+                  "iou": {"type": "number", "minimum": 0.5, "maximum": 0.95},
+                  "ap": {"type": "number", "minimum": 0}
+                }
+              }
+            }
+          }
+        },
+        "abs_error": {
+          "type": "object",
+          "description": "Absolute errors of the evaluation, in the target's unit.",
+          "required": ["count", "quantiles"],
+          "additionalProperties": false,
+          "properties": {
+            "count": {"type": "integer", "minimum": 1},
+            "quantiles": {
+              "type": "object",
+              "required": ["p50", "p90", "p99", "max"],
+              "additionalProperties": false,
+              "properties": {
+                "p50": {"type": "number", "minimum": 0},
+                "p90": {"type": "number", "minimum": 0},
+                "p99": {"type": "number", "minimum": 0},
+                "max": {"type": "number", "minimum": 0}
+              }
+            },
+            "largest": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "required": ["sample", "abs_error"],
+                "additionalProperties": false,
+                "properties": {"sample": {"$ref": "#/$defs/text"}, "abs_error": {"type": "number", "minimum": 0}}
+              }
+            }
+          }
+        }
       }
     },
     "baseline": {

@@ -79,9 +79,11 @@
     ],
     "diagnostics": [
       {
+        "cause": null,
         "evaluation_ids": [
           "housing-gbm-val"
         ],
+        "evidence": null,
         "fact": null,
         "metric_id": "mae",
         "needs": "degradation_tolerance for mae under diagnostics in evaluations.json",
@@ -90,9 +92,11 @@
         "status": "not_applied"
       },
       {
+        "cause": null,
         "evaluation_ids": [
           "housing-gbm-val"
         ],
+        "evidence": null,
         "fact": null,
         "metric_id": "mae",
         "needs": "convergence for mae under diagnostics in evaluations.json",
@@ -101,9 +105,11 @@
         "status": "not_applied"
       },
       {
+        "cause": null,
         "evaluation_ids": [
           "housing-gbm-val"
         ],
+        "evidence": null,
         "fact": null,
         "metric_id": "rmse",
         "needs": "degradation_tolerance for rmse under diagnostics in evaluations.json",
@@ -112,9 +118,11 @@
         "status": "not_applied"
       },
       {
+        "cause": null,
         "evaluation_ids": [
           "housing-gbm-val"
         ],
+        "evidence": null,
         "fact": null,
         "metric_id": "rmse",
         "needs": "convergence for rmse under diagnostics in evaluations.json",
@@ -123,15 +131,17 @@
         "status": "not_applied"
       },
       {
+        "cause": "a few samples have large errors: the 5 largest errors (0.2% of samples) make up 16.4% of the squared error",
         "evaluation_ids": [
           "housing-gbm-val"
         ],
-        "fact": null,
+        "evidence": "absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 310; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 310, listing-0932 280, listing-1785 250, listing-3310 230, listing-0057 205",
+        "fact": "rmse 31.8 unitless and mae 21.4 unitless in housing-gbm-val: RMSE − MAE = 10.4 unitless (relation_gap 5 unitless)",
         "metric_id": "mae",
-        "needs": "relation_gap for mae under diagnostics in evaluations.json",
-        "reason": "no relation_gap is declared",
+        "needs": null,
+        "reason": null,
         "rule": "metric_relation",
-        "status": "not_applied"
+        "status": "observed"
       }
     ],
     "records": [
@@ -150,6 +160,9 @@
           "package": "scikit-learn",
           "version": "1.5.2"
         },
+        "evidence": [
+          "abs_error"
+        ],
         "metrics": [
           {
             "comparisons": [
@@ -195,17 +208,12 @@
               "unit": "unitless"
             },
             "metric_id": "mae",
-            "next_level_inputs": [
-              "a baseline in evaluations.json for mae with the same evaluator package and exact version, split_hash, and conditions (every condition either side declares)",
-              "degradation_tolerance for mae under diagnostics in evaluations.json",
-              "convergence for mae under diagnostics in evaluations.json",
-              "relation_gap for mae under diagnostics in evaluations.json"
-            ],
+            "next_level_inputs": [],
             "raw_scale": null,
             "raw_value": 21.4,
             "reason": null,
             "status": "MEASURED",
-            "support_level": "read",
+            "support_level": "diagnose",
             "value": 21.4
           }
         ],
@@ -443,7 +451,20 @@
     "High memory utilization does not by itself indicate good performance.",
     "Gaps are reported in percentage points (accuracy) or fps (throughput) and only when evaluation conditions match. They are never expressed as a ratio of the baseline."
   ],
-  "observations": [],
+  "observations": [
+    {
+      "evidence": [
+        "housing-gbm-val"
+      ],
+      "fact": "rmse 31.8 unitless and mae 21.4 unitless in housing-gbm-val: RMSE − MAE = 10.4 unitless (relation_gap 5 unitless). Evidence: absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 310; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 310, listing-0932 280, listing-1785 250, listing-3310 230, listing-0057 205",
+      "id": "metric_relation",
+      "possible_causes": [
+        "a few samples have large errors: the 5 largest errors (0.2% of samples) make up 16.4% of the squared error"
+      ],
+      "severity": "INFO",
+      "verification": "check the error distribution and the samples with the largest errors"
+    }
+  ],
   "progress": {
     "saturation": {
       "reason": "no scaling_runs.yaml with runs at several data scales",

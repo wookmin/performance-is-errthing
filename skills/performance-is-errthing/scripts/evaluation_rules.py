@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from common import ConfigError, observation
+from diagnostic_evidence import EVIDENCE_NEEDS, check_evidence, explain
 from metric_definitions import HIGHER
 
 EVALUATIONS_FILE = "evaluations.json"
@@ -55,9 +56,10 @@ def _value(value: float, unit: str) -> str:
 
 
 def _result(rule: str, metric_id: str, ids: Iterable[str], status: str, *, fact: str | None = None,
-            reason: str | None = None, needs: str | None = None) -> dict[str, Any]:
+            reason: str | None = None, needs: str | None = None, evidence: str | None = None,
+            cause: str | None = None) -> dict[str, Any]:
     return {"rule": rule, "metric_id": metric_id, "evaluation_ids": list(ids), "status": status, "fact": fact,
-            "reason": reason, "needs": needs}
+            "reason": reason, "needs": needs, "evidence": evidence, "cause": cause}
 
 
 def _measured(section: dict[str, Any]) -> dict[tuple[str, str], float]:
@@ -325,8 +327,10 @@ def _relation_rules(records: list[dict[str, Any]], values: dict, definitions: di
             difference = first_value - second_value
             fact = (f"{first} {_value(first_value, unit)} and {second} {_value(second_value, unit)} in {eid}: {label} = "
                     f"{_amount(difference, unit)} (relation_gap {_amount(gap, unit)})")
-            results.append(_result("metric_relation", second, [eid], "observed" if difference > gap else "not_observed",
-                                   fact=fact))
+            observed = difference > gap
+            evidence, cause = explain(second, record, first_value, second_value, observed)
+            results.append(_result("metric_relation", second, [eid], "observed" if observed else "not_observed",
+                                   fact=fact, evidence=evidence, cause=cause))
     return results
 
 
@@ -348,20 +352,27 @@ OBSERVATIONS = {
 def _observation(result: dict[str, Any]) -> dict[str, Any]:
     if result["rule"] == "metric_relation":
         verify = RELATIONS[result["metric_id"]][2]
+        if result["cause"]:
+            return observation("metric_relation", "INFO", f"{result['fact']}. Evidence: {result['evidence']}",
+                               [result["cause"]], f"check {verify}", result["evaluation_ids"])
         return observation("metric_relation", "INFO", result["fact"], [],
-                           f"check {verify}; this version does not infer a cause", result["evaluation_ids"])
+                           f"check {verify}; without evidence that agrees with the recorded metrics no cause is given",
+                           result["evaluation_ids"])
     severity, causes, verify = OBSERVATIONS[result["rule"]]
     return observation(result["rule"], severity, result["fact"], causes, verify, result["evaluation_ids"])
 
 
 def _with_levels(section: dict[str, Any], results: list[dict[str, Any]]) -> dict[str, Any]:
-    applied = {(eid, r["metric_id"]) for r in results if r["status"] != "not_applied" and r["rule"] != "metric_relation"
-               for eid in r["evaluation_ids"]}
+    applied = {(eid, r["metric_id"]) for r in results if r["status"] != "not_applied"
+               and (r["rule"] != "metric_relation" or r["cause"]) for eid in r["evaluation_ids"]}
     needs: dict[tuple[str, str], list[str]] = {}
     for result in results:
-        if result["status"] == "not_applied" and result["needs"]:
+        need = result["needs"] if result["status"] == "not_applied" else None
+        if result["rule"] == "metric_relation" and result["status"] == "observed" and not result["cause"]:
+            need = EVIDENCE_NEEDS[result["metric_id"]]
+        if need:
             for eid in result["evaluation_ids"]:
-                needs.setdefault((eid, result["metric_id"]), []).append(result["needs"])
+                needs.setdefault((eid, result["metric_id"]), []).append(need)
 
     def metric(eid: str, item: dict[str, Any]) -> dict[str, Any]:
         key = (eid, item["metric_id"])
@@ -380,6 +391,7 @@ def apply_rules(section: dict[str, Any], content: dict[str, Any] | None,
     if "records" not in section or content is None or definitions is None:
         return section, []
     declared = check_declarations(content, definitions)
+    check_evidence(content["evaluations"])
     values = _measured(section)
     records = content["evaluations"]
     results = (_series_rules(records, values, definitions, declared)

@@ -20,8 +20,21 @@
         {"metric_id": "top1_accuracy", "raw_value": 91.3, "raw_scale": "percent"},
         {"metric_id": "macro_f1", "raw_value": 88.4, "raw_scale": "percent"}
       ],
-      "source": {"kind": "FILE", "path": "outputs/eval_summary.json", "method": "top1 and macro_f1 from the evaluation summary"}
+      "source": {"kind": "FILE", "path": "outputs/eval_summary.json", "method": "top1 and macro_f1 from the evaluation summary"},
+      "evidence": {
+        "per_class": {
+          "classes": [
+            {"name": "sunflower", "support": 1200, "f1": 0.95},
+            {"name": "rose", "support": 900, "f1": 0.94},
+            {"name": "bird of paradise", "support": 60, "f1": 0.86},
+            {"name": "moon orchid", "support": 40, "f1": 0.786}
+          ]
+        }
+      }
     }
+  ],
+  "diagnostics": [
+    {"metric_id": "macro_f1", "relation_gap": 0.02}
   ],
   "baselines": [
     {

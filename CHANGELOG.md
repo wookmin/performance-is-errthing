@@ -10,6 +10,13 @@ All notable changes to this project are documented here. The format follows [Kee
   - The Data Profile shows, per split, images, annotated and background images, instances, crowd instances, and instances per class, with a `val_split_hash` over each val image's file name, bytes, and annotations.
   - Checks: `missing_image_file`, `orphan_annotation`, `unknown_category`, `duplicate_id`, `invalid_box`, `category_mismatch` (ERROR), and `box_out_of_bounds`, `class_absent` (WARNING). They go to `data_profile.checks` and are reported as observations.
   - Identical images and session overlap across splits are checked as for YOLO datasets.
+- Diagnostic evidence on evaluation records. Add `evidence` to a record in `evaluations.json` with breakdowns from the same evaluation, and `metric_relation` gives the cause of an observed gap:
+  - `per_class` (F1 and sample count per class) or `confusion_matrix` for top-1 vs macro-F1: whether low-F1 classes are small, or some classes absorb predictions for others, with the lowest-F1 classes and the most confused pairs.
+  - `ap_by_iou` for mAP50 vs mAP50-95: the largest fall in AP between IoU thresholds.
+  - `abs_error` (count, quantiles, largest errors) for RMSE vs MAE: the largest errors' share of the squared error, or how far p99 is from the median.
+
+  Evidence that does not agree with the recorded metrics gives no cause. A cause raises the metric's support level to `diagnose`. `record_evaluation.py --evidence FILE` attaches evidence. See "Diagnostic evidence" in `references/configuration.md`.
+- Report evaluation records list their `evidence`, and diagnostic results carry `evidence` and `cause`.
 - `data_profile.format` is `yolo` or `coco`. The report `schema_version` is now `0.10.0`; 0.9.0 and earlier reports still validate.
 
 ## [0.9.0] - 2026-12-07
