@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-07
+
 ### Fixed
 
 - Environment best: every condition a measurement declares, other than `device`, `batch_size`, and `includes_pre_post`, must now be declared with the same value by the accuracy record. Before, an INT8 latency could be paired with an accuracy whose precision was not stated. The deployment example's accuracy records now declare `precision: "int8"`.
