@@ -5,7 +5,7 @@ license: MIT
 compatibility: Requires Python 3.10+ with PyYAML and jsonschema 4.18+. Runs on Linux, macOS, and Windows, with or without a GPU; GPU metrics require nvidia-smi.
 argument-hint: "[project-dir]"
 metadata:
-  version: "0.5.0"
+  version: "0.6.0"
 ---
 
 # performance-is-errthing

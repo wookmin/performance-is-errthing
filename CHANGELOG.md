@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-07
+
 ### Fixed
 
 - Environment best: a measurement now counts for a setup only if its record describes the same setup as the accuracy record (model id and version, the accuracy metric's required conditions, and any other condition both records declare, except `device` and `batch_size`), and declares the constraint metric's required conditions. Before, a setup could combine one model's accuracy with another model's latency.
