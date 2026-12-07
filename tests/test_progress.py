@@ -113,7 +113,7 @@ class TestOutOfRangeValues:
 class TestSchema:
     def test_report_uses_new_schema_version(self, make_project) -> None:
         report = _inspect(make_project())
-        assert report["schema_version"] == SCHEMA_VERSION == "0.5.0"
+        assert report["schema_version"] == SCHEMA_VERSION == "0.6.0"
         assert schema_errors("report.schema.json", report) == []
 
     @pytest.mark.parametrize("fixture", sorted(p.name for p in REPORT_FIXTURES.glob("report-0.2.0-*.json")))

@@ -5,9 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from common import SCHEMA_VERSION, TOOL_NAME, TOOL_VERSION
-
-IMBALANCE_RATIO = 10
+from common import SCHEMA_VERSION, TOOL_NAME, TOOL_VERSION, observation, pp
 
 NOTES = (
     (
@@ -21,188 +19,12 @@ NOTES = (
     ),
 )
 
-REQUIRED_INPUTS = {
-    "box_map50_95": ["results.csv from an Ultralytics detection training run containing this metric"],
-    "box_map50": ["results.csv from an Ultralytics detection training run containing this metric"],
-    "training_convergence": ["results.csv with at least max(min_epochs, window + 1) epochs of the primary metric"],
-    "data_sufficiency": [
-        ("scaling_runs.yaml listing training runs at min_sizes (default 4) or more data scales, trained under "
-        "identical conditions and evaluated on one fixed evaluation split")
-    ],
-    "gpu_memory_used": ["an NVIDIA GPU on the analysis host with nvidia-smi available"],
-    "gpu_compute_activity": ["an NVIDIA GPU on the analysis host with nvidia-smi available"],
-    "throughput": ["throughput_measurements in inspector.yaml (and throughput_baselines for a comparison)"],
-    "runtime_compatibility": ["exact ultralytics or torch versions in uv.lock, poetry.lock, Pipfile.lock, or pinned requirements"],
-}
-DATA_PROFILE_INPUTS = [
-    ("a dataset YAML with train, val and names inside the project directory, referenced by the run's "
-    "args.yaml data path or the only such YAML in the project"),
-]
 
-
-def _pp(value: float) -> str:
-    return f"{value * 100:.1f}pp"
-
-
-def _observation(id_: str, severity: str, fact: str, causes: list[str], verification: str, evidence: list[str]) -> dict:
-    return {
-        "id": id_, "severity": severity, "fact": fact,
-        "possible_causes": causes, "verification": verification, "evidence": evidence,
-    }
-
-
-def _leakage_observations(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    observations = []
-    for finding in findings:
-        if finding["check"] == "exact_duplicate":
-            observations.append(_observation(
-                "exact_duplicate", "ERROR",
-                f"{finding['count']} identical image(s) appear in more than one split.",
-                ["validation or test scores may be inflated because the model has seen these images during training"],
-                "remove the duplicates from val/test, re-run validation, and compare the primary metric",
-                ["leakage_findings"],
-            ))
-        elif finding["check"] == "session_overlap":
-            observations.append(_observation(
-                "session_overlap", "WARNING",
-                f"{finding['count']} capture session(s) have images in more than one split.",
-                ["adjacent frames from the same session are near-duplicates, which can inflate validation scores"],
-                "split by session instead of by frame, re-train, and compare the primary metric",
-                ["leakage_findings"],
-            ))
-    return observations
-
-
-def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    convergence = metrics.get("training_convergence")
-    if not convergence or convergence["status"] == "UNKNOWN":
-        return []
-    conditions = convergence["provenance"]["conditions"]
-    observations = []
-    if convergence["value"] == "NOT_MET":
-        observations.append(_observation(
-            "not_converged", "WARNING",
-            f"{conditions['metric_id']} improved on its previous best by {_pp(conditions['max_improvement'])} and "
-            f"rose by {_pp(conditions.get('window_rise', 0.0))} within the last {conditions['window']} epochs "
-            f"(threshold {_pp(conditions['delta'])}).",
-            ["training stopped before the metric plateaued (too few epochs or early stopping)"],
-            "continue training or increase epochs, then check whether the primary metric plateaus",
-            ["training_convergence"],
-        ))
-    if conditions.get("overfitting_suspected"):
-        observations.append(_observation(
-            "overfitting_suspected", "WARNING",
-            f"After its minimum at epoch {conditions['val_loss_min_epoch']}, validation loss did not decrease over "
-            f"the last {conditions['window']} epochs and ended higher than it started.",
-            ["overfitting to the training set"],
-            "compare validation results of best.pt and last.pt; try stronger augmentation or earlier stopping",
-            ["training_convergence"],
-        ))
-    return observations
-
-
-def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
-    if not profile:
-        return []
-    observations = []
-    splits = profile["splits"]
-    malformed = sum(s["malformed_labels"] for s in splits.values())
-    missing = sum(s["images"] - s["labels"] for s in splits.values())
-    empty = sum(s["empty_labels"] for s in splits.values())
-    if malformed:
-        observations.append(_observation(
-            "malformed_labels", "WARNING", f"{malformed} label file(s) contain invalid lines.",
-            ["annotation export errors", "class indices outside the names list", "coordinates outside [0, 1]"],
-            "inspect the label files and fix or remove invalid lines", ["data_profile"],
-        ))
-    if missing:
-        observations.append(_observation(
-            "missing_labels", "INFO", f"{missing} image(s) have no label file.",
-            ["intentional background images", "annotations missing for these images"],
-            "confirm that unlabeled images are intended as background", ["data_profile"],
-        ))
-    if empty:
-        observations.append(_observation(
-            "empty_labels", "INFO", f"{empty} label file(s) are empty.",
-            ["intentional background images", "annotations missing for these images"],
-            "confirm that empty label files are intended as background", ["data_profile"],
-        ))
-    counts = profile["class_counts"]
-    zero = sorted(name for name, count in counts.items() if count == 0)
-    if zero:
-        observations.append(_observation(
-            "empty_class", "WARNING", f"{len(zero)} class(es) have no instances: {', '.join(zero[:10])}.",
-            ["unused classes in data.yaml", "annotations missing for these classes"],
-            "remove unused classes or collect examples for them", ["data_profile"],
-        ))
-    present = {name: count for name, count in counts.items() if count > 0}
-    if len(present) >= 2:
-        most, least = max(present, key=lambda n: present[n]), min(present, key=lambda n: present[n])
-        ratio = present[most] / present[least]
-        if ratio >= IMBALANCE_RATIO:
-            observations.append(_observation(
-                "class_imbalance", "WARNING",
-                f"'{most}' has {present[most]} instances and '{least}' has {present[least]} ({ratio:.1f}x).",
-                ["minority classes may be under-learned"],
-                "check per-class AP in Ultralytics validation output for the minority classes",
-                ["data_profile"],
-            ))
-    return observations
-
-
-def _comparison_observations(metrics: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    observations = []
-    for item in metrics:
-        if item["comparability"] in {"PARTIAL", "NOT_COMPARABLE"}:
-            observations.append(_observation(
-                f"baseline_{item['comparability'].lower()}_{item['metric_id']}", "INFO",
-                f"The {item['metric_id']} baseline was not compared: {item['reason']}.",
-                ["the baseline was measured under different or unverified conditions"],
-                "measure the baseline with the same evaluator version, evaluation split, and conditions",
-                [item["metric_id"]],
-            ))
-    return observations
-
-
-def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] | None) -> list[dict[str, Any]]:
-    current = (profile or {}).get("val_split_hash")
-    if not current:
-        return []
-    stale = [
-        m["metric_id"] for m in metrics
-        if m["status"] == "MEASURED"
-        and m["provenance"].get("target", {}).get("split_hash") not in {None, current}
-    ]
-    if not stale:
-        return []
-    return [_observation(
-        "validation_split_changed", "WARNING",
-        f"The validation split recorded for the analyzed run differs from the current one; "
-        f"{', '.join(stale)} were computed on the recorded split, not the current split.",
-        ["validation images or labels were added, removed, or edited after training"],
-        ("train a new run on the current split and record that run's split hash under training_runs; "
-         "keep the hash recorded for this run, since a standalone validation does not update its results.csv"),
-        stale,
-    )]
-
-
-def _run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:
-    if runs["count"] < 2:
-        return []
-    return [_observation(
-        "multiple_runs", "INFO",
-        f"{runs['count']} training runs were found; the most recently modified one was analyzed: {runs['selected']}.",
-        ["several experiments in the project; file modification times can change when the project is copied"],
-        "confirm the analyzed run is the one you meant, or remove or move older runs",
-        ["box_map50_95", "training_convergence"],
-    )]
-
-
-def _scaling_observations(scaling: dict[str, Any] | None) -> list[dict[str, Any]]:
+def scaling_observations(scaling: dict[str, Any] | None) -> list[dict[str, Any]]:
     decline = (scaling or {}).get("decline")
     if not scaling or not decline:
         return []
-    return [_observation(
+    return [observation(
         "data_scale_decline", "WARNING",
         (f"Mean {scaling['metric_id']} at {decline['images']} training images is {decline['drop_pp']:.2f}pp below the "
          f"{decline['reference_images']}-image scale, more than the {decline['tolerance_pp']:.2f}pp tolerance. "
@@ -220,13 +42,13 @@ def _scaling_observations(scaling: dict[str, Any] | None) -> list[dict[str, Any]
     )]
 
 
-def _saturation_observations(progress: dict[str, Any] | None) -> list[dict[str, Any]]:
+def saturation_observations(progress: dict[str, Any] | None) -> list[dict[str, Any]]:
     saturation = (progress or {}).get("saturation") or {}
     if not saturation.get("below_scaling_curve"):
         return []
     observed, curve = saturation["observed"], saturation["curve_at_observed"]
     interval = curve["interval"]
-    return [_observation(
+    return [observation(
         "below_scaling_curve", "WARNING",
         (f"The analyzed run's {saturation['metric_id']} ({observed['value'] * 100:.1f}%) is below the scaling curve's "
          f"{interval['level']:.0%} prediction interval at the same data size ({observed['images']} images: "
@@ -242,27 +64,6 @@ def _saturation_observations(progress: dict[str, Any] | None) -> list[dict[str, 
     )]
 
 
-def build_observations(
-    metrics: list[dict[str, Any]],
-    profile: dict[str, Any] | None,
-    findings: list[dict[str, Any]],
-    runs: dict[str, Any],
-    data_scaling: dict[str, Any] | None = None,
-    progress: dict[str, Any] | None = None,
-) -> list[dict[str, Any]]:
-    by_id = {m["metric_id"]: m for m in metrics}
-    return (
-        _run_observations(runs)
-        + _scaling_observations(data_scaling)
-        + _saturation_observations(progress)
-        + _leakage_observations(findings)
-        + _split_observations(metrics, profile)
-        + _training_observations(by_id)
-        + _data_observations(profile)
-        + _comparison_observations(metrics)
-    )
-
-
 def build_report(
     *,
     config: dict[str, Any],
@@ -270,10 +71,12 @@ def build_report(
     metrics: list[dict[str, Any]],
     data_profile: dict[str, Any] | None,
     findings: list[dict[str, Any]],
-    runs: dict[str, Any],
     generated_at: datetime,
     data_profile_reason: str | None = None,
     data_scaling: dict[str, Any] | None = None,
+    observations: list[dict[str, Any]],
+    required_inputs: dict[str, list[str]],
+    data_profile_inputs: list[str],
     progress: dict[str, Any] | None = None,
     evaluations: dict[str, Any] | None = None,
     environment_best: dict[str, Any] | None = None,
@@ -281,7 +84,7 @@ def build_report(
     unavailable = (
         {"data_profile_unavailable": {
             "reason": data_profile_reason or "the dataset could not be profiled",
-            "required_inputs": list(DATA_PROFILE_INPUTS),
+            "required_inputs": list(data_profile_inputs),
         }}
         if data_profile is None else {}
     )
@@ -299,10 +102,10 @@ def build_report(
         "evaluations": evaluations or {"reason": "not evaluated", "required_inputs": ["evaluation records"]},
         "environment_best": environment_best or {"reason": "not evaluated", "required_inputs": ["a deployment section"]},
         "leakage_findings": findings,
-        "observations": build_observations(metrics, data_profile, findings, runs, data_scaling, progress),
+        "observations": observations,
         "notes": list(NOTES),
         "uncomputed": [
-            {"metric_id": m["metric_id"], "reason": m["reason"], "required_inputs": REQUIRED_INPUTS[m["metric_id"]]}
+            {"metric_id": m["metric_id"], "reason": m["reason"], "required_inputs": required_inputs[m["metric_id"]]}
             for m in metrics if m["status"] == "UNKNOWN"
         ],
     }
@@ -392,8 +195,8 @@ def _training_rows(metrics: list[dict[str, Any]]) -> list[str]:
     c = convergence["provenance"]["conditions"]
     summary = (
         f"Convergence: **{convergence['value']}** — over the last {c['window']} epochs: improvement on previous best "
-        f"{_pp(c['max_improvement'])}, rise within window {_pp(c.get('window_rise', 0.0))} (threshold "
-        f"{_pp(c['delta'])} for both), slope {_signed(c['slope_per_epoch'] * 100, 2)}pp/epoch."
+        f"{pp(c['max_improvement'])}, rise within window {pp(c.get('window_rise', 0.0))} (threshold "
+        f"{pp(c['delta'])} for both), slope {_signed(c['slope_per_epoch'] * 100, 2)}pp/epoch."
     )
     return [summary]
 
@@ -405,11 +208,11 @@ def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> lis
         return [f"D*: UNKNOWN ({sufficiency['reason']}). Input: {scales}."]
     fit, interval = scaling["fit"], sufficiency["uncertainty"]
     rows = [
-        f"D* (`{scaling['metric_id']}`, epsilon {_pp(scaling['epsilon'])} per doubling): "
+        f"D* (`{scaling['metric_id']}`, epsilon {pp(scaling['epsilon'])} per doubling): "
         f"**{_format_value(sufficiency['value'], 'images')}**"
         + ("" if scaling["d_star_out_of_range"] or interval is None else
            f", {interval['level']:.0%} bootstrap interval {interval['lower']}–{interval['upper']} images"),
-        (f"- Fit: A(D) = {fit['a_inf']:.4f} − {fit['a']:.4g}·D^−{fit['b']:.3f}, residual RMSE {_pp(fit['residual_rmse'])}, "
+        (f"- Fit: A(D) = {fit['a_inf']:.4f} − {fit['a']:.4g}·D^−{fit['b']:.3f}, residual RMSE {pp(fit['residual_rmse'])}, "
         f"{scales}, largest {scaling['max_observed_images']} images"),
         (f"- Asymptote A∞ {fit['a_inf'] * 100:.1f}% ({fit['a_inf_interval']['lower'] * 100:.1f}–"
         f"{fit['a_inf_interval']['upper'] * 100:.1f}%). D* is where doubling the data stops paying off, "

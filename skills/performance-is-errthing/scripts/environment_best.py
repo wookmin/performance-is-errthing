@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from analyze_scaling import analyze_scaling
 from common import ConfigError, contained_file
-from evaluations import EVALUATIONS_FILE, GAP_UNITS, HIGHER
+from evaluations import EVALUATIONS_FILE, GAP_UNITS
+from metric_definitions import HIGHER
 from saturation import saturation_point
+from scaling_fit import ScalingAnalysis
+
+ScalingReader = Callable[[Path, str], ScalingAnalysis]
 
 ENVIRONMENT_INPUTS = [
     (f"a deployment section in {EVALUATIONS_FILE} naming the device, the accuracy metric, the constraints, and the "
@@ -82,10 +86,10 @@ def _constraint(setting: dict[str, Any], constraint: dict[str, Any], device: str
     return {**result, "value": value, "evaluation_id": evaluation_id, "status": status}
 
 
-def _saturation(root: Path, path: str | None) -> dict[str, Any] | None:
+def _saturation(root: Path, path: str | None, read_scaling: ScalingReader) -> dict[str, Any] | None:
     if path is None:
         return None
-    analysis = analyze_scaling(root, path)
+    analysis = read_scaling(root, path)
     if analysis.curve is None:
         return {"source": path, "status": "UNKNOWN", "value": None, "interval": None, "epsilon": None,
                 "reason": analysis.metric["reason"], "key": None}
@@ -98,7 +102,7 @@ def _saturation(root: Path, path: str | None) -> dict[str, Any] | None:
 
 
 def _setting(root: Path, setting: dict[str, Any], deployment: dict[str, Any], raw: dict[str, Any],
-             out: dict[str, Any], definitions: dict[str, Any]) -> dict[str, Any]:
+             out: dict[str, Any], definitions: dict[str, Any], read_scaling: ScalingReader) -> dict[str, Any]:
     accuracy = _metric_out(out[setting["accuracy"]], deployment["accuracy_metric"]) or {}
     constraints = [_constraint(setting, c, deployment["device"], raw, out, definitions)
                    for c in deployment["constraints"]]
@@ -113,7 +117,7 @@ def _setting(root: Path, setting: dict[str, Any], deployment: dict[str, Any], ra
         "constraints": constraints,
         "eligible": not reasons,
         "reason": "; ".join(reasons) or None,
-        "saturation": _saturation(root, setting.get("scaling_runs")),
+        "saturation": _saturation(root, setting.get("scaling_runs"), read_scaling),
     }
 
 
@@ -170,8 +174,9 @@ def _saturation_ranking(eligible: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def analyze_environment(root: Path, loaded: tuple[dict[str, Any], dict[str, Any]] | None,
-                        section: dict[str, Any]) -> dict[str, Any]:
-    """The report's environment_best section, or what it needs."""
+                        section: dict[str, Any], read_scaling: ScalingReader) -> dict[str, Any]:
+    """The report's environment_best section, or what it needs. read_scaling is the input adapter's reader for a
+    setup's scaling_runs file."""
     deployment = loaded[0].get("deployment") if loaded else None
     if loaded is None or deployment is None:
         return {"reason": f"no deployment section in {EVALUATIONS_FILE}", "required_inputs": list(ENVIRONMENT_INPUTS)}
@@ -180,7 +185,7 @@ def analyze_environment(root: Path, loaded: tuple[dict[str, Any], dict[str, Any]
     raw = {r["evaluation_id"]: r for r in content["evaluations"]}
     out = {r["evaluation_id"]: r for r in section["records"]}
     _validate(root, deployment, definitions, raw)
-    settings = [_setting(root, s, deployment, raw, out, definitions) for s in deployment["settings"]]
+    settings = [_setting(root, s, deployment, raw, out, definitions, read_scaling) for s in deployment["settings"]]
     eligible = [s for s in settings if s["eligible"]]
     rankings = {
         "measured_accuracy": _measured_ranking(eligible, raw, definitions[deployment["accuracy_metric"]]),

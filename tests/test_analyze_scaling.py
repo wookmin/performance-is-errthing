@@ -6,11 +6,12 @@ from pathlib import Path
 
 import pytest
 import yaml
-from analyze_scaling import analyze_scaling, fit_power_law
+from analyze_scaling import analyze_scaling
 from common import ConfigError, schema_errors
 from conftest import FakeRunner
 from generate_report import render_markdown
 from run_inspection import inspect_project
+from scaling_fit import fit_power_law
 
 SPLIT_HASH = "sha256:" + "a" * 64
 OTHER_HASH = "sha256:" + "b" * 64
@@ -525,10 +526,10 @@ class TestHostileInput:
         assert "1 unrecognized" in result.metric["reason"]
 
     def test_holdout_requires_enough_bootstrap_refits(self, scaling_project, monkeypatch) -> None:
-        import analyze_scaling
+        import scaling_fit
 
         project = _full(scaling_project())
-        original = analyze_scaling._bootstrap
+        original = scaling_fit._bootstrap
         calls = {"n": 0}
 
         def flaky(points, fit):
@@ -536,7 +537,7 @@ class TestHostileInput:
             fits, noise = original(points, fit)
             return (fits, noise) if calls["n"] == 1 else (fits[:5], noise[:5])
 
-        monkeypatch.setattr(analyze_scaling, "_bootstrap", flaky)
+        monkeypatch.setattr(scaling_fit, "_bootstrap", flaky)
         details = project.analyze().details
         assert details["holdout"] is None
         assert "bootstrap" in details["holdout_unavailable"]

@@ -1,0 +1,194 @@
+"""Detection task rules: observations about YOLO runs and datasets, and the inputs each metric needs (PRD §10.2)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from common import observation, pp
+
+IMBALANCE_RATIO = 10
+
+REQUIRED_INPUTS = {
+    "box_map50_95": ["results.csv from an Ultralytics detection training run containing this metric"],
+    "box_map50": ["results.csv from an Ultralytics detection training run containing this metric"],
+    "training_convergence": ["results.csv with at least max(min_epochs, window + 1) epochs of the primary metric"],
+    "data_sufficiency": [
+        ("scaling_runs.yaml listing training runs at min_sizes (default 4) or more data scales, trained under "
+        "identical conditions and evaluated on one fixed evaluation split")
+    ],
+    "gpu_memory_used": ["an NVIDIA GPU on the analysis host with nvidia-smi available"],
+    "gpu_compute_activity": ["an NVIDIA GPU on the analysis host with nvidia-smi available"],
+    "throughput": ["throughput_measurements in inspector.yaml (and throughput_baselines for a comparison)"],
+    "runtime_compatibility": ["exact ultralytics or torch versions in uv.lock, poetry.lock, Pipfile.lock, or pinned requirements"],
+}
+
+DATA_PROFILE_INPUTS = [
+    ("a dataset YAML with train, val and names inside the project directory, referenced by the run's "
+    "args.yaml data path or the only such YAML in the project"),
+]
+
+
+def _leakage_observations(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    observations = []
+    for finding in findings:
+        if finding["check"] == "exact_duplicate":
+            observations.append(observation(
+                "exact_duplicate", "ERROR",
+                f"{finding['count']} identical image(s) appear in more than one split.",
+                ["validation or test scores may be inflated because the model has seen these images during training"],
+                "remove the duplicates from val/test, re-run validation, and compare the primary metric",
+                ["leakage_findings"],
+            ))
+        elif finding["check"] == "session_overlap":
+            observations.append(observation(
+                "session_overlap", "WARNING",
+                f"{finding['count']} capture session(s) have images in more than one split.",
+                ["adjacent frames from the same session are near-duplicates, which can inflate validation scores"],
+                "split by session instead of by frame, re-train, and compare the primary metric",
+                ["leakage_findings"],
+            ))
+    return observations
+
+
+def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    convergence = metrics.get("training_convergence")
+    if not convergence or convergence["status"] == "UNKNOWN":
+        return []
+    conditions = convergence["provenance"]["conditions"]
+    observations = []
+    if convergence["value"] == "NOT_MET":
+        observations.append(observation(
+            "not_converged", "WARNING",
+            f"{conditions['metric_id']} improved on its previous best by {pp(conditions['max_improvement'])} and "
+            f"rose by {pp(conditions.get('window_rise', 0.0))} within the last {conditions['window']} epochs "
+            f"(threshold {pp(conditions['delta'])}).",
+            ["training stopped before the metric plateaued (too few epochs or early stopping)"],
+            "continue training or increase epochs, then check whether the primary metric plateaus",
+            ["training_convergence"],
+        ))
+    if conditions.get("overfitting_suspected"):
+        observations.append(observation(
+            "overfitting_suspected", "WARNING",
+            f"After its minimum at epoch {conditions['val_loss_min_epoch']}, validation loss did not decrease over "
+            f"the last {conditions['window']} epochs and ended higher than it started.",
+            ["overfitting to the training set"],
+            "compare validation results of best.pt and last.pt; try stronger augmentation or earlier stopping",
+            ["training_convergence"],
+        ))
+    return observations
+
+
+def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not profile:
+        return []
+    observations = []
+    splits = profile["splits"]
+    malformed = sum(s["malformed_labels"] for s in splits.values())
+    missing = sum(s["images"] - s["labels"] for s in splits.values())
+    empty = sum(s["empty_labels"] for s in splits.values())
+    if malformed:
+        observations.append(observation(
+            "malformed_labels", "WARNING", f"{malformed} label file(s) contain invalid lines.",
+            ["annotation export errors", "class indices outside the names list", "coordinates outside [0, 1]"],
+            "inspect the label files and fix or remove invalid lines", ["data_profile"],
+        ))
+    if missing:
+        observations.append(observation(
+            "missing_labels", "INFO", f"{missing} image(s) have no label file.",
+            ["intentional background images", "annotations missing for these images"],
+            "confirm that unlabeled images are intended as background", ["data_profile"],
+        ))
+    if empty:
+        observations.append(observation(
+            "empty_labels", "INFO", f"{empty} label file(s) are empty.",
+            ["intentional background images", "annotations missing for these images"],
+            "confirm that empty label files are intended as background", ["data_profile"],
+        ))
+    counts = profile["class_counts"]
+    zero = sorted(name for name, count in counts.items() if count == 0)
+    if zero:
+        observations.append(observation(
+            "empty_class", "WARNING", f"{len(zero)} class(es) have no instances: {', '.join(zero[:10])}.",
+            ["unused classes in data.yaml", "annotations missing for these classes"],
+            "remove unused classes or collect examples for them", ["data_profile"],
+        ))
+    present = {name: count for name, count in counts.items() if count > 0}
+    if len(present) >= 2:
+        most, least = max(present, key=lambda n: present[n]), min(present, key=lambda n: present[n])
+        ratio = present[most] / present[least]
+        if ratio >= IMBALANCE_RATIO:
+            observations.append(observation(
+                "class_imbalance", "WARNING",
+                f"'{most}' has {present[most]} instances and '{least}' has {present[least]} ({ratio:.1f}x).",
+                ["minority classes may be under-learned"],
+                "check per-class AP in Ultralytics validation output for the minority classes",
+                ["data_profile"],
+            ))
+    return observations
+
+
+def _comparison_observations(metrics: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    observations = []
+    for item in metrics:
+        if item["comparability"] in {"PARTIAL", "NOT_COMPARABLE"}:
+            observations.append(observation(
+                f"baseline_{item['comparability'].lower()}_{item['metric_id']}", "INFO",
+                f"The {item['metric_id']} baseline was not compared: {item['reason']}.",
+                ["the baseline was measured under different or unverified conditions"],
+                "measure the baseline with the same evaluator version, evaluation split, and conditions",
+                [item["metric_id"]],
+            ))
+    return observations
+
+
+def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] | None) -> list[dict[str, Any]]:
+    current = (profile or {}).get("val_split_hash")
+    if not current:
+        return []
+    stale = [
+        m["metric_id"] for m in metrics
+        if m["status"] == "MEASURED"
+        and m["provenance"].get("target", {}).get("split_hash") not in {None, current}
+    ]
+    if not stale:
+        return []
+    return [observation(
+        "validation_split_changed", "WARNING",
+        f"The validation split recorded for the analyzed run differs from the current one; "
+        f"{', '.join(stale)} were computed on the recorded split, not the current split.",
+        ["validation images or labels were added, removed, or edited after training"],
+        ("train a new run on the current split and record that run's split hash under training_runs; "
+         "keep the hash recorded for this run, since a standalone validation does not update its results.csv"),
+        stale,
+    )]
+
+
+def _run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:
+    if runs["count"] < 2:
+        return []
+    return [observation(
+        "multiple_runs", "INFO",
+        f"{runs['count']} training runs were found; the most recently modified one was analyzed: {runs['selected']}.",
+        ["several experiments in the project; file modification times can change when the project is copied"],
+        "confirm the analyzed run is the one you meant, or remove or move older runs",
+        ["box_map50_95", "training_convergence"],
+    )]
+
+
+def detection_observations(
+    metrics: list[dict[str, Any]],
+    profile: dict[str, Any] | None,
+    findings: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    by_id = {m["metric_id"]: m for m in metrics}
+    return (
+        _leakage_observations(findings)
+        + _split_observations(metrics, profile)
+        + _training_observations(by_id)
+        + _data_observations(profile)
+        + _comparison_observations(metrics)
+    )
+
+
+def run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:
+    return _run_observations(runs)

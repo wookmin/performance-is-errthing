@@ -9,8 +9,9 @@
   "properties": {
     "version": { "const": 1 },
     "metric_id": {
-      "$ref": "report.schema.json#/$defs/accuracy_metric_id",
-      "description": "The single metric every run is fitted on. Runs are never mixed across metrics."
+      "type": "string",
+      "pattern": "^(custom\\.)?[a-z0-9][a-z0-9_.-]{0,63}$",
+      "description": "The single metric every run is fitted on. Runs are never mixed across metrics. Only validated ratio accuracy metrics are fitted; any other metric gives UNKNOWN (unsupported_metric) with the reason (PRD §10.6)."
     },
     "epsilon": {
       "type": "number",

@@ -5,33 +5,9 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from analyze_scaling import (
-    SAFE_FIELD_NAME,
-    SCALING_FILE,
-    ScalingAnalysis,
-    ScalingFit,
-    ScalingRun,
-    ScalingUnavailable,
-    canonical,
-    percentile_interval,
-    read_scaling_run,
-    rounded,
-)
-from analyze_training import recorded_split_hash
-from common import relpath
-from scan_project import ProjectScan
+from scaling_fit import ScalingAnalysis, ScalingFit, percentile_interval, rounded
 
-SATURATION_INPUTS = [
-    f"a {SCALING_FILE} listing training runs at 4 or more distinct data scales (one more for holdout validation)",
-    "two or more repeats per scale with a different seed or data subset (recommended)",
-    ("for every run: its results.csv and args.yaml, the validation split hash recorded right after training, "
-    "and the exact evaluator version"),
-]
 EXTRAPOLATION_CLIP = 10.0
-
-
-def _unavailable(reason: str) -> dict[str, Any]:
-    return {"reason": reason, "required_inputs": list(SATURATION_INPUTS)}
 
 
 def _power(base: float, exponent: float) -> float:
@@ -46,55 +22,6 @@ def _images(value: float, cap: float) -> Any:
     if not math.isfinite(value) or value > cap:
         return {"greater_than": round(cap)}
     return round(value)
-
-
-def _differing_fields(conditions: dict[str, Any], reference: dict[str, Any]) -> str | None:
-    differing = {k for k in set(conditions) | set(reference)
-                 if canonical(conditions.get(k)) != canonical(reference.get(k))}
-    if not differing:
-        return None
-    named = sorted(k for k in differing if isinstance(k, str) and SAFE_FIELD_NAME.match(k))
-    unnamed = len(differing) - len(named)
-    return ", ".join(named + ([f"{unnamed} field(s) with unusual names"] if unnamed else []))
-
-
-def _evaluation_issues(scan: ProjectScan, reference: ScalingRun) -> list[str]:
-    issues = []
-    split_hash = recorded_split_hash(scan)
-    if split_hash is None:
-        issues.append("no split hash is recorded for the analyzed run under training_runs in inspector.yaml")
-    elif split_hash != reference.split_hash:
-        issues.append("the analyzed run's recorded split hash differs from the scaling runs'")
-    evaluator = scan.evaluator
-    if evaluator["version"] is None:
-        issues.append("the analyzed run's evaluator version is unknown")
-    elif (evaluator["package"], evaluator["version"]) != reference.evaluator:
-        package, version = reference.evaluator or ("", "")
-        issues.append(f"the evaluator differs ({evaluator['package']} {evaluator['version']} vs {package} {version})")
-    return issues
-
-
-def _observed(scan: ProjectScan, curve: ScalingFit) -> tuple[dict[str, Any] | None, str | None]:
-    """The analyzed run's training-set size and best value, only when it matches the scaling runs. The run is read
-    the same way as a scaling run, so its size and training conditions are directly comparable."""
-    if scan.run is None:
-        return None, "no training run was analyzed"
-    reference = curve.runs[0]
-    source = relpath(scan.run.results_csv, scan.root)
-    issues = _evaluation_issues(scan, reference)
-    try:
-        package, version = reference.evaluator or ("", "")
-        entry = {"results": source, "split_hash": reference.split_hash,
-                 "evaluator": {"package": package, "version": version}}
-        run = read_scaling_run(scan.root, entry, curve.config["metric_id"])
-    except ScalingUnavailable as unavailable:
-        return None, "; ".join([*issues, str(unavailable)])
-    differing = _differing_fields(run.conditions, reference.conditions)
-    if differing:
-        issues.append(f"training conditions differ from the scaling runs: {differing}")
-    if issues:
-        return None, "; ".join(issues)
-    return {"source": source, "images": run.images, "value": run.value}, None
 
 
 def _data_status(images: int, d_star: Any, interval: dict[str, Any] | None) -> str:
@@ -173,11 +100,13 @@ def saturation_point(curve: ScalingFit) -> tuple[float, dict[str, float]]:
     return value, rounded(percentile_interval([f.predict(f.d_star(epsilon)) for f in curve.fits]))
 
 
-def saturation_progress(scan: ProjectScan, scaling: ScalingAnalysis) -> dict[str, Any]:
-    """The report's progress.saturation section: the saturation bar's values, or the experiments it needs."""
+def saturation_progress(scaling: ScalingAnalysis, observed: dict[str, Any] | None, observed_reason: str | None,
+                        required_inputs: list[str]) -> dict[str, Any]:
+    """The report's progress.saturation section: the saturation bar's values, or the experiments it needs.
+    observed is the analyzed run's {source, images, value}, given only when an adapter found it comparable."""
     curve = scaling.curve
     if curve is None:
-        return _unavailable(scaling.metric["reason"])
+        return {"reason": scaling.metric["reason"], "required_inputs": list(required_inputs)}
     fit, fits, config = curve.fit, curve.fits, curve.config
     epsilon = config["epsilon"]
     cap = config["max_extrapolation"] * max(r.images for r in curve.runs)
@@ -185,7 +114,6 @@ def saturation_progress(scan: ProjectScan, scaling: ScalingAnalysis) -> dict[str
     asymptote = {"value": round(fit.a_inf, 6), "interval": rounded(percentile_interval([f.a_inf for f in fits]))}
     reference = curve.runs[0].conditions
     imgsz = reference.get("imgsz")
-    observed, reason = _observed(scan, curve)
     empty: dict[str, Any] = {"curve_at_observed": None, "accuracy_gap_pp": None, "data_status": None,
                              "doubling_gain_pp": None, "additional_images": None, "below_scaling_curve": False}
     return {
@@ -194,7 +122,7 @@ def saturation_progress(scan: ProjectScan, scaling: ScalingAnalysis) -> dict[str
         "model": str(reference["model"]) if reference.get("model") is not None else None,
         "imgsz": imgsz if isinstance(imgsz, int) and not isinstance(imgsz, bool) else None,
         "observed": observed,
-        "observed_unavailable": reason,
+        "observed_unavailable": None if observed else observed_reason,
         "saturation": {
             "images": scaling.metric["value"],
             "images_interval": None if isinstance(scaling.metric["value"], dict) or not scaling.metric["uncertainty"]

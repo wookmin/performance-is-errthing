@@ -1,0 +1,477 @@
+{
+  "config": {
+    "config_file": null,
+    "primary_metric": "box_map50_95",
+    "primary_metric_overridden": false,
+    "secondary_metric": "box_map50"
+  },
+  "data_profile": {
+    "class_counts": {
+      "obj": 0
+    },
+    "source": "scaling/data_200_0.yaml",
+    "splits": {
+      "train": {
+        "empty_labels": 0,
+        "images": 200,
+        "labels": 0,
+        "malformed_labels": 0
+      },
+      "val": {
+        "empty_labels": 0,
+        "images": 1,
+        "labels": 0,
+        "malformed_labels": 0
+      }
+    },
+    "val_split_hash": "sha256:5c44097c6e2969307a9bb627698f797d0a6d51eec43427068806880aec1f6a3c"
+  },
+  "data_scaling": {
+    "d_star_out_of_range": false,
+    "decline": null,
+    "decline_tolerance": 0.005,
+    "distinct_scales": 5,
+    "epsilon": 0.05,
+    "fit": {
+      "a": 1.999981,
+      "a_inf": 0.600003,
+      "a_inf_interval": {
+        "level": 0.9,
+        "lower": 0.599997,
+        "upper": 0.600008
+      },
+      "b": 0.499995,
+      "residual_rmse": 0.0
+    },
+    "holdout": {
+      "actual": 0.458579,
+      "coverage": 1.0,
+      "error_pp": -0.0,
+      "held_out_images": 200,
+      "interval": {
+        "level": 0.9,
+        "lower": 0.458578,
+        "upper": 0.458579
+      },
+      "predicted": 0.458579
+    },
+    "holdout_unavailable": null,
+    "max_extrapolation": 10,
+    "max_observed_images": 200,
+    "metric_id": "box_map50_95",
+    "min_sizes": 4,
+    "points": [
+      {
+        "best_epoch": 2,
+        "images": 40,
+        "last_epoch": 3,
+        "results": "runs/n40_o0_s0/results.csv",
+        "seed": 0,
+        "value": 0.283772
+      },
+      {
+        "best_epoch": 2,
+        "images": 80,
+        "last_epoch": 3,
+        "results": "runs/n80_o0_s0/results.csv",
+        "seed": 0,
+        "value": 0.376393
+      },
+      {
+        "best_epoch": 2,
+        "images": 120,
+        "last_epoch": 3,
+        "results": "runs/n120_o0_s0/results.csv",
+        "seed": 0,
+        "value": 0.417426
+      },
+      {
+        "best_epoch": 2,
+        "images": 160,
+        "last_epoch": 3,
+        "results": "runs/n160_o0_s0/results.csv",
+        "seed": 0,
+        "value": 0.441886
+      },
+      {
+        "best_epoch": 2,
+        "images": 200,
+        "last_epoch": 3,
+        "results": "runs/n200_o0_s0/results.csv",
+        "seed": 0,
+        "value": 0.458579
+      }
+    ],
+    "reason_code": null,
+    "target": {
+      "asymptote_met": true,
+      "observed_met": false,
+      "value": 0.55
+    },
+    "unconverged_runs": []
+  },
+  "devices": [
+    {
+      "accessible": true,
+      "cpu": {
+        "cores": 8,
+        "model": "AMD Ryzen 7 7700X",
+        "threads": 16
+      },
+      "cuda_toolkit_version": null,
+      "gpus": [],
+      "os": {
+        "name": "Ubuntu",
+        "version": "24.04"
+      },
+      "ram_gib": 62.5,
+      "role": "analysis_host",
+      "source": "DETECTED"
+    },
+    {
+      "accessible": false,
+      "label": "mps",
+      "reason": "declared in args.yaml; not queried",
+      "role": "training_device",
+      "source": "DECLARED"
+    },
+    {
+      "accessible": false,
+      "reason": "not specified in inspector.yaml",
+      "role": "deployment_device",
+      "source": "UNKNOWN"
+    }
+  ],
+  "environment_best": {
+    "reason": "no deployment section in evaluations.json",
+    "required_inputs": [
+      "a deployment section in evaluations.json naming the device, the accuracy metric, the constraints, and the setups to compare (see references/configuration.md)",
+      "for each setup: an evaluation record with its accuracy, and evaluation records measured on the deployment device with conditions.device set to that device"
+    ]
+  },
+  "evaluations": {
+    "reason": "no evaluations.json in the project",
+    "required_inputs": [
+      "an evaluations.json in the project root with evaluation records (see references/configuration.md and the examples folder)"
+    ]
+  },
+  "generated_at": "2026-12-01T07:00:00Z",
+  "leakage_findings": [],
+  "metrics": [
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "box_map50_95",
+      "provenance": {
+        "conditions": {
+          "epoch": 2,
+          "imgsz": 320
+        },
+        "evaluator": {
+          "package": "ultralytics",
+          "version": null,
+          "version_source": "UNKNOWN"
+        },
+        "method": "best_epoch",
+        "source": "runs/n200_o0_s0/results.csv",
+        "target": {
+          "dataset": "scaling/data_200_0.yaml",
+          "model": "yolo11n.pt",
+          "split": "val"
+        }
+      },
+      "reason": null,
+      "status": "MEASURED",
+      "uncertainty": null,
+      "unit": "ratio",
+      "value": 0.458579
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "box_map50",
+      "provenance": {
+        "conditions": {
+          "epoch": 2,
+          "imgsz": 320
+        },
+        "evaluator": {
+          "package": "ultralytics",
+          "version": null,
+          "version_source": "UNKNOWN"
+        },
+        "method": "best_epoch",
+        "source": "runs/n200_o0_s0/results.csv",
+        "target": {
+          "dataset": "scaling/data_200_0.yaml",
+          "model": "yolo11n.pt",
+          "split": "val"
+        }
+      },
+      "reason": null,
+      "status": "MEASURED",
+      "uncertainty": null,
+      "unit": "ratio",
+      "value": 0.658579
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "training_convergence",
+      "provenance": null,
+      "reason": "only 3 epochs logged; 11 required",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "state",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "data_sufficiency",
+      "provenance": {
+        "conditions": {
+          "epsilon": 0.05,
+          "metric_id": "box_map50_95",
+          "runs": 5
+        },
+        "evaluator": {
+          "package": "ultralytics",
+          "version": "8.4.226",
+          "version_source": "USER_SPECIFIED"
+        },
+        "method": "power_law_fit",
+        "source": "scaling_runs.yaml"
+      },
+      "reason": null,
+      "status": "ESTIMATED",
+      "uncertainty": {
+        "kind": "bootstrap_interval",
+        "level": 0.9,
+        "lower": 137,
+        "upper": 137
+      },
+      "unit": "images",
+      "value": 137
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "gpu_memory_used",
+      "provenance": null,
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "GiB",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "gpu_compute_activity",
+      "provenance": null,
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "ratio",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "throughput",
+      "provenance": null,
+      "reason": "no throughput_measurements in inspector.yaml",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "fps",
+      "value": null
+    },
+    {
+      "baseline": null,
+      "comparability": "N/A",
+      "gap_fps": null,
+      "gap_pp": null,
+      "metric_id": "runtime_compatibility",
+      "provenance": null,
+      "reason": "no exact ultralytics or torch version declared in a lockfile, pinned requirements, or project virtualenv",
+      "status": "UNKNOWN",
+      "uncertainty": null,
+      "unit": "state_by_check",
+      "value": null
+    }
+  ],
+  "notes": [
+    "utilization.gpu is the fraction of the sampling period during which one or more GPU kernels were executing. It does not represent efficiency relative to peak compute.",
+    "High memory utilization does not by itself indicate good performance.",
+    "Gaps are reported in percentage points (accuracy) or fps (throughput) and only when evaluation conditions match. They are never expressed as a ratio of the baseline."
+  ],
+  "observations": [
+    {
+      "evidence": [
+        "box_map50_95",
+        "training_convergence"
+      ],
+      "fact": "5 training runs were found; the most recently modified one was analyzed: runs/n200_o0_s0/results.csv.",
+      "id": "multiple_runs",
+      "possible_causes": [
+        "several experiments in the project; file modification times can change when the project is copied"
+      ],
+      "severity": "INFO",
+      "verification": "confirm the analyzed run is the one you meant, or remove or move older runs"
+    },
+    {
+      "evidence": [
+        "data_profile"
+      ],
+      "fact": "201 image(s) have no label file.",
+      "id": "missing_labels",
+      "possible_causes": [
+        "intentional background images",
+        "annotations missing for these images"
+      ],
+      "severity": "INFO",
+      "verification": "confirm that unlabeled images are intended as background"
+    },
+    {
+      "evidence": [
+        "data_profile"
+      ],
+      "fact": "1 class(es) have no instances: obj.",
+      "id": "empty_class",
+      "possible_causes": [
+        "unused classes in data.yaml",
+        "annotations missing for these classes"
+      ],
+      "severity": "WARNING",
+      "verification": "remove unused classes or collect examples for them"
+    }
+  ],
+  "progress": {
+    "saturation": {
+      "accuracy_gap_pp": null,
+      "additional_images": null,
+      "asymptote": {
+        "interval": {
+          "level": 0.9,
+          "lower": 0.599997,
+          "upper": 0.600008
+        },
+        "value": 0.600003
+      },
+      "below_scaling_curve": false,
+      "curve_at_observed": null,
+      "data_status": null,
+      "doubling_gain_pp": null,
+      "epsilon": 0.05,
+      "imgsz": 320,
+      "metric_id": "box_map50_95",
+      "model": "yolo11n.pt",
+      "observed": null,
+      "observed_unavailable": "no split hash is recorded for the analyzed run under training_runs in inspector.yaml; the analyzed run's evaluator version is unknown",
+      "saturation": {
+        "images": 137,
+        "images_interval": {
+          "level": 0.9,
+          "lower": 137,
+          "upper": 137
+        },
+        "interval": {
+          "level": 0.9,
+          "lower": 0.429288,
+          "upper": 0.429293
+        },
+        "value": 0.429291
+      },
+      "target": {
+        "asymptote_interval": {
+          "level": 0.9,
+          "lower": 0.599997,
+          "upper": 0.600008
+        },
+        "images_needed": {
+          "interval": {
+            "level": 0.9,
+            "lower": 1600,
+            "upper": 1600
+          },
+          "value": 1600
+        },
+        "relation": "below_asymptote_interval",
+        "value": 0.55
+      }
+    },
+    "training": {
+      "best": {
+        "epoch": 2,
+        "value": 0.458579
+      },
+      "best_is_last_epoch": false,
+      "convergence": "UNKNOWN",
+      "epochs_logged": 3,
+      "gain_pp": 9.1716,
+      "metric_id": "box_map50_95",
+      "source": "runs/n200_o0_s0/results.csv",
+      "start": {
+        "epoch": 1,
+        "value": 0.366863
+      }
+    }
+  },
+  "schema_version": "0.5.0",
+  "tool": {
+    "name": "performance-is-errthing",
+    "version": "<tool-version>"
+  },
+  "uncomputed": [
+    {
+      "metric_id": "training_convergence",
+      "reason": "only 3 epochs logged; 11 required",
+      "required_inputs": [
+        "results.csv with at least max(min_epochs, window + 1) epochs of the primary metric"
+      ]
+    },
+    {
+      "metric_id": "gpu_memory_used",
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "required_inputs": [
+        "an NVIDIA GPU on the analysis host with nvidia-smi available"
+      ]
+    },
+    {
+      "metric_id": "gpu_compute_activity",
+      "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
+      "required_inputs": [
+        "an NVIDIA GPU on the analysis host with nvidia-smi available"
+      ]
+    },
+    {
+      "metric_id": "throughput",
+      "reason": "no throughput_measurements in inspector.yaml",
+      "required_inputs": [
+        "throughput_measurements in inspector.yaml (and throughput_baselines for a comparison)"
+      ]
+    },
+    {
+      "metric_id": "runtime_compatibility",
+      "reason": "no exact ultralytics or torch version declared in a lockfile, pinned requirements, or project virtualenv",
+      "required_inputs": [
+        "exact ultralytics or torch versions in uv.lock, poetry.lock, Pipfile.lock, or pinned requirements"
+      ]
+    }
+  ]
+}

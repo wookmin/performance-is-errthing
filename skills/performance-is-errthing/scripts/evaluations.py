@@ -10,36 +10,14 @@ from pathlib import Path
 from typing import Any
 
 from common import ConfigError, contained_file, load_json, schema_errors
+from metric_definitions import HIGHER, NON_NEGATIVE_METRICS, STANDARD_DEFINITIONS
 
 EVALUATIONS_FILE = "evaluations.json"
 EVALUATIONS_INPUTS = [
     (f"an {EVALUATIONS_FILE} in the project root with evaluation records "
     "(see references/configuration.md and the examples folder)"),
 ]
-VISION = ["input_size"]
-RUNTIME = ["batch_size", "precision", "device"]
-
-
-def _standard(kind: str, unit: str, direction: str, aggregation: str, required: list[str]) -> dict[str, Any]:
-    return {"kind": kind, "unit": unit, "direction": direction, "aggregation": aggregation,
-            "required_conditions": required, "origin": "standard"}
-
-
-HIGHER, LOWER = "higher_is_better", "lower_is_better"
-STANDARD_DEFINITIONS: dict[str, dict[str, Any]] = {
-    "box_map50_95": _standard("quality", "ratio", HIGHER, "mean", VISION),
-    "box_map50": _standard("quality", "ratio", HIGHER, "mean", VISION),
-    "top1_accuracy": _standard("quality", "ratio", HIGHER, "micro", []),
-    "macro_f1": _standard("quality", "ratio", HIGHER, "macro", []),
-    "rmse": _standard("quality", "unitless", LOWER, "mean", []),
-    "mae": _standard("quality", "unitless", LOWER, "mean", []),
-    "latency_p50": _standard("latency", "ms", LOWER, "p50", RUNTIME),
-    "latency_p95": _standard("latency", "ms", LOWER, "p95", RUNTIME),
-    "throughput": _standard("throughput", "fps", HIGHER, "mean", RUNTIME),
-    "peak_memory": _standard("resource", "GiB", LOWER, "max", RUNTIME),
-}
 NON_NEGATIVE_UNITS = {"ms", "fps", "GiB"}
-NON_NEGATIVE_METRICS = {"rmse", "mae"}
 GAP_UNITS = {"ratio": "pp", "ms": "ms", "fps": "fps", "GiB": "GiB", "unitless": "unitless"}
 DIAGNOSTICS_INPUT = "task-specific diagnostic rules, which this version does not provide"
 

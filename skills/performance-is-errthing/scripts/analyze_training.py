@@ -21,6 +21,7 @@ SUPPORTED_ULTRALYTICS_MAJOR = 8
 TORCH_MINIMUM = (1, 8)
 TRAINING_PROGRESS_INPUTS = ("an Ultralytics results.csv for the analyzed run with the primary metric column filled",)
 
+RESULTS_CSV_SCALE = "fraction"  # Ultralytics writes mAP to results.csv in [0, 1]
 Row = dict[str, float | None]
 
 
@@ -196,7 +197,8 @@ def accuracy_metrics(
         if value is None:
             results.append(unknown(metric_id, "ratio", f"column '{column}' is missing or empty at epoch {epoch}"))
             continue
-        measured = metric(metric_id, "ratio", value, provenance=_accuracy_provenance(scan, run, epoch, split_hash))
+        measured = metric(metric_id, "ratio", value, provenance=_accuracy_provenance(scan, run, epoch, split_hash),
+                          raw_scale=RESULTS_CSV_SCALE)
         results.append(_with_baseline(measured, baselines))
     return results
 

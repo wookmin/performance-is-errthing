@@ -136,6 +136,16 @@
     {
       "baseline": null,
       "comparability": "N/A",
+      "definition": {
+        "aggregation": "mean",
+        "direction": "higher_is_better",
+        "kind": "quality",
+        "origin": "standard",
+        "required_conditions": [
+          "input_size"
+        ],
+        "unit": "ratio"
+      },
       "gap_fps": null,
       "gap_pp": null,
       "metric_id": "box_map50_95",
@@ -157,6 +167,8 @@
           "split": "val"
         }
       },
+      "raw_scale": "fraction",
+      "raw_value": 0.458579,
       "reason": null,
       "status": "MEASURED",
       "uncertainty": null,
@@ -166,6 +178,16 @@
     {
       "baseline": null,
       "comparability": "N/A",
+      "definition": {
+        "aggregation": "mean",
+        "direction": "higher_is_better",
+        "kind": "quality",
+        "origin": "standard",
+        "required_conditions": [
+          "input_size"
+        ],
+        "unit": "ratio"
+      },
       "gap_fps": null,
       "gap_pp": null,
       "metric_id": "box_map50",
@@ -187,6 +209,8 @@
           "split": "val"
         }
       },
+      "raw_scale": "fraction",
+      "raw_value": 0.658579,
       "reason": null,
       "status": "MEASURED",
       "uncertainty": null,
@@ -196,10 +220,20 @@
     {
       "baseline": null,
       "comparability": "N/A",
+      "definition": {
+        "aggregation": "window",
+        "direction": null,
+        "kind": "state",
+        "origin": "standard",
+        "required_conditions": [],
+        "unit": "state"
+      },
       "gap_fps": null,
       "gap_pp": null,
       "metric_id": "training_convergence",
       "provenance": null,
+      "raw_scale": null,
+      "raw_value": null,
       "reason": "only 3 epochs logged; 11 required",
       "status": "UNKNOWN",
       "uncertainty": null,
@@ -209,10 +243,20 @@
     {
       "baseline": null,
       "comparability": "N/A",
+      "definition": {
+        "aggregation": "power_law_fit",
+        "direction": null,
+        "kind": "data",
+        "origin": "standard",
+        "required_conditions": [],
+        "unit": "images"
+      },
       "gap_fps": null,
       "gap_pp": null,
       "metric_id": "data_sufficiency",
       "provenance": null,
+      "raw_scale": null,
+      "raw_value": null,
       "reason": "incomparable_runs: the runs were evaluated with different evaluator versions",
       "status": "UNKNOWN",
       "uncertainty": null,
@@ -222,10 +266,20 @@
     {
       "baseline": null,
       "comparability": "N/A",
+      "definition": {
+        "aggregation": "sum",
+        "direction": null,
+        "kind": "resource",
+        "origin": "standard",
+        "required_conditions": [],
+        "unit": "GiB"
+      },
       "gap_fps": null,
       "gap_pp": null,
       "metric_id": "gpu_memory_used",
       "provenance": null,
+      "raw_scale": null,
+      "raw_value": null,
       "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
       "status": "UNKNOWN",
       "uncertainty": null,
@@ -235,10 +289,20 @@
     {
       "baseline": null,
       "comparability": "N/A",
+      "definition": {
+        "aggregation": "mean",
+        "direction": null,
+        "kind": "resource",
+        "origin": "standard",
+        "required_conditions": [],
+        "unit": "ratio"
+      },
       "gap_fps": null,
       "gap_pp": null,
       "metric_id": "gpu_compute_activity",
       "provenance": null,
+      "raw_scale": null,
+      "raw_value": null,
       "reason": "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host",
       "status": "UNKNOWN",
       "uncertainty": null,
@@ -248,10 +312,24 @@
     {
       "baseline": null,
       "comparability": "N/A",
+      "definition": {
+        "aggregation": "mean",
+        "direction": "higher_is_better",
+        "kind": "throughput",
+        "origin": "standard",
+        "required_conditions": [
+          "batch_size",
+          "precision",
+          "device"
+        ],
+        "unit": "fps"
+      },
       "gap_fps": null,
       "gap_pp": null,
       "metric_id": "throughput",
       "provenance": null,
+      "raw_scale": null,
+      "raw_value": null,
       "reason": "no throughput_measurements in inspector.yaml",
       "status": "UNKNOWN",
       "uncertainty": null,
@@ -261,10 +339,20 @@
     {
       "baseline": null,
       "comparability": "N/A",
+      "definition": {
+        "aggregation": "per_check",
+        "direction": null,
+        "kind": "state",
+        "origin": "standard",
+        "required_conditions": [],
+        "unit": "state_by_check"
+      },
       "gap_fps": null,
       "gap_pp": null,
       "metric_id": "runtime_compatibility",
       "provenance": null,
+      "raw_scale": null,
+      "raw_value": null,
       "reason": "no exact ultralytics or torch version declared in a lockfile, pinned requirements, or project virtualenv",
       "status": "UNKNOWN",
       "uncertainty": null,
@@ -344,7 +432,7 @@
       }
     }
   },
-  "schema_version": "0.5.0",
+  "schema_version": "0.6.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

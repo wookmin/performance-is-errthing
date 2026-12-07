@@ -1,0 +1,187 @@
+"""Ultralytics input adapter: reads YOLO training runs and turns them into the values the common engine uses."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from analyze_dataset import DatasetAnalysis, analyze_dataset
+from analyze_scaling import SAFE_FIELD_NAME, SCALING_FILE, analyze_scaling, read_scaling_run
+from analyze_training import (
+    ACCURACY_COLUMNS,
+    TRAINING_PROGRESS_INPUTS,
+    accuracy_metrics,
+    accuracy_range_error,
+    convergence_metric,
+    read_results_csv,
+    recorded_split_hash,
+    runtime_compatibility_metric,
+    throughput_metric,
+    training_progress,
+)
+from common import relpath, unknown
+from metric_definitions import TASK_DEFAULTS
+from profile_hardware import deployment_device, training_device
+from scaling_fit import ScalingAnalysis, ScalingFit, ScalingRun, ScalingUnavailable, canonical
+from scan_project import ProjectScan, scan_project
+
+SATURATION_INPUTS = [
+    f"a {SCALING_FILE} listing training runs at 4 or more distinct data scales (one more for holdout validation)",
+    "two or more repeats per scale with a different seed or data subset (recommended)",
+    ("for every run: its results.csv and args.yaml, the validation split hash recorded right after training, "
+     "and the exact evaluator version"),
+]
+
+
+def _differing_fields(conditions: dict[str, Any], reference: dict[str, Any]) -> str | None:
+    differing = {k for k in set(conditions) | set(reference)
+                 if canonical(conditions.get(k)) != canonical(reference.get(k))}
+    if not differing:
+        return None
+    named = sorted(k for k in differing if isinstance(k, str) and SAFE_FIELD_NAME.match(k))
+    unnamed = len(differing) - len(named)
+    return ", ".join(named + ([f"{unnamed} field(s) with unusual names"] if unnamed else []))
+
+
+def _evaluation_issues(scan: ProjectScan, reference: ScalingRun) -> list[str]:
+    issues = []
+    split_hash = recorded_split_hash(scan)
+    if split_hash is None:
+        issues.append("no split hash is recorded for the analyzed run under training_runs in inspector.yaml")
+    elif split_hash != reference.split_hash:
+        issues.append("the analyzed run's recorded split hash differs from the scaling runs'")
+    evaluator = scan.evaluator
+    if evaluator["version"] is None:
+        issues.append("the analyzed run's evaluator version is unknown")
+    elif (evaluator["package"], evaluator["version"]) != reference.evaluator:
+        package, version = reference.evaluator or ("", "")
+        issues.append(f"the evaluator differs ({evaluator['package']} {evaluator['version']} vs {package} {version})")
+    return issues
+
+
+def _observed(scan: ProjectScan, curve: ScalingFit) -> tuple[dict[str, Any] | None, str | None]:
+    """The analyzed run's training-set size and best value, only when it matches the scaling runs. The run is read
+    the same way as a scaling run, so its size and training conditions are directly comparable."""
+    if scan.run is None:
+        return None, "no training run was analyzed"
+    reference = curve.runs[0]
+    source = relpath(scan.run.results_csv, scan.root)
+    issues = _evaluation_issues(scan, reference)
+    try:
+        package, version = reference.evaluator or ("", "")
+        entry = {"results": source, "split_hash": reference.split_hash,
+                 "evaluator": {"package": package, "version": version}}
+        run = read_scaling_run(scan.root, entry, curve.config["metric_id"])
+    except ScalingUnavailable as unavailable:
+        return None, "; ".join([*issues, str(unavailable)])
+    differing = _differing_fields(run.conditions, reference.conditions)
+    if differing:
+        issues.append(f"training conditions differ from the scaling runs: {differing}")
+    if issues:
+        return None, "; ".join(issues)
+    return {"source": source, "images": run.images, "value": run.value}, None
+
+
+def observed_run(scan: ProjectScan, scaling: ScalingAnalysis) -> tuple[dict[str, Any] | None, str | None]:
+    """The analyzed run as a point on the saturation curve, or why it cannot be placed there."""
+    if scaling.curve is None:
+        return None, None
+    return _observed(scan, scaling.curve)
+
+
+CONVERGENCE_DEFAULTS = {"min_epochs": 10, "window": 10, "delta": 0.002}
+
+
+def _metric_config(scan: ProjectScan) -> dict[str, Any]:
+    defaults = TASK_DEFAULTS["detection"]
+    primary = scan.config.get("primary_metric", defaults["primary"])
+    secondary = defaults["secondary"] if primary == defaults["primary"] else defaults["primary"]
+    return {
+        "primary_metric": primary,
+        "secondary_metric": secondary,
+        "primary_metric_overridden": "primary_metric" in scan.config,
+        "config_file": relpath(scan.config_path, scan.root) if scan.config_path else None,
+    }
+
+
+def _dataset(scan: ProjectScan) -> DatasetAnalysis:
+    if scan.data_yaml is None:
+        return DatasetAnalysis(profile=None, reason=scan.data_yaml_reason)
+    pattern = scan.config.get("leakage", {}).get("session_pattern")
+    return analyze_dataset(scan.root, scan.data_yaml, session_pattern=pattern)
+
+
+def _training_unavailable(reason: str) -> dict[str, Any]:
+    return {"reason": reason, "required_inputs": list(TRAINING_PROGRESS_INPUTS)}
+
+
+def _training(scan: ProjectScan, primary: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Accuracy and convergence metrics, and the training bar, from the selected run's results.csv."""
+    if scan.run is None:
+        reason = "no results.csv from a training run found in the project"
+    else:
+        try:
+            rows = read_results_csv(scan.run.results_csv)
+            reason = accuracy_range_error(rows) or ""
+        except ValueError as error:
+            reason = str(error)
+    if scan.run is None or reason:
+        metrics = [unknown("box_map50_95", "ratio", reason), unknown("box_map50", "ratio", reason),
+                   unknown("training_convergence", "state", reason)]
+        return metrics, _training_unavailable(reason)
+
+    params = {**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})}
+    source = relpath(scan.run.results_csv, scan.root)
+    convergence = convergence_metric(rows, primary, params, source)
+    metrics = [
+        *accuracy_metrics(scan, rows, primary, recorded_split_hash(scan), scan.config.get("baselines", [])),
+        convergence,
+    ]
+    state = convergence["value"] if convergence["status"] == "MEASURED" else "UNKNOWN"
+    progress = training_progress(rows, primary, source, state)
+    if progress is None:
+        column = ACCURACY_COLUMNS[primary]
+        return metrics, _training_unavailable(f"primary metric column '{column}' is missing or empty in results.csv")
+    return metrics, progress
+
+
+@dataclass(frozen=True)
+class UltralyticsResult:
+    """What the Ultralytics adapter read from the project, in the shapes the common engine consumes."""
+    root: Path
+    config: dict[str, Any]
+    dataset: DatasetAnalysis
+    scaling: ScalingAnalysis
+    training_metrics: list[dict[str, Any]]
+    training_bar: dict[str, Any]
+    project_metrics: list[dict[str, Any]]
+    devices: list[dict[str, Any]]
+    runs: dict[str, Any]
+    observed: tuple[dict[str, Any] | None, str | None]
+    saturation_inputs: list[str]
+
+
+def inspect_ultralytics(root: Path) -> UltralyticsResult:
+    scan = scan_project(root)
+    config = _metric_config(scan)
+    scaling = analyze_scaling(scan.root)
+    training_metrics, training_bar = _training(scan, config["primary_metric"])
+    return UltralyticsResult(
+        root=scan.root,
+        config=config,
+        dataset=_dataset(scan),
+        scaling=scaling,
+        training_metrics=training_metrics,
+        training_bar=training_bar,
+        project_metrics=[throughput_metric(scan.config), runtime_compatibility_metric(scan)],
+        devices=[training_device(scan.run.args if scan.run else {}, scan.config), deployment_device(scan.config)],
+        runs={"count": scan.run_count, "selected": relpath(scan.run.results_csv, scan.root) if scan.run else None},
+        observed=observed_run(scan, scaling),
+        saturation_inputs=list(SATURATION_INPUTS),
+    )
+
+
+def read_scaling_runs(root: Path, relative: str) -> ScalingAnalysis:
+    """Reader for a setup's scaling_runs file, handed to the environment-best engine."""
+    return analyze_scaling(root, relative)

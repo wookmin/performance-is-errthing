@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking (report schema 0.6.0):** every entry in `metrics` now carries `definition` (kind, unit, direction, aggregation, required conditions), `raw_value`, and `raw_scale`. Values, statuses, comparability, and reasons are unchanged; every golden report was checked field by field. The accuracy metrics declare `raw_scale: "fraction"`, and GPU activity keeps the `nvidia-smi` percent reading. Reports at 0.5.0 and earlier still validate.
+- The YOLO analysis now sits behind an Ultralytics adapter. The common engine (evaluations, comparisons, saturation fit and bar, environment best, report assembly) has no framework names and imports no adapter, which a test enforces. Metric definitions and task default metrics moved to a task-rules module, and detection observations to a detection-rules module. The repository layout is in `CONTRIBUTING.md`.
+- A saturation estimate requested for a metric that is not a validated ratio accuracy metric, such as `rmse`, is now `UNKNOWN` (`unsupported_metric`) with the reason, instead of an invalid `scaling_runs.yaml`.
+
 ## [0.5.0] - 2026-12-06
 
 ### Added

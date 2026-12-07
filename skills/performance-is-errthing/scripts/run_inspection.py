@@ -19,89 +19,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from analyze_dataset import DatasetAnalysis, analyze_dataset
-from analyze_scaling import analyze_scaling
-from analyze_training import (
-    ACCURACY_COLUMNS,
-    TRAINING_PROGRESS_INPUTS,
-    accuracy_metrics,
-    accuracy_range_error,
-    convergence_metric,
-    read_results_csv,
-    recorded_split_hash,
-    runtime_compatibility_metric,
-    throughput_metric,
-    training_progress,
-)
-from common import (
-    PRIMARY_METRIC_DEFAULT,
-    SECONDARY_METRIC_DEFAULT,
-    ConfigError,
-    is_within,
-    relpath,
-    schema_errors,
-    unknown,
-)
+from common import ConfigError, is_within, schema_errors
+from detection_rules import DATA_PROFILE_INPUTS, REQUIRED_INPUTS, detection_observations, run_observations
 from environment_best import analyze_environment
 from evaluations import build_section, load_evaluations, unavailable_section
-from generate_report import build_report, render_markdown
-from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
+from generate_report import build_report, render_markdown, saturation_observations, scaling_observations
+from metric_definitions import REPORT_DEFINITIONS
+from profile_hardware import analysis_host, gpu_metrics, make_runner, read_allowed
 from saturation import saturation_progress
-from scan_project import ProjectScan, scan_project
-
-CONVERGENCE_DEFAULTS = {"min_epochs": 10, "window": 10, "delta": 0.002}
-
-
-def _metric_config(scan: ProjectScan) -> dict[str, Any]:
-    primary = scan.config.get("primary_metric", PRIMARY_METRIC_DEFAULT)
-    secondary = SECONDARY_METRIC_DEFAULT if primary == PRIMARY_METRIC_DEFAULT else PRIMARY_METRIC_DEFAULT
-    return {
-        "primary_metric": primary,
-        "secondary_metric": secondary,
-        "primary_metric_overridden": "primary_metric" in scan.config,
-        "config_file": relpath(scan.config_path, scan.root) if scan.config_path else None,
-    }
-
-
-def _dataset(scan: ProjectScan) -> DatasetAnalysis:
-    if scan.data_yaml is None:
-        return DatasetAnalysis(profile=None, reason=scan.data_yaml_reason)
-    pattern = scan.config.get("leakage", {}).get("session_pattern")
-    return analyze_dataset(scan.root, scan.data_yaml, session_pattern=pattern)
-
-
-def _training_unavailable(reason: str) -> dict[str, Any]:
-    return {"reason": reason, "required_inputs": list(TRAINING_PROGRESS_INPUTS)}
-
-
-def _training(scan: ProjectScan, primary: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Accuracy and convergence metrics, and the training bar, from the selected run's results.csv."""
-    if scan.run is None:
-        reason = "no results.csv from a training run found in the project"
-    else:
-        try:
-            rows = read_results_csv(scan.run.results_csv)
-            reason = accuracy_range_error(rows) or ""
-        except ValueError as error:
-            reason = str(error)
-    if scan.run is None or reason:
-        metrics = [unknown("box_map50_95", "ratio", reason), unknown("box_map50", "ratio", reason),
-                   unknown("training_convergence", "state", reason)]
-        return metrics, _training_unavailable(reason)
-
-    params = {**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})}
-    source = relpath(scan.run.results_csv, scan.root)
-    convergence = convergence_metric(rows, primary, params, source)
-    metrics = [
-        *accuracy_metrics(scan, rows, primary, recorded_split_hash(scan), scan.config.get("baselines", [])),
-        convergence,
-    ]
-    state = convergence["value"] if convergence["status"] == "MEASURED" else "UNKNOWN"
-    progress = training_progress(rows, primary, source, state)
-    if progress is None:
-        column = ACCURACY_COLUMNS[primary]
-        return metrics, _training_unavailable(f"primary metric column '{column}' is missing or empty in results.csv")
-    return metrics, progress
+from ultralytics_adapter import inspect_ultralytics, read_scaling_runs
 
 
 def inspect_project(
@@ -116,41 +42,37 @@ def inspect_project(
     gpu_interval: float = 1.0,
 ) -> dict[str, Any]:
     runner = runner or make_runner(Path(root).resolve())
-    scan = scan_project(root)
-    config = _metric_config(scan)
-    dataset = _dataset(scan)
-    scaling = analyze_scaling(scan.root)
-    loaded = load_evaluations(scan.root)
+    yolo = inspect_ultralytics(root)
+    loaded = load_evaluations(yolo.root)
     evaluations = unavailable_section() if loaded is None else build_section(*loaded)
-    environment = analyze_environment(scan.root, loaded, evaluations)
+    environment = analyze_environment(yolo.root, loaded, evaluations, read_scaling_runs)
     memory, activity = gpu_metrics(runner, samples=gpu_samples, interval=gpu_interval, now=now, sleep=sleep)
 
-    training_metrics, training_bar = _training(scan, config["primary_metric"])
-    metrics = [
-        *training_metrics,
-        scaling.metric,
-        memory,
-        activity,
-        throughput_metric(scan.config),
-        runtime_compatibility_metric(scan),
-    ]
-    devices = [
-        analysis_host(runner, reader, system=system),
-        training_device(scan.run.args if scan.run else {}, scan.config),
-        deployment_device(scan.config),
-    ]
+    metrics = [{**m, "definition": REPORT_DEFINITIONS[m["metric_id"]]}
+               for m in (*yolo.training_metrics, yolo.scaling.metric, memory, activity, *yolo.project_metrics)]
+    devices = [analysis_host(runner, reader, system=system), *yolo.devices]
+    progress = {"training": yolo.training_bar,
+                "saturation": saturation_progress(yolo.scaling, *yolo.observed, yolo.saturation_inputs)}
+    observations = (
+        run_observations(yolo.runs)
+        + scaling_observations(yolo.scaling.details)
+        + saturation_observations(progress)
+        + detection_observations(metrics, yolo.dataset.profile, yolo.dataset.findings)
+    )
     return build_report(
-        config=config,
+        config=yolo.config,
         devices=devices,
         metrics=metrics,
-        data_profile=dataset.profile,
-        data_profile_reason=dataset.reason,
-        findings=dataset.findings,
-        data_scaling=scaling.details,
-        progress={"training": training_bar, "saturation": saturation_progress(scan, scaling)},
+        data_profile=yolo.dataset.profile,
+        data_profile_reason=yolo.dataset.reason,
+        findings=yolo.dataset.findings,
+        data_scaling=yolo.scaling.details,
+        progress=progress,
         evaluations=evaluations,
         environment_best=environment,
-        runs={"count": scan.run_count, "selected": relpath(scan.run.results_csv, scan.root) if scan.run else None},
+        observations=observations,
+        required_inputs=REQUIRED_INPUTS,
+        data_profile_inputs=DATA_PROFILE_INPUTS,
         generated_at=now(),
     )
 

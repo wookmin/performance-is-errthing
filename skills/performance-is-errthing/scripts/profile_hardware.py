@@ -316,7 +316,8 @@ def gpu_metrics(
         provenance={**base, "conditions": {"gpu_count": gpu_count, "aggregation": "sum"}},
     )
     activity = metric(
-        "gpu_compute_activity", "ratio", round(utilization, 4),
+        "gpu_compute_activity", "ratio", round(utilization, 4), raw_value=round(utilization * 100, 2),
+        raw_scale="percent",
         provenance={**base, "conditions": {
             "sample_count": samples, "sample_interval_s": interval, "gpu_count": gpu_count, "aggregation": "mean",
         }},

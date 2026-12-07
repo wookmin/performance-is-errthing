@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Document version | 0.3.0 |
-| Target release | v0.5 |
+| Target release | v0.6 |
 | Last updated | 2026-12-06 |
 | Status | Draft |
 
@@ -96,6 +96,7 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 | v0.3 | Reading classification, regression, and other evaluation results from `evaluations.json` without YOLO files, and comparing them with baselines ([10](#10-general-evaluation-contract-from-v03)); the training bar; Linux, macOS, Windows, and devices without a GPU ([9](#9-training-progress-bars-and-execution-environments-v03v05)) |
 | v0.4 | Saturation bar, effect of more data, decline detection ([9.3](#93-saturation-bar-v04)–[9.5](#95-decline-detection-v04)) |
 | v0.5 | The best result within deployment device constraints ([9.9](#99-best-result-for-this-environment-v05)) |
+| v0.6 | Separate the YOLO analysis into an Ultralytics adapter and unify metric definitions into `metrics` (stage 3 in [10.9](#109-implementation-stages), breaking) |
 | Future | Moving the existing YOLO analysis into an adapter and unifying the metric structure, Detectron2 and MMDetection integrations ([10.9](#109-implementation-stages)), pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
 
 The v0.1 report MUST be complete without the research database or saturation estimation.
@@ -709,8 +710,8 @@ Every metric value is recorded with its definition.
 ### 10.8 Compatibility
 
 - v0.3 only adds evaluation records and comparison results in a new `evaluations` report section. `schema_version` therefore stays 0.3.0, and 0.2.0 reports MUST still validate.
-- Unifying the existing `metrics` into the evaluation record structure is breaking and ships in stage 3 with the next breaking `schema_version`.
-- `inspector.yaml` and `scaling_runs.yaml` with `version: 1` MUST be accepted unchanged. Converting them internally into evaluation records happens in stage 3.
+- Unifying the existing `metrics` into the evaluation record structure is breaking and shipped in v0.6 (stage 3) with `schema_version` 0.6.0. Each `metrics` entry gains its metric definition (`definition`), raw value (`raw_value`), and raw scale (`raw_scale`); values, statuses, comparability, and reasons are unchanged. Definitions come from the same table as evaluation records.
+- `inspector.yaml` and `scaling_runs.yaml` with `version: 1` MUST be accepted unchanged. Exposing their contents as evaluation records in the `evaluations` section was left out of stage 3 and is deferred.
 - An Ultralytics project without `evaluations.json` MUST produce the same metric values, statuses, comparability, and reasons as v0.2.
 - The `SKILL.md` description is updated to the supported tasks and inputs. This changes when the skill is invoked, so it is validated as well.
 
@@ -720,7 +721,7 @@ Every metric value is recorded with its definition.
 |---|---|---|---|
 | 1. Lock current behavior | Save reports and refusal cases for representative YOLO fixtures as golden files | Reports still match the golden files after restructuring | Done |
 | 2. Shared contract | Evaluation record and metric definition schemas, `evaluations.json` input, unit, direction, and comparison engine | A valid report is produced from `evaluations.json` alone, with no adapter | v0.3 |
-| 3. Separate existing code | Move project discovery and `results.csv` parsing into an Ultralytics adapter | The shared engine contains no YOLO column names or AP defaults | Later |
+| 3. Separate existing code | Move project discovery and `results.csv` parsing into an Ultralytics adapter | The shared engine contains no YOLO column names or AP defaults | v0.6 |
 | 4. Validate generality | Process detection, classification, and regression examples through the shared input | The general input criteria in [12.3](#123-v03) are met | v0.3 |
 | 5. Framework integrations | Detectron2 and MMDetection adapters, COCO format parser | Real logs are checked against hand-verified values and supported versions are stated | Later |
 | 6. More diagnostics | Task-specific data checks, convergence, and regression rules | Each rule has applicability conditions, refusal conditions, and a reproduction test | Later |
@@ -732,7 +733,7 @@ The criteria for stages 2 and 4, delivered in v0.3, are in [12.3](#123-v03). The
 | Category | Criterion |
 |---|---|
 | Regression | After stage 3, metric values, statuses, comparability, and reasons for the v0.2 golden fixtures still match v0.2. Only the schema version and the fields added in [10.4](#104-metric-definitions-and-units) differ. |
-| Separation | A test confirms that shared engine modules contain no `ultralytics`, `results.csv`, or `box_map` strings. |
+| Separation | A test confirms that the shared engine modules (`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`) contain no `ultralytics`, `results.csv`, or `box_map` strings and import no adapter or task-rule module. Metric definitions and task defaults live in `metric_definitions`, detection observations in `detection_rules`, and YOLO run interpretation in `ultralytics_adapter`, `scan_project`, `analyze_training`, and `analyze_scaling`. |
 | Saturation scope | A saturation estimate requested for an unvalidated metric such as `rmse` returns `UNKNOWN` with a reason. |
 | Coverage | Test coverage of 80% or more |
 

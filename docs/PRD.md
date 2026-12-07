@@ -5,7 +5,7 @@
 | 항목 | 내용 |
 |---|---|
 | 문서 버전 | 0.3.0 |
-| 대상 릴리스 | v0.5 |
+| 대상 릴리스 | v0.6 |
 | 최종 수정 | 2026-12-06 |
 | 상태 | Draft |
 
@@ -96,6 +96,7 @@ performance-is-errthing은 Claude Code Skill 형태의 읽기 전용 진단 도�
 | v0.3 | YOLO 파일 없이 분류·회귀 등의 평가 결과를 `evaluations.json`으로 읽고 기준값과 비교 ([10](#10-범용-평가-계약-v03부터)), 학습 막대, Linux·macOS·Windows와 GPU 없는 장치 지원 ([9](#9-학습-진척-막대와-실행-환경-v03v05)) |
 | v0.4 | 포화 막대, 데이터 추가 효과, 성능 하락 감지 ([9.3](#93-포화-막대-v04)–[9.5](#95-성능-하락-감지-v04)) |
 | v0.5 | 배포 장치 제약 안에서의 환경 최선 ([9.9](#99-환경-최선-v05)) |
+| v0.6 | 기존 YOLO 분석을 Ultralytics 어댑터로 분리하고 `metrics`에 지표 정의를 통합 ([10.9](#109-구현-단계)의 3단계, breaking) |
 | 향후 | 기존 YOLO 분석의 어댑터 분리와 지표 구조 통합, Detectron2·MMDetection 연동 ([10.9](#109-구현-단계)), 자세 추정(Pose), Raspberry Pi·Hailo 등 엣지 장치별 검증, 연구 근거 데이터베이스 확장 |
 
 v0.1 리포트는 연구 데이터베이스와 포화 규모 추정 없이 완결되어야 한다(MUST).
@@ -709,8 +710,8 @@ flowchart LR
 ### 10.8 호환성
 
 - v0.3은 평가 기록과 비교 결과를 리포트의 새 `evaluations` 섹션에 추가만 한다. 따라서 `schema_version` 0.3.0을 유지하며 0.2.0 리포트도 계속 검증되어야 한다(MUST).
-- 기존 `metrics`를 평가 기록 구조로 통합하는 변경은 breaking이며, 3단계에서 다음 breaking `schema_version`과 함께 도입한다.
-- `inspector.yaml`과 `scaling_runs.yaml`의 `version: 1`은 그대로 받아들인다(MUST). 내부에서 평가 기록으로 변환하는 것은 3단계에서 한다.
+- 기존 `metrics`를 평가 기록 구조로 통합하는 변경은 breaking이며, v0.6(3단계)에서 `schema_version` 0.6.0과 함께 도입했다. `metrics`의 각 항목에 지표 정의(`definition`), 원본 값(`raw_value`), 원본 척도(`raw_scale`)를 추가하며, 값·상태·비교 가능성·사유는 그대로 유지한다. 정의는 평가 기록과 같은 지표 정의 표에서 가져온다.
+- `inspector.yaml`과 `scaling_runs.yaml`의 `version: 1`은 그대로 받아들인다(MUST). 이 파일들의 내용을 `evaluations` 섹션의 평가 기록으로 노출하는 것은 3단계 범위에 넣지 않았으며 이후로 미룬다.
 - `evaluations.json`이 없는 Ultralytics 프로젝트는 v0.2와 같은 지표 값, 상태, 비교 가능성, 사유를 내야 한다(MUST).
 - `SKILL.md`의 설명은 지원 태스크와 입력 경로에 맞게 바꾼다. 스킬이 호출되는 조건이 바뀌므로 함께 검증한다.
 
@@ -720,7 +721,7 @@ flowchart LR
 |---|---|---|---|
 | 1. 기존 동작 고정 | 대표 YOLO fixture의 리포트와 거절 사례를 골든 파일로 저장 | 구조 변경 후에도 골든 파일과 일치 | 완료 |
 | 2. 공통 계약 | 평가 기록·지표 정의 스키마, `evaluations.json` 입력, 단위·방향·비교 엔진 | 어댑터 없이 `evaluations.json`만으로 유효한 리포트 생성 | v0.3 |
-| 3. 기존 코드 분리 | 프로젝트 탐색과 `results.csv` 해석을 Ultralytics 어댑터로 이동 | 공통 엔진에 YOLO 열 이름이나 AP 기본값이 없음 | 향후 |
+| 3. 기존 코드 분리 | 프로젝트 탐색과 `results.csv` 해석을 Ultralytics 어댑터로 이동 | 공통 엔진에 YOLO 열 이름이나 AP 기본값이 없음 | v0.6 |
 | 4. 범용성 검증 | 탐지·분류·회귀 예제를 공통 입력으로 처리 | [12.3](#123-v03)의 범용 입력 기준 충족 | v0.3 |
 | 5. 프레임워크 연동 | Detectron2·MMDetection 어댑터, COCO 형식 파서 | 실제 로그를 수작업 확인값과 대조하고 지원 버전 명시 | 향후 |
 | 6. 진단 확장 | 태스크별 데이터 검사·수렴·성능 저하 규칙 | 규칙마다 적용 조건·거절 조건·재현 테스트 | 향후 |
@@ -732,7 +733,7 @@ v0.3에서 구현하는 2·4단계의 기준은 [12.3](#123-v03)에 있다. 이�
 | 범주 | 기준 |
 |---|---|
 | 회귀 | 3단계 후에도 v0.2 골든 fixture의 지표 값, 상태, 비교 가능성, 사유가 v0.2와 같다. 달라지는 것은 스키마 버전과 [10.4](#104-지표-정의와-단위)에서 추가된 필드뿐이다. |
-| 분리 | 공통 엔진 모듈에 `ultralytics`, `results.csv`, `box_map` 문자열이 없음을 테스트로 확인한다. |
+| 분리 | 공통 엔진 모듈(`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`)에 `ultralytics`, `results.csv`, `box_map` 문자열이 없고 어댑터·태스크 규칙 모듈을 import하지 않음을 테스트로 확인한다. 지표 정의와 태스크 기본 지표는 `metric_definitions`, 탐지 관찰 규칙은 `detection_rules`, YOLO 실행 해석은 `ultralytics_adapter`·`scan_project`·`analyze_training`·`analyze_scaling`이 맡는다. |
 | 포화 추정 범위 | `rmse` 등 검증되지 않은 지표로 포화 추정을 요청하면 `UNKNOWN`과 사유를 반환한다. |
 | 커버리지 | 테스트 커버리지 80% 이상 |
 

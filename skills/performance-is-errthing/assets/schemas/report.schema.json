@@ -13,22 +13,27 @@
     },
     {
       "description": "Reports from 0.3.0 on always carry the progress and evaluations sections; 0.2.0 reports predate them.",
-      "if": { "properties": { "schema_version": { "enum": ["0.3.0", "0.4.0", "0.5.0"] } } },
+      "if": { "properties": { "schema_version": { "enum": ["0.3.0", "0.4.0", "0.5.0", "0.6.0"] } } },
       "then": { "required": ["progress", "evaluations"] }
     },
     {
       "description": "Reports from 0.4.0 on always carry the saturation bar (PRD §9.3); 0.3.0 reports predate it.",
-      "if": { "properties": { "schema_version": { "enum": ["0.4.0", "0.5.0"] } } },
+      "if": { "properties": { "schema_version": { "enum": ["0.4.0", "0.5.0", "0.6.0"] } } },
       "then": { "properties": { "progress": { "required": ["saturation"] } } }
     },
     {
       "description": "Reports from 0.5.0 on always carry the environment_best section (PRD §9.9); 0.4.0 reports predate it.",
-      "if": { "properties": { "schema_version": { "const": "0.5.0" } } },
+      "if": { "properties": { "schema_version": { "enum": ["0.5.0", "0.6.0"] } } },
       "then": { "required": ["environment_best"] }
+    },
+    {
+      "description": "From 0.6.0 every metric carries its definition and raw value (PRD §10.4, §10.8); earlier reports predate them.",
+      "if": { "properties": { "schema_version": { "const": "0.6.0" } } },
+      "then": { "properties": { "metrics": { "items": { "required": ["definition", "raw_value", "raw_scale"] } } } }
     }
   ],
   "properties": {
-    "schema_version": { "enum": ["0.2.0", "0.3.0", "0.4.0", "0.5.0"] },
+    "schema_version": { "enum": ["0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0"] },
     "tool": {
       "type": "object",
       "required": ["name", "version"],
@@ -126,6 +131,20 @@
     }
   },
   "$defs": {
+    "report_metric_definition": {
+      "type": "object",
+      "description": "The metric's fixed definition (PRD §10.4). Its unit equals the metric's unit; the scripts enforce this.",
+      "required": ["kind", "unit", "direction", "aggregation", "required_conditions", "origin"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["quality", "latency", "throughput", "resource", "state", "data"] },
+        "unit": { "enum": ["ratio", "ratio_by_class", "GiB", "fps", "ms", "unitless", "state", "state_by_check", "images"] },
+        "direction": { "enum": ["higher_is_better", "lower_is_better", null] },
+        "aggregation": { "type": "string", "minLength": 1 },
+        "required_conditions": { "type": "array", "items": { "type": "string" } },
+        "origin": { "enum": ["standard", "custom"] }
+      }
+    },
     "environment_best": {
       "type": "object",
       "required": ["device", "accuracy_metric", "accuracy_unit", "constraints", "settings", "rankings"],
@@ -688,7 +707,10 @@
         "gap_pp": { "type": ["number", "null"], "description": "100 × (current − baseline), ratio metrics only." },
         "gap_fps": { "type": ["number", "null"], "description": "current − baseline in fps, throughput only." },
         "uncertainty": { "oneOf": [{ "$ref": "#/$defs/uncertainty" }, { "type": "null" }] },
-        "reason": { "type": ["string", "null"] }
+        "reason": { "type": ["string", "null"] },
+        "definition": { "$ref": "#/$defs/report_metric_definition" },
+        "raw_value": { "description": "The value as the source reported it, before any scale conversion." },
+        "raw_scale": { "enum": ["fraction", "percent", null] }
       },
       "allOf": [
         { "$ref": "#/$defs/rule_unknown" },
@@ -953,7 +975,7 @@
                    "holdout_unavailable", "reason_code"],
       "additionalProperties": false,
       "properties": {
-        "metric_id": { "$ref": "#/$defs/accuracy_metric_id" },
+        "metric_id": { "type": "string", "minLength": 1 },
         "epsilon": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
         "decline_tolerance": { "type": "number", "minimum": 0, "maximum": 1 },
         "decline": {
@@ -1050,7 +1072,7 @@
           ]
         },
         "holdout_unavailable": { "type": ["string", "null"] },
-        "reason_code": { "enum": [null, "insufficient_scales", "incomparable_runs", "non_monotonic_scaling", "unstable_fit", "unreadable_run"] }
+        "reason_code": { "enum": [null, "insufficient_scales", "incomparable_runs", "non_monotonic_scaling", "unstable_fit", "unreadable_run", "unsupported_metric"] }
       }
     },
     "data_profile": {

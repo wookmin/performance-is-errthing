@@ -453,8 +453,12 @@ class TestScalingRunsSchema:
         del doc["runs"][0]["split_hash"]
         assert _errors(SCALING, doc)
 
-    @pytest.mark.parametrize("metric_id", ["box_recall_per_class", "throughput", "overall_score"])
-    def test_only_accuracy_metrics_can_be_fitted(self, metric_id: str) -> None:
+    @pytest.mark.parametrize("metric_id", ["rmse", "throughput", "custom.ndcg"])
+    def test_any_well_formed_metric_is_accepted_and_refused_later(self, metric_id: str) -> None:
+        assert _errors(SCALING, {**_scaling_runs(), "metric_id": metric_id}) == []
+
+    @pytest.mark.parametrize("metric_id", ["Box mAP", "../x", "", "a" * 80])
+    def test_malformed_metric_ids_are_rejected(self, metric_id: str) -> None:
         assert _errors(SCALING, {**_scaling_runs(), "metric_id": metric_id})
 
     @pytest.mark.parametrize(("field", "value"), [

@@ -18,11 +18,8 @@ except ImportError as error:  # pragma: no cover - exercised only without depend
 
 TOOL_NAME = "performance-is-errthing"
 TOOL_VERSION = "0.5.0"
-SCHEMA_VERSION = "0.5.0"
+SCHEMA_VERSION = "0.6.0"
 JSONSCHEMA_HINT = "performance-is-errthing requires jsonschema>=4.18: pip install -r scripts/requirements.txt"
-
-PRIMARY_METRIC_DEFAULT = "box_map50_95"
-SECONDARY_METRIC_DEFAULT = "box_map50"
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = SKILL_DIR / "assets" / "schemas"
@@ -57,7 +54,10 @@ def metric(
     gap_pp: float | None = None,
     gap_fps: float | None = None,
     reason: str | None = None,
+    raw_value: Any = None,
+    raw_scale: str | None = None,
 ) -> dict[str, Any]:
+    """A metric entry. raw_value defaults to value; raw_scale is set only when the source's scale is documented."""
     return {
         "metric_id": metric_id,
         "value": value,
@@ -70,6 +70,8 @@ def metric(
         "gap_fps": gap_fps,
         "uncertainty": None,
         "reason": reason,
+        "raw_value": value if raw_value is None else raw_value,
+        "raw_scale": raw_scale,
     }
 
 
@@ -86,6 +88,8 @@ def unknown(metric_id: str, unit: str, reason: str) -> dict[str, Any]:
         "gap_fps": None,
         "uncertainty": None,
         "reason": reason,
+        "raw_value": None,
+        "raw_scale": None,
     }
 
 
@@ -273,3 +277,16 @@ def _describe_error(error: Any) -> str:
     if keyword == "additionalProperties":
         return "contains properties that are not allowed here"
     return f"fails the '{keyword}' constraint"
+
+
+def pp(value: float) -> str:
+    """A [0, 1] difference in percentage points."""
+    return f"{value * 100:.1f}pp"
+
+
+def observation(id_: str, severity: str, fact: str, causes: list[str], verification: str,
+                evidence: list[str]) -> dict[str, Any]:
+    return {
+        "id": id_, "severity": severity, "fact": fact,
+        "possible_causes": causes, "verification": verification, "evidence": evidence,
+    }
