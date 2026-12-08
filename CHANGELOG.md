@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Runnable examples made from real logs: `examples/ultralytics` (a VOC `results.csv` and `args.yaml`), `examples/detectron2`, and `examples/mmdetection`, each giving a measured `box_map50_95`.
+- `scripts/check_install.py` runs a skill, such as an installed copy, on every bundled example as SKILL.md runs it, and checks each report against the schema, the expected framework and metrics, and that no example file changed.
+- A CI `install` job runs that check on Linux, macOS, and Windows with only the runtime requirements installed, on a copy laid out as the plugin cache holds it.
+- [docs/validation/install.md](docs/validation/install.md) records the v0.10.0 install check on macOS and gives the procedure and record template for an NVIDIA host. No NVIDIA result is recorded yet.
+
 ## [0.10.0] - 2026-12-08
 
 ### Added

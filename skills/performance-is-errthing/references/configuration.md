@@ -149,7 +149,7 @@ The Data Profile then shows, per split, images, annotated and background images,
 
 ## evaluations.json
 
-An optional JSON file at the project root that records evaluation results directly, for any detection, classification, or regression model. No YOLO files are needed. The normative definition is `assets/schemas/evaluations.schema.json`; complete files are in `examples/classification/` and `examples/regression/`.
+An optional JSON file at the project root that records evaluation results directly, for any detection, classification, or regression model. No YOLO files are needed. The normative definition is `assets/schemas/evaluations.schema.json`; complete files are in `examples/classification/` and `examples/regression/`. `examples/detectron2/` and `examples/mmdetection/` pair a framework log with the tolerances its rules need.
 
 ```json
 {

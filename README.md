@@ -116,6 +116,16 @@ The command is then `/performance-is-errthing`. Install either the plugin or the
 python3 skills/performance-is-errthing/scripts/run_inspection.py --project path/to/project
 ```
 
+### Trying it without a project
+
+The skill ships runnable examples in [`examples/`](skills/performance-is-errthing/examples): Ultralytics, Detectron2, and MMDetection logs from real training runs, and `evaluations.json` files for classification, regression, and a deployment device. Copy one and inspect it, for example:
+
+```bash
+cp -R skills/performance-is-errthing/examples/ultralytics /tmp/pie-example && python3 skills/performance-is-errthing/scripts/run_inspection.py --project /tmp/pie-example
+```
+
+`python3 scripts/check_install.py [SKILL_DIR]` runs every example on a skill, such as an installed copy, and checks each report ([details](docs/validation/install.md)).
+
 ## Usage
 
 The skill runs when you ask Claude about model accuracy, comparisons with a baseline, training convergence, dataset problems or leakage, or hardware use, or when you invoke the command directly. It passes an optional project directory to the analysis script, which prints a Markdown report; Claude then walks you through it.
@@ -283,6 +293,7 @@ Pose estimation, segmentation, other accelerators, MMDetection 2.x logs, and cla
 | [Interpreting results](skills/performance-is-errthing/references/interpreting-results.md) | Status and comparability values, metric caveats, evaluation records, environment best, and how to read the saturation estimate |
 | [Configuration](skills/performance-is-errthing/references/configuration.md) | `inspector.yaml`, `scaling_runs.yaml`, and `evaluations.json` reference, and how Detectron2 and MMDetection logs are read |
 | [Product requirements](docs/PRD.en.md) ([한국어](docs/PRD.md)) | Design, policies, and acceptance criteria |
+| Validation | [Diagnostic rules on real cases](docs/validation/real-cases.md) · [From installation to report](docs/validation/install.md) |
 | Schemas | [Report](skills/performance-is-errthing/assets/schemas/report.schema.json) · [Evaluations](skills/performance-is-errthing/assets/schemas/evaluations.schema.json) · [Device](skills/performance-is-errthing/assets/schemas/hardware.schema.json) · [Configuration](skills/performance-is-errthing/assets/schemas/inspector-config.schema.json) · [Scaling runs](skills/performance-is-errthing/assets/schemas/scaling-runs.schema.json) |
 | [Troubleshooting](TROUBLESHOOTING.md) | Installation problems, error messages, and common report questions |
 | [Changelog](CHANGELOG.md) · [Release notes](docs/releases) | Release history |

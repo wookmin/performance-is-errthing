@@ -998,6 +998,17 @@ coco:
 
 한계: 학습 끝에서 성능이 떨어진 실제 사례, train 평가 기록, 클래스별 지표·오차 분포, 실제 COCO 주석 파일이 없어 `performance_degradation`의 실제 정탐, `train_val_gap`, 분류·회귀의 `metric_relation`, COCO 검사는 실제 사례로 확인하지 못했다. 수렴 규칙이 정체를 구분한다는 근거도 아직 없다. 포화 추정은 데이터셋 하나와 모델 하나에서만 확인했다.
 
+### 12.7 설치부터 리포트까지
+
+사용자 프로젝트 없이 설치한 그대로 실행되는지 확인한다. 세부 절차와 기록은 [docs/validation/install.md](validation/install.md)에 있다.
+
+- 플러그인에 실행 가능한 예제 6개가 포함된다: 실제 로그로 만든 `ultralytics`, `detectron2`, `mmdetection`과 `evaluations.json`만 있는 `classification`, `regression`, `deployment`.
+- `scripts/check_install.py`는 설치된 스킬(또는 저장소의 스킬)로 각 예제의 복사본을 SKILL.md와 같은 명령으로 검사하고, 종료 코드 0, 스키마에 맞는 리포트, 예상 프레임워크, 로그 예제의 `box_map50_95` 측정, 평가 기록, 파일 무변경을 요구한다.
+- CI의 `install` 작업은 Linux·macOS·Windows와 Python 3.10·3.13에서 `scripts/requirements.txt`만 설치하고, 플러그인 캐시와 같은 배치의 복사본으로 이 검사를 실행한다.
+- 마켓플레이스에서 설치한 v0.10.0을 macOS(Apple M3)의 빈 설정 디렉터리와 새 가상 환경에서 확인했다(2026-12-08). GPU 지표는 NVIDIA GPU가 없어 이유와 함께 `UNKNOWN`이다.
+
+한계: 실제 NVIDIA 장치에서의 결과는 아직 기록되지 않았다. 그때까지 GPU 지표는 `nvidia-smi` 출력 fixture로만 확인된다.
+
 ---
 
 ## 13. 미결정 사항

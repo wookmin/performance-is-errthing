@@ -1,0 +1,108 @@
+# From installation to report
+
+Checks that what users install runs on its bundled examples and produces valid reports, with no project of their own (PRD §12.7).
+
+## The examples
+
+`skills/performance-is-errthing/examples/` ships with the plugin. Each directory is a project the skill can inspect as it is.
+
+| Example | Input | What the report shows |
+|---|---|---|
+| `ultralytics` | A real Ultralytics `results.csv` and `args.yaml` (yolo11n, 30 epochs on VOC, from the PRD §12.2 scaling runs), no images | Measured `box_map50_95` and `box_map50`, convergence, the training bar, and the declared training device |
+| `detectron2` | A Detectron2 `metrics.json` | Measured accuracy and convergence from the log, with tolerances in `evaluations.json` |
+| `mmdetection` | An MMDetection `vis_data/scalars.json` | The same, from an MMDetection log |
+| `classification`, `regression` | `evaluations.json` only | Recorded metrics, baselines, and diagnostic evidence |
+| `deployment` | `evaluations.json` only | The best setup under a deployment device's limits |
+
+## The check
+
+```bash
+python3 scripts/check_install.py [SKILL_DIR]
+```
+
+`SKILL_DIR` defaults to this repository's skill. For an installed copy it is `<config dir>/plugins/cache/performance-is-errthing/performance-is-errthing/<version>/skills/performance-is-errthing`. For each example the script:
+
+1. copies it to a temporary directory;
+2. runs `scripts/run_inspection.py --project <copy>` as SKILL.md runs it, once with `--json` and once without;
+3. requires exit 0, a JSON report that validates against `report.schema.json`, the expected framework, a measured `box_map50_95` for the three log examples, evaluation records for the `evaluations.json` examples, and a Markdown report heading;
+4. requires every file of the copy to be unchanged.
+
+It exits 1 if any check fails or an example is missing. `tests/test_examples.py` runs it on a copy laid out as the plugin cache holds it. The `install` CI job runs it on Linux, macOS, and Windows, with Python 3.10 and 3.13, after installing only `scripts/requirements.txt`.
+
+## Recorded runs
+
+### v0.10.0 from the marketplace, macOS (2026-12-08)
+
+| Item | Value |
+|---|---|
+| Host | macOS 27.0.1, Apple M3, no NVIDIA GPU |
+| Claude Code | 2.1.337 |
+| Python | 3.13.9 in a new virtual environment |
+| Config | An empty `CLAUDE_CONFIG_DIR`, so no earlier plugin state was used |
+
+1. `claude plugin marketplace add wookmin/performance-is-errthing` and `claude plugin install performance-is-errthing@performance-is-errthing` installed 0.10.0 into the plugin cache.
+2. With no packages installed, `run_inspection.py` exits 1 and names the missing requirement.
+3. After `pip install -r scripts/requirements.txt` only, the `classification`, `regression`, and `deployment` examples exit 0 with schema-valid reports, and leave their files unchanged.
+4. `check_install.py` on the installed copy reports only `examples missing: detectron2, mmdetection, ultralytics`. Those examples were added after 0.10.0.
+
+The analysis host has no `nvidia-smi`, so `gpu_memory_used` and `gpu_compute_activity` are `UNKNOWN` with the reason "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host", and `devices[0].gpus` is empty. This is the expected result on a host without an NVIDIA GPU.
+
+### NVIDIA GPU
+
+Not yet recorded. No NVIDIA host has been available. Until a run is recorded here, the GPU metrics are checked only against `nvidia-smi` output fixtures (`tests/test_profile_hardware.py`).
+
+## Recording an NVIDIA run
+
+On a Linux or Windows host with an NVIDIA GPU and driver:
+
+1. Install the plugin into an empty config directory and the runtime requirements into a new environment:
+
+   ```bash
+   export CLAUDE_CONFIG_DIR="$(mktemp -d)"
+   ```
+
+   ```bash
+   claude plugin marketplace add wookmin/performance-is-errthing
+   ```
+
+   ```bash
+   claude plugin install performance-is-errthing@performance-is-errthing
+   ```
+
+   ```bash
+   python3 -m venv .venv && . .venv/bin/activate && pip install -r "$CLAUDE_CONFIG_DIR"/plugins/cache/performance-is-errthing/performance-is-errthing/*/skills/performance-is-errthing/scripts/requirements.txt
+   ```
+
+2. Run the check on the installed copy:
+
+   ```bash
+   python3 scripts/check_install.py "$CLAUDE_CONFIG_DIR"/plugins/cache/performance-is-errthing/performance-is-errthing/*/skills/performance-is-errthing
+   ```
+
+3. Keep a GPU busy (any training or inference job), then inspect an example with more samples and print what the report says about the GPU:
+
+   ```bash
+   skill=$(ls -d "$CLAUDE_CONFIG_DIR"/plugins/cache/performance-is-errthing/performance-is-errthing/*/skills/performance-is-errthing)
+   cp -R "$skill/examples/ultralytics" /tmp/pie-ultralytics
+   python3 "$skill/scripts/run_inspection.py" --project /tmp/pie-ultralytics --json --gpu-samples 5 > report.json
+   python3 -c "import json; r = json.load(open('report.json')); print(json.dumps(r['devices'][0], indent=1)); [print(m['metric_id'], m['value'], m['unit'], m['status'], m['reason']) for m in r['metrics'] if m['metric_id'].startswith('gpu_')]"
+   ```
+
+4. In the same minute, run `nvidia-smi --query-gpu=index,name,memory.total,driver_version,utilization.gpu,memory.used --format=csv` and compare.
+
+Expected: `check_install.py` passes; `devices[0].gpus` lists every GPU with the name, memory, and driver version `nvidia-smi` shows; `gpu_memory_used` and `gpu_compute_activity` are `MEASURED` and close to the `nvidia-smi` values taken at the same time; `cuda_toolkit_version` matches `nvcc --version` when `nvcc` is on `PATH`, and is `null` otherwise.
+
+Record the result here, without host names, user names, or paths:
+
+| Item | Value |
+|---|---|
+| Date | |
+| Plugin version | |
+| OS | |
+| GPU(s), driver, CUDA toolkit | |
+| Python | |
+| `check_install.py` | pass / fail (with the failure lines) |
+| `devices[0].gpus` matches `nvidia-smi` | yes / no |
+| `gpu_memory_used` (report vs `nvidia-smi`) | |
+| `gpu_compute_activity` (report vs `nvidia-smi`) | |
+| Notes | |

@@ -998,6 +998,17 @@ Two changes follow from the results. The saturation estimate lists a run as poss
 
 Limits: there is no real run that degraded at the end of training, no train-split evaluation, no per-class metric or error distribution, and no real COCO annotation file. So a real true positive of `performance_degradation`, `train_val_gap`, `metric_relation` for classification and regression, and the COCO checks are not shown on real cases. Nor is there evidence yet that the convergence rules tell a stalled run from an improving one. Saturation is checked on one dataset and one model.
 
+### 12.7 From Installation to Report
+
+What users install must run on its bundled examples, with no project of their own. The procedure and records are in [docs/validation/install.md](validation/install.md).
+
+- The plugin ships six runnable examples: `ultralytics`, `detectron2`, and `mmdetection`, made from real logs, and `classification`, `regression`, and `deployment`, with `evaluations.json` only.
+- `scripts/check_install.py` runs an installed skill (or the repository's) on a copy of each example with the command SKILL.md uses. It requires exit 0, a schema-valid report, the expected framework, a measured `box_map50_95` for the log examples, evaluation records, and unchanged files.
+- The CI `install` job runs this check on Linux, macOS, and Windows with Python 3.10 and 3.13, after installing only `scripts/requirements.txt`, on a copy laid out as the plugin cache holds it.
+- v0.10.0 installed from the marketplace was checked on macOS (Apple M3) with an empty config directory and a new virtual environment (2026-12-08). With no NVIDIA GPU, the GPU metrics are `UNKNOWN` with the reason.
+
+Limit: no result on a real NVIDIA device is recorded yet. Until then, the GPU metrics are checked only against `nvidia-smi` output fixtures.
+
 ---
 
 ## 13. Open Questions
