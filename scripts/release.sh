@@ -54,6 +54,7 @@ Path("VERSION").write_text(f"{version}\n")
 json_version = r'("version": *)"[^"]*"'
 substitute(".claude-plugin/plugin.json", json_version, rf'\g<1>"{version}"')
 substitute(".claude-plugin/marketplace.json", json_version, rf'\g<1>"{version}"', expected=2)
+substitute(".claude-plugin/marketplace.json", r'("ref": *)"v[^"]*"', rf'\g<1>"v{version}"')
 substitute("skills/performance-is-errthing/SKILL.md", r'^(  version: )"[^"]*"$', rf'\g<1>"{version}"')
 substitute("skills/performance-is-errthing/scripts/common.py", r'^TOOL_VERSION = "[^"]*"$', f'TOOL_VERSION = "{version}"')
 substitute("README.md", r"^> \*\*Current release:\*\* \S+ \(\d{4}-\d{2}-\d{2}\)", f"> **Current release:** {version} ({date})")

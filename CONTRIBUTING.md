@@ -83,7 +83,7 @@ The project follows [Semantic Versioning](https://semver.org/). `VERSION` holds 
 
 - `VERSION`
 - `.claude-plugin/plugin.json` → `version`
-- `.claude-plugin/marketplace.json` → `metadata.version` and `plugins[0].version`
+- `.claude-plugin/marketplace.json` → `metadata.version`, `plugins[0].version`, and `plugins[0].source.ref` (the release tag `vX.Y.Z`)
 - `skills/performance-is-errthing/SKILL.md` → `metadata.version`
 - `skills/performance-is-errthing/scripts/common.py` → `TOOL_VERSION`
 - `README.md` → the "Current release" line
@@ -93,6 +93,8 @@ To release:
 1. On `main`, make sure `CHANGELOG.md` lists the changes under `## [Unreleased]`, and write reviewed release notes at `docs/releases/X.Y.Z/release-notes.md`. Commit both.
 2. Run `scripts/release.sh X.Y.Z`. It checks for a clean `main`, the notes, and unreleased changes; bumps every version field; dates the changelog entry; runs ruff, mypy, and pytest; makes the `chore: release vX.Y.Z` commit; and creates an annotated tag.
 3. Push with `git push origin main vX.Y.Z`. The [release workflow](.github/workflows/release.yml) verifies the tag format, that the tagged commit equals `origin/main`, that `VERSION` matches the tag, and that the notes exist, runs the checks again, and creates the GitHub Release from the reviewed notes. Tags with a pre-release suffix (`-rc.1`) become pre-releases.
+
+The marketplace entry installs the plugin from the release tag, so a new install gets the released files, not later commits on `main`. Until the tag is pushed, a new install of the release commit fails, so push `main` and the tag together.
 
 Published tags and GitHub Releases are immutable. Never move or re-tag a published version; ship a new patch version instead.
 

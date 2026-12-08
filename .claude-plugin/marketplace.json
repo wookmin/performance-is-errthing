@@ -12,7 +12,11 @@
       "name": "performance-is-errthing",
       "description": "Read-only, evidence-based performance diagnostics for AI projects. Reports gaps to baselines only when the evidence is comparable.",
       "version": "0.11.0",
-      "source": "./"
+      "source": {
+        "source": "github",
+        "repo": "wookmin/performance-is-errthing",
+        "ref": "v0.11.0"
+      }
     }
   ]
 }

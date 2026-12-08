@@ -79,3 +79,10 @@ def test_skill_references_exist() -> None:
     text = (SKILL_DIR / "SKILL.md").read_text()
     for link in re.findall(r"\]\(((?:references|assets)/[^)]+)\)", text):
         assert (SKILL_DIR / link).is_file(), link
+
+
+def test_marketplace_entry_installs_the_tagged_release() -> None:
+    """A new install gets the release named by the version, not whatever main holds after it."""
+    entry = json.loads((REPO / ".claude-plugin" / "marketplace.json").read_text())["plugins"][0]
+    assert entry["source"] == {"source": "github", "repo": "wookmin/performance-is-errthing",
+                               "ref": f"v{TOOL_VERSION}"}

@@ -34,7 +34,7 @@ def _release(cwd: Path, version: str) -> subprocess.CompletedProcess[str]:
 def clone(tmp_path: Path) -> Path:
     target = tmp_path / "repo"
     subprocess.run(["git", "clone", "-q", str(REPO), str(target)], check=True)
-    for path in ["scripts/release.sh", "VERSION", "CHANGELOG.md", "README.md"]:
+    for path in ["scripts/release.sh", "VERSION", "CHANGELOG.md", "README.md", ".claude-plugin/marketplace.json"]:
         source = REPO / path
         if source.exists():
             (target / path).parent.mkdir(parents=True, exist_ok=True)
@@ -65,6 +65,7 @@ def test_release_bumps_every_version_field_and_tags(clone: Path) -> None:
     plugin = json.loads((clone / ".claude-plugin/plugin.json").read_text())
     marketplace = json.loads((clone / ".claude-plugin/marketplace.json").read_text())
     assert plugin["version"] == marketplace["metadata"]["version"] == marketplace["plugins"][0]["version"] == "9.9.9"
+    assert marketplace["plugins"][0]["source"]["ref"] == "v9.9.9"
     assert 'version: "9.9.9"' in (clone / "skills/performance-is-errthing/SKILL.md").read_text()
     assert 'TOOL_VERSION = "9.9.9"' in (clone / "skills/performance-is-errthing/scripts/common.py").read_text()
     assert "**Current release:** 9.9.9 (" in (clone / "README.md").read_text()
@@ -74,7 +75,7 @@ def test_release_bumps_every_version_field_and_tags(clone: Path) -> None:
     assert _git(clone, "cat-file", "-t", "v9.9.9") == "tag"
     assert _git(clone, "status", "--porcelain") == ""
     numstat = _git(clone, "diff", "--numstat", "HEAD~1", "--", ".claude-plugin")
-    assert sorted(numstat.splitlines()) == ["1\t1\t.claude-plugin/plugin.json", "2\t2\t.claude-plugin/marketplace.json"]
+    assert sorted(numstat.splitlines()) == ["1\t1\t.claude-plugin/plugin.json", "3\t3\t.claude-plugin/marketplace.json"]
 
 
 @pytest.mark.parametrize("version", ["9.9", "v9.9.9", "9.9.9.9", ""])

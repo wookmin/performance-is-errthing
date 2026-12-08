@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- The marketplace entry installs the plugin from its release tag (`source.ref: vX.Y.Z`) instead of the latest commit on `main`. A new install used to get unreleased changes under the previous version number.
+
+### Fixed
+
+- README: Detectron2 and MMDetection datasets are profiled when `coco` in `inspector.yaml` names them; the data profile is not always `UNKNOWN`.
+
 ## [0.11.0] - 2026-12-08
 
 ### Changed
