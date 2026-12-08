@@ -438,6 +438,10 @@
       "convergence": "UNKNOWN",
       "epochs_logged": 3,
       "gain_pp": 9.1716,
+      "last": {
+        "epoch": 3,
+        "value": 0.457579
+      },
       "metric_id": "box_map50_95",
       "source": "runs/n200_o0_s0/results.csv",
       "start": {

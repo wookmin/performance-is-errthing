@@ -422,6 +422,10 @@
       "convergence": "UNKNOWN",
       "epochs_logged": 3,
       "gain_pp": 8.3485,
+      "last": {
+        "epoch": 3,
+        "value": 0.416426
+      },
       "metric_id": "box_map50_95",
       "source": "runs/n120_o0_s0/results.csv",
       "start": {

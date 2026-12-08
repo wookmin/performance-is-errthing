@@ -159,6 +159,32 @@ class TestObservations:
     def test_not_converged(self, make_project) -> None:
         assert "not_converged" in _observation_ids(_inspect(make_project(map50_95=rising_curve())))
 
+    def test_run_ending_below_its_best_epoch_is_warned(self, make_project) -> None:
+        report = _inspect(make_project(map50_95=[0.40, 0.30, 0.25] + [0.30] * 27))
+        observation = next(o for o in report["observations"] if o["id"] == "below_best_epoch")
+        assert observation["severity"] == "WARNING"
+        assert "ended at 30.0% at epoch 30, 10.0pp below its best of 40.0% at epoch 1" in observation["fact"]
+        assert "the metrics table reports the best epoch" in observation["fact"]
+        assert any("schedule" in c for c in observation["possible_causes"])
+        assert "best.pt" in observation["verification"] and "last.pt" in observation["verification"]
+        assert schema_errors("report.schema.json", report) == []
+
+    def test_run_ending_within_delta_of_its_best_is_not_warned(self, make_project) -> None:
+        curve = [0.20 + 0.01 * e for e in range(20)] + [0.40, 0.399] + [0.399] * 8
+        assert "below_best_epoch" not in _observation_ids(_inspect(make_project(map50_95=curve)))
+
+    def test_recovery_below_an_earlier_best_is_named_as_a_cause(self, make_project) -> None:
+        curve = [0.40] + [0.10] * 19 + [0.10 + 0.01 * e for e in range(10)]
+        report = _inspect(make_project(map50_95=curve))
+        observation = next(o for o in report["observations"] if o["id"] == "not_converged")
+        assert observation["possible_causes"][0] == (
+            "the metric is rising again after falling below its best of 40.0% at epoch 1, which it has not regained")
+
+    def test_training_bar_shows_the_last_epoch(self, make_project) -> None:
+        report = _inspect(make_project(map50_95=[0.40, 0.30, 0.25] + [0.30] * 27))
+        assert report["progress"]["training"]["last"] == {"epoch": 30, "value": 0.30}
+        assert "→ last 30.0% (epoch 30, −10.0pp from best)" in render_markdown(report)
+
     def test_class_imbalance(self, make_project) -> None:
         train = {f"s1_{i:04d}.jpg": "0 0.5 0.5 0.2 0.2" for i in range(20)}
         train["s2_0001.jpg"] = "1 0.5 0.5 0.2 0.2"

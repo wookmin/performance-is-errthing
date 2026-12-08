@@ -56,16 +56,24 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
         return []
     conditions = convergence["provenance"]["conditions"]
     observations = []
+    below_best = "last_value" in conditions and conditions["best_value"] - conditions["last_value"] > conditions["delta"]
     if convergence["value"] == "NOT_MET":
+        causes = ["training stopped before the metric plateaued (too few epochs or early stopping)"]
+        if below_best and conditions["max_improvement"] <= conditions["delta"]:
+            causes.insert(0, f"the metric is rising again after falling below its best of "
+                             f"{conditions['best_value'] * 100:.1f}% at epoch {conditions['best_epoch']}, "
+                             f"which it has not regained")
         observations.append(observation(
             "not_converged", "WARNING",
             f"{conditions['metric_id']} improved on its previous best by {pp(conditions['max_improvement'])} and "
             f"rose by {pp(conditions.get('window_rise', 0.0))} within the last {conditions['window']} epochs "
             f"(threshold {pp(conditions['delta'])}).",
-            ["training stopped before the metric plateaued (too few epochs or early stopping)"],
+            causes,
             "continue training or increase epochs, then check whether the primary metric plateaus",
             ["training_convergence"],
         ))
+    if below_best:
+        observations.append(_below_best_epoch(conditions, convergence["value"]))
     if conditions.get("overfitting_suspected"):
         observations.append(observation(
             "overfitting_suspected", "WARNING",
@@ -76,6 +84,33 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
             ["training_convergence"],
         ))
     return observations
+
+
+def _below_best_epoch(conditions: dict[str, Any], state: str) -> dict[str, Any]:
+    best_epoch, last_epoch = conditions["best_epoch"], conditions["last_epoch"]
+    fact = (f"{conditions['metric_id']} ended at {conditions['last_value'] * 100:.1f}% at epoch {last_epoch}, "
+            f"{pp(conditions['best_value'] - conditions['last_value'])} below its best of "
+            f"{conditions['best_value'] * 100:.1f}% at epoch {best_epoch} (threshold {pp(conditions['delta'])}); "
+            f"the metrics table reports the best epoch.")
+    loss_min = conditions.get("val_loss_min_epoch")
+    if loss_min is not None:
+        fact += f" Validation loss was lowest at epoch {loss_min}."
+    causes = []
+    if best_epoch <= conditions["window"]:
+        causes.append(f"the training schedule (learning rate, warmup) lowered accuracy after epoch {best_epoch}, for "
+                      f"example by moving pretrained weights away from a better starting point")
+    if state == "NOT_MET":
+        causes.append("the last epochs are a temporary dip that more training may recover from")
+    if loss_min is not None and loss_min < last_epoch:
+        causes.append("the model kept training past its best point and started to overfit")
+    if best_epoch > conditions["window"]:
+        causes.append("the learning-rate schedule or another training setting changed late in training")
+    return observation(
+        "below_best_epoch", "WARNING", fact, causes,
+        f"evaluate best.pt (epoch {best_epoch}) and last.pt on the same validation split and keep the better one; "
+        "compare the training and validation losses over the epochs",
+        ["training_convergence"],
+    )
 
 
 COCO_OBSERVATIONS = {

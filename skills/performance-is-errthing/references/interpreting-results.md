@@ -71,6 +71,8 @@ The Training Progress bar (JSON `progress.training`) shows the primary metric on
 - The gain is `best − first epoch` in pp. Quote it as given; it says how much later epochs added, not how good the model is.
 - The empty part of the bar runs to 100% of the metric's scale. It is not a target and not a gap to anything reachable; never describe it as "remaining potential".
 - `convergence` repeats the training convergence result. When the best epoch is the last logged epoch, say accuracy may still rise with more epochs.
+- `last` is the last logged epoch. The line shows it only when it is below the best. The metrics table reports the best epoch (the weights in `best.pt`), so when the run ended lower, say both values and which checkpoint each belongs to.
+- `below_best_epoch` warns when the last epoch is below the best by more than the convergence `delta`. When the best epoch is within the first convergence window, as in fine-tuning runs whose first epochs score highest, relay the schedule cause first. Do not call it overfitting unless the fact line places the validation-loss minimum before the last epoch, and even then say it is one possible cause. When `not_converged` names a rise below an earlier best as its first cause, the run is recovering from a drop, not short of epochs: do not recommend more epochs as the fix.
 - If the bar is not drawn, relay the reason and the required input.
 
 ## Data saturation

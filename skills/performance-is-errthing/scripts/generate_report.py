@@ -278,13 +278,17 @@ def _progress_rows(progress: dict[str, Any]) -> list[str]:
     training = progress["training"]
     if "reason" in training:
         return [f"Training bar not drawn: {training['reason']}. Needs: {'; '.join(training['required_inputs'])}"]
-    start, best = training["start"], training["best"]
+    start, best, last = training["start"], training["best"], training.get("last")
+    line = (f"first epoch {start['value'] * 100:.1f}% → best {best['value'] * 100:.1f}% "
+            f"(epoch {best['epoch']} of {training['epochs_logged']}, {_signed(training['gain_pp'])}pp)")
+    if last and last["value"] < best["value"]:
+        line += (f" → last {last['value'] * 100:.1f}% "
+                 f"(epoch {last['epoch']}, {_signed(round(100 * (last['value'] - best['value']), 4))}pp from best)")
     rows = [
         f"`{training['metric_id']}` · `{training['source']}`",
         "",
         "```text",
-        (f"first epoch {start['value'] * 100:.1f}% → best {best['value'] * 100:.1f}% "
-        f"(epoch {best['epoch']} of {training['epochs_logged']}, {_signed(training['gain_pp'])}pp)"),
+        line,
         f"0% {progress_bar(start['value'], best['value'])} 100%",
         "```",
         "",

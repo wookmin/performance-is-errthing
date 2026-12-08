@@ -263,6 +263,7 @@ def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], so
     improvement = max(tail) - max(values[:-window])
     rise = _window_rise(tail)
     overfitting, loss_min_epoch = _overfitting(rows, window)
+    best = max(range(len(values)), key=lambda i: (values[i], -i))
     conditions = {
         "metric_id": primary,
         "window": window,
@@ -272,6 +273,10 @@ def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], so
         "slope_per_epoch": round(_slope(tail), 6),
         "overfitting_suspected": overfitting,
         "val_loss_min_epoch": loss_min_epoch,
+        "best_epoch": _epoch(rows[best], best),
+        "best_value": values[best],
+        "last_epoch": _epoch(rows[-1], len(rows) - 1),
+        "last_value": values[-1],
     }
     state = "MET" if improvement <= delta and rise <= delta else "NOT_MET"
     return metric(
@@ -290,13 +295,15 @@ def training_progress(rows: list[Row], primary: str, source: str, convergence: s
     if not logged or best is None:
         return None
     first_index, first_value = logged[0]
+    last_index, last_value = logged[-1]
     best_value = rows[best][column]
-    assert first_value is not None and best_value is not None
+    assert first_value is not None and best_value is not None and last_value is not None
     return {
         "metric_id": primary,
         "source": source,
         "start": {"epoch": _epoch(rows[first_index], first_index), "value": first_value},
         "best": {"epoch": _epoch(rows[best], best), "value": best_value},
+        "last": {"epoch": _epoch(rows[last_index], last_index), "value": last_value},
         "gain_pp": round(100 * (best_value - first_value), 4),
         "epochs_logged": len(rows),
         "convergence": convergence,

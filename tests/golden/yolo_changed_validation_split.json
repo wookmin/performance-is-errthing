@@ -192,7 +192,11 @@
       "metric_id": "training_convergence",
       "provenance": {
         "conditions": {
+          "best_epoch": 14,
+          "best_value": 0.82,
           "delta": 0.002,
+          "last_epoch": 30,
+          "last_value": 0.82,
           "max_improvement": 0.0,
           "metric_id": "box_map50_95",
           "overfitting_suspected": false,
@@ -400,6 +404,10 @@
       "convergence": "MET",
       "epochs_logged": 30,
       "gain_pp": 52.0,
+      "last": {
+        "epoch": 30,
+        "value": 0.82
+      },
       "metric_id": "box_map50_95",
       "source": "runs/detect/train/results.csv",
       "start": {

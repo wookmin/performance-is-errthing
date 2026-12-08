@@ -676,6 +676,7 @@
         "source": { "type": "string", "minLength": 1 },
         "start": { "$ref": "#/$defs/epoch_value" },
         "best": { "$ref": "#/$defs/epoch_value" },
+        "last": { "$ref": "#/$defs/epoch_value" },
         "gain_pp": { "type": "number", "minimum": 0, "maximum": 100 },
         "epochs_logged": { "type": "integer", "minimum": 1 },
         "convergence": { "enum": ["MET", "NOT_MET", "UNKNOWN"] },

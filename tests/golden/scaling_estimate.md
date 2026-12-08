@@ -34,7 +34,7 @@ Evaluation records not read: no evaluations.json in the project. Needs: an evalu
 `box_map50_95` · `runs/n200_o0_s0/results.csv`
 
 ```text
-first epoch 36.7% → best 45.9% (epoch 2 of 3, +9.2pp)
+first epoch 36.7% → best 45.9% (epoch 2 of 3, +9.2pp) → last 45.8% (epoch 3, −0.1pp from best)
 0% ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███░░░░░░░░░░░░░░░░░░░░░░ 100%
 ```
 
