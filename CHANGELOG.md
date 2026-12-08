@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-08
+
 ### Changed
 
 - The report `schema_version` is now `0.11.0`. 0.10.0 and earlier reports still validate.
