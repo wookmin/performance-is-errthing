@@ -10,15 +10,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from analyze_training import is_converged, read_results_csv
+from analyze_training import CONVERGENCE_DEFAULTS, convergence_metric, is_converged, read_results_csv
 from common import schema_errors
 from conftest import FakeRunner
+from detection_rules import _training_observations
 from real_cases import (
     CASES,
     DELTA,
     Series,
     against_later,
     degraded,
+    diag_series,
     dips,
     disagreements,
     final_ap,
@@ -33,6 +35,7 @@ NOW = datetime(2026, 12, 8, tzinfo=timezone.utc)
 TOLERANCE = 0.005
 ZOO = {s.name: s for s in zoo_series()}
 VOC = voc_series()
+DIAG = {s.name: s for s in diag_series()}
 
 
 def _project(tmp_path: Path, series: Series) -> Path:
@@ -134,3 +137,111 @@ class TestPartialIouEvidence:
         series, other = ZOO["mm_rtmdet_s"], ZOO["mm_rtmdet_l"]
         result = self._relation(tmp_path, self._record(series, final_ap(other)["ap50"]))
         assert result["cause"] is None and "does not match" in result["evidence"]
+
+
+class TestRunsEndingBelowTheirBest:
+    """Four 200-image VOC runs (docs/validation/real-cases.md, section 4): the best epoch is among the first three,
+    and the metric then stays flat or falls for the rest of 100 epochs."""
+
+    def _observations(self, series: Series) -> dict[str, dict]:
+        convergence = convergence_metric(read_results_csv(series.path), "box_map50_95", CONVERGENCE_DEFAULTS, "")
+        return {o["id"]: o for o in _training_observations({"training_convergence": convergence})}
+
+    @pytest.mark.parametrize("name", sorted(DIAG))
+    def test_product_and_independent_verdicts_agree_at_every_cut(self, name: str) -> None:
+        assert disagreements(DIAG[name]) == []
+
+    def test_still_improving_on_a_stalled_run(self) -> None:
+        results = [against_later(s) for s in DIAG.values()]
+        totals = [sum(getattr(r, f) for r in results)
+                  for f in ("true_positive", "false_positive", "false_negative", "true_negative")]
+        assert totals == [0, 120, 0, 200]
+
+    @pytest.mark.parametrize("name", sorted(DIAG))
+    def test_every_run_ends_far_below_its_best(self, name: str) -> None:
+        points = DIAG[name].points
+        assert max(range(len(points)), key=lambda i: points[i][1]) < 3
+        assert degraded(points, 0.05)
+
+    @pytest.mark.parametrize("name", sorted(DIAG))
+    def test_the_report_warns_that_the_run_ended_below_its_best(self, name: str) -> None:
+        observations = self._observations(DIAG[name])
+        assert "below_best_epoch" in observations
+        causes = observations["below_best_epoch"]["possible_causes"]
+        assert causes[0].startswith("the training schedule (learning rate, warmup) lowered accuracy after epoch")
+
+    @pytest.mark.parametrize("name", ["diag_n200_noaug_s0", "diag_n200_noaug_s1"])
+    def test_a_rise_below_the_earlier_best_is_named_before_too_few_epochs(self, name: str) -> None:
+        causes = self._observations(DIAG[name])["not_converged"]["possible_causes"]
+        assert causes[0].startswith("the metric is rising again after falling below its best")
+
+    @pytest.mark.parametrize("name", sorted(DIAG))
+    def test_rising_validation_loss_is_not_flagged_as_overfitting(self, name: str) -> None:
+        rows = read_results_csv(DIAG[name].path)
+        losses = [sum(r[k] for k in ("val/box_loss", "val/cls_loss", "val/dfl_loss")) for r in rows]
+        assert losses[-1] > 1.25 * min(losses)
+        assert "overfitting_suspected" not in self._observations(DIAG[name])
+
+
+class TestTrainAndClassBreakdowns:
+    """Every saved checkpoint of the four 200-image runs and the VOC crop classifier, evaluated on its train and val
+    splits (docs/validation/real-cases.md, section 4)."""
+
+    @pytest.fixture(scope="class")
+    def diagnostics(self, tmp_path_factory: pytest.TempPathFactory) -> list[dict]:
+        root = tmp_path_factory.mktemp("diag")
+        content = json.loads((CASES / "diag" / "evaluations.json").read_text())
+        for record in content["evaluations"]:
+            source = root / record["source"]["path"]
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.touch()
+        (root / "evaluations.json").write_text(json.dumps(content))
+        report = inspect_project(root, runner=FakeRunner({}), reader=lambda _: None, now=lambda: NOW,
+                                 sleep=lambda _: None, system="Linux")
+        assert schema_errors("report.schema.json", report) == []
+        return report["evaluations"]["diagnostics"]
+
+    def _results(self, diagnostics: list[dict], rule: str, metric_id: str) -> list[dict]:
+        return [d for d in diagnostics if d["rule"] == rule and d["metric_id"] == metric_id]
+
+    def test_each_checkpoint_gives_one_train_val_result(self, diagnostics: list[dict]) -> None:
+        results = self._results(diagnostics, "train_val_gap", "box_map50_95")
+        assert len(results) == 44
+        assert all(r["evaluation_ids"][0].removesuffix("-train") == r["evaluation_ids"][1].removesuffix("-val")
+                   for r in results)
+        assert {r["status"] for r in results} == {"observed"}
+
+    @pytest.mark.parametrize("run, first, last", [("n200-noaug-s0", "12.9pp", "83.2pp"),
+                                                  ("n200-default-s1", "8.1pp", "64.2pp")])
+    def test_the_detection_gap_widens_from_the_first_epoch_to_the_last(self, diagnostics: list[dict], run: str,
+                                                                       first: str, last: str) -> None:
+        facts = {r["evaluation_ids"][0]: r["fact"] for r in self._results(diagnostics, "train_val_gap", "box_map50_95")}
+        assert f"better by {first}" in facts[f"{run}-epoch0-train"]
+        assert f"better by {last}" in facts[f"{run}-last-train"]
+
+    def test_the_classifier_gap_appears_only_after_training(self, diagnostics: list[dict]) -> None:
+        results = {r["evaluation_ids"][0]: r for r in self._results(diagnostics, "train_val_gap", "top1_accuracy")}
+        assert results["voc-cls-s0-epoch0-train"]["status"] == "not_observed"
+        assert results["voc-cls-s0-last-train"]["status"] == "observed"
+        assert "better by 19.4pp" in results["voc-cls-s0-last-train"]["fact"]
+
+    def test_class_imbalance_explains_the_top1_macro_f1_gap(self, diagnostics: list[dict]) -> None:
+        result = next(r for r in self._results(diagnostics, "metric_relation", "macro_f1")
+                      if r["evaluation_ids"] == ["voc-cls-s0-last-val"])
+        assert result["status"] == "observed" and "9.2pp" in result["fact"]
+        assert "weighted by class size, F1 is 74.1% instead of 65.4%" in result["cause"]
+        assert "recorded macro_f1 65.4%" in result["evidence"] and "recorded top1_accuracy 74.6%" in result["evidence"]
+
+    def test_iou_breakdown_agrees_with_the_recorded_map(self, diagnostics: list[dict]) -> None:
+        results = self._results(diagnostics, "metric_relation", "box_map50_95")
+        assert len(results) == 8 and all("does not match" not in r["evidence"] for r in results)
+        assert sorted(r["evaluation_ids"][0] for r in results if r["status"] == "observed") == [
+            "n200-default-s0-last-val", "n200-default-s1-last-val"]
+
+    def test_the_val_series_end_degraded_and_the_train_series_do_not(self, diagnostics: list[dict]) -> None:
+        results = {r["evaluation_ids"][0]: r["status"]
+                   for r in self._results(diagnostics, "performance_degradation", "box_map50_95")}
+        assert all(results[f"n200-{run}-epoch0-val"] == "observed"
+                   for run in ("noaug-s0", "noaug-s1", "default-s0", "default-s1"))
+        assert [results[f"n200-{run}-epoch0-train"] for run in ("noaug-s0", "default-s0", "default-s1")] == [
+            "not_observed"] * 3

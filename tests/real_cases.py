@@ -1,6 +1,6 @@
-"""Real cases for the diagnostic rules (PRD §12.6): published Detectron2 and MMDetection training logs and the VOC
-scaling runs, with an independent implementation of the rules and a check of each verdict against the evaluations
-that came after it. Every cut is judged by the product's own functions, and the independent implementation must agree
+"""Real cases for the diagnostic rules (PRD §12.6): published Detectron2 and MMDetection training logs, the VOC
+scaling runs, and four 200-image VOC runs that end below their best epoch, with an independent implementation of the
+rules and a check of each verdict against the evaluations that came after it. Every cut is judged by the product's own functions, and the independent implementation must agree
 with them. Run `python3 tests/real_cases.py` to print the tables in docs/validation/real-cases.md."""
 
 from __future__ import annotations
@@ -47,10 +47,10 @@ def _zoo(path: Path) -> Series:
     return Series(path.stem, tuple(points), WINDOW_EVALUATIONS, "evaluation_index", path)
 
 
-def _voc(path: Path) -> Series:
+def _voc(path: Path, prefix: str = "voc") -> Series:
     rows = list(csv.DictReader(path.open()))
     points = tuple((int(r["epoch"]), float(r["metrics/mAP50-95(B)"])) for r in rows)
-    return Series(f"voc_{path.stem}", points, WINDOW_EVALUATIONS, "epoch", path)
+    return Series(f"{prefix}_{path.stem}", points, WINDOW_EVALUATIONS, "epoch", path)
 
 
 def zoo_series() -> list[Series]:
@@ -59,6 +59,11 @@ def zoo_series() -> list[Series]:
 
 def voc_series() -> list[Series]:
     return [_voc(p) for p in sorted((CASES / "voc").glob("*.csv"))]
+
+
+def diag_series() -> list[Series]:
+    """The 200-image VOC runs trained for 100 epochs, whose best epoch is among the first three."""
+    return [_voc(p, "diag") for p in sorted((CASES / "diag").glob("n200_*.csv"))]
 
 
 def still_improving(points: tuple[tuple[int, float], ...], window: int, delta: float = DELTA) -> bool | None:
@@ -180,7 +185,7 @@ def dips(series: Series, tolerance: float) -> tuple[int, int]:
 
 
 def _main() -> None:
-    every = zoo_series() + voc_series()
+    every = zoo_series() + voc_series() + diag_series()
     results = [against_later(s) for s in every]
     totals = [sum(getattr(r, f) for r in results)
               for f in ("true_positive", "false_positive", "false_negative", "true_negative")]

@@ -4,12 +4,19 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Ultralytics report: a `below_best_epoch` warning when the last epoch ends more than the convergence `delta` below the best. It gives both values and the epoch of the lowest validation loss, and says that the metrics table reports the best epoch. The training bar also shows the last epoch when it is below the best (`progress.training.last`).
+- Real cases (`docs/validation/real-cases.md`, section 4): four 200-image VOC runs that end below their best, 102 train and val evaluation records, and a VOC crop classifier with confusion matrices.
+
 ### Changed
 
+- `not_converged`: when the window only rose again below an earlier best, the first possible cause says so instead of "too few epochs".
 - The marketplace entry installs the plugin from its release tag (`source.ref: vX.Y.Z`) instead of the latest commit on `main`. A new install used to get unreleased changes under the previous version number.
 
 ### Fixed
 
+- `train_val_gap` pairs each train record only with val records of the same model version and checkpoint. It used to pair every train record with every val record of the model, so a run evaluated at several checkpoints got a `not_applied` result for every other checkpoint and seed. A metric without a declared threshold is now reported once.
 - README: Detectron2 and MMDetection datasets are profiled when `coco` in `inspector.yaml` names them; the data profile is not always `UNKNOWN`.
 
 ## [0.11.0] - 2026-12-08

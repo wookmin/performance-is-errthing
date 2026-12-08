@@ -23,3 +23,10 @@ The two logs in `../frameworks/` are also real and are used by the adapter tests
 ## VOC scaling runs (`voc/`)
 
 The `results.csv` of the ten runs measured for PRD §12.2: PASCAL VOC2007 trainval, 20 / 40 / 60 / 80 / 100% of 5,011 training images, a fixed 1,000-image validation split, seeds 0 and 1, yolo11n pretrained, 30 epochs, imgsz 320, batch 16, Ultralytics 8.4.226, Apple M3 (MPS). `p20_s0.csv` is `runs/scale/p20_s0/results.csv`, and so on. Only the logs are kept; no images.
+
+## Runs that end below their best (`diag/`)
+
+Local runs made on 2026-12-09 with Ultralytics 8.4.226 on an Apple M3 (MPS), for `docs/validation/real-cases.md` section 4. Only logs and evaluation records are kept; no images or checkpoints.
+
+- `n200_*.csv`: `results.csv` of yolo11n pretrained, trained on 200 images drawn from the VOC scaling pool (seed 1) and validated on the same 1,000-image split, imgsz 320, batch 16, 100 epochs, augmentation off (`mosaic`, `fliplr`, `hsv_*`, `translate`, `scale`, `erasing` set to 0), `save_period=10`, seeds 0 and 1. `noaug` uses SGD with `lr0=0.01`, `lrf=1.0`, and `warmup_epochs=0`. `default` keeps Ultralytics' optimizer and schedule.
+- `evaluations.json`: 102 records printed by `record_evaluation.py`. Each checkpoint `epochN.pt` (the weights after epoch N+1) and `last.pt` of the four runs was evaluated with `ultralytics` `val` on the val split and on the 200 train images. The class-mean AP at each of the ten IoU thresholds is attached as `ap_by_iou`. Also included: a yolo11n-cls trained from scratch for 60 epochs at imgsz 96 on crops of VOC boxes at least 32 px on each side. Its train crops come from the scaling pool (11,153) and its val crops from the 1,000 val images (2,205). Its records carry the validator's confusion matrix (rows: true class), `top1_accuracy` and `macro_f1` computed from it (top-1 equals Ultralytics' own), and checkpoint `sha256` and split hashes as recorded. `source` paths refer to the local evaluation outputs, which are not kept.
