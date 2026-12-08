@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "evaluations": [],
+  "diagnostics": [
+    {
+      "metric_id": "box_map50_95",
+      "degradation_tolerance": 0.005,
+      "convergence": {
+        "window": 20000,
+        "unit": "iteration",
+        "delta": 0.002
+      }
+    },
+    {
+      "metric_id": "box_map50",
+      "degradation_tolerance": 0.005
+    }
+  ]
+}

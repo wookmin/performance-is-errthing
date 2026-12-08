@@ -1,0 +1,4 @@
+version: 1
+devices:
+  training_device:
+    label: Apple M3 (MPS)
