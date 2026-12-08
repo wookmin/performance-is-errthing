@@ -47,13 +47,32 @@ It exits 1 if any check fails or an example is missing. `tests/test_examples.py`
 
 The analysis host has no `nvidia-smi`, so `gpu_memory_used` and `gpu_compute_activity` are `UNKNOWN` with the reason "nvidia-smi is unavailable or returned no readable GPU usage on the analysis host", and `devices[0].gpus` is empty. This is the expected result on a host without an NVIDIA GPU.
 
-### NVIDIA GPU
+### NVIDIA GPU, Ubuntu (2026-12-08)
 
-Not yet recorded. No NVIDIA host has been available. Until a run is recorded here, the GPU metrics are checked only against `nvidia-smi` output fixtures (`tests/test_profile_hardware.py`).
+| Item | Value |
+|---|---|
+| Host | Ubuntu 22.04.5 LTS, kernel 6.8, NVIDIA GeForce RTX 5060 Ti ×1 (8151 MiB), driver 595.112.07, no CUDA toolkit (`nvcc` absent) |
+| Python | 3.10.12 in a new virtual environment with only `scripts/requirements.txt` |
+| Plugin | Installed from the marketplace into an empty `CLAUDE_CONFIG_DIR`, labeled 0.10.0. The installed files were those of commit `fc3877e` on `main`, identical to the repository, so the marketplace installs the latest commit of the default branch under the version in `plugin.json` |
+
+| Check | Idle | Training load (one small CNN, 2.4 GiB) |
+|---|---|---|
+| `devices[0].gpus` vs `nvidia-smi` | Same name, 7.96 GiB (8151 MiB), driver | Same |
+| `gpu_memory_used` vs `nvidia-smi` | 0.26 GiB vs 270 MiB, `MEASURED` | 2.63 GiB vs 2694 MiB, `MEASURED` |
+| `gpu_compute_activity` (5 samples, 1 s apart) vs `nvidia-smi` | 0.026 vs 2%, `MEASURED` | 1.0 vs 100%, `MEASURED` |
+| `cuda_toolkit_version` | `null`, as expected without `nvcc` | `null` |
+
+`nvidia-smi` was read about 5 seconds after the report's `measured_at`, which is when sampling starts.
+
+`check_install.py` failed on all six examples, on the installed copy and on `main`, with exit 3: the report failed schema validation at `provenance/conditions/sample_interval_s`. The script passes `--gpu-interval 0`, which `run_inspection.py` accepts, but the schema required an interval greater than 0. Only a host where `nvidia-smi` answers records that interval, so the macOS run and CI never reached it. Before a reboot, the same host's `nvidia-smi` failed with an NVML error; the GPU metrics were then `UNKNOWN` with the reason, and all six examples passed. The schema now allows an interval of 0, and `tests/test_adapter_separation.py` checks a report with a zero interval and a GPU that answers. `check_install.py` has not yet been rerun on the NVIDIA host after this fix.
 
 ## Recording an NVIDIA run
 
-On a Linux or Windows host with an NVIDIA GPU and driver:
+On a Linux or Windows host with an NVIDIA GPU and driver. `check_install.py` is not part of the plugin, so clone the repository for it:
+
+```bash
+git clone https://github.com/wookmin/performance-is-errthing.git && cd performance-is-errthing
+```
 
 1. Install the plugin into an empty config directory and the runtime requirements into a new environment:
 
@@ -73,7 +92,7 @@ On a Linux or Windows host with an NVIDIA GPU and driver:
    python3 -m venv .venv && . .venv/bin/activate && pip install -r "$CLAUDE_CONFIG_DIR"/plugins/cache/performance-is-errthing/performance-is-errthing/*/skills/performance-is-errthing/scripts/requirements.txt
    ```
 
-2. Run the check on the installed copy:
+2. Run the check on the installed copy, and on the repository's skill with `python3 scripts/check_install.py`:
 
    ```bash
    python3 scripts/check_install.py "$CLAUDE_CONFIG_DIR"/plugins/cache/performance-is-errthing/performance-is-errthing/*/skills/performance-is-errthing
@@ -101,8 +120,9 @@ Record the result here, without host names, user names, or paths:
 | OS | |
 | GPU(s), driver, CUDA toolkit | |
 | Python | |
-| `check_install.py` | pass / fail (with the failure lines) |
+| `check_install.py`, installed copy and repository | pass / fail (with the failure lines) |
 | `devices[0].gpus` matches `nvidia-smi` | yes / no |
 | `gpu_memory_used` (report vs `nvidia-smi`) | |
 | `gpu_compute_activity` (report vs `nvidia-smi`) | |
+| GPU load during measurement | idle, or the job that ran |
 | Notes | |

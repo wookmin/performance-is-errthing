@@ -1007,7 +1007,9 @@ coco:
 - CI의 `install` 작업은 Linux·macOS·Windows와 Python 3.10·3.13에서 `scripts/requirements.txt`만 설치하고, 플러그인 캐시와 같은 배치의 복사본으로 이 검사를 실행한다.
 - 마켓플레이스에서 설치한 v0.10.0을 macOS(Apple M3)의 빈 설정 디렉터리와 새 가상 환경에서 확인했다(2026-12-08). GPU 지표는 NVIDIA GPU가 없어 이유와 함께 `UNKNOWN`이다.
 
-한계: 실제 NVIDIA 장치에서의 결과는 아직 기록되지 않았다. 그때까지 GPU 지표는 `nvidia-smi` 출력 fixture로만 확인된다.
+- 실제 NVIDIA 장치(Ubuntu 22.04, RTX 5060 Ti, 2026-12-08)에서 유휴와 학습 부하 모두 장치 정보, `gpu_memory_used`, `gpu_compute_activity`가 같은 시점의 `nvidia-smi` 값과 맞았다.
+
+이 확인에서 `nvidia-smi`가 응답하는 호스트에서만 나타나는 결함을 찾았다. `--gpu-interval 0`은 허용되지만 스키마가 0보다 큰 간격만 받아 리포트가 스키마 검증에 실패했다(종료 코드 3). 이제 스키마는 간격 0을 받는다. 한계: 이 수정 뒤 `check_install.py`를 NVIDIA 호스트에서 다시 실행하지 않았고, Windows의 NVIDIA 장치는 확인하지 않았다.
 
 ---
 

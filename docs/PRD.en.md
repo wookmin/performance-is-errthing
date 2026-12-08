@@ -1007,7 +1007,9 @@ What users install must run on its bundled examples, with no project of their ow
 - The CI `install` job runs this check on Linux, macOS, and Windows with Python 3.10 and 3.13, after installing only `scripts/requirements.txt`, on a copy laid out as the plugin cache holds it.
 - v0.10.0 installed from the marketplace was checked on macOS (Apple M3) with an empty config directory and a new virtual environment (2026-12-08). With no NVIDIA GPU, the GPU metrics are `UNKNOWN` with the reason.
 
-Limit: no result on a real NVIDIA device is recorded yet. Until then, the GPU metrics are checked only against `nvidia-smi` output fixtures.
+- On a real NVIDIA device (Ubuntu 22.04, RTX 5060 Ti, 2026-12-08), idle and under training load, the device details, `gpu_memory_used`, and `gpu_compute_activity` matched `nvidia-smi` read at the same time.
+
+That check found a defect that appears only where `nvidia-smi` answers. `--gpu-interval 0` is accepted, but the schema took only intervals greater than 0, so the report failed schema validation (exit 3). The schema now accepts an interval of 0. Limits: `check_install.py` has not been rerun on the NVIDIA host since the fix, and no NVIDIA device on Windows has been checked.
 
 ---
 

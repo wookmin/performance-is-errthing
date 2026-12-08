@@ -9,7 +9,11 @@ All notable changes to this project are documented here. The format follows [Kee
 - Runnable examples made from real logs: `examples/ultralytics` (a VOC `results.csv` and `args.yaml`), `examples/detectron2`, and `examples/mmdetection`, each giving a measured `box_map50_95`.
 - `scripts/check_install.py` runs a skill, such as an installed copy, on every bundled example as SKILL.md runs it, and checks each report against the schema, the expected framework and metrics, and that no example file changed.
 - A CI `install` job runs that check on Linux, macOS, and Windows with only the runtime requirements installed, on a copy laid out as the plugin cache holds it.
-- [docs/validation/install.md](docs/validation/install.md) records the v0.10.0 install check on macOS and gives the procedure and record template for an NVIDIA host. No NVIDIA result is recorded yet.
+- [docs/validation/install.md](docs/validation/install.md) records the install check on macOS and on an NVIDIA host (Ubuntu, RTX 5060 Ti), where the GPU metrics matched `nvidia-smi` idle and under load, and gives the procedure for recording another host.
+
+### Fixed
+
+- On a host where `nvidia-smi` answers, `--gpu-interval 0` gave a report that failed schema validation (exit 3). The report schema now accepts a sample interval of 0.
 
 ## [0.10.0] - 2026-12-08
 
