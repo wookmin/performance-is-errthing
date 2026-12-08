@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- The report `schema_version` is now `0.11.0`. 0.10.0 and earlier reports still validate.
+- A project with no training run file, such as one with only `evaluations.json`, has `framework.name: null` and the Framework line "none detected", instead of Ultralytics YOLO.
+- The data saturation section's `data_status` is `unknown` when a bound of the saturation size interval lies outside the supported range on the data's side, instead of `within_interval`.
+- `metric_relation` on mAP50 vs mAP50-95 says that most of the AP fall lies between two thresholds only when more than half of it does. Otherwise it names the largest fall between adjacent thresholds.
+
+### Fixed
+
+- `record_evaluation.py --split-path`: images in a linked class directory are included in the split hash. A link back to a parent directory is entered once.
+- Classification evidence: a `macro_f1` that counts classes without samples as an evaluator does (a never-seen confusion-matrix label as F1 0, or a listed class without samples left out) agrees with the evidence instead of being reported as a mismatch.
+- Regression evidence: when the largest errors list every sample, an RMSE or MAE they do not give is a mismatch, and no cause is given.
+- `scripts/check_install.py` expects no framework for the `evaluations.json` examples.
+
 ## [0.10.1] - 2026-12-08
 
 ### Added

@@ -8,8 +8,8 @@ Checks that what users install runs on its bundled examples and produces valid r
 
 | Example | Input | What the report shows |
 |---|---|---|
-| `ultralytics` | A real Ultralytics `results.csv` and `args.yaml` (yolo11n, 30 epochs on VOC, from the PRD §12.2 scaling runs), no images | Measured `box_map50_95` and `box_map50`, convergence, the training bar, and the declared training device |
-| `detectron2` | A Detectron2 `metrics.json` | Measured accuracy and convergence from the log, with tolerances in `evaluations.json` |
+| `ultralytics` | A real Ultralytics `results.csv` and `args.yaml` (yolo11n, 30 epochs on VOC, from the PRD §12.2 scaling runs), no images | Measured `box_map50_95` and `box_map50`, `training_convergence` (not converged: still rising at epoch 30), the training bar, and the declared training device |
+| `detectron2` | A Detectron2 `metrics.json` | Measured `box_map50_95` and `box_map50` from the log. With the tolerances in `evaluations.json`, the diagnostics `still_improving` (observed) and `performance_degradation` (not observed). `training_convergence` is `UNKNOWN` for this framework in this version |
 | `mmdetection` | An MMDetection `vis_data/scalars.json` | The same, from an MMDetection log |
 | `classification`, `regression` | `evaluations.json` only | Recorded metrics, baselines, and diagnostic evidence |
 | `deployment` | `evaluations.json` only | The best setup under a deployment device's limits |
@@ -74,38 +74,44 @@ On a Linux or Windows host with an NVIDIA GPU and driver. `check_install.py` is 
 git clone https://github.com/wookmin/performance-is-errthing.git && cd performance-is-errthing
 ```
 
-1. Install the plugin into an empty config directory and the runtime requirements into a new environment:
+1. Install the plugin into an empty config directory and the runtime requirements into a new environment.
+2. Run `check_install.py` on the installed copy, then on the repository's skill.
+3. Keep a GPU busy (any training or inference job), then inspect an example with more samples and print what the report says about the GPU.
 
-   ```bash
-   export CLAUDE_CONFIG_DIR="$(mktemp -d)"
-   ```
+On Linux, in bash:
 
-   ```bash
-   claude plugin marketplace add wookmin/performance-is-errthing
-   ```
+```bash
+export CLAUDE_CONFIG_DIR="$(mktemp -d)"
+claude plugin marketplace add wookmin/performance-is-errthing
+claude plugin install performance-is-errthing@performance-is-errthing
+skill=$(ls -d "$CLAUDE_CONFIG_DIR"/plugins/cache/performance-is-errthing/performance-is-errthing/*/skills/performance-is-errthing)
+python3 -m venv .venv
+.venv/bin/python -m pip install -r "$skill/scripts/requirements.txt"
+.venv/bin/python scripts/check_install.py "$skill"
+.venv/bin/python scripts/check_install.py
+example="$(mktemp -d)/ultralytics" && cp -R "$skill/examples/ultralytics" "$example"
+.venv/bin/python "$skill/scripts/run_inspection.py" --project "$example" --json --gpu-samples 5 --output report.json > /dev/null
+.venv/bin/python -c "import json; r = json.load(open('report.json', encoding='utf-8')); print(json.dumps(r['devices'][0], indent=1)); [print(m['metric_id'], m['value'], m['unit'], m['status'], m['reason']) for m in r['metrics'] if m['metric_id'].startswith('gpu_')]"
+```
 
-   ```bash
-   claude plugin install performance-is-errthing@performance-is-errthing
-   ```
+On Windows, in PowerShell (no virtual environment activation is needed, so the execution policy stays as it is):
 
-   ```bash
-   python3 -m venv .venv && . .venv/bin/activate && pip install -r "$CLAUDE_CONFIG_DIR"/plugins/cache/performance-is-errthing/performance-is-errthing/*/skills/performance-is-errthing/scripts/requirements.txt
-   ```
+```powershell
+$env:CLAUDE_CONFIG_DIR = Join-Path $env:TEMP ("pie-config-" + [guid]::NewGuid())
+claude plugin marketplace add wookmin/performance-is-errthing
+claude plugin install performance-is-errthing@performance-is-errthing
+$skill = (Get-ChildItem "$env:CLAUDE_CONFIG_DIR\plugins\cache\performance-is-errthing\performance-is-errthing\*\skills\performance-is-errthing").FullName
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r "$skill\scripts\requirements.txt"
+.\.venv\Scripts\python.exe scripts\check_install.py $skill
+.\.venv\Scripts\python.exe scripts\check_install.py
+$example = Join-Path $env:TEMP ("pie-example-" + [guid]::NewGuid())
+Copy-Item -Recurse "$skill\examples\ultralytics" $example
+.\.venv\Scripts\python.exe "$skill\scripts\run_inspection.py" --project $example --json --gpu-samples 5 --output report.json | Out-Null
+.\.venv\Scripts\python.exe -c "import json; r = json.load(open('report.json', encoding='utf-8')); print(json.dumps(r['devices'][0], indent=1)); [print(m['metric_id'], m['value'], m['unit'], m['status'], m['reason']) for m in r['metrics'] if m['metric_id'].startswith('gpu_')]"
+```
 
-2. Run the check on the installed copy, and on the repository's skill with `python3 scripts/check_install.py`:
-
-   ```bash
-   python3 scripts/check_install.py "$CLAUDE_CONFIG_DIR"/plugins/cache/performance-is-errthing/performance-is-errthing/*/skills/performance-is-errthing
-   ```
-
-3. Keep a GPU busy (any training or inference job), then inspect an example with more samples and print what the report says about the GPU:
-
-   ```bash
-   skill=$(ls -d "$CLAUDE_CONFIG_DIR"/plugins/cache/performance-is-errthing/performance-is-errthing/*/skills/performance-is-errthing)
-   cp -R "$skill/examples/ultralytics" /tmp/pie-ultralytics
-   python3 "$skill/scripts/run_inspection.py" --project /tmp/pie-ultralytics --json --gpu-samples 5 > report.json
-   python3 -c "import json; r = json.load(open('report.json')); print(json.dumps(r['devices'][0], indent=1)); [print(m['metric_id'], m['value'], m['unit'], m['status'], m['reason']) for m in r['metrics'] if m['metric_id'].startswith('gpu_')]"
-   ```
+`--output` writes the report as UTF-8 on both systems; redirecting standard output in Windows PowerShell 5 would write UTF-16 instead.
 
 4. In the same minute, run `nvidia-smi --query-gpu=index,name,memory.total,driver_version,utilization.gpu,memory.used --format=csv` and compare.
 

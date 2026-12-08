@@ -83,7 +83,7 @@ Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a re
 
 ## What this does not show
 
-- **Degradation at the end of training.** No real run ended degraded, so `performance_degradation` was never checked on a real true positive. The public logs come from published configurations, which do not overfit.
+- **Degradation at the end of training.** No run ends worse than its best by more than 0.5pp. At a 0.2pp tolerance, one VOC run is flagged at its last epoch, 0.27pp below its best, which is within the seed-to-seed spread below. So `performance_degradation` was never checked on a real run that degraded at the end. The public logs come from published configurations, which do not overfit.
 - **That the convergence rules can tell when training has stalled.** See the totals above. A converged verdict says only that the metric did not improve by delta in the window under the schedule so far.
 - **`train_val_gap`, and `metric_relation` for classification and regression.** None of these logs records train-split evaluations, per-class metrics, or error distributions. For detection, see below.
 - **COCO annotation checks.** No real COCO annotation file was used. The checks are tested on built files only.
