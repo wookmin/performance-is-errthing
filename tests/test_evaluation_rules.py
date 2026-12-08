@@ -403,4 +403,4 @@ class TestReport:
 
     def test_report_carries_diagnostics_from_schema_0_8_0(self, tmp_path: Path) -> None:
         report = _report(tmp_path, _series([0.8, 0.9]))
-        assert report["schema_version"] == "0.11.0" and "diagnostics" in report["evaluations"]
+        assert report["schema_version"] == "0.12.0" and "diagnostics" in report["evaluations"]

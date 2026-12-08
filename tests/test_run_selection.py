@@ -65,7 +65,7 @@ class TestDefault:
 
     def test_selection_is_recorded_from_schema_0_9_0(self, make_project) -> None:
         report = _report(make_project())
-        assert report["schema_version"] == "0.11.0" and "selected_by" in report["framework"]
+        assert report["schema_version"] == "0.12.0" and "selected_by" in report["framework"]
 
 
 class TestInspectorYaml:

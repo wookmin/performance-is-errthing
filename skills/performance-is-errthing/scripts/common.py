@@ -19,7 +19,7 @@ except ImportError as error:  # pragma: no cover - exercised only without depend
 
 TOOL_NAME = "performance-is-errthing"
 TOOL_VERSION = "0.11.0"
-SCHEMA_VERSION = "0.11.0"
+SCHEMA_VERSION = "0.12.0"
 JSONSCHEMA_HINT = "performance-is-errthing requires jsonschema>=4.18: pip install -r scripts/requirements.txt"
 
 SKILL_DIR = Path(__file__).resolve().parent.parent

@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- The report `schema_version` is now `0.12.0` for `progress.training.last`. 0.11.0 and earlier reports still validate.
 - `not_converged`: when the window only rose again below an earlier best, the first possible cause says so instead of "too few epochs".
 - The marketplace entry installs the plugin from its release tag (`source.ref: vX.Y.Z`) instead of the latest commit on `main`. A new install used to get unreleased changes under the previous version number.
 

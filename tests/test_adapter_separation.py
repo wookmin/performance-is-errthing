@@ -51,7 +51,7 @@ def test_engine_module_imports_no_adapter(module: str) -> None:
 @pytest.mark.parametrize("golden", sorted(p.name for p in GOLDEN.glob("*.json")))
 def test_every_metric_carries_its_definition_with_the_same_unit(golden: str) -> None:
     report = json.loads((GOLDEN / golden).read_text(encoding="utf-8"))
-    assert report["schema_version"] == "0.11.0"
+    assert report["schema_version"] == "0.12.0"
     for entry in report["metrics"]:
         assert entry["definition"] == REPORT_DEFINITIONS[entry["metric_id"]]
         assert entry["definition"]["unit"] == entry["unit"], entry["metric_id"]
