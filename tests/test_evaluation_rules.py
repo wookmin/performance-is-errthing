@@ -316,6 +316,36 @@ class TestTrainValGap:
         result = _one(_report(tmp_path, records, GAP), "train_val_gap")
         assert result["status"] == "not_applied" and "step" in result["reason"]
 
+    def _checkpoints(self, versions: tuple[str, ...] = ("v1",), steps: tuple[int, ...] = (10, 20, 30)) -> list[dict]:
+        records = []
+        for version in versions:
+            for step in steps:
+                checkpoint = {"name": f"epoch{step}.pt", "sha256": "sha256:" + f"{len(version)}{step}".ljust(64, "0")}
+                for split, value in (("train", 0.97), ("val", 0.86)):
+                    records.append(_rec(f"{version}-{step}-{split}", {"top1_accuracy": value}, step, split=split,
+                                        checkpoint=checkpoint, model_version=version))
+        return records
+
+    def test_each_checkpoint_is_paired_only_with_its_own_val_record(self, tmp_path: Path) -> None:
+        results = _results(_report(tmp_path, self._checkpoints(), GAP), "train_val_gap")
+        assert [r["evaluation_ids"] for r in results] == [[f"v1-{s}-train", f"v1-{s}-val"] for s in (10, 20, 30)]
+        assert {r["status"] for r in results} == {"observed"}
+
+    def test_records_of_other_model_versions_are_not_paired(self, tmp_path: Path) -> None:
+        results = _results(_report(tmp_path, self._checkpoints(("v1", "v22"), (30,)), GAP), "train_val_gap")
+        assert [r["evaluation_ids"] for r in results] == [["v1-30-train", "v1-30-val"], ["v22-30-train", "v22-30-val"]]
+
+    def test_a_train_record_without_a_matching_val_record_is_reported_once(self, tmp_path: Path) -> None:
+        records = [r for r in self._checkpoints() if r["evaluation_id"] != "v1-30-val"]
+        results = _results(_report(tmp_path, records, GAP), "train_val_gap")
+        unmatched = [r for r in results if r["evaluation_ids"][0] == "v1-30-train"]
+        assert len(results) == 3 and len(unmatched) == 1
+        assert unmatched[0]["status"] == "not_applied" and "no val record" in unmatched[0]["reason"]
+
+    def test_an_undeclared_gap_is_reported_once_per_metric(self, tmp_path: Path) -> None:
+        results = _results(_report(tmp_path, self._checkpoints(("v1", "v22"))), "train_val_gap")
+        assert len(results) == 1 and "train_val_gap" in results[0]["reason"]
+
 
 class TestMetricRelation:
     def test_gap_is_an_observation_without_causes(self, tmp_path: Path) -> None:

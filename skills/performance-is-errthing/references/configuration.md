@@ -242,6 +242,7 @@ Declare thresholds under `diagnostics` to let the report diagnose your records. 
 - A series is the records of one metric that share the model id and version, task, split, dataset and `split_hash`, evaluator version, conditions, `training_run`, and step unit. Put each evaluation point in its own record with a `step`.
 - A series is diagnosed only when its records give a `training_run`, the exact evaluator version, the `split_hash`, and the metric's required conditions. Missing values never count as equal. Records read from one log file need only the `training_run`.
 - Evaluations may be unevenly spaced: the convergence window is counted in steps.
+- For `train_val_gap`, each train record is judged against the val records of the same model version and checkpoint, so a run evaluated at several checkpoints gives one result per checkpoint. A train record with no such val record is reported once as not applied, and a metric without a declared `train_val_gap` once in all.
 - For `train_val_gap`, a checkpoint without `sha256` must come with the same `training_run` and a step on both records: a file such as `best.pt` can change between two evaluations without one.
 - `metric_relation` reads only the last step of a series.
 - "Better" follows the metric's direction, so for `rmse` a decrease is better.

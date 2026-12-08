@@ -264,38 +264,58 @@ def _pair_issue(train: dict[str, Any], val: dict[str, Any], definition: dict[str
     return f"the records do not record the required conditions ({', '.join(missing)})" if missing else None
 
 
+UNMATCHED_TRAIN = "no val record of the same model version evaluates this checkpoint"
+
+
+def _same_checkpoint(train: dict[str, Any], val: dict[str, Any]) -> bool:
+    return train["model"].get("version") == val["model"].get("version") and train["model"].get("checkpoint") == \
+        val["model"].get("checkpoint")
+
+
 def _train_val_rules(records: list[dict[str, Any]], values: dict, definitions: dict[str, Any],
                      declared: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each train record is judged against the val records of the same checkpoint. A train record with none is
+    reported once, with the reason its closest val record (same checkpoint, else none) does not qualify."""
     results: list[dict[str, Any]] = []
-    trains = [r for r in records if r["split"] == "train"]
+    undeclared: set[str] = set()
     vals = [r for r in records if r["split"] == "val"]
-    for train in trains:
-        for val in vals:
-            if train["model"]["id"] != val["model"]["id"]:
+    for train in (r for r in records if r["split"] == "train"):
+        for metric_id in sorted({m["metric_id"] for m in train["metrics"]}):
+            train_value = values.get((train["evaluation_id"], metric_id))
+            candidates = [v for v in vals if v["model"]["id"] == train["model"]["id"]
+                          and values.get((v["evaluation_id"], metric_id)) is not None]
+            if train_value is None or not candidates:
                 continue
-            for metric_id in sorted({m["metric_id"] for m in train["metrics"]} & {m["metric_id"] for m in val["metrics"]}):
-                ids = [train["evaluation_id"], val["evaluation_id"]]
-                train_value, val_value = values.get((ids[0], metric_id)), values.get((ids[1], metric_id))
-                if train_value is None or val_value is None:
-                    continue
-                gap = declared.get(metric_id, {}).get("train_val_gap")
-                if gap is None:
-                    results.append(_result("train_val_gap", metric_id, ids, "not_applied",
+            gap = declared.get(metric_id, {}).get("train_val_gap")
+            if gap is None:
+                if metric_id not in undeclared:
+                    undeclared.add(metric_id)
+                    results.append(_result("train_val_gap", metric_id,
+                                           [train["evaluation_id"], candidates[0]["evaluation_id"]], "not_applied",
                                            reason="no train_val_gap is declared",
                                            needs=f"train_val_gap for {metric_id} under diagnostics in {EVALUATIONS_FILE}"))
-                    continue
-                issue = _pair_issue(train, val, definitions[metric_id])
-                if issue:
-                    results.append(_result("train_val_gap", metric_id, ids, "not_applied", reason=issue,
-                                           needs="train and val records of the same checkpoint, step, evaluator "
-                                                 "version, and conditions"))
-                    continue
+                continue
+            issues = [(v, _pair_issue(train, v, definitions[metric_id])) for v in candidates]
+            clean = [v for v, issue in issues if issue is None]
+            if not clean:
+                if len(candidates) == 1:
+                    closest, reason = issues[0]
+                else:
+                    same = [(v, issue) for v, issue in issues if _same_checkpoint(train, v)]
+                    closest, reason = same[0] if same else (candidates[0], UNMATCHED_TRAIN)
+                results.append(_result("train_val_gap", metric_id, [train["evaluation_id"], closest["evaluation_id"]],
+                                       "not_applied", reason=reason,
+                                       needs="train and val records of the same checkpoint, step, evaluator "
+                                             "version, and conditions"))
+                continue
+            for val in clean:
+                val_value = values[(val["evaluation_id"], metric_id)]
                 unit = definitions[metric_id]["unit"]
                 difference = _sign(definitions[metric_id]) * (train_value - val_value)
                 fact = (f"{metric_id} is {_value(train_value, unit)} on train and {_value(val_value, unit)} on "
                         f"val for the same checkpoint; train is better by {_amount(difference, unit)} "
                         f"(threshold {_amount(gap, unit)})")
-                results.append(_result("train_val_gap", metric_id, ids,
+                results.append(_result("train_val_gap", metric_id, [train["evaluation_id"], val["evaluation_id"]],
                                        "observed" if difference > gap else "not_observed", fact=fact))
     return results
 
