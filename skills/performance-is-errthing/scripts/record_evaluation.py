@@ -41,15 +41,25 @@ REFERENCE = "recorded by record_evaluation.py"
 
 
 def _files(path: Path) -> list[Path]:
+    """Files under path, following linked directories; a directory already visited, such as a link back to a
+    parent, is not entered again."""
     if path.is_file():
         return [path]
-    return [f for f in sorted(path.rglob("*")) if f.is_file()]
+    files, visited = [], set()
+    for directory, subdirectories, names in os.walk(path, followlinks=True):
+        real = os.path.realpath(directory)
+        if real in visited:
+            subdirectories.clear()
+            continue
+        visited.add(real)
+        files += [Path(directory) / name for name in names if (Path(directory) / name).is_file()]
+    return sorted(files)
 
 
 def directory_split_hash(paths: list[Path]) -> str:
     """Digest of an evaluation set given as files and directories: each file's bytes and its path as reached, relative
-    to the deepest directory holding every given path. Symbolic links are not resolved, so a file's class directory
-    stays in its path; same-named directories stay apart, and moving the whole set does not change it. A file
+    to the deepest directory holding every given path. Linked directories are followed, but links are not resolved, so a
+    file's class directory stays in its path; same-named directories stay apart, and moving the whole set does not change it. A file
     reached through more than one given path counts once."""
     given = [Path(os.path.abspath(p)) for p in paths]
     base = Path(os.path.commonpath([p.parent for p in given]))

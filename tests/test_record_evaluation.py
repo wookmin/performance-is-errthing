@@ -175,6 +175,26 @@ class TestSplitHash:
         (split / "dog" / "1.jpg").symlink_to(pool / "1.jpg")
         assert directory_split_hash([split]) != before
 
+    def test_images_in_a_linked_class_directory_are_hashed(self, tmp_path: Path) -> None:
+        elsewhere = tmp_path / "storage" / "dog"
+        elsewhere.mkdir(parents=True)
+        (elsewhere / "1.jpg").write_bytes(b"x")
+        split = tmp_path / "val"
+        (split / "cat").mkdir(parents=True)
+        (split / "cat" / "2.jpg").write_bytes(b"y")
+        (split / "dog").symlink_to(elsewhere, target_is_directory=True)
+        before = directory_split_hash([split])
+        (elsewhere / "1.jpg").write_bytes(b"changed")
+        assert directory_split_hash([split]) != before
+        (elsewhere / "1.jpg").unlink()
+        assert directory_split_hash([split]) != before
+
+    def test_a_link_back_to_a_parent_directory_is_followed_once(self, tmp_path: Path) -> None:
+        split = _split(tmp_path)
+        expected = directory_split_hash([split])
+        (split / "a" / "loop").symlink_to(split, target_is_directory=True)
+        assert directory_split_hash([split]) == expected
+
     def test_overlapping_split_paths_count_each_file_once(self, tmp_path: Path) -> None:
         split = _split(tmp_path)
         assert directory_split_hash([split, split / "a"]) == directory_split_hash([split])
