@@ -243,8 +243,8 @@
       "mmdetection": 0,
       "ultralytics": 0
     },
-    "label": "Ultralytics YOLO",
-    "name": "ultralytics",
+    "label": "none detected (no training run file found)",
+    "name": null,
     "selected_by": "none",
     "source": null
   },
@@ -481,7 +481,7 @@
       ]
     }
   },
-  "schema_version": "0.10.0",
+  "schema_version": "0.11.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

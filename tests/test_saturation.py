@@ -11,7 +11,7 @@ from common import schema_errors
 from conftest import FakeRunner
 from generate_report import BAR_WIDTH, render_markdown, saturation_bar
 from run_inspection import inspect_project
-from saturation import saturation_point
+from saturation import _data_status, saturation_point
 from scaling_fit import PowerLaw, ScalingFit
 from test_analyze_scaling import A_COEF, A_INF, B_EXP, EVALUATOR, SIZES, SPLIT_HASH, ScalingProject, power_law
 
@@ -310,3 +310,20 @@ class TestRemainingBounds:
     def test_remaining_images_keep_a_true_bound(self, bound: object, images: int, expected: object) -> None:
         from saturation import _remaining
         assert _remaining(bound, images) == expected
+
+
+@pytest.mark.parametrize("images, lower, upper, status", [
+    (500, 100, 1000, "within_interval"),
+    (50, 100, 1000, "below_saturation"),
+    (2000, 100, 1000, "at_or_above_saturation"),
+    (500, {"less_than": 200}, 1000, "within_interval"),
+    (150, {"less_than": 200}, 1000, "unknown"),
+    (500, 100, {"greater_than": 400}, "unknown"),
+    (300, 100, {"greater_than": 400}, "within_interval"),
+    (5000, {"greater_than": 4000}, {"greater_than": 4000}, "unknown"),
+    (3000, {"greater_than": 4000}, {"greater_than": 4000}, "below_saturation"),
+    (50, {"less_than": 100}, {"less_than": 100}, "unknown"),
+    (150, {"less_than": 100}, {"less_than": 100}, "at_or_above_saturation"),
+])
+def test_data_status_is_unknown_when_a_bound_does_not_place_the_data(images: int, lower, upper, status: str) -> None:
+    assert _data_status(images, {"level": 0.9, "lower": lower, "upper": upper}) == status

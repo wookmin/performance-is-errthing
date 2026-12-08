@@ -57,12 +57,19 @@ class AdapterOutput:
     run_observations: list[dict[str, Any]]
 
 
+def _framework(selection: Selection, source: str | None) -> dict[str, Any]:
+    """The analyzed run's framework; none when no run file was found, as in a project with only evaluations.json."""
+    found = selection.selected_by != "none"
+    return {"name": ULTRALYTICS if found else None,
+            "label": FRAMEWORK_LABELS[ULTRALYTICS] if found else "none detected (no training run file found)",
+            "source": source, "detected": selection.detected, "selected_by": selection.selected_by}
+
+
 def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
     yolo = inspect_ultralytics(root, selection.path)
     return AdapterOutput(
         root=yolo.root,
-        framework={"name": ULTRALYTICS, "label": FRAMEWORK_LABELS[ULTRALYTICS], "source": yolo.runs["selected"],
-                   "detected": selection.detected, "selected_by": selection.selected_by},
+        framework=_framework(selection, yolo.runs["selected"]),
         config=yolo.config,
         leading_metrics=[*yolo.training_metrics, yolo.scaling.metric],
         trailing_metrics=yolo.project_metrics,

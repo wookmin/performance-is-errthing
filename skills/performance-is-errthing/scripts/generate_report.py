@@ -447,6 +447,8 @@ def _image_range(interval: dict[str, Any] | None) -> str:
 DATA_STATUS = {
     "below_saturation": "below the saturation size",
     "within_interval": "inside the saturation size interval",
+    "unknown": ("not placed against the saturation size interval, whose bound lies outside the supported range "
+                "on the data's side"),
     "at_or_above_saturation": ("at or above the saturation size: doubling the data is expected to gain less than "
                                "epsilon, which does not mean accuracy has reached the saturation point"),
 }

@@ -2,7 +2,7 @@
 
 Primary metric: `box_map50_95`; secondary: `box_map50`.
 
-Framework: Ultralytics YOLO.
+Framework: none detected (no training run file found).
 
 ## System Profile
 

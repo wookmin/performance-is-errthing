@@ -188,7 +188,7 @@ class TestLogRobustness:
         (root / "output").mkdir(parents=True)
         (root / "output" / "metrics.json").write_text('{"accuracy": 0.9}\n')
         report = _report(root)
-        assert report["framework"]["name"] == "ultralytics"
+        assert report["framework"]["name"] is None
         assert report["framework"]["detected"]["detectron2"] == 0
 
     def test_log_resolving_outside_the_project_is_not_read(self, tmp_path: Path) -> None:
@@ -196,7 +196,7 @@ class TestLogRobustness:
         root = tmp_path / "project"
         root.mkdir()
         os.symlink(outside / "output", root / "output")
-        assert _report(root)["framework"]["name"] == "ultralytics"
+        assert _report(root)["framework"]["name"] is None
 
 
 class TestSelection:

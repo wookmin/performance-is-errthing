@@ -279,4 +279,4 @@ class TestWithoutConfiguration:
         assert _report(make_project())["data_profile"]["format"] == "yolo"
 
     def test_schema_version_is_0_10_0(self, tmp_path: Path) -> None:
-        assert _report(_project(tmp_path))["schema_version"] == "0.10.0"
+        assert _report(_project(tmp_path))["schema_version"] == "0.11.0"

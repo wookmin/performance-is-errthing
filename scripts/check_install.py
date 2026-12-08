@@ -21,9 +21,9 @@ from pathlib import Path
 
 DEFAULT_SKILL = Path(__file__).resolve().parents[1] / "skills" / "performance-is-errthing"
 EXPECTED_FRAMEWORK = {
-    "classification": "ultralytics",
-    "regression": "ultralytics",
-    "deployment": "ultralytics",
+    "classification": None,
+    "regression": None,
+    "deployment": None,
     "ultralytics": "ultralytics",
     "detectron2": "detectron2",
     "mmdetection": "mmdetection",

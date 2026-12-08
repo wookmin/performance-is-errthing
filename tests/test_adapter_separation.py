@@ -11,6 +11,7 @@ import pytest
 import yaml
 from common import schema_errors
 from conftest import FakeRunner
+from generate_report import render_markdown
 from metric_definitions import REPORT_DEFINITIONS
 from profile_hardware import GPU_USAGE_COMMAND
 from run_inspection import inspect_project
@@ -50,7 +51,7 @@ def test_engine_module_imports_no_adapter(module: str) -> None:
 @pytest.mark.parametrize("golden", sorted(p.name for p in GOLDEN.glob("*.json")))
 def test_every_metric_carries_its_definition_with_the_same_unit(golden: str) -> None:
     report = json.loads((GOLDEN / golden).read_text(encoding="utf-8"))
-    assert report["schema_version"] == "0.10.0"
+    assert report["schema_version"] == "0.11.0"
     for entry in report["metrics"]:
         assert entry["definition"] == REPORT_DEFINITIONS[entry["metric_id"]]
         assert entry["definition"]["unit"] == entry["unit"], entry["metric_id"]
@@ -169,3 +170,12 @@ def test_a_zero_gpu_interval_gives_a_valid_report_when_nvidia_smi_answers(tmp_pa
     assert activity["status"] == "MEASURED"
     assert activity["provenance"]["conditions"]["sample_interval_s"] == 0
     assert schema_errors("report.schema.json", report) == []
+
+
+def test_a_project_without_run_files_names_no_framework(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    shutil.copytree(SCRIPTS.parent / "examples" / "classification", root)
+    report = _report(root)
+    assert report["framework"]["name"] is None and report["framework"]["selected_by"] == "none"
+    assert "Ultralytics" not in report["framework"]["label"]
+    assert "Framework: none detected" in render_markdown(report)

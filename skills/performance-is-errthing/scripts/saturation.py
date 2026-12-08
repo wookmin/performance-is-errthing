@@ -54,10 +54,27 @@ def _certainly_above(images: int, bound: Any) -> bool:
     return bool(images > bound)
 
 
+def _certainly_at_least(images: int, bound: Any) -> bool:
+    if isinstance(bound, dict):
+        return "less_than" in bound and images >= bound["less_than"]
+    return bool(images >= bound)
+
+
+def _certainly_at_most(images: int, bound: Any) -> bool:
+    if isinstance(bound, dict):
+        return "greater_than" in bound and images <= bound["greater_than"]
+    return bool(images <= bound)
+
+
 def _data_status(images: int, interval: dict[str, Any]) -> str:
-    if _certainly_below(images, interval["lower"]):
+    """Where the data size lies against the D* interval; unknown when a bound outside the supported range could
+    lie on either side of it."""
+    lower, upper = interval["lower"], interval["upper"]
+    if _certainly_below(images, lower):
         return "below_saturation"
-    return "at_or_above_saturation" if _certainly_above(images, interval["upper"]) else "within_interval"
+    if _certainly_above(images, upper):
+        return "at_or_above_saturation"
+    return "within_interval" if _certainly_at_least(images, lower) and _certainly_at_most(images, upper) else "unknown"
 
 
 def _remaining(bound: Any, images: int) -> Any:
