@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-08
+
 ### Added
 
 - Ultralytics report: a `below_best_epoch` warning when the last epoch ends more than the convergence `delta` below the best. It gives both values and the epoch of the lowest validation loss, and says that the metrics table reports the best epoch. The training bar also shows the last epoch when it is below the best (`progress.training.last`).
