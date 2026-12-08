@@ -1009,7 +1009,7 @@ What users install must run on its bundled examples, with no project of their ow
 
 - On a real NVIDIA device (Ubuntu 22.04, RTX 5060 Ti, 2026-12-08), idle and under training load, the device details, `gpu_memory_used`, and `gpu_compute_activity` matched `nvidia-smi` read at the same time.
 
-That check found a defect that appears only where `nvidia-smi` answers. `--gpu-interval 0` is accepted, but the schema took only intervals greater than 0, so the report failed schema validation (exit 3). The schema now accepts an interval of 0. Limits: `check_install.py` has not been rerun on the NVIDIA host since the fix, and no NVIDIA device on Windows has been checked.
+That check found a defect that appears only where `nvidia-smi` answers. `--gpu-interval 0` is accepted, but the schema took only intervals greater than 0, so the report failed schema validation (exit 3). The schema now accepts an interval of 0. After the fix, `check_install.py` passed on all six examples on the same host. Limit: no NVIDIA device on Windows has been checked.
 
 ---
 

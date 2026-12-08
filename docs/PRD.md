@@ -1009,7 +1009,7 @@ coco:
 
 - 실제 NVIDIA 장치(Ubuntu 22.04, RTX 5060 Ti, 2026-12-08)에서 유휴와 학습 부하 모두 장치 정보, `gpu_memory_used`, `gpu_compute_activity`가 같은 시점의 `nvidia-smi` 값과 맞았다.
 
-이 확인에서 `nvidia-smi`가 응답하는 호스트에서만 나타나는 결함을 찾았다. `--gpu-interval 0`은 허용되지만 스키마가 0보다 큰 간격만 받아 리포트가 스키마 검증에 실패했다(종료 코드 3). 이제 스키마는 간격 0을 받는다. 한계: 이 수정 뒤 `check_install.py`를 NVIDIA 호스트에서 다시 실행하지 않았고, Windows의 NVIDIA 장치는 확인하지 않았다.
+이 확인에서 `nvidia-smi`가 응답하는 호스트에서만 나타나는 결함을 찾았다. `--gpu-interval 0`은 허용되지만 스키마가 0보다 큰 간격만 받아 리포트가 스키마 검증에 실패했다(종료 코드 3). 이제 스키마는 간격 0을 받는다. 수정 뒤 같은 호스트에서 `check_install.py`가 예제 6개 모두 통과했다. 한계: Windows의 NVIDIA 장치는 확인하지 않았다.
 
 ---
 
