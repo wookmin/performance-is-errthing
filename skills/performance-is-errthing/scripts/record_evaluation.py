@@ -42,18 +42,19 @@ REFERENCE = "recorded by record_evaluation.py"
 
 def _files(path: Path) -> list[Path]:
     if path.is_file():
-        return [path.resolve()]
-    return [f.resolve() for f in sorted(path.rglob("*")) if f.is_file()]
+        return [path]
+    return [f for f in sorted(path.rglob("*")) if f.is_file()]
 
 
 def directory_split_hash(paths: list[Path]) -> str:
-    """Digest of an evaluation set given as files and directories: each file's bytes and its path relative to the
-    deepest directory holding every given path, so same-named directories stay apart and moving the whole set does
-    not change it. A file reached through more than one given path counts once."""
-    given = [Path(p).resolve() for p in paths]
+    """Digest of an evaluation set given as files and directories: each file's bytes and its path as reached, relative
+    to the deepest directory holding every given path. Symbolic links are not resolved, so a file's class directory
+    stays in its path; same-named directories stay apart, and moving the whole set does not change it. A file
+    reached through more than one given path counts once."""
+    given = [Path(os.path.abspath(p)) for p in paths]
     base = Path(os.path.commonpath([p.parent for p in given]))
-    files = {f for p in given for f in _files(p)}
-    return sha256_lines(sorted(f"{f.relative_to(base).as_posix()}\t{sha256_file(f)}" for f in files))
+    files = {f.relative_to(base).as_posix(): f for p in given for f in _files(p)}
+    return sha256_lines(sorted(f"{name}\t{sha256_file(f)}" for name, f in files.items()))
 
 
 def _metric(text: str, index: int, notes: list[str]) -> dict[str, Any]:

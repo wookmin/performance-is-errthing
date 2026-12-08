@@ -1,14 +1,22 @@
 """Real cases for the diagnostic rules (PRD §12.6): published Detectron2 and MMDetection training logs and the VOC
 scaling runs, with an independent implementation of the rules and a check of each verdict against the evaluations
-that came after it. Run `python3 tests/real_cases.py` to print the tables in docs/validation/real-cases.md."""
+that came after it. Every cut is judged by the product's own functions, and the independent implementation must agree
+with them. Run `python3 tests/real_cases.py` to print the tables in docs/validation/real-cases.md."""
 
 from __future__ import annotations
 
 import csv
 import json
 import statistics
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "skills" / "performance-is-errthing" / "scripts"))
+
+from analyze_training import CONVERGENCE_DEFAULTS, convergence_metric, read_results_csv
+from evaluation_rules import _still_improving
+from metric_definitions import STANDARD_DEFINITIONS
 
 CASES = Path(__file__).parent / "fixtures" / "cases"
 DELTA = 0.002
@@ -23,6 +31,7 @@ class Series:
     points: tuple[tuple[int, float], ...]
     window: int
     unit: str
+    path: Path
 
 
 def _zoo(path: Path) -> Series:
@@ -34,14 +43,14 @@ def _zoo(path: Path) -> Series:
         elif "coco/bbox_mAP" in entry:
             points.append((len(points) + 1, entry["coco/bbox_mAP"]))
     if path.name.startswith("d2_"):
-        return Series(path.stem, tuple(points), WINDOW_EVALUATIONS * D2_EVALUATION_PERIOD, "iteration")
-    return Series(path.stem, tuple(points), WINDOW_EVALUATIONS, "evaluation_index")
+        return Series(path.stem, tuple(points), WINDOW_EVALUATIONS * D2_EVALUATION_PERIOD, "iteration", path)
+    return Series(path.stem, tuple(points), WINDOW_EVALUATIONS, "evaluation_index", path)
 
 
 def _voc(path: Path) -> Series:
     rows = list(csv.DictReader(path.open()))
     points = tuple((int(r["epoch"]), float(r["metrics/mAP50-95(B)"])) for r in rows)
-    return Series(f"voc_{path.stem}", points, WINDOW_EVALUATIONS, "epoch")
+    return Series(f"voc_{path.stem}", points, WINDOW_EVALUATIONS, "epoch", path)
 
 
 def zoo_series() -> list[Series]:
@@ -72,6 +81,29 @@ def yolo_converged(values: list[float], window: int = WINDOW_EVALUATIONS, delta:
     return max(tail) - max(values[:-window]) <= delta and rise <= delta
 
 
+def product_still_improving(series: Series, index: int) -> bool | None:
+    """The product's verdict on the series cut after index: PRD §10.12 still_improving for logs, and PRD §6.6
+    training_convergence (not met) for Ultralytics results.csv. None when the product does not judge."""
+    if series.unit == "epoch":
+        result = convergence_metric(read_results_csv(series.path)[:index + 1], "box_map50_95", CONVERGENCE_DEFAULTS, "")
+        return None if result["status"] != "MEASURED" else result["value"] == "NOT_MET"
+    points = [(step, value, f"e{i}") for i, (step, value) in enumerate(series.points[:index + 1])]
+    declared = {"window": series.window, "unit": series.unit, "delta": DELTA}
+    status = _still_improving("box_map50_95", points, series.unit, STANDARD_DEFINITIONS["box_map50_95"],
+                              declared)["status"]
+    return None if status == "not_applied" else status == "observed"
+
+
+def reference_still_improving(series: Series, index: int) -> bool | None:
+    """The same verdict from the independent implementation."""
+    prefix = series.points[:index + 1]
+    if series.unit != "epoch":
+        return still_improving(prefix, series.window)
+    values = [v for _, v in prefix]
+    minimum = max(CONVERGENCE_DEFAULTS["min_epochs"], CONVERGENCE_DEFAULTS["window"] + 1)
+    return None if len(values) < minimum else not yolo_converged(values)
+
+
 def degraded(points: tuple[tuple[int, float], ...], tolerance: float) -> bool:
     best = max(v for _, v in points)
     return best - points[-1][1] > tolerance
@@ -95,13 +127,19 @@ class Confusion:
     missed_at: tuple[int, ...] = ()
 
 
+def disagreements(series: Series) -> list[int]:
+    """Cuts where the product and the independent implementation give different verdicts."""
+    return [series.points[i][0] for i in range(1, len(series.points))
+            if product_still_improving(series, i) != reference_still_improving(series, i)]
+
+
 def against_later(series: Series) -> Confusion:
-    """still_improving on every prefix of a series, judged by whether the next window of the real log improved on
-    the prefix's best by more than DELTA."""
+    """The product's verdict on every prefix of a series, judged by whether the next window of the real log improved
+    on the prefix's best by more than DELTA."""
     tp = fp = fn = tn = 0
     missed: list[int] = []
     for index in range(1, len(series.points)):
-        predicted = still_improving(series.points[:index + 1], series.window)
+        predicted = product_still_improving(series, index)
         actual = _kept_improving(series.points, index, series.window)
         if predicted is None or actual is None:
             continue
@@ -115,6 +153,18 @@ def against_later(series: Series) -> Confusion:
         else:
             tn += 1
     return Confusion(tp, fp, fn, tn, tuple(missed))
+
+
+def final_ap(series: Series) -> dict[str, float]:
+    """The last evaluation's AP, AP50, and AP75 as fractions."""
+    for line in reversed(series.path.read_text().splitlines()):
+        entry = json.loads(line)
+        if "bbox/AP" in entry:
+            return {k: entry[f"bbox/{key}"] / 100 for k, key in (("ap", "AP"), ("ap50", "AP50"), ("ap75", "AP75"))}
+        if "coco/bbox_mAP" in entry:
+            return {k: entry[key] for k, key in (("ap", "coco/bbox_mAP"), ("ap50", "coco/bbox_mAP_50"),
+                                                   ("ap75", "coco/bbox_mAP_75"))}
+    raise ValueError(f"{series.name} has no evaluation")
 
 
 def dips(series: Series, tolerance: float) -> tuple[int, int]:
@@ -131,6 +181,12 @@ def dips(series: Series, tolerance: float) -> tuple[int, int]:
 
 def _main() -> None:
     every = zoo_series() + voc_series()
+    results = [against_later(s) for s in every]
+    totals = [sum(getattr(r, f) for r in results)
+              for f in ("true_positive", "false_positive", "false_negative", "true_negative")]
+    print(f"Totals TP FP FN TN: {totals}; always answering 'still improving' would be right at "
+          f"{totals[0] + totals[2]} of {sum(totals)}")
+    print()
     print("| Series | Evaluations | Best | Last | TP | FP | FN | TN | Missed at |")
     print("|---|---|---|---|---|---|---|---|---|")
     for series in every:

@@ -166,6 +166,14 @@ class TestChecks:
         assert check["severity"] == "ERROR" and check["count"] == 1
         assert report["data_profile"]["class_counts"]["person"] == 3
 
+    def test_huge_coordinates_do_not_stop_the_analysis(self, tmp_path: Path) -> None:
+        splits = _default()
+        splits["train"]["annotations"].append(_ann(9, 3, 1, [10 ** 400, 0, 1, 1]))
+        splits["train"]["images"][2]["width"] = 10 ** 400
+        splits["train"]["annotations"].append(_ann(10, 3, 1, [1, 1, 5, 5]))
+        report = _report(_project(tmp_path, splits))
+        assert _checks(report)["invalid_box"]["count"] == 1
+
     def test_box_outside_the_image(self, tmp_path: Path) -> None:
         splits = _default()
         splits["val"]["annotations"][0]["bbox"] = [90, 90, 20, 20]

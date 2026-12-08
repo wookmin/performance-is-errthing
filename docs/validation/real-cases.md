@@ -24,7 +24,7 @@ No case was built for these rules. Expected results come from an independent imp
 
 ## 2. Checked against later evaluations
 
-A verdict made in the middle of a run can be checked against the rest of the real log. Each run was cut after every evaluation, and the rule was applied to what came before the cut.
+A verdict made in the middle of a run can be checked against the rest of the real log. Each run was cut after every evaluation, and the product's own functions judged what came before the cut: `still_improving` (PRD §10.12) for the logs, and `training_convergence` (PRD §6.6, not met = still improving) for the VOC runs. At every cut the independent implementation gave the same verdict.
 
 **`still_improving`** says the metric is still improving when, in the last window, it improved on the earlier best or its later half improved on its earlier half by more than delta. It counts as right when the next window of the real log improved on the best so far by more than delta. Only cuts with a full window after them are counted.
 
@@ -50,7 +50,7 @@ A verdict made in the middle of a run can be checked against the rest of the rea
 | voc_p80_s0 | 30 | 52.26% | 52.26% | 10 | 0 | 0 | 0 | — |
 | voc_p80_s1 | 30 | 52.23% | 52.12% | 10 | 0 | 0 | 0 | — |
 
-In total, 309 true positives, 8 false positives, 2 misses, and no true negatives. Six false positives are Detectron2 cuts whose window held an earlier jump (1.2–3.7pp, one of them the learning-rate step at 210,000) followed by a plateau, so the window improved on the earlier best but the next window did not. The other two are VOC cuts at epoch 11, where the window's later half had recovered from the dip after the first epoch (+2.0 and +2.2pp) without reaching a new best. Both misses are in RetinaNet R50 3x at iterations 204,999 and 209,999. The metric had flattened, and the learning-rate step at 210,000 then raised it.
+In total, 309 true positives, 8 false positives, 2 misses, and no true negatives. This does not show that the rule tells a stalled run from an improving one. Always answering "still improving" would be right at 311 of the 319 cuts, two more than the rule. The rule caught none of the 8 cuts whose next window did not improve, and its only 2 "not improving" verdicts were wrong. Do not use either verdict on its own to decide whether to stop or continue training. Six false positives are Detectron2 cuts whose window held an earlier jump (1.2–3.7pp, one of them the learning-rate step at 210,000) followed by a plateau, so the window improved on the earlier best but the next window did not. The other two are VOC cuts at epoch 11, where the window's later half had recovered from the dip after the first epoch (+2.0 and +2.2pp) without reaching a new best. Both misses are in RetinaNet R50 3x at iterations 204,999 and 209,999. The metric had flattened, and the learning-rate step at 210,000 then raised it.
 
 **`performance_degradation`** flags a cut whose last value is worse than the best so far by more than the tolerance. It counts as recovered when a later evaluation of the real log reached that best again.
 
@@ -72,6 +72,10 @@ Most flags in the VOC runs come from fine-tuning a pretrained model: the first e
 | Baseline from another Ultralytics version (8.3.40 vs 8.4.226) | Not compared | `PARTIAL`, "evaluator version differs" |
 | Baseline with the same evaluator, split, and imgsz | Compared | `SAME_CONDITIONS`, +34.3pp |
 
+## Partial IoU evidence from real logs
+
+Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a record with the last evaluation's `box_map50` and `box_map50_95` and `ap_by_iou` of AP50 and AP75 gives an observed `metric_relation` (relation gap 10pp) with a cause. The evidence agrees with the recorded metrics, and the fall is reported as lying between IoU 0.50 and 0.75 with no AP given in between, without claiming where. With AP50 taken from another run (RTMDet-l for RTMDet-s), the evidence does not match and no cause is given.
+
 ## Changes made from these results
 
 - **Saturation, unconverged runs.** The saturation section listed a run as possibly unconverged only when its best epoch was its last epoch. That listed 6 of the 10 VOC runs, while the convergence window (PRD §6.6) finds all 10 still improving. For example, `p20_s1` peaked at epoch 28 and still rose 2.2pp over its last 10 epochs. A run is now listed when either is true, so the two parts of the report agree.
@@ -80,8 +84,8 @@ Most flags in the VOC runs come from fine-tuning a pretrained model: the first e
 ## What this does not show
 
 - **Degradation at the end of training.** No real run ended degraded, so `performance_degradation` was never checked on a real true positive. The public logs come from published configurations, which do not overfit.
-- **Correct convergence verdicts.** No cut gave a correct "not improving" verdict, and the two cuts that gave one were wrong because a learning-rate step came next. A converged verdict says only that the metric did not improve by delta in the window under the schedule so far.
-- **`train_val_gap` and `metric_relation`.** None of these logs records train-split evaluations, per-IoU AP, per-class metrics, or error distributions, so these two rules have no real case.
+- **That the convergence rules can tell when training has stalled.** See the totals above. A converged verdict says only that the metric did not improve by delta in the window under the schedule so far.
+- **`train_val_gap`, and `metric_relation` for classification and regression.** None of these logs records train-split evaluations, per-class metrics, or error distributions. For detection, see below.
 - **COCO annotation checks.** No real COCO annotation file was used. The checks are tested on built files only.
 - **Saturation.** Checked on one dataset and one model: VOC2007 with yolo11n, holding out one scale. Its accuracy on other data is unknown.
 - **Comparison across frameworks.** Detectron2 and MMDetection both compute box AP with pycocotools, but their logs name different evaluator packages, so their values are `NOT_COMPARABLE`. This refuses a comparison that may be valid; it never shows a gap that is not.

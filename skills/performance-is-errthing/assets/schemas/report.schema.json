@@ -375,7 +375,8 @@
       "oneOf": [
         { "type": "integer", "minimum": 0 },
         { "type": "object", "required": ["greater_than"], "additionalProperties": false, "properties": { "greater_than": { "type": "integer" } } },
-        { "type": "object", "required": ["less_than"], "additionalProperties": false, "properties": { "less_than": { "type": "integer" } } }
+        { "type": "object", "required": ["less_than"], "additionalProperties": false, "properties": { "less_than": { "type": "integer" } } },
+        { "type": "object", "description": "An inclusive lower bound, used when the remaining images are unknown because the analyzed run is past a lower bound on the saturation point.", "required": ["at_least"], "additionalProperties": false, "properties": { "at_least": { "type": "integer", "minimum": 0 } } }
       ]
     },
     "image_interval": {

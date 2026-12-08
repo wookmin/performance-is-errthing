@@ -669,7 +669,7 @@ The basic unit is **one evaluation**, not a training run. A model that was train
 - Evaluation records are append-only. A re-validation is added as a new record; it MUST NOT overwrite a past training run's record or its `split_hash`.
 - The source rules for `split_hash` in [6.3](#63-comparability-conditions) apply. A hash computed now is never attached as evidence for a past evaluation.
 - **Recording tool.** `scripts/record_evaluation.py` runs right after an evaluation, in the same environment, and prints one record with its evidence. It writes nothing into the project and MUST NOT read or run a Python config.
-  - Evaluation set hash: each file's bytes and its path relative to the deepest directory holding every given path, so same-named directories (`batch_01/images`, `batch_02/images`) stay apart and moving the whole set does not change it. A file reached through more than one given path counts once. Given a YOLO dataset YAML, it is computed as the report's `val_split_hash` is.
+  - Evaluation set hash: each file's bytes and its path as reached, without resolving symbolic links, relative to the deepest directory holding every given path, so moving an image between class directories changes the hash even when they hold links to shared images, same-named directories (`batch_01/images`, `batch_02/images`) stay apart and moving the whole set does not change it. A file reached through more than one given path counts once. Given a YOLO dataset YAML, it is computed as the report's `val_split_hash` is.
   - Checkpoint: its name and sha256.
   - Evaluator version: the command line, then the package metadata installed in the running Python, then a lockfile. The source is reported.
   - Conditions and metric values are checked by the same rules as `evaluations.json`. Missing evidence is not an error: it is `null`, and the tool says which comparisons and diagnostics will not apply.
@@ -866,12 +866,12 @@ To support a cause for `metric_relation`, an evaluation record may carry breakdo
 |---|---|
 | Classification | The mean per-class F1 equals `macro_f1`; with a confusion matrix, its accuracy equals `top1_accuracy` (0.5pp) |
 | Detection | The AP at IoU 0.50 equals `box_map50`; with all 10 thresholds, their mean equals `box_map50_95` (0.5pp) |
-| Regression | `mae` and `rmse` are at most max, the squared largest errors sum to at most count × RMSE², the largest errors sum to at most count × MAE, and the remaining samples' MAE is at most their RMSE (1%) |
+| Regression | `rmse` is at least `mae`; count × MAE and count × RMSE² lie within the bounds the quantiles allow (from how many samples must lie at or above and at or below each quantile); the squared largest errors sum to at most count × RMSE², the largest errors sum to at most count × MAE, and the remaining samples' MAE is at most their RMSE (1%) |
 
 **Causes.** Only an observed `metric_relation` gets a cause. Causes are stated from values computed from the evidence, with no new thresholds.
 
 - Classification: the support-weighted F1 splits the gap in two. When weighted F1 − macro-F1 (the effect of class sizes) is at least top-1 − weighted F1, the cause is that classes with low F1 have few samples. Otherwise, some classes are predicted for samples of other classes, which lowers their F1. The three classes with the lowest F1 and their sample counts are listed, and with a confusion matrix, the most confused pairs and the classes predicted more often than they occur.
-- Detection: the AP at each IoU and the largest fall between adjacent thresholds are listed, and the cause is that objects are found at IoU 0.50 but boxes are not tightly placed.
+- Detection: the AP at each IoU and the largest fall are listed, and the cause is that objects are found at IoU 0.50 but boxes are not tightly placed. When AP does not fall, no cause is given. When no AP is given between the two thresholds of the largest fall (for example only 0.50 and 0.75), the summary says so and the fall is not placed.
 - Regression: RMSE² − MAE² is stated as the variance of the absolute errors. RMSE − MAE is computed again without the largest errors. When removing them closes at least as much of the gap as remains, the cause is that a few samples have large errors, with their share of the squared error. When more of the gap remains, or no largest errors are given, no cause is given: quantiles alone cannot tell where the gap comes from.
 
 **Report.** An evaluation record lists its kinds of evidence under `evidence`, and a diagnostic result carries `evidence` (the summary) and `cause` (from 0.10.0; `null` for the other rules and without evidence). A `metric_relation` with a cause raises its metric's support level to `diagnose`, and the observation carries the cause. An observed gap without a cause names the evidence as the input for the next level. `record_evaluation.py --evidence FILE` checks an evidence JSON by the same rules and attaches it to the record.
@@ -989,13 +989,14 @@ The diagnostic rules, the leakage and comparison checks, and the saturation esti
 | Category | Cases | Result |
 |---|---|---|
 | Implementation | 9 published model zoo logs (4 Detectron2, 5 MMDetection), 10 VOC runs | The final value (9/9), `performance_degradation` and `still_improving` (18/18), and `training_convergence` (10/10) equal an independent implementation of the rules |
-| Against later evaluations | The 19 series above, cut after every evaluation, with each verdict compared with the rest of the real log | `still_improving`: 309 true positives, 8 false positives, 2 misses (before a learning-rate step). All 181 drops of more than 1pp before the end of training later recovered |
+| Against later evaluations | The 19 series above, cut after every evaluation and judged by the product's functions (the independent implementation agreed at every cut), with each verdict compared with the rest of the real log | 309 true positives, 8 false positives, 2 misses (before a learning-rate step). Always answering "still improving" would be right at 311 of 319, and the rule caught none of the 8 cuts whose next window did not improve, so its verdict alone does not decide whether to stop or continue training. All 181 drops of more than 1pp before the end of training later recovered |
+| Partial IoU evidence | The last AP50 and AP75 of the 9 logs as `ap_by_iou` | All 9 agree with the recorded metrics and give a cause, without placing the fall, since no AP lies between the two thresholds. AP50 from another run gives no cause |
 | Leakage and comparison | A VOC subset with 5 val duplicates injected | `exact_duplicate` with 5 groups; after removal none, with `validation_split_changed`; a baseline from another evaluator version is `PARTIAL` |
 | Saturation | 10 VOC runs | Holdout error +0.35pp, inside the 90% interval (as in [12.2](#122-v02)) |
 
 Two changes follow from the results. The saturation estimate lists a run as possibly unconverged when its best epoch is its last or when the [6.6](#66-training-convergence) verdict is not met (6 → 10 of the VOC runs). The first possible cause of `performance_degradation` is a temporary dip that later evaluations may recover from.
 
-Limits: there is no real run that degraded at the end of training, no train-split evaluation, no per-class or per-IoU evidence, and no real COCO annotation file. So a real true positive of `performance_degradation`, `train_val_gap`, `metric_relation`, and the COCO checks are not shown on real cases. Saturation is checked on one dataset and one model.
+Limits: there is no real run that degraded at the end of training, no train-split evaluation, no per-class metric or error distribution, and no real COCO annotation file. So a real true positive of `performance_degradation`, `train_val_gap`, `metric_relation` for classification and regression, and the COCO checks are not shown on real cases. Nor is there evidence yet that the convergence rules tell a stalled run from an improving one. Saturation is checked on one dataset and one model.
 
 ---
 

@@ -32,7 +32,9 @@ EVIDENCE_NEEDS = {
 }
 RATIO_TOLERANCE = 0.005
 RELATIVE_TOLERANCE = 0.01
-COCO_IOUS = tuple(round(0.5 + 0.05 * i, 2) for i in range(10))
+IOU_STEP = 0.05
+COCO_IOUS = tuple(round(0.5 + IOU_STEP * i, 2) for i in range(10))
+TIERS = (("max", 0.0), ("p99", 0.01), ("p90", 0.1), ("p50", 0.5))
 LISTED = 3
 MISMATCH = "; this does not match the recorded metrics, so no cause is given"
 
@@ -164,8 +166,13 @@ def _ap_cause(evidence: dict[str, Any], map50: float, map50_95: float) -> tuple[
     ap50 = points[0][1]
     falls = [(points[i][1] - points[i + 1][1], points[i][0], points[i + 1][0]) for i in range(len(points) - 1)]
     fall, low, high = max(falls, key=lambda f: f[0])
-    text = ("AP at IoU " + ", ".join(f"{iou:.2f} {_pct(ap)}" for iou, ap in points)
-            + f"; the largest fall, {_pp(fall)}, is between IoU {low:.2f} and {high:.2f}")
+    adjacent = round(high - low, 2) == IOU_STEP
+    text = "AP at IoU " + ", ".join(f"{iou:.2f} {_pct(ap)}" for iou, ap in points)
+    if fall > 0:
+        text += f"; the largest fall, {_pp(fall)}, is between IoU {low:.2f} and {high:.2f}"
+        text += "" if adjacent else " (no AP is given between them)"
+    else:
+        text += "; AP does not fall between the given thresholds"
     full = tuple(iou for iou, _ in points) == COCO_IOUS
     mean = statistics.fmean(ap for _, ap in points)
     if full:
@@ -173,8 +180,11 @@ def _ap_cause(evidence: dict[str, Any], map50: float, map50_95: float) -> tuple[
     if abs(ap50 - map50) > RATIO_TOLERANCE or (full and abs(mean - map50_95) > RATIO_TOLERANCE):
         return text + MISMATCH, None
     last_iou, last = points[-1]
+    if fall <= 0 or ap50 <= last:
+        return text, None
+    where = f", most between {low:.2f} and {high:.2f}" if adjacent else ""
     return text, (f"objects are found at IoU 0.50 but many boxes are not tightly placed: AP falls by "
-                  f"{_pp(ap50 - last)} from IoU 0.50 to {last_iou:.2f}, most between {low:.2f} and {high:.2f}")
+                  f"{_pp(ap50 - last)} from IoU 0.50 to {last_iou:.2f}{where}")
 
 
 def _short(value: float) -> str:
@@ -195,13 +205,38 @@ def _without_largest(count: int, rmse: float, mae: float, largest: list[dict[str
     return None if rest_mae > rest_rmse * (1 + RELATIVE_TOLERANCE) else rest_rmse - rest_mae
 
 
+def _tier_bounds(count: int, quantiles: dict[str, float], power: int) -> tuple[float, float]:
+    """Bounds on the sum of the errors raised to power that the quantiles allow. At least floor(share × count)
+    samples (one, for max) lie at or above each quantile, and at least floor((1 − share) × count) at or below it."""
+    lower, above = 0.0, 0
+    for name, share in TIERS:
+        at_least = max(above, 1 if name == "max" else math.floor(share * count))
+        lower += (at_least - above) * quantiles[name] ** power
+        above = at_least
+    upper, below = 0.0, 0
+    for name, share in reversed(TIERS):
+        at_most = count if name == "max" else max(below, math.floor((1 - share) * count))
+        upper += (at_most - below) * quantiles[name] ** power
+        below = at_most
+    return lower, upper
+
+
+def _consistent(count: int, quantiles: dict[str, float], rmse: float, mae: float) -> bool:
+    if rmse < mae * (1 - RELATIVE_TOLERANCE):
+        return False
+    for value, power in ((mae, 1), (rmse ** 2, 2)):
+        lower, upper = _tier_bounds(count, quantiles, power)
+        if count * value < lower * (1 - RELATIVE_TOLERANCE) or count * value > upper * (1 + RELATIVE_TOLERANCE):
+            return False
+    return True
+
+
 def _error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> tuple[str, str | None]:
     item = evidence["abs_error"]
     q, count, largest = item["quantiles"], item["count"], item.get("largest", [])
     text = (f"absolute errors over {count} samples: p50 {_num(q['p50'])}, p90 {_num(q['p90'])}, p99 {_num(q['p99'])}, "
             f"max {_num(q['max'])}; RMSE² − MAE² = {_num(rmse ** 2 - mae ** 2)} is their variance")
-    limit = q["max"] * (1 + RELATIVE_TOLERANCE)
-    if mae > limit or rmse > limit:
+    if not _consistent(count, q, rmse, mae):
         return text + MISMATCH, None
     if not largest:
         return text + "; without the largest errors, how much of the gap they cause cannot be told", None
@@ -209,6 +244,8 @@ def _error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> tuple[str
     rest_gap = _without_largest(count, rmse, mae, largest)
     if rest_gap is None:
         return text + MISMATCH, None
+    if not rmse:
+        return text, None
     gap, share = rmse - mae, sum(e["abs_error"] ** 2 for e in largest) / (count * rmse ** 2)
     if gap - rest_gap < rest_gap:
         return text + (f"; without the {len(largest)} largest errors, RMSE − MAE would still be {_short(rest_gap)} "

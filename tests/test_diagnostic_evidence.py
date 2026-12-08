@@ -120,6 +120,16 @@ class TestDetection:
         assert "not tightly" in result["cause"]
         assert _metric(report, "box_map50_95")["support_level"] == "diagnose"
 
+    def test_flat_ap_gives_no_cause(self, tmp_path: Path) -> None:
+        result = _one(_report(tmp_path, [_detection(_ap([0.70, 0.70], [0.5, 0.55]), map50_95=0.45)], MAP_GAP),
+                      "metric_relation")
+        assert result["cause"] is None and "does not fall" in result["evidence"]
+
+    def test_fall_across_missing_thresholds_is_not_placed_between_them(self, tmp_path: Path) -> None:
+        result = _one(_report(tmp_path, [_detection(_ap([0.70, 0.45, 0.10], [0.5, 0.75, 0.95]))], MAP_GAP),
+                      "metric_relation")
+        assert "no AP is given between them" in result["evidence"] and "most between" not in result["cause"]
+
     def test_partial_thresholds_check_only_ap50(self, tmp_path: Path) -> None:
         result = _one(_report(tmp_path, [_detection(_ap([0.70, 0.45, 0.10], [0.5, 0.75, 0.95]))], MAP_GAP),
                       "metric_relation")
@@ -177,6 +187,19 @@ class TestRegression:
 
     def test_mae_above_the_largest_error_disagrees(self, tmp_path: Path) -> None:
         result = _one(_report(tmp_path, [_regression(_errors(), rmse=50.0, mae=45.0)], ERROR_GAP), "metric_relation")
+        assert result["cause"] is None and "does not match" in result["evidence"]
+
+
+    def test_zero_error_does_not_stop_the_report(self, tmp_path: Path) -> None:
+        evidence = {"abs_error": {"count": 10, "quantiles": {"p50": 0.0, "p90": 0.0, "p99": 0.0, "max": 0.0},
+                                  "largest": [{"sample": "a", "abs_error": 0.0}]}}
+        result = _one(_report(tmp_path, [_regression(evidence, rmse=0.0, mae=0.0)], ERROR_GAP), "metric_relation")
+        assert result["status"] == "not_observed" and result["cause"] is None
+
+    @pytest.mark.parametrize("rmse, mae", [(1.2, 1.1), (3.0, 3.1), (3.2, 0.5), (39.0, 30.0)])
+    def test_metrics_the_quantiles_rule_out_disagree(self, tmp_path: Path, rmse: float, mae: float) -> None:
+        result = _one(_report(tmp_path, [_regression(_errors(), rmse=rmse, mae=mae)],
+                              [{"metric_id": "mae", "relation_gap": 0.0}]), "metric_relation")
         assert result["cause"] is None and "does not match" in result["evidence"]
 
 

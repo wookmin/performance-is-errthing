@@ -301,7 +301,7 @@ class TestRemainingBounds:
     @pytest.mark.parametrize("bound, images, expected", [
         ({"greater_than": 800}, 120, {"greater_than": 680}),
         ({"greater_than": 800}, 800, {"greater_than": 0}),
-        ({"greater_than": 800}, 900, 0),
+        ({"greater_than": 800}, 900, {"at_least": 0}),
         ({"less_than": 50}, 120, 0),
         ({"less_than": 500}, 120, {"less_than": 380}),
         (500, 120, 380),

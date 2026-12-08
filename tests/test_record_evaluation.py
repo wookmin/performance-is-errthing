@@ -162,6 +162,19 @@ class TestSplitHash:
         assert directory_split_hash(one) == directory_split_hash([moved / "batch_01" / "images",
                                                                   moved / "batch_02" / "images"])
 
+    def test_moving_a_linked_image_to_another_class_changes_the_hash(self, tmp_path: Path) -> None:
+        pool = tmp_path / "pool"
+        pool.mkdir()
+        (pool / "1.jpg").write_bytes(b"x")
+        split = tmp_path / "val"
+        for name in ("cat", "dog"):
+            (split / name).mkdir(parents=True)
+        (split / "cat" / "1.jpg").symlink_to(pool / "1.jpg")
+        before = directory_split_hash([split])
+        (split / "cat" / "1.jpg").unlink()
+        (split / "dog" / "1.jpg").symlink_to(pool / "1.jpg")
+        assert directory_split_hash([split]) != before
+
     def test_overlapping_split_paths_count_each_file_once(self, tmp_path: Path) -> None:
         split = _split(tmp_path)
         assert directory_split_hash([split, split / "a"]) == directory_split_hash([split])

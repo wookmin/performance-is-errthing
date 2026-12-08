@@ -130,6 +130,8 @@ def _format_value(value: Any, unit: str) -> str:
         return f"{value:.1f} fps"
     if unit == "images":
         if isinstance(value, dict):
+            if "at_least" in value:
+                return f"≥ {value['at_least']} images (unknown)"
             return f"> {value['greater_than']} images" if "greater_than" in value else f"< {value['less_than']} images"
         return f"{value} images"
     if unit == "state_by_check":
@@ -430,6 +432,8 @@ def _image_count(value: Any) -> str:
     if isinstance(value, dict):
         if "greater_than" in value:
             return f"> {value['greater_than']:,} (beyond the observed range)"
+        if "at_least" in value:
+            return f"≥ {value['at_least']:,} (unknown: the saturation point is beyond the observed range)"
         return f"< {value['less_than']:,}"
     return f"{value:,}"
 

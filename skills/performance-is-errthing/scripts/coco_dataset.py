@@ -121,13 +121,20 @@ def _duplicates(split: str, lists: dict[str, list[dict[str, Any]]], issues: _Iss
 def _box(raw: Any) -> tuple[float, ...] | None:
     if not isinstance(raw, list) or len(raw) != 4 or not all(_is(v, (int, float)) for v in raw):
         return None
-    box = tuple(float(v) for v in raw)
+    try:
+        box = tuple(float(v) for v in raw)
+    except OverflowError:
+        return None
     return box if all(math.isfinite(v) for v in box) and box[2] > 0 and box[3] > 0 else None
 
 
 def _outside(box: tuple[float, ...], image: dict[str, Any]) -> bool:
     width, height = image.get("width"), image.get("height")
     if not (isinstance(width, (int, float)) and isinstance(height, (int, float))) or bool in (type(width), type(height)):
+        return False
+    try:
+        width, height = float(width), float(height)
+    except OverflowError:
         return False
     x, y, w, h = box
     return (x < -BOUNDS_TOLERANCE or y < -BOUNDS_TOLERANCE or x + w > width + BOUNDS_TOLERANCE
