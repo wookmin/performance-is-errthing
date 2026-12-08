@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-08
+
 ### Added
 
 - Runnable examples made from real logs: `examples/ultralytics` (a VOC `results.csv` and `args.yaml`), `examples/detectron2`, and `examples/mmdetection`, each giving a measured `box_map50_95`.
