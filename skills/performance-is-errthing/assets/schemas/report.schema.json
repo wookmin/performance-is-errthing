@@ -1012,7 +1012,7 @@
                   "required": ["sample_count", "sample_interval_s"],
                   "properties": {
                     "sample_count": { "type": "integer", "minimum": 1 },
-                    "sample_interval_s": { "type": "number", "exclusiveMinimum": 0 }
+                    "sample_interval_s": { "type": "number", "minimum": 0 }
                   }
                 }
               }

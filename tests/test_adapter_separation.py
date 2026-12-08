@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -154,3 +155,17 @@ def test_new_reports_require_the_framework(make_project) -> None:
     report = _report(make_project())
     del report["framework"]
     assert schema_errors("report.schema.json", report)
+
+
+@pytest.mark.parametrize("samples", [1, 3])
+def test_a_zero_gpu_interval_gives_a_valid_report_when_nvidia_smi_answers(tmp_path: Path, samples: int) -> None:
+    """--gpu-interval 0 is accepted, so a host whose nvidia-smi answers must still get a schema-valid report."""
+    root = tmp_path / "project"
+    shutil.copytree(SCRIPTS.parent / "examples" / "classification", root)
+    report = inspect_project(root, runner=FakeRunner({GPU_USAGE_COMMAND: "100, 2694\n"}), reader=lambda _: None,
+                             now=lambda: NOW, sleep=lambda _: None, system="Linux", gpu_samples=samples,
+                             gpu_interval=0)
+    activity = next(m for m in report["metrics"] if m["metric_id"] == "gpu_compute_activity")
+    assert activity["status"] == "MEASURED"
+    assert activity["provenance"]["conditions"]["sample_interval_s"] == 0
+    assert schema_errors("report.schema.json", report) == []
