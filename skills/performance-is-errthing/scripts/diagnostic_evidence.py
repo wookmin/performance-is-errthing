@@ -112,18 +112,26 @@ def check_evidence(records: list[dict[str, Any]], file: str = "evaluations.json"
             CHECKS[kind](item, where)
 
 
-def _classes(evidence: dict[str, Any]) -> tuple[str, list[tuple[str, int, float]], float | None]:
-    """The evidence's name, each class's (name, support, F1), and the accuracy when a confusion matrix gives it."""
+def _classes(evidence: dict[str, Any]) -> tuple[str, list[tuple[str, int, float]], list[float], float | None]:
+    """The evidence's name, each class's (name, support, F1) among classes with samples, the macro-F1 values an
+    evaluator may report, and the accuracy when a confusion matrix gives it. Evaluators differ on classes without
+    samples: a confusion matrix's never-seen label may count as F1 0 or be left out, and so may a listed class
+    with no samples."""
     matrix = evidence.get("confusion_matrix")
     if matrix:
         counts = matrix["counts"]
         rows, cols = [sum(r) for r in counts], [sum(c) for c in zip(*counts)]
-        classes = [(label, rows[i], 2 * counts[i][i] / (rows[i] + cols[i]))
-                   for i, label in enumerate(matrix["labels"]) if rows[i] + cols[i]]
-        return "the confusion matrix", classes, sum(counts[i][i] for i in range(len(counts))) / sum(rows)
+        seen: list[tuple[str, int, float]] = [(label, rows[i], 2 * counts[i][i] / (rows[i] + cols[i]))
+                                              for i, label in enumerate(matrix["labels"]) if rows[i] + cols[i]]
+        total = sum(f for _, _, f in seen)
+        means = [total / len(seen), total / len(rows)]
+        return "the confusion matrix", seen, means, sum(counts[i][i] for i in range(len(counts))) / sum(rows)
     per_class = evidence["per_class"]
     divisor = _divisor(per_class)
-    return "the per-class list", [(c["name"], c["support"], c["f1"] / divisor) for c in per_class["classes"]], None
+    listed = [(c["name"], c["support"], c["f1"] / divisor) for c in per_class["classes"]]
+    classes = [c for c in listed if c[1]]
+    means = [statistics.fmean(f for _, _, f in listed), statistics.fmean(f for _, _, f in classes)]
+    return "the per-class list", classes, means, None
 
 
 def _confusions(matrix: dict[str, Any]) -> tuple[str, str]:
@@ -138,8 +146,8 @@ def _confusions(matrix: dict[str, Any]) -> tuple[str, str]:
 
 
 def _f1_cause(evidence: dict[str, Any], top1: float, macro: float) -> tuple[str, str | None]:
-    source, classes, accuracy = _classes(evidence)
-    mean = statistics.fmean(f for _, _, f in classes)
+    source, classes, means, accuracy = _classes(evidence)
+    mean = min(means, key=lambda m: abs(m - macro))
     weighted = sum(s * f for _, s, f in classes) / sum(s for _, s, _ in classes)
     lowest = ", ".join(f"{n} {_pct(f)} ({s} samples)" for n, s, f in sorted(classes, key=lambda c: c[2])[:LISTED])
     text = (f"per-class F1 from {source} averages to {_pct(mean)} (recorded macro_f1 {_pct(macro)}); "
@@ -182,7 +190,10 @@ def _ap_cause(evidence: dict[str, Any], map50: float, map50_95: float) -> tuple[
     last_iou, last = points[-1]
     if fall <= 0 or ap50 <= last:
         return text, None
-    where = f", most between {low:.2f} and {high:.2f}" if adjacent else ""
+    where = ""
+    if adjacent:
+        where = (f", most of it between {low:.2f} and {high:.2f}" if fall > (ap50 - last) / 2 else
+                 f"; the largest fall between adjacent thresholds is {_pp(fall)}, between {low:.2f} and {high:.2f}")
     return text, (f"objects are found at IoU 0.50 but many boxes are not tightly placed: AP falls by "
                   f"{_pp(ap50 - last)} from IoU 0.50 to {last_iou:.2f}{where}")
 
@@ -192,7 +203,8 @@ def _short(value: float) -> str:
 
 
 def _without_largest(count: int, rmse: float, mae: float, largest: list[dict[str, Any]]) -> float | None:
-    """RMSE − MAE of the samples left after removing the largest errors, or None if the totals contradict them."""
+    """RMSE − MAE of the samples left after removing the largest errors, or None if the totals contradict them.
+    When every sample is listed, the listed errors must give RMSE and MAE themselves."""
     errors = [e["abs_error"] for e in largest]
     rest = count - len(errors)
     squared = count * rmse ** 2 - sum(e ** 2 for e in errors)
@@ -200,7 +212,9 @@ def _without_largest(count: int, rmse: float, mae: float, largest: list[dict[str
     if squared < -RELATIVE_TOLERANCE * count * rmse ** 2 or absolute < -RELATIVE_TOLERANCE * count * mae:
         return None
     if not rest:
-        return 0.0
+        exact = (abs(squared) <= RELATIVE_TOLERANCE * count * rmse ** 2
+                 and abs(absolute) <= RELATIVE_TOLERANCE * count * mae)
+        return 0.0 if exact else None
     rest_rmse, rest_mae = math.sqrt(max(squared, 0.0) / rest), max(absolute, 0.0) / rest
     return None if rest_mae > rest_rmse * (1 + RELATIVE_TOLERANCE) else rest_rmse - rest_mae
 

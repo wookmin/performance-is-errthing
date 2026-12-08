@@ -90,6 +90,18 @@ class TestClassification:
         evidence = _classes(("rose", 500, 95.0), ("tulip", 400, 93.0), ("orchid", 20, 52.0), scale="percent")
         assert _one(_report(tmp_path, [_classification(evidence)], F1_GAP), "metric_relation")["cause"]
 
+    def test_macro_f1_counting_an_empty_class_as_zero_agrees(self, tmp_path: Path) -> None:
+        matrix = {"labels": ["cat", "dog", "fox", "emu"],
+                  "counts": [[60, 0, 40, 0], [0, 100, 0, 0], [0, 0, 100, 0], [0, 0, 0, 0]]}
+        record = _classification({"confusion_matrix": matrix}, top1=0.8667, macro=0.6458)
+        result = _one(_report(tmp_path, [record], F1_GAP), "metric_relation")
+        assert "does not match" not in result["evidence"] and result["cause"]
+
+    def test_macro_f1_leaving_out_a_class_without_samples_agrees(self, tmp_path: Path) -> None:
+        evidence = _classes(("rose", 500, 0.95), ("tulip", 400, 0.93), ("orchid", 20, 0.52), ("lily", 0, 0.0))
+        result = _one(_report(tmp_path, [_classification(evidence)], F1_GAP), "metric_relation")
+        assert "does not match" not in result["evidence"] and "few samples" in result["cause"]
+
     def test_evidence_that_disagrees_gives_no_cause(self, tmp_path: Path) -> None:
         evidence = _classes(("rose", 500, 0.75), ("tulip", 400, 0.73), ("orchid", 20, 0.62))
         report = _report(tmp_path, [_classification(evidence)], F1_GAP)
@@ -119,6 +131,16 @@ class TestDetection:
         assert "IoU 0.80 and 0.85" in result["evidence"] and "mean of 10 thresholds 45.0%" in result["evidence"]
         assert "not tightly" in result["cause"]
         assert _metric(report, "box_map50_95")["support_level"] == "diagnose"
+
+    def test_a_fall_spread_over_many_thresholds_is_not_placed_in_one(self, tmp_path: Path) -> None:
+        result = _one(_report(tmp_path, [_detection(_ap())], MAP_GAP), "metric_relation")
+        assert "most between" not in result["cause"]
+        assert "largest fall between adjacent thresholds is 9.0pp" in result["cause"]
+
+    def test_a_fall_mostly_in_one_interval_is_placed_there(self, tmp_path: Path) -> None:
+        record = _detection(_ap([0.70, 0.69, 0.68, 0.20], [0.5, 0.55, 0.6, 0.65]))
+        result = _one(_report(tmp_path, [record], MAP_GAP), "metric_relation")
+        assert "most of it between 0.60 and 0.65" in result["cause"]
 
     def test_flat_ap_gives_no_cause(self, tmp_path: Path) -> None:
         result = _one(_report(tmp_path, [_detection(_ap([0.70, 0.70], [0.5, 0.55]), map50_95=0.45)], MAP_GAP),
@@ -184,6 +206,14 @@ class TestRegression:
         result = _one(_report(tmp_path, [_regression(evidence, rmse=5 ** 0.5, mae=2.0)],
                               [{"metric_id": "mae", "relation_gap": 0.1}]), "metric_relation")
         assert "would be 0 instead" in result["cause"]
+
+    def test_every_sample_listed_with_a_different_rmse_disagrees(self, tmp_path: Path) -> None:
+        largest = [{"sample": "a", "abs_error": 1.0}, {"sample": "b", "abs_error": 3.0}]
+        evidence = {"abs_error": {"count": 2, "quantiles": {"p50": 2.0, "p90": 2.8, "p99": 2.98, "max": 3.0},
+                                  "largest": largest}}
+        result = _one(_report(tmp_path, [_regression(evidence, rmse=2.5, mae=2.0)],
+                              [{"metric_id": "mae", "relation_gap": 0.1}]), "metric_relation")
+        assert result["cause"] is None and "does not match" in result["evidence"]
 
     def test_mae_above_the_largest_error_disagrees(self, tmp_path: Path) -> None:
         result = _one(_report(tmp_path, [_regression(_errors(), rmse=50.0, mae=45.0)], ERROR_GAP), "metric_relation")
