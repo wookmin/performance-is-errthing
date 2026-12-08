@@ -192,7 +192,7 @@ Each report also contains a dataset profile, train/val leakage findings, device 
 | `throughput` | Throughput you measured and recorded, with optional baselines (YOLO projects) |
 | `runtime_compatibility` | Whether installed `ultralytics` and `torch` versions are supported (YOLO projects) |
 
-A Detectron2 or MMDetection project lists only the accuracy, convergence, and GPU metrics. The dataset profile, convergence check, and training bar are `UNKNOWN` there in this version, with the reason.
+A Detectron2 or MMDetection project lists only the accuracy, convergence, and GPU metrics. The convergence check and training bar are `UNKNOWN` there in this version, with the reason. The dataset is profiled when `coco` in `inspector.yaml` names each split's annotation file and image directory ([COCO datasets](skills/performance-is-errthing/references/configuration.md#coco-datasets)); otherwise the data profile is `UNKNOWN`.
 
 ### Checks and observations
 
