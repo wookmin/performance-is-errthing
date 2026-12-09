@@ -153,18 +153,70 @@ class TestConvergence:
         rows = [{"metrics/mAP50(B)": 0.5}] * 30
         assert convergence_metric(rows, "box_map50_95", self.PARAMS, "r.csv")["status"] == "UNKNOWN"
 
-    def test_overfitting_flag(self) -> None:
+    @staticmethod
+    def _overfit_rows(peak: int = 20, epochs: int = 40, recover: bool = False) -> list[dict]:
+        """Accuracy peaks at `peak` (1-based) and falls 5pp, val loss rises and train loss falls after it."""
+        rows = []
+        for e in range(1, epochs + 1):
+            after = max(0, e - peak)
+            value = 0.5 + 0.001 * min(e, peak) - 0.05 * min(after, 5) / 5
+            if recover and e > epochs - 6:
+                value = 0.5 + 0.001 * peak
+            rows.append({"metrics/mAP50-95(B)": value,
+                         "val/box_loss": 1.0 + 0.02 * after, "val/cls_loss": 0.0, "val/dfl_loss": 0.0,
+                         "train/box_loss": 1.0 - 0.01 * e, "train/cls_loss": 0.0, "train/dfl_loss": 0.0})
+        return rows
+
+    def _conditions(self, rows: list[dict]) -> dict:
+        return convergence_metric(rows, "box_map50_95", self.PARAMS, "r.csv")["provenance"]["conditions"]
+
+    def test_overfitting_after_a_mid_training_peak(self) -> None:
+        conditions = self._conditions(self._overfit_rows())
+        assert conditions["overfitting_suspected"] is True
+        evidence = conditions["overfitting_evidence"]
+        assert evidence["peak_epochs"] == [15, 24]
+        assert evidence["recent_epochs"] == [31, 40]
+        assert evidence["best_epoch"] == 20
+        assert evidence["accuracy"] == {"peak": pytest.approx(0.5155), "recent": pytest.approx(0.47)}
+        assert evidence["val_loss"]["recent"] > evidence["val_loss"]["peak"]
+        assert evidence["train_loss"]["recent"] < evidence["train_loss"]["peak"]
+
+    def test_peak_within_the_first_window_is_not_flagged(self) -> None:
+        conditions = self._conditions(self._overfit_rows(peak=10))
+        assert conditions["overfitting_suspected"] is False
+        assert conditions["overfitting_evidence"] is None
+
+    def test_peak_inside_the_last_window_is_not_flagged(self) -> None:
+        assert self._conditions(self._overfit_rows(peak=32))["overfitting_suspected"] is False
+
+    def test_recovered_recent_epochs_are_not_flagged(self) -> None:
+        assert self._conditions(self._overfit_rows(recover=True))["overfitting_suspected"] is False
+
+    def test_accuracy_drop_within_delta_is_not_flagged(self) -> None:
+        rows = [{**r, "metrics/mAP50-95(B)": 0.5 + (0.0001 if i == 19 else 0.0)}
+                for i, r in enumerate(self._overfit_rows())]
+        assert self._conditions(rows)["overfitting_suspected"] is False
+
+    def test_falling_validation_loss_is_not_flagged(self) -> None:
+        rows = [{**r, "val/box_loss": 2.0 - 0.01 * i} for i, r in enumerate(self._overfit_rows())]
+        assert self._conditions(rows)["overfitting_suspected"] is False
+
+    def test_rising_training_loss_is_not_flagged(self) -> None:
+        rows = [{**r, "train/box_loss": 0.5 + 0.01 * i} for i, r in enumerate(self._overfit_rows())]
+        assert self._conditions(rows)["overfitting_suspected"] is False
+
+    def test_missing_training_loss_is_not_flagged(self) -> None:
+        rows = [{k: v for k, v in r.items() if not k.startswith("train/")} for r in self._overfit_rows()]
+        conditions = self._conditions(rows)
+        assert conditions["overfitting_suspected"] is False
+        assert conditions["overfitting_evidence"] is None
+
+    def test_rising_validation_loss_alone_is_not_flagged(self) -> None:
         values = [0.5] * 30
         losses = [1.0 - 0.05 * e for e in range(15)] + [0.3 + 0.02 * e for e in range(15)]
-        metric = convergence_metric(self._rows(values, losses), "box_map50_95", self.PARAMS, "r.csv")
-        assert metric["provenance"]["conditions"]["overfitting_suspected"] is True
-        assert metric["provenance"]["conditions"]["val_loss_min_epoch"] == 15
-
-    def test_no_overfitting_flag_on_decreasing_loss(self) -> None:
-        values = [0.5] * 30
-        losses = [1.0 - 0.01 * e for e in range(30)]
-        metric = convergence_metric(self._rows(values, losses), "box_map50_95", self.PARAMS, "r.csv")
-        assert metric["provenance"]["conditions"]["overfitting_suspected"] is False
+        conditions = self._conditions(self._rows(values, losses))
+        assert conditions["overfitting_suspected"] is False
+        assert conditions["val_loss_min_epoch"] == 15
 
 
 class TestRuntimeCompatibility:

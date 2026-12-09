@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from analyze_training import CONVERGENCE_DEFAULTS, _overfitting, convergence_metric, is_converged, read_results_csv
+from analyze_training import CONVERGENCE_DEFAULTS, convergence_metric, is_converged, read_results_csv
 from common import schema_errors
 from conftest import FakeRunner
 from detection_rules import _training_observations
@@ -22,6 +22,7 @@ from real_cases import (
     CASES,
     DELTA,
     OVERFIT_GROUPS,
+    OVERFIT_VALIDATION,
     OVERFIT_WINDOW,
     Series,
     against_later,
@@ -32,6 +33,7 @@ from real_cases import (
     final_ap,
     overfitting_candidate,
     overfitting_firings,
+    recovery_episodes,
     still_improving,
     voc_series,
     yolo_converged,
@@ -357,14 +359,16 @@ class TestCocoAnnotations:
 
 
 class TestOverfittingAfterAMidTrainingPeak:
-    """Two runs that peak at epoch 36 and 33 and then overfit, and the frozen candidate rule compared with the report's
-    overfitting_suspected on 18 runs (docs/validation/real-cases.md, section 7)."""
+    """Two runs that peak at epoch 36 and 33 and then overfit, and the frozen candidate rule, which the report's
+    overfitting_suspected now implements, on 18 runs (docs/validation/real-cases.md, section 7)."""
 
     POSITIVE = OVERFIT_GROUPS["mid-training peak"]
 
-    def _current(self, name: str) -> tuple[int, ...]:
+    def _report(self, name: str) -> tuple[int, ...]:
         rows = read_results_csv(CASES / f"{name}.csv")
-        return tuple(n for n in range(OVERFIT_WINDOW + 1, len(rows) + 1) if _overfitting(rows[:n], OVERFIT_WINDOW)[0])
+        cuts = range(OVERFIT_WINDOW + 1, len(rows) + 1)
+        return tuple(n for n in cuts if convergence_metric(rows[:n], "box_map50_95", CONVERGENCE_DEFAULTS, "")
+                     ["provenance"]["conditions"]["overfitting_suspected"])
 
     @pytest.mark.parametrize("name, best, loss_min", [("diag/n200_lowlr3e4_s0", 36, 18),
                                                       ("diag/n200_lowlr3e4_s1", 33, 11)])
@@ -375,14 +379,13 @@ class TestOverfittingAfterAMidTrainingPeak:
         observation = observations["below_best_epoch"]
         assert f"at epoch {best}" in observation["fact"] and f"lowest at epoch {loss_min}" in observation["fact"]
         assert observation["possible_causes"][0] == "the model kept training past its best point and started to overfit"
-        assert "overfitting_suspected" not in observations
+        assert observations["overfitting_suspected"]["fact"].startswith(
+            f"Over epochs 91–100, the median box_map50_95 was {'47.9' if best == 36 else '47.3'}%")
+        assert f"around the best epoch {best}" in observations["overfitting_suspected"]["fact"]
 
-    def test_the_current_rule_fires_before_the_peak_and_not_at_the_end(self) -> None:
-        assert [self._current(n) for n in self.POSITIVE] == [(28, 29), (27, 28, 29, 74)]
-
-    def test_the_current_rule_never_fires_on_the_other_runs(self) -> None:
-        others = [n for group, names in OVERFIT_GROUPS.items() if group != "mid-training peak" for n in names]
-        assert [n for n in others if self._current(n)] == []
+    @pytest.mark.parametrize("name", [n for names in OVERFIT_GROUPS.values() for n in names])
+    def test_the_report_rule_matches_the_frozen_candidate_on_every_cut(self, name: str) -> None:
+        assert self._report(name) == overfitting_firings(name, overfitting_candidate).fired_at
 
     @pytest.mark.parametrize("gate, expected", [
         (False, {"mid-training peak": (105, 0, 2), "early peak": (439, 0, 5), "dip and recovery": (3, 3, 0),
@@ -398,6 +401,20 @@ class TestOverfittingAfterAMidTrainingPeak:
         assert sum(f.cuts for runs in results.values() for f in runs) == 920
         assert {group: (sum(len(f.fired_at) for f in runs), sum(len(f.false_alarms) for f in runs),
                         sum(f.at_end for f in runs)) for group, runs in results.items()} == expected
+
+    @pytest.mark.parametrize("name, first, at_end", [
+        ("diag/n200_lowlr3e4_aug_s0", None, False), ("diag/n200_lowlr3e4_aug_s1", 57, True),
+        ("diag/p20_lowlr3e4_noaug_s0", 22, True), ("diag/p20_lowlr3e4_noaug_s1", None, False),
+        ("diag/p20_lowlr3e4_aug_s0", 83, True), ("diag/p20_lowlr3e4_aug_s1", 50, True),
+    ])
+    def test_validation_runs_raise_no_false_alarm(self, name: str, first: int | None, at_end: bool) -> None:
+        firings = overfitting_firings(name, overfitting_candidate)
+        assert self._report(name) == firings.fired_at
+        assert (firings.fired_at[0] if firings.fired_at else None, firings.at_end, firings.false_alarms) == (
+            first, at_end, ())
+
+    def test_validation_runs_hold_four_recovery_episodes(self) -> None:
+        assert [len(recovery_episodes(n)) for n in OVERFIT_VALIDATION] == [2, 0, 0, 0, 1, 1]
 
     def test_the_candidate_first_fires_ten_epochs_after_the_peak(self) -> None:
         assert [overfitting_firings(n, overfitting_candidate).fired_at[0] for n in self.POSITIVE] == [46, 44]

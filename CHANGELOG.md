@@ -4,9 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- `overfitting_suspected` now compares the last convergence `window` with the `window` epochs centred on the best epoch: it fires when the median primary metric is lower by more than `delta`, the median validation loss is higher, and the median training loss is lower, once the best epoch is past the first window and at least a window before the last. The previous rule, validation loss rising for 10 epochs in a row, never fired at the end of a real run. The medians are reported as `overfitting_evidence` in the convergence conditions, and the warning states them.
+
 ### Added
 
-- Real cases (`docs/validation/real-cases.md`): a regression on UCI Auto MPG whose RMSE − MAE gap the largest errors explain (section 5), the COCO checks on official val2017 annotations (section 6), and two runs that overfit after a mid-training peak, with a candidate `overfitting_suspected` rule compared with the current one on 18 runs (section 7). The report's rule is unchanged.
+- Real cases (`docs/validation/real-cases.md`): a regression on UCI Auto MPG whose RMSE − MAE gap the largest errors explain (section 5), the COCO checks on official val2017 annotations (section 6), and runs that overfit after a mid-training peak, with the new `overfitting_suspected` rule chosen on 18 runs and validated on 6 more under a decision rule written before training (section 7).
 
 ## [0.12.0] - 2026-12-08
 

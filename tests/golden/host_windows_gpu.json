@@ -201,6 +201,29 @@
           "last_value": 0.82,
           "max_improvement": 0.0,
           "metric_id": "box_map50_95",
+          "overfitting_evidence": {
+            "accuracy": {
+              "peak": 0.8,
+              "recent": 0.82
+            },
+            "best_epoch": 14,
+            "peak_epochs": [
+              9,
+              18
+            ],
+            "recent_epochs": [
+              21,
+              30
+            ],
+            "train_loss": {
+              "peak": 3.225,
+              "recent": 2.865
+            },
+            "val_loss": {
+              "peak": 2.925,
+              "recent": 2.565
+            }
+          },
           "overfitting_suspected": false,
           "slope_per_epoch": 0.0,
           "val_loss_min_epoch": 30,

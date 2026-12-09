@@ -434,11 +434,11 @@ class TestTrendDetection:
         metric = convergence_metric(rows, "box_map50_95", self.PARAMS, "r.csv")
         assert metric["provenance"]["conditions"]["overfitting_suspected"] is False
 
-    def test_rising_validation_loss_is_overfitting(self) -> None:
+    def test_rising_validation_loss_without_accuracy_drop_is_not_overfitting(self) -> None:
         losses = [0.5, 0.1] + [0.1 + 0.01 * i for i in range(1, 29)]
         rows = [{"metrics/mAP50-95(B)": 0.5, "val/box_loss": v, "val/cls_loss": 0.0, "val/dfl_loss": 0.0} for v in losses]
         metric = convergence_metric(rows, "box_map50_95", self.PARAMS, "r.csv")
-        assert metric["provenance"]["conditions"]["overfitting_suspected"] is True
+        assert metric["provenance"]["conditions"]["overfitting_suspected"] is False
 
 
 def test_jsonschema_without_referencing_exits_with_install_hint(monkeypatch: pytest.MonkeyPatch) -> None:

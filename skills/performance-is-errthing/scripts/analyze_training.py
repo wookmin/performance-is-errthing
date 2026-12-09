@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 import math
-from itertools import pairwise
+import statistics
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +16,7 @@ ACCURACY_COLUMNS = {
     "box_map50": "metrics/mAP50(B)",
 }
 VAL_LOSS_COLUMNS = ("val/box_loss", "val/cls_loss", "val/dfl_loss")
+TRAIN_LOSS_COLUMNS = ("train/box_loss", "train/cls_loss", "train/dfl_loss")
 THROUGHPUT_CONDITIONS = ("device", "imgsz", "precision", "batch", "includes_pre_post")
 SUPPORTED_ULTRALYTICS_MAJOR = 8
 TORCH_MINIMUM = (1, 8)
@@ -219,24 +220,52 @@ def _window_rise(tail: list[float]) -> float:
     return sum(tail[-half:]) / half - sum(tail[:half]) / half
 
 
-def _overfitting(rows: list[Row], window: int) -> tuple[bool, int | None]:
-    losses: list[float] = []
+def _losses(rows: list[Row], columns: tuple[str, ...]) -> list[float] | None:
+    """Per-epoch sum of the loss columns, or None when any epoch lacks one of them."""
+    losses = []
     for row in rows:
-        parts = [row.get(c) for c in VAL_LOSS_COLUMNS if c in row]
-        present = [p for p in parts if p is not None]
-        if not parts or len(present) != len(parts):
-            return False, None
-        losses.append(sum(present))
+        parts = [row.get(c) for c in columns]
+        if any(p is None for p in parts):
+            return None
+        losses.append(sum(p for p in parts if p is not None))
+    return losses
+
+
+def _val_loss_min_epoch(rows: list[Row]) -> int | None:
+    losses = _losses(rows, VAL_LOSS_COLUMNS) if rows else None
     if not losses:
-        return False, None
+        return None
     minimum = min(range(len(losses)), key=lambda i: (losses[i], i))
-    tail = losses[-window:]
-    rising = (
-        len(losses) - 1 - minimum >= window
-        and all(b >= a for a, b in pairwise(tail))
-        and tail[-1] > tail[0]
-    )
-    return rising, _epoch(rows[minimum], minimum)
+    return _epoch(rows[minimum], minimum)
+
+
+def _overfitting(rows: list[Row], values: list[float], best: int, window: int,
+                 delta: float) -> tuple[bool, dict[str, Any] | None]:
+    """Compare the last `window` epochs with the `window` epochs centred on the best one (PRD §6.6)."""
+    if best + 1 <= window or len(values) - 1 - best < window:
+        return False, None
+    val_loss, train_loss = _losses(rows, VAL_LOSS_COLUMNS), _losses(rows, TRAIN_LOSS_COLUMNS)
+    if val_loss is None or train_loss is None:
+        return False, None
+    peak = slice(max(0, best - window // 2), best + window // 2)
+    recent = slice(len(values) - window, len(values))
+
+    def medians(series: list[float]) -> dict[str, float]:
+        return {"peak": round(statistics.median(series[peak]), 6), "recent": round(statistics.median(series[recent]), 6)}
+
+    accuracy, val, train = medians(values), medians(val_loss), medians(train_loss)
+    evidence = {
+        "best_epoch": _epoch(rows[best], best),
+        "peak_epochs": [_epoch(rows[peak.start], peak.start), _epoch(rows[peak.stop - 1], peak.stop - 1)],
+        "recent_epochs": [_epoch(rows[recent.start], recent.start), _epoch(rows[-1], len(rows) - 1)],
+        "accuracy": accuracy,
+        "val_loss": val,
+        "train_loss": train,
+    }
+    suspected = (accuracy["peak"] - accuracy["recent"] > delta
+                 and val["recent"] > val["peak"]
+                 and train["recent"] < train["peak"])
+    return suspected, evidence
 
 
 CONVERGENCE_DEFAULTS = {"min_epochs": 10, "window": 10, "delta": 0.002}
@@ -262,8 +291,8 @@ def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], so
     tail = values[-window:]
     improvement = max(tail) - max(values[:-window])
     rise = _window_rise(tail)
-    overfitting, loss_min_epoch = _overfitting(rows, window)
     best = max(range(len(values)), key=lambda i: (values[i], -i))
+    overfitting, overfitting_evidence = _overfitting(rows, values, best, window, delta)
     conditions = {
         "metric_id": primary,
         "window": window,
@@ -272,7 +301,8 @@ def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], so
         "window_rise": round(max(rise, 0.0), 6),
         "slope_per_epoch": round(_slope(tail), 6),
         "overfitting_suspected": overfitting,
-        "val_loss_min_epoch": loss_min_epoch,
+        "overfitting_evidence": overfitting_evidence,
+        "val_loss_min_epoch": _val_loss_min_epoch(rows),
         "best_epoch": _epoch(rows[best], best),
         "best_value": values[best],
         "last_epoch": _epoch(rows[-1], len(rows) - 1),

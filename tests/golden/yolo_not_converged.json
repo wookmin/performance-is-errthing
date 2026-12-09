@@ -195,6 +195,7 @@
           "last_value": 0.78,
           "max_improvement": 0.2,
           "metric_id": "box_map50_95",
+          "overfitting_evidence": null,
           "overfitting_suspected": false,
           "slope_per_epoch": 0.02,
           "val_loss_min_epoch": 30,

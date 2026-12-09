@@ -78,6 +78,9 @@ OVERFIT_GROUPS = {
     "dip and recovery": [f"voc/p{scale}_s{seed}" for scale in (20, 40, 60, 80, 100) for seed in (0, 1)],
     "did not learn": ["diag/n200_scratch_s0"],
 }
+# Runs trained after the candidate was frozen, to validate it (section 7): data size and augmentation vary.
+OVERFIT_VALIDATION = [f"diag/{config}_s{seed}" for config in ("n200_lowlr3e4_aug", "p20_lowlr3e4_noaug",
+                                                               "p20_lowlr3e4_aug") for seed in (0, 1)]
 
 
 def _loss(row: dict[str, str], split: str) -> float:
@@ -121,6 +124,27 @@ def overfitting_firings(name: str, rule: Callable[[list[dict[str, str]]], bool])
     fired = tuple(n for n in cuts if rule(rows[:n]))
     false = tuple(n for n in fired if any(v >= max(values[:n]) for v in values[n:]))
     return Firings(len(cuts), fired, false, rule(rows))
+
+
+def recovery_episodes(name: str) -> list[tuple[int, int]]:
+    """(best epoch, epoch that regains it), 1-based: a best-so-far epoch after the first window, followed by at least
+    a window of epochs below it, then an epoch at or above it (section 7)."""
+    values = [float(r["metrics/mAP50-95(B)"]) for r in csv.DictReader((CASES / f"{name}.csv").open())]
+    found: list[tuple[int, int]] = []
+    start = OVERFIT_WINDOW
+    while True:
+        episode = None
+        for b in range(start, len(values)):
+            if values[b] < max(values[:b + 1]):
+                continue
+            later = next((i for i in range(b + 1, len(values)) if values[i] >= values[b]), None)
+            if later is not None and later - b - 1 >= OVERFIT_WINDOW:
+                episode = (b + 1, later + 1)
+                break
+        if episode is None:
+            return found
+        found.append(episode)
+        start = episode[1] - 1
 
 
 def still_improving(points: tuple[tuple[int, float], ...], window: int, delta: float = DELTA) -> bool | None:
