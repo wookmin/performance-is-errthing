@@ -1,6 +1,6 @@
 # Diagnostic rules on real cases
 
-Validation of the diagnostic rules, the leakage and comparison checks, and the saturation estimate on real training runs (PRD §12.6). Run on 2026-12-08, with section 4 and the runs it adds on 2026-12-09, against the code at this commit. `tests/test_real_cases.py` keeps the results below from changing unnoticed, and `python3 tests/real_cases.py` prints the two tables in "Checked against later evaluations".
+Validation of the diagnostic rules, the leakage and comparison checks, and the saturation estimate on real training runs (PRD §12.6). Run on 2026-12-08, with sections 4–7 and the runs they add on 2026-12-09, against the code at this commit. `tests/test_real_cases.py` keeps the results below from changing unnoticed, and `python3 tests/real_cases.py` prints the two tables in "Checked against later evaluations".
 
 ## Cases
 
@@ -11,6 +11,9 @@ Validation of the diagnostic rules, the leakage and comparison checks, and the s
 | VOC scaling | yolo11n, 5 data scales × 2 seeds | 30 epochs each | The PRD §12.2 runs |
 | VOC end-to-end | yolo11n on a 555-image VOC subset with 5 val images copied from train | 5 epochs | A local project; its images are not redistributed |
 | VOC 200 images | yolo11n pretrained, 200 VOC images, augmentation off, 100 epochs: constant learning rate 0.01 without warmup (`noaug`) or Ultralytics' default schedule (`default`), seeds 0 and 1 | 100 each; every 10th checkpoint and the last also evaluated on train | Local runs; logs and evaluation records in [fixtures](../../tests/fixtures/cases/README.md) |
+| COCO 2017 val annotations | 40 images drawn with seed 0 from the official `instances_val2017.json`, with their 256 annotations unchanged, and the full file of 5,000 images | — | [COCO](https://cocodataset.org) (annotations CC BY 4.0); the 40-image sample in fixtures, no images |
+| UCI Auto MPG regression | Linear regression of `mpg` on vehicle weight, 80 held-out rows | 1 | [UCI Auto MPG](https://archive.ics.uci.edu/dataset/9/auto%2Bmpg) (CC BY 4.0); held-out rows and predictions in fixtures |
+| VOC 200 images, overfitting attempts | yolo11n on the same 200 images, otherwise as `default`: from scratch (`yolo11n.yaml`, seed 0); pretrained with SGD `lr0=0.001` (seed 0) and `lr0=0.0003` (seeds 0 and 1) | 100 each; every 10th checkpoint of the `lr0=0.0003` runs also evaluated on train | Local runs; logs in fixtures |
 | VOC crop classifier | yolo11n-cls from scratch on 13,358 VOC box crops in 20 classes (person 36% of train), 60 epochs | 7 checkpoints on train and val, with confusion matrices | Local run; evaluation records in fixtures |
 
 No case was built to pass or fail a rule. The VOC 200-image runs and the crop classifier were set up for this validation, because no public log trains far past its best or evaluates on the train split: few images, no augmentation, and many epochs, with outcomes not known in advance and nothing tuned to the rules' thresholds. Expected results come from an independent implementation of each rule's definition (in `tests/real_cases.py`, with no code shared with the tool) or from what is known about the case, such as the 5 injected duplicates.
@@ -105,6 +108,58 @@ Most flags in the VOC scaling runs come from fine-tuning a pretrained model: the
 
 **`metric_relation` with class and IoU breakdowns.** The classifier's val split is imbalanced as its train split is (person 38% of samples). At the last epoch, top-1 accuracy is 74.6% and macro-F1 65.4%, a 9.2pp gap. The confusion-matrix evidence agrees with both recorded metrics. The cause given is that classes with low F1 have few samples: support-weighted F1 is 74.1%. On the train split the gap is 0.8pp, below the declared 5pp, so no cause is given. For detection, the ten-threshold AP evidence agrees with the recorded mAP in all 8 last-epoch records. Only the two `default` val records exceed the 10pp relation gap, and both name the fall from IoU 0.50 to 0.95.
 
+## 5. Regression evidence
+
+A linear regression of fuel economy on vehicle weight, fitted on UCI Auto MPG and evaluated on 80 held-out rows: RMSE 3.507 mpg, MAE 2.578 mpg, a gap of 0.929 mpg. The record carries `abs_error` evidence with the quantiles and the 10 largest errors, and declares a `relation_gap` of 0.5 on `mae`.
+
+| Evidence | Report | Agrees with the rows |
+|---|---|---|
+| Quantiles and the 10 largest errors | Observed, with a cause: the 10 largest errors (12.5% of samples) make up 63.1% of the squared error, and without them RMSE − MAE would be 0.418 instead of 0.929 | Yes: the same 0.418 is computed from `holdout.csv` independently |
+| Quantiles only | Observed, no cause | As documented: quantiles alone give no cause |
+| Quantiles and the single largest error | Observed, no cause: removing it closes less of the gap than remains | Yes |
+| `relation_gap` 1.0 | Not observed | Yes |
+
+## 6. COCO annotation checks
+
+The Detectron2 example with `coco.val` naming the official annotations and the matching images:
+
+| Case | Expected (independent count) | Report |
+|---|---|---|
+| 40-image sample with its 40 images | 40 images, 39 annotated, 1 background, 256 instances, 2 crowd, per-class counts for all 80 categories; no check | Equal, no check |
+| One image file removed | `missing_image_file` 1 | `missing_image_file` ERROR, 1 |
+| One annotation's `image_id` changed to an id not in the file | `orphan_annotation` 1, 255 instances | `orphan_annotation` ERROR, 1; 255 instances |
+| Full `instances_val2017.json` (20 MB, 5,000 images), no image files | 5,000 images, 4,952 annotated, 36,781 instances, 446 crowd; every image missing | Equal; `missing_image_file` 5,000. 1.0 s and 193 MiB peak memory for the whole report on an Apple M3 |
+
+The official annotations raised no `box_out_of_bounds`, `invalid_box`, or `duplicate_id`. The full-file run has no image bytes to hash, so its time does not include hashing 5,000 images.
+
+## 7. Overfitting after a mid-training peak
+
+The criteria for a positive case were written before each run was trained:
+
+1. The best val mAP50-95 is after epoch 10.
+2. After it, val mAP50-95 stays below the best for at least 10 epochs, and the last epoch is below it by more than 0.2pp.
+3. At the saved checkpoints after the best, train-split mAP50-95 keeps improving.
+
+| Run | Best val mAP50-95 | Last | Train mAP50-95 after the best | Positive |
+|---|---|---|---|---|
+| From scratch, seed 0 | 0.095% at epoch 33 | 0.031% | — | No: the fall is under 0.2pp; the model barely learned |
+| Pretrained, `lr0=0.001`, seed 0 | 48.09% at epoch 8 | 45.06% | — | No: the best is before epoch 11 |
+| Pretrained, `lr0=0.0003`, seed 0 | 48.90% at epoch 36 | 47.90% | 88.8% → 93.0%, rising at every checkpoint | Yes |
+| Pretrained, `lr0=0.0003`, seed 1 | 48.17% at epoch 33 | 47.22% | 87.9% → 92.9%, rising at every checkpoint | Yes |
+
+In both positive runs, validation loss is lowest well before the best epoch (epoch 18 and 11) and train loss keeps falling. `below_best_epoch` flags both, 1.0pp and 0.95pp below the best, with overfitting as its first possible cause. The report's `overfitting_suspected` fires only before the peak: at epochs 28–29 in seed 0 and 27–29 and 74 in seed 1, while val mAP50-95 was still rising toward its best. At the end of training, after 64 and 67 epochs below the best, it does not fire.
+
+A candidate rule compares the last 10 epochs with the 10 epochs centred on the best epoch. It fires when the median val mAP50-95 is lower by more than 0.2pp, the median val loss is higher, and the median train loss is lower. It was compared with the current rule on 18 runs, each cut after every epoch past the first 10, for 920 cuts in all. A firing counts as a false alarm when a later epoch regains the best val mAP50-95 seen up to the cut.
+
+| Group | Runs | Cuts | Current: fires (at the end) | Candidate: fires / false alarms (at the end) | Candidate, best epoch after epoch 10 only |
+|---|---|---|---|---|---|
+| Mid-training peak (positive) | 2 | 180 | 6 (0) | 105 / 0 (2), first at epochs 46 and 44 | 105 / 0 (2) |
+| Early peak (`default`, `noaug`, `lr0=0.001`) | 5 | 450 | 0 (0) | 439 / 0 (5) | 0 / 0 (0) |
+| Dip and recovery (VOC scaling) | 10 | 200 | 0 (0) | 3 / 3 (0), at epochs 11–13 of `p40_s1`, which regained its best at epoch 19 | 0 / 0 (0) |
+| Did not learn (from scratch) | 1 | 90 | 0 (0) | 0 / 0 (0) | 0 / 0 (0) |
+
+The candidate with the condition that the best epoch is after epoch 10 is the one chosen for further validation. It is not the report's rule, and `overfitting_suspected` is unchanged. Both the epoch-10 condition and the choice of candidate were made after seeing these runs, and the same condition picked the positive cases. So the zero false alarms above are the reason for choosing it, not evidence that it works. Its definition and tolerances are now fixed. It will be judged on new logs, first runs whose best comes after epoch 10 and is later regained, recording for each run whether it fires at the end and the epoch it first fires. Until then, the decline in such runs is reported by `below_best_epoch`.
+
 ## Partial IoU evidence from real logs
 
 Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a record with the last evaluation's `box_map50` and `box_map50_95` and `ap_by_iou` of AP50 and AP75 gives an observed `metric_relation` (relation gap 10pp) with a cause. The evidence agrees with the recorded metrics, and the fall is reported as lying between IoU 0.50 and 0.75 with no AP given in between, without claiming where. With AP50 taken from another run (RTMDet-l for RTMDet-s), the evidence does not match and no cause is given.
@@ -119,12 +174,12 @@ Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a re
 
 ## What this does not show
 
-- **Degradation after a peak in the middle of training.** Every run that ends degraded has its best epoch among the first three, where fine-tuning moved pretrained weights away from a better start. No real run here rises to a peak well into training and then falls, which is the usual picture of overfitting. The `below_best_epoch` causes for that case have only been checked on built curves.
+- **Overfitting after a mid-training peak, beyond one setup.** Section 7 has two positive runs, two seeds of one configuration on one dataset. No run whose best comes after epoch 10 and is later regained has been checked yet, so whether the candidate rule tells a temporary dip from a lasting decline is unknown.
 - **That the convergence rules can tell a stall from slow improvement.** See section 2. On stalled runs, the default delta calls about one in three windows still improving. A converged verdict says only that the metric did not improve by delta in the window under the schedule so far.
-- **`overfitting_suspected`.** It never fired on a real run, including the four whose validation loss rose 27–100%. Its condition, validation loss rising for 10 epochs in a row, is too strict for noisy losses. It is left unchanged; treat its absence as no evidence either way.
-- **`metric_relation` for regression.** No real regression run was used. Classification and detection are covered by section 4.
+- **`overfitting_suspected`.** At the end of training it never fired on a real run, including the four whose validation loss rose 27–100% and the two positive runs of section 7. In those two it fired only before the peak. Its condition, validation loss rising for 10 epochs in a row, is too strict for noisy losses and can hold while accuracy is still rising. It is left unchanged until the candidate is validated on new logs; treat its presence or absence as weak evidence either way.
+- **`metric_relation` for regression beyond one case.** Section 5 is one model on one dataset, with a unitless target in the record (no unit was declared).
 - **Classification with Ultralytics.** The crop classifier was read only through `evaluations.json`. The report's convergence check and training bar support detection results only.
-- **COCO annotation checks.** No real COCO annotation file was used. The checks are tested on built files only.
+- **COCO on a full dataset with images.** Section 6 checks the official val annotations and 40 of their images. The time to hash all 5,000 val images, and the train annotations (448 MB), were not measured. `category_mismatch` and `class_absent` need a second split and were tested on built files only.
 - **Saturation.** Checked on one dataset and one model: VOC2007 with yolo11n, holding out one scale. Its accuracy on other data is unknown.
 - **Comparison across frameworks.** Detectron2 and MMDetection both compute box AP with pycocotools, but their logs name different evaluator packages, so their values are `NOT_COMPARABLE`. This refuses a comparison that may be valid; it never shows a gap that is not.
 - **Run-to-run noise.** The two VOC seeds differ by up to 1.4pp at the same data scale (20%: 44.7% vs 46.2%). A degradation tolerance or a baseline gap smaller than that can come from the seed alone.

@@ -9,6 +9,7 @@ import csv
 import json
 import statistics
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -63,7 +64,63 @@ def voc_series() -> list[Series]:
 
 def diag_series() -> list[Series]:
     """The 200-image VOC runs trained for 100 epochs, whose best epoch is among the first three."""
-    return [_voc(p, "diag") for p in sorted((CASES / "diag").glob("n200_*.csv"))]
+    return [_voc(p, "diag") for p in sorted((CASES / "diag").glob("n200_*.csv"))
+            if p.stem.startswith(("n200_default", "n200_noaug"))]
+
+
+OVERFIT_WINDOW = 10
+LOSS_PARTS = ("box_loss", "cls_loss", "dfl_loss")
+# The runs of the overfitting comparison (docs/validation/real-cases.md, section 7), by group.
+OVERFIT_GROUPS = {
+    "mid-training peak": ["diag/n200_lowlr3e4_s0", "diag/n200_lowlr3e4_s1"],
+    "early peak": ["diag/n200_default_s0", "diag/n200_default_s1", "diag/n200_noaug_s0", "diag/n200_noaug_s1",
+                   "diag/n200_lowlr_s0"],
+    "dip and recovery": [f"voc/p{scale}_s{seed}" for scale in (20, 40, 60, 80, 100) for seed in (0, 1)],
+    "did not learn": ["diag/n200_scratch_s0"],
+}
+
+
+def _loss(row: dict[str, str], split: str) -> float:
+    return sum(float(row[f"{split}/{part}"]) for part in LOSS_PARTS)
+
+
+def overfitting_candidate(rows: list[dict[str, str]], gate: bool = True, window: int = OVERFIT_WINDOW,
+                          delta: float = DELTA) -> bool:
+    """The candidate overfitting rule frozen in section 7, on a results.csv cut. Not the report's rule."""
+    values = [float(r["metrics/mAP50-95(B)"]) for r in rows]
+    best = max(range(len(values)), key=lambda i: (values[i], -i))
+    if len(values) - 1 - best < window or (gate and best + 1 <= window):
+        return False
+    peak, recent = rows[max(0, best - window // 2):best + window // 2], rows[-window:]
+
+    def median(part: list[dict[str, str]], value: Callable[[dict[str, str]], float]) -> float:
+        return statistics.median(value(r) for r in part)
+
+    def accuracy(r: dict[str, str]) -> float:
+        return float(r["metrics/mAP50-95(B)"])
+
+    return (median(recent, accuracy) < median(peak, accuracy) - delta
+            and median(recent, lambda r: _loss(r, "val")) > median(peak, lambda r: _loss(r, "val"))
+            and median(recent, lambda r: _loss(r, "train")) < median(peak, lambda r: _loss(r, "train")))
+
+
+@dataclass(frozen=True)
+class Firings:
+    cuts: int
+    fired_at: tuple[int, ...]
+    false_alarms: tuple[int, ...]
+    at_end: bool
+
+
+def overfitting_firings(name: str, rule: Callable[[list[dict[str, str]]], bool]) -> Firings:
+    """A rule applied to a run cut after every epoch past the first window. A firing is a false alarm when a later
+    epoch regains the best val mAP50-95 seen up to the cut."""
+    rows = list(csv.DictReader((CASES / f"{name}.csv").open()))
+    values = [float(r["metrics/mAP50-95(B)"]) for r in rows]
+    cuts = range(OVERFIT_WINDOW + 1, len(rows) + 1)
+    fired = tuple(n for n in cuts if rule(rows[:n]))
+    false = tuple(n for n in fired if any(v >= max(values[:n]) for v in values[n:]))
+    return Firings(len(cuts), fired, false, rule(rows))
 
 
 def still_improving(points: tuple[tuple[int, float], ...], window: int, delta: float = DELTA) -> bool | None:

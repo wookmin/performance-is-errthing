@@ -4,19 +4,25 @@ implementation of the rules, and the documented results of checking each verdict
 
 from __future__ import annotations
 
+import csv
 import json
+import math
 import shutil
+import statistics
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from analyze_training import CONVERGENCE_DEFAULTS, convergence_metric, is_converged, read_results_csv
+from analyze_training import CONVERGENCE_DEFAULTS, _overfitting, convergence_metric, is_converged, read_results_csv
 from common import schema_errors
 from conftest import FakeRunner
 from detection_rules import _training_observations
 from real_cases import (
     CASES,
     DELTA,
+    OVERFIT_GROUPS,
+    OVERFIT_WINDOW,
     Series,
     against_later,
     degraded,
@@ -24,6 +30,8 @@ from real_cases import (
     dips,
     disagreements,
     final_ap,
+    overfitting_candidate,
+    overfitting_firings,
     still_improving,
     voc_series,
     yolo_converged,
@@ -245,3 +253,151 @@ class TestTrainAndClassBreakdowns:
                    for run in ("noaug-s0", "noaug-s1", "default-s0", "default-s1"))
         assert [results[f"n200-{run}-epoch0-train"] for run in ("noaug-s0", "default-s0", "default-s1")] == [
             "not_observed"] * 3
+
+
+class TestRegressionEvidence:
+    """A linear regression on UCI Auto MPG (docs/validation/real-cases.md, section 5)."""
+
+    def _errors(self) -> list[float]:
+        rows = list(csv.DictReader((CASES / "regression" / "holdout.csv").open()))
+        return [abs(float(r["mpg"]) - float(r["prediction"])) for r in rows]
+
+    def _relation(self, tmp_path: Path, evidence: dict | None = None, gap: float = 0.5) -> dict:
+        content = json.loads((CASES / "regression" / "evaluations.json").read_text())
+        if evidence is not None:
+            content["evaluations"][0]["evidence"] = {"abs_error": evidence}
+        content["diagnostics"] = [{"metric_id": "mae", "relation_gap": gap}]
+        (tmp_path / "holdout.csv").touch()
+        (tmp_path / "evaluations.json").write_text(json.dumps(content))
+        report = inspect_project(tmp_path, runner=FakeRunner({}), reader=lambda _: None, now=lambda: NOW,
+                                 sleep=lambda _: None, system="Linux")
+        assert schema_errors("report.schema.json", report) == []
+        return next(d for d in report["evaluations"]["diagnostics"] if d["rule"] == "metric_relation")
+
+    def _evidence(self) -> dict:
+        return json.loads((CASES / "regression" / "evaluations.json").read_text())["evaluations"][0]["evidence"][
+            "abs_error"]
+
+    def test_recorded_metrics_match_the_holdout_rows(self) -> None:
+        errors = self._errors()
+        metrics = {m["metric_id"]: m["raw_value"] for m in
+                   json.loads((CASES / "regression" / "evaluations.json").read_text())["evaluations"][0]["metrics"]}
+        assert len(errors) == 80
+        assert math.sqrt(statistics.fmean(e * e for e in errors)) == pytest.approx(metrics["rmse"])
+        assert statistics.fmean(errors) == pytest.approx(metrics["mae"])
+
+    def test_the_largest_errors_explain_the_rmse_mae_gap(self, tmp_path: Path) -> None:
+        rest = sorted(self._errors())[:-10]
+        without = math.sqrt(statistics.fmean(e * e for e in rest)) - statistics.fmean(rest)
+        result = self._relation(tmp_path)
+        assert result["status"] == "observed" and "RMSE − MAE = 0.928787" in result["fact"]
+        assert f"would be {without:.3f} instead of 0.929" in result["cause"]
+
+    def test_quantiles_alone_give_no_cause(self, tmp_path: Path) -> None:
+        evidence = {k: v for k, v in self._evidence().items() if k != "largest"}
+        result = self._relation(tmp_path, evidence)
+        assert result["status"] == "observed" and result["cause"] is None
+
+    def test_the_single_largest_error_gives_no_cause(self, tmp_path: Path) -> None:
+        evidence = self._evidence()
+        result = self._relation(tmp_path, {**evidence, "largest": evidence["largest"][:1]})
+        assert result["status"] == "observed" and result["cause"] is None
+
+    def test_a_gap_below_the_threshold_is_not_observed(self, tmp_path: Path) -> None:
+        assert self._relation(tmp_path, gap=1.0)["status"] == "not_observed"
+
+
+class TestCocoAnnotations:
+    """40 images of the official COCO 2017 val annotations (docs/validation/real-cases.md, section 6)."""
+
+    SAMPLE = CASES / "coco" / "instances_val2017_sample.json"
+
+    def _project(self, tmp_path: Path, content: dict, skip_image: str | None = None) -> dict:
+        (tmp_path / "annotations").mkdir()
+        (tmp_path / "annotations" / "val.json").write_text(json.dumps(content))
+        images = tmp_path / "images"
+        images.mkdir()
+        for image in content["images"]:
+            if image["file_name"] != skip_image:
+                (images / image["file_name"]).touch()
+        (tmp_path / "inspector.yaml").write_text(
+            "version: 1\ncoco:\n  val: {annotations: annotations/val.json, images: images}\n")
+        shutil.copytree(CASES.parent / "frameworks" / "detectron2", tmp_path, dirs_exist_ok=True)
+        report = inspect_project(tmp_path, runner=FakeRunner({}), reader=lambda _: None, now=lambda: NOW,
+                                 sleep=lambda _: None, system="Linux")
+        assert schema_errors("report.schema.json", report) == []
+        return report["data_profile"]
+
+    def test_counts_match_an_independent_count(self, tmp_path: Path) -> None:
+        content = json.loads(self.SAMPLE.read_text())
+        profile = self._project(tmp_path, content)
+        annotations = content["annotations"]
+        names = {c["id"]: c["name"] for c in content["categories"]}
+        annotated = {a["image_id"] for a in annotations}
+        assert profile["splits"]["val"] == {
+            "images": 40, "annotations_provided": True, "annotated_images": len(annotated),
+            "background_images": 40 - len(annotated), "instances": len(annotations),
+            "crowd_instances": sum(a["iscrowd"] for a in annotations),
+        }
+        counts = Counter(names[a["category_id"]] for a in annotations)
+        assert profile["class_counts"] == {name: counts.get(name, 0) for name in names.values()}
+        assert profile["checks"] == []
+
+    def test_a_missing_image_is_reported(self, tmp_path: Path) -> None:
+        content = json.loads(self.SAMPLE.read_text())
+        profile = self._project(tmp_path, content, skip_image=content["images"][0]["file_name"])
+        assert [(c["check"], c["count"]) for c in profile["checks"]] == [("missing_image_file", 1)]
+
+    def test_an_annotation_of_an_unlisted_image_is_reported(self, tmp_path: Path) -> None:
+        content = json.loads(self.SAMPLE.read_text())
+        content["annotations"][0]["image_id"] = max(i["id"] for i in content["images"]) + 1
+        profile = self._project(tmp_path, content)
+        assert [(c["check"], c["count"]) for c in profile["checks"]] == [("orphan_annotation", 1)]
+        assert profile["splits"]["val"]["instances"] == len(content["annotations"]) - 1
+
+
+class TestOverfittingAfterAMidTrainingPeak:
+    """Two runs that peak at epoch 36 and 33 and then overfit, and the frozen candidate rule compared with the report's
+    overfitting_suspected on 18 runs (docs/validation/real-cases.md, section 7)."""
+
+    POSITIVE = OVERFIT_GROUPS["mid-training peak"]
+
+    def _current(self, name: str) -> tuple[int, ...]:
+        rows = read_results_csv(CASES / f"{name}.csv")
+        return tuple(n for n in range(OVERFIT_WINDOW + 1, len(rows) + 1) if _overfitting(rows[:n], OVERFIT_WINDOW)[0])
+
+    @pytest.mark.parametrize("name, best, loss_min", [("diag/n200_lowlr3e4_s0", 36, 18),
+                                                      ("diag/n200_lowlr3e4_s1", 33, 11)])
+    def test_below_best_epoch_names_overfitting_first(self, name: str, best: int, loss_min: int) -> None:
+        convergence = convergence_metric(read_results_csv(CASES / f"{name}.csv"), "box_map50_95",
+                                         CONVERGENCE_DEFAULTS, "")
+        observations = {o["id"]: o for o in _training_observations({"training_convergence": convergence})}
+        observation = observations["below_best_epoch"]
+        assert f"at epoch {best}" in observation["fact"] and f"lowest at epoch {loss_min}" in observation["fact"]
+        assert observation["possible_causes"][0] == "the model kept training past its best point and started to overfit"
+        assert "overfitting_suspected" not in observations
+
+    def test_the_current_rule_fires_before_the_peak_and_not_at_the_end(self) -> None:
+        assert [self._current(n) for n in self.POSITIVE] == [(28, 29), (27, 28, 29, 74)]
+
+    def test_the_current_rule_never_fires_on_the_other_runs(self) -> None:
+        others = [n for group, names in OVERFIT_GROUPS.items() if group != "mid-training peak" for n in names]
+        assert [n for n in others if self._current(n)] == []
+
+    @pytest.mark.parametrize("gate, expected", [
+        (False, {"mid-training peak": (105, 0, 2), "early peak": (439, 0, 5), "dip and recovery": (3, 3, 0),
+                 "did not learn": (0, 0, 0)}),
+        (True, {"mid-training peak": (105, 0, 2), "early peak": (0, 0, 0), "dip and recovery": (0, 0, 0),
+                "did not learn": (0, 0, 0)}),
+    ])
+    def test_candidate_firings_by_group(self, gate: bool, expected: dict[str, tuple[int, int, int]]) -> None:
+        def rule(rows: list[dict[str, str]]) -> bool:
+            return overfitting_candidate(rows, gate)
+
+        results = {group: [overfitting_firings(n, rule) for n in names] for group, names in OVERFIT_GROUPS.items()}
+        assert sum(f.cuts for runs in results.values() for f in runs) == 920
+        assert {group: (sum(len(f.fired_at) for f in runs), sum(len(f.false_alarms) for f in runs),
+                        sum(f.at_end for f in runs)) for group, runs in results.items()} == expected
+
+    def test_the_candidate_first_fires_ten_epochs_after_the_peak(self) -> None:
+        assert [overfitting_firings(n, overfitting_candidate).fired_at[0] for n in self.POSITIVE] == [46, 44]

@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "evaluations": [
+    {
+      "evaluation_id": "auto-mpg-weight-linear",
+      "model": {
+        "id": "weight-linear",
+        "version": null,
+        "checkpoint": null
+      },
+      "task": "regression",
+      "evaluated_at": "2026-12-08T23:49:19+00:00",
+      "split": "test",
+      "dataset": {
+        "id": "uci-auto-mpg-9",
+        "split_hash": "sha256:03e1eafbd7b4bcbb14807c45b47bacb83286f1e8734bad15629f312b9c5ef9d9",
+        "subset": null
+      },
+      "training_run": null,
+      "step": null,
+      "evaluator": {
+        "package": "python",
+        "version": "3.13.9"
+      },
+      "conditions": {
+        "target": "mpg"
+      },
+      "metrics": [
+        {
+          "metric_id": "rmse",
+          "raw_value": 3.5072138064430214
+        },
+        {
+          "metric_id": "mae",
+          "raw_value": 2.578426953556491
+        }
+      ],
+      "source": {
+        "kind": "FILE",
+        "path": "holdout.csv",
+        "method": "OLS on weight, random row split seed 0"
+      },
+      "evidence": {
+        "abs_error": {
+          "count": 80,
+          "quantiles": {
+            "p50": 1.9355715113721743,
+            "p90": 6.2680585723134525,
+            "p99": 9.805424911272778,
+            "max": 12.687869287348747
+          },
+          "largest": [
+            {
+              "sample": "330",
+              "abs_error": 12.687869287348747
+            },
+            {
+              "sample": "365",
+              "abs_error": 9.039205520163975
+            },
+            {
+              "sample": "329",
+              "abs_error": 8.80353367451745
+            },
+            {
+              "sample": "336",
+              "abs_error": 8.062999181391358
+            },
+            {
+              "sample": "358",
+              "abs_error": 6.8432144703373545
+            },
+            {
+              "sample": "381",
+              "abs_error": 6.460623544507527
+            },
+            {
+              "sample": "377",
+              "abs_error": 6.427327335744831
+            },
+            {
+              "sample": "298",
+              "abs_error": 6.346666551951188
+            },
+            {
+              "sample": "370",
+              "abs_error": 6.259324352353705
+            },
+            {
+              "sample": "383",
+              "abs_error": 5.111217453728486
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "diagnostics": [
+    {
+      "metric_id": "mae",
+      "relation_gap": 0.5
+    }
+  ]
+}

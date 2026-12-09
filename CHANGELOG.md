@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Real cases (`docs/validation/real-cases.md`): a regression on UCI Auto MPG whose RMSE − MAE gap the largest errors explain (section 5), the COCO checks on official val2017 annotations (section 6), and two runs that overfit after a mid-training peak, with a candidate `overfitting_suspected` rule compared with the current one on 18 runs (section 7). The report's rule is unchanged.
+
 ## [0.12.0] - 2026-12-08
 
 ### Added
