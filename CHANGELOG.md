@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Real cases (`docs/validation/real-cases.md`, section 6): the official COCO 2017 train annotations with the val annotations. The report finds the two zero-height train boxes as `invalid_box`, its other counts equal an independent count, and `category_mismatch` and `class_absent` appear when a val category is renamed or a class's val annotations are removed. 14.6 s and 2.8 GB on an Apple M3 without image files.
+
 ## [0.13.0] - 2026-12-09
 
 ### Changed

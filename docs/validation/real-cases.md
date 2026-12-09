@@ -11,7 +11,7 @@ Validation of the diagnostic rules, the leakage and comparison checks, and the s
 | VOC scaling | yolo11n, 5 data scales × 2 seeds | 30 epochs each | The PRD §12.2 runs |
 | VOC end-to-end | yolo11n on a 555-image VOC subset with 5 val images copied from train | 5 epochs | A local project; its images are not redistributed |
 | VOC 200 images | yolo11n pretrained, 200 VOC images, augmentation off, 100 epochs: constant learning rate 0.01 without warmup (`noaug`) or Ultralytics' default schedule (`default`), seeds 0 and 1 | 100 each; every 10th checkpoint and the last also evaluated on train | Local runs; logs and evaluation records in [fixtures](../../tests/fixtures/cases/README.md) |
-| COCO 2017 val annotations | 40 images drawn with seed 0 from the official `instances_val2017.json`, with their 256 annotations unchanged, and the full file of 5,000 images | — | [COCO](https://cocodataset.org) (annotations CC BY 4.0); the 40-image sample in fixtures, no images |
+| COCO 2017 annotations | 40 images drawn with seed 0 from the official `instances_val2017.json`, with their 256 annotations unchanged; the full val file (5,000 images); the full train file (118,287 images) with the val file | — | [COCO](https://cocodataset.org) (annotations CC BY 4.0); the 40-image val sample and the 2 train images with zero-height boxes in fixtures, no images |
 | UCI Auto MPG regression | Linear regression of `mpg` on vehicle weight, 80 held-out rows | 1 | [UCI Auto MPG](https://archive.ics.uci.edu/dataset/9/auto%2Bmpg) (CC BY 4.0); held-out rows and predictions in fixtures |
 | VOC 200 images, overfitting attempts | yolo11n on the same 200 images, otherwise as `default`: from scratch (`yolo11n.yaml`, seed 0); pretrained with SGD `lr0=0.001` (seed 0) and `lr0=0.0003` (seeds 0 and 1) | 100 each; every 10th checkpoint of the `lr0=0.0003` runs also evaluated on train | Local runs; logs in fixtures |
 | VOC 200 and 1,002 images, overfitting validation | yolo11n pretrained, SGD `lr0=0.0003`: 200 images with Ultralytics' default augmentation; 1,002 images (the 20% scaling split) with augmentation off or default; seeds 0 and 1 | 100 each; every 10th checkpoint after a lasting decline also evaluated on train | Local runs; logs in fixtures |
@@ -131,7 +131,17 @@ The Detectron2 example with `coco.val` naming the official annotations and the m
 | One annotation's `image_id` changed to an id not in the file | `orphan_annotation` 1, 255 instances | `orphan_annotation` ERROR, 1; 255 instances |
 | Full `instances_val2017.json` (20 MB, 5,000 images), no image files | 5,000 images, 4,952 annotated, 36,781 instances, 446 crowd; every image missing | Equal; `missing_image_file` 5,000. 1.0 s and 193 MiB peak memory for the whole report on an Apple M3 |
 
-The official annotations raised no `box_out_of_bounds`, `invalid_box`, or `duplicate_id`. The full-file run has no image bytes to hash, so its time does not include hashing 5,000 images.
+The official val annotations raised no `box_out_of_bounds`, `invalid_box`, or `duplicate_id`. The full-file run has no image bytes to hash, so its time does not include hashing 5,000 images.
+
+With `coco.train` naming the official `instances_train2017.json` (470 MB) and `coco.val` the val file, again without image files:
+
+| Case | Expected (independent count) | Report |
+|---|---|---|
+| Official train and val | Train: 118,287 images, 117,266 annotated, 860,001 annotations, 10,052 crowd. Val as above. Same 80 categories; every class with train instances has val instances. Two train boxes have zero height: annotation 918 (`hot dog`, image 200365) and 2206849 (`person`, image 550395) | `invalid_box` ERROR, 2, naming both annotations; train 859,999 instances, the per-class counts equal the independent ones less those two; no `category_mismatch` or `class_absent`. 14.6 s and 2.8 GB peak resident memory on an Apple M3 |
+| Val category `toaster` renamed | `category_mismatch` on val; `toaster` has train instances and none in val | `category_mismatch` ERROR, 1 (val); `class_absent` WARNING, 1 (`toaster: val`); 81 classes listed |
+| Val annotations of `toaster` removed (9) | `class_absent` 1; val 4,951 annotated, 36,772 instances | `class_absent` WARNING, 1 (`toaster: val`); counts equal |
+
+Loading the train file alone with Python's `json` module took 2.7 GB, so most of the report's memory is the parsed file. A file near the 512 MiB limit needs about 3 GB of memory. The tests keep the two train images with zero-height boxes and all 24 of their annotations.
 
 ## 7. Overfitting after a mid-training peak
 
@@ -193,7 +203,7 @@ Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a re
 - **That the convergence rules can tell a stall from slow improvement.** See section 2. On stalled runs, the default delta calls about one in three windows still improving. A converged verdict says only that the metric did not improve by delta in the window under the schedule so far.
 - **`metric_relation` for regression beyond one case.** Section 5 is one model on one dataset, with a unitless target in the record (no unit was declared).
 - **Classification with Ultralytics.** The crop classifier was read only through `evaluations.json`. The report's convergence check and training bar support detection results only.
-- **COCO on a full dataset with images.** Section 6 checks the official val annotations and 40 of their images. The time to hash all 5,000 val images, and the train annotations (448 MB), were not measured. `category_mismatch` and `class_absent` need a second split and were tested on built files only.
+- **COCO with all its images.** Section 6 checks the official train and val annotations and 40 val images. The time to hash all 5,000 val images or 118,287 train images, and duplicate images between splits, were not measured on COCO. `category_mismatch` and `class_absent` were shown on the official files with one category renamed or removed, not on a dataset where the mismatch occurred naturally.
 - **Saturation.** Checked on one dataset and one model: VOC2007 with yolo11n, holding out one scale. Its accuracy on other data is unknown.
 - **Comparison across frameworks.** Detectron2 and MMDetection both compute box AP with pycocotools, but their logs name different evaluator packages, so their values are `NOT_COMPARABLE`. This refuses a comparison that may be valid; it never shows a gap that is not.
 - **Run-to-run noise.** The two VOC seeds differ by up to 1.4pp at the same data scale (20%: 44.7% vs 46.2%). A degradation tolerance or a baseline gap smaller than that can come from the seed alone.

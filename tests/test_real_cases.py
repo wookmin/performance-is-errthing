@@ -310,25 +310,51 @@ class TestRegressionEvidence:
 
 
 class TestCocoAnnotations:
-    """40 images of the official COCO 2017 val annotations (docs/validation/real-cases.md, section 6)."""
+    """40 images of the official COCO 2017 val annotations, and the two train2017 images with zero-height boxes
+    (docs/validation/real-cases.md, section 6)."""
 
     SAMPLE = CASES / "coco" / "instances_val2017_sample.json"
+    TRAIN_PAIR = CASES / "coco" / "instances_train2017_zero_height.json"
 
-    def _project(self, tmp_path: Path, content: dict, skip_image: str | None = None) -> dict:
+    def _project(self, tmp_path: Path, content: dict, skip_image: str | None = None,
+                 train: dict | None = None) -> dict:
+        splits = {"val": content} if train is None else {"train": train, "val": content}
         (tmp_path / "annotations").mkdir()
-        (tmp_path / "annotations" / "val.json").write_text(json.dumps(content))
-        images = tmp_path / "images"
-        images.mkdir()
-        for image in content["images"]:
-            if image["file_name"] != skip_image:
-                (images / image["file_name"]).touch()
-        (tmp_path / "inspector.yaml").write_text(
-            "version: 1\ncoco:\n  val: {annotations: annotations/val.json, images: images}\n")
+        lines = []
+        for name, split in splits.items():
+            (tmp_path / "annotations" / f"{name}.json").write_text(json.dumps(split))
+            images = tmp_path / "images" / name
+            images.mkdir(parents=True)
+            for image in split["images"]:
+                if image["file_name"] != skip_image:
+                    (images / image["file_name"]).touch()
+            lines.append(f"  {name}: {{annotations: annotations/{name}.json, images: images/{name}}}\n")
+        (tmp_path / "inspector.yaml").write_text("version: 1\ncoco:\n" + "".join(lines))
         shutil.copytree(CASES.parent / "frameworks" / "detectron2", tmp_path, dirs_exist_ok=True)
         report = inspect_project(tmp_path, runner=FakeRunner({}), reader=lambda _: None, now=lambda: NOW,
                                  sleep=lambda _: None, system="Linux")
         assert schema_errors("report.schema.json", report) == []
         return report["data_profile"]
+
+    def test_zero_height_train_boxes_are_invalid(self, tmp_path: Path) -> None:
+        train, val = json.loads(self.TRAIN_PAIR.read_text()), json.loads(self.SAMPLE.read_text())
+        profile = self._project(tmp_path, val, train=train)
+        names = {c["id"]: c["name"] for c in train["categories"]}
+        valid = [a for a in train["annotations"] if a["bbox"][2] > 0 and a["bbox"][3] > 0]
+        in_val = {names[a["category_id"]] for a in val["annotations"]}
+        absent = sorted({f"{names[a['category_id']]}: val" for a in valid if names[a["category_id"]] not in in_val})
+        checks = {c["check"]: c for c in profile["checks"]}
+        assert checks["invalid_box"]["examples"] == ["train annotation 918", "train annotation 2206849"]
+        assert profile["splits"]["train"]["instances"] == len(valid) == len(train["annotations"]) - 2
+        assert set(checks["class_absent"]["examples"]) <= set(absent)
+        assert checks["class_absent"]["count"] == len(absent) > 0
+        assert set(checks) == {"invalid_box", "class_absent"}
+
+    def test_a_renamed_val_category_is_a_mismatch(self, tmp_path: Path) -> None:
+        train, val = json.loads(self.TRAIN_PAIR.read_text()), json.loads(self.SAMPLE.read_text())
+        val["categories"] = [{**c, "name": "renamed"} if c["name"] == "toaster" else c for c in val["categories"]]
+        checks = {c["check"]: c for c in self._project(tmp_path, val, train=train)["checks"]}
+        assert (checks["category_mismatch"]["count"], checks["category_mismatch"]["examples"]) == (1, ["val"])
 
     def test_counts_match_an_independent_count(self, tmp_path: Path) -> None:
         content = json.loads(self.SAMPLE.read_text())
