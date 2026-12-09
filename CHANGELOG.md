@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-09
+
 ### Changed
 
 - `overfitting_suspected` now compares the last convergence `window` with the `window` epochs centred on the best epoch: it fires when the median primary metric is lower by more than `delta`, the median validation loss is higher, and the median training loss is lower, once the best epoch is past the first window and at least a window before the last. The previous rule, validation loss rising for 10 epochs in a row, never fired at the end of a real run. The medians are reported as `overfitting_evidence` in the convergence conditions, and the warning states them.

@@ -21,7 +21,7 @@
 
 In every case it compares against a baseline only when the evaluation conditions provably match. When the evidence is missing or incomparable, it says so instead of guessing.
 
-> **Current release:** 0.12.0 (2026-12-08). See the [changelog](CHANGELOG.md).
+> **Current release:** 0.13.0 (2026-12-09). See the [changelog](CHANGELOG.md).
 
 ## Contents
 
