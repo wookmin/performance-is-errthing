@@ -11,7 +11,7 @@ Validation of the diagnostic rules, the leakage and comparison checks, and the s
 | VOC scaling | yolo11n, 5 data scales × 2 seeds | 30 epochs each | The PRD §12.2 runs |
 | VOC end-to-end | yolo11n on a 555-image VOC subset with 5 val images copied from train | 5 epochs | A local project; its images are not redistributed |
 | VOC 200 images | yolo11n pretrained, 200 VOC images, augmentation off, 100 epochs: constant learning rate 0.01 without warmup (`noaug`) or Ultralytics' default schedule (`default`), seeds 0 and 1 | 100 each; every 10th checkpoint and the last also evaluated on train | Local runs; logs and evaluation records in [fixtures](../../tests/fixtures/cases/README.md) |
-| COCO 2017 annotations | 40 images drawn with seed 0 from the official `instances_val2017.json`, with their 256 annotations unchanged; the full val file (5,000 images); the full train file (118,287 images) with the val file | — | [COCO](https://cocodataset.org) (annotations CC BY 4.0); the 40-image val sample and the 2 train images with zero-height boxes in fixtures, no images |
+| COCO 2017 annotations | 40 images drawn with seed 0 from the official `instances_val2017.json`, with their 256 annotations unchanged; the full val file (5,000 images); the full train file (118,287 images) with the val file; the 5,000 val images | — | [COCO](https://cocodataset.org) (annotations CC BY 4.0); the 40-image val sample and the 2 train images with zero-height boxes in fixtures, no images (the images carry their own Flickr licenses and are not in the repository) |
 | UCI Auto MPG regression | Linear regression of `mpg` on vehicle weight, 80 held-out rows | 1 | [UCI Auto MPG](https://archive.ics.uci.edu/dataset/9/auto%2Bmpg) (CC BY 4.0); held-out rows and predictions in fixtures |
 | VOC 200 images, overfitting attempts | yolo11n on the same 200 images, otherwise as `default`: from scratch (`yolo11n.yaml`, seed 0); pretrained with SGD `lr0=0.001` (seed 0) and `lr0=0.0003` (seeds 0 and 1) | 100 each; every 10th checkpoint of the `lr0=0.0003` runs also evaluated on train | Local runs; logs in fixtures |
 | VOC 200 and 1,002 images, overfitting validation | yolo11n pretrained, SGD `lr0=0.0003`: 200 images with Ultralytics' default augmentation; 1,002 images (the 20% scaling split) with augmentation off or default; seeds 0 and 1 | 100 each; every 10th checkpoint after a lasting decline also evaluated on train | Local runs; logs in fixtures |
@@ -143,6 +143,15 @@ With `coco.train` naming the official `instances_train2017.json` (470 MB) and `c
 
 Loading the train file alone with Python's `json` module took 2.7 GB, so most of the report's memory is the parsed file. A file near the 512 MiB limit needs about 3 GB of memory. The tests keep the two train images with zero-height boxes and all 24 of their annotations.
 
+With the 5,000 val2017 images (787 MB) next to the official val annotations, and in a project built from them that puts alternate images in train and val (2,500 each) and copies 20 val images into train under new names, plus one more with a single byte appended:
+
+| Case | Expected (independent sha256 of every file) | Report |
+|---|---|---|
+| Official val with all 5,000 images | Counts as above; no two files are identical | No check; `val_split_hash` computed over every image. 1.6–1.9 s and 200 MB peak memory for the whole report on an Apple M3 |
+| Halves with 20 copied images and one copy with an extra byte | 20 groups of identical files across splits, all of them the copies; the extra-byte copy matches nothing | `exact_duplicate` ERROR, 20, its 10 examples the first 10 copies in order; the extra-byte copy not reported. 1.3 s and 150 MB |
+
+The duplicate check hashes only images whose file size also occurs in another split: 82 of the 5,021 here. The images had just been extracted, so they were in the file cache; the times do not include reading from a cold disk. An image re-encoded or changed by even one byte is not a duplicate to this check. The images are not in the repository; a synthetic test keeps the extra-byte case.
+
 ## 7. Overfitting after a mid-training peak
 
 The criteria for a positive case were written before each run was trained:
@@ -203,7 +212,7 @@ Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a re
 - **That the convergence rules can tell a stall from slow improvement.** See section 2. On stalled runs, the default delta calls about one in three windows still improving. A converged verdict says only that the metric did not improve by delta in the window under the schedule so far.
 - **`metric_relation` for regression beyond one case.** Section 5 is one model on one dataset, with a unitless target in the record (no unit was declared).
 - **Classification with Ultralytics.** The crop classifier was read only through `evaluations.json`. The report's convergence check and training bar support detection results only.
-- **COCO with all its images.** Section 6 checks the official train and val annotations and 40 val images. The time to hash all 5,000 val images or 118,287 train images, and duplicate images between splits, were not measured on COCO. `category_mismatch` and `class_absent` were shown on the official files with one category renamed or removed, not on a dataset where the mismatch occurred naturally.
+- **COCO with all its images.** Section 6 hashes the 5,000 val images, from the file cache, and finds duplicates copied between splits of val images. The 118,287 train images (about 18 GB) were not read, time from a cold disk was not measured, and no duplicate between the official train and val splits was looked for. Only byte-identical files count as duplicates. `category_mismatch` and `class_absent` were shown on the official files with one category renamed or removed, not on a dataset where the mismatch occurred naturally.
 - **Saturation.** Checked on one dataset and one model: VOC2007 with yolo11n, holding out one scale. Its accuracy on other data is unknown.
 - **Comparison across frameworks.** Detectron2 and MMDetection both compute box AP with pycocotools, but their logs name different evaluator packages, so their values are `NOT_COMPARABLE`. This refuses a comparison that may be valid; it never shows a gap that is not.
 - **Run-to-run noise.** The two VOC seeds differ by up to 1.4pp at the same data scale (20%: 44.7% vs 46.2%). A degradation tolerance or a baseline gap smaller than that can come from the seed alone.

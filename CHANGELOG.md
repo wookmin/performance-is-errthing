@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - Real cases (`docs/validation/real-cases.md`, section 6): the official COCO 2017 train annotations with the val annotations. The report finds the two zero-height train boxes as `invalid_box`, its other counts equal an independent count, and `category_mismatch` and `class_absent` appear when a val category is renamed or a class's val annotations are removed. 14.6 s and 2.8 GB on an Apple M3 without image files.
+- Real cases (section 6): the 5,000 COCO val2017 images. The whole report took 1.6–1.9 s and 200 MB from the file cache, and 20 val images copied into a train split are reported as `exact_duplicate` 20, matching an independent sha256 of every file. A test shows a copy differing by one byte is not a duplicate.
 
 ## [0.13.0] - 2026-12-09
 

@@ -203,6 +203,13 @@ class TestChecks:
         assert report["leakage_findings"][0]["check"] == "exact_duplicate"
         assert _observation(report, "exact_duplicate")["severity"] == "ERROR"
 
+    def test_a_copy_with_one_extra_byte_is_not_a_duplicate(self, tmp_path: Path) -> None:
+        root = _project(tmp_path)
+        copy = root / "data" / "val" / "d.jpg"
+        copy.write_bytes((root / "data" / "train" / "a.jpg").read_bytes() + b"\0")
+        report = _report(root)
+        assert all(f["check"] != "exact_duplicate" for f in report["leakage_findings"])
+
 
 class TestRefusals:
     @pytest.mark.parametrize("mutate, fragment", [
