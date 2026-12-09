@@ -493,5 +493,21 @@ class TestOverfittingAfterAMidTrainingPeak:
     def test_validation_runs_hold_four_recovery_episodes(self) -> None:
         assert [len(recovery_episodes(n)) for n in OVERFIT_VALIDATION] == [2, 0, 0, 0, 1, 1]
 
+    @pytest.mark.parametrize("name, best, last, first", [("diag/n200_lowlr3e4_11s_s0", 16, "ended at 58.5%", 34),
+                                                         ("diag/n200_lowlr3e4_11s_s1", 20, "ended at 58.4%", 30)])
+    def test_a_larger_model_is_flagged_from_its_first_firing_to_the_end(self, name: str, best: int, last: str,
+                                                                        first: int) -> None:
+        rows = read_results_csv(CASES / f"{name}.csv")
+        firings = overfitting_firings(name, overfitting_candidate)
+        assert self._report(name) == firings.fired_at == tuple(range(first, len(rows) + 1))
+        assert firings.false_alarms == () and recovery_episodes(name) == []
+        convergence = convergence_metric(rows, "box_map50_95", CONVERGENCE_DEFAULTS, "")
+        observations = {o["id"]: o for o in _training_observations({"training_convergence": convergence})}
+        assert f"at epoch {best}" in observations["below_best_epoch"]["fact"]
+        assert last in observations["below_best_epoch"]["fact"]
+        assert observations["below_best_epoch"]["possible_causes"][0] == (
+            "the model kept training past its best point and started to overfit")
+        assert f"around the best epoch {best}" in observations["overfitting_suspected"]["fact"]
+
     def test_the_candidate_first_fires_ten_epochs_after_the_peak(self) -> None:
         assert [overfitting_firings(n, overfitting_candidate).fired_at[0] for n in self.POSITIVE] == [46, 44]

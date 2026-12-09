@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Real cases (section 7): the overfitting rules on yolo11s, two seeds with expectations fixed before training. `overfitting_suspected` fires from epochs 34 and 30 to the end and `below_best_epoch` is raised in both; one seed meets all three positive-case criteria, the other misses criterion 3 by one checkpoint dip. Neither has a recovery episode, so false alarms on the larger model are not tested.
 - Real cases (section 5): a linear regression on scikit-learn's diabetes data, whose errors are spread no wider than normal. With its 10 largest errors the report gives no cause, as before; with 19 or 20 it gave one, and now gives none. The Auto MPG cause is unchanged.
 
 - Real cases (`docs/validation/real-cases.md`, section 6): the official COCO 2017 train annotations with the val annotations. The report finds the two zero-height train boxes as `invalid_box`, its other counts equal an independent count, and `category_mismatch` and `class_absent` appear when a val category is renamed or a class's val annotations are removed. 14.6 s and 2.8 GB on an Apple M3 without image files.
