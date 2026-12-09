@@ -5,11 +5,14 @@ gives a cause; without it, or with evidence that disagrees, it gives none."""
 from __future__ import annotations
 
 import json
+import math
+import statistics
 from pathlib import Path
 from typing import Any
 
 import pytest
 from common import ConfigError
+from diagnostic_evidence import _normal_rest_share
 from generate_report import render_markdown
 from test_evaluation_rules import _levels, _observation, _one, _rec, _report
 
@@ -199,13 +202,29 @@ class TestRegression:
         assert result["cause"] is None and "does not match" in result["evidence"]
 
 
-    def test_every_sample_listed_explains_the_whole_gap(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("share, expected", [(0.0, 1.0), (0.1, 0.651), (0.2, 0.509), (0.25, 0.455), (1.0, 0.0)])
+    def test_normal_rest_share_matches_a_simulation(self, share: float, expected: float) -> None:
+        assert _normal_rest_share(share) == pytest.approx(expected, abs=0.002)
+
+    def test_every_sample_listed_is_not_a_few_samples(self, tmp_path: Path) -> None:
         largest = [{"sample": "a", "abs_error": 1.0}, {"sample": "b", "abs_error": 3.0}]
         evidence = {"abs_error": {"count": 2, "quantiles": {"p50": 2.0, "p90": 2.8, "p99": 2.98, "max": 3.0},
                                   "largest": largest}}
         result = _one(_report(tmp_path, [_regression(evidence, rmse=5 ** 0.5, mae=2.0)],
                               [{"metric_id": "mae", "relation_gap": 0.1}]), "metric_relation")
-        assert "would be 0 instead" in result["cause"]
+        assert result["cause"] is None and "would be 0 of" in result["evidence"]
+
+    @pytest.mark.parametrize("count", [60, 80])
+    def test_normally_distributed_errors_give_no_cause(self, tmp_path: Path, count: int) -> None:
+        normal = statistics.NormalDist()
+        errors = [10 * normal.inv_cdf(0.5 + 0.5 * (i + 0.5) / count) for i in range(count)]
+        rmse, mae = math.sqrt(statistics.fmean(e * e for e in errors)), statistics.fmean(errors)
+        largest = [{"sample": f"s{i}", "abs_error": e} for i, e in enumerate(sorted(errors, reverse=True)[:20])]
+        quantiles = {"p50": errors[count // 2], "p90": errors[int(0.9 * count)], "p99": errors[-2], "max": errors[-1]}
+        evidence = {"abs_error": {"count": count, "quantiles": quantiles, "largest": largest}}
+        result = _one(_report(tmp_path, [_regression(evidence, rmse=rmse, mae=mae)], ERROR_GAP), "metric_relation")
+        assert result["status"] == "observed" and result["cause"] is None
+        assert "normally distributed errors would leave" in result["evidence"]
 
     def test_every_sample_listed_with_a_different_rmse_disagrees(self, tmp_path: Path) -> None:
         largest = [{"sample": "a", "abs_error": 1.0}, {"sample": "b", "abs_error": 3.0}]

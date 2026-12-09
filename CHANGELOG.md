@@ -4,7 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- The regression cause for `metric_relation` (a few samples with large errors) now also needs RMSE − MAE without the listed largest errors to be below what removing the same share of samples from normally distributed errors would leave. Before, removing them only had to close half the gap, which the largest fifth of any normal error distribution does, so listing up to 20 errors on fewer than about 95 samples could give the cause for errors no heavier-tailed than normal. The evidence states the normal value when it rules the cause out.
+
 ### Added
+
+- Real cases (section 5): a linear regression on scikit-learn's diabetes data, whose errors are spread no wider than normal. With its 10 largest errors the report gives no cause, as before; with 19 or 20 it gave one, and now gives none. The Auto MPG cause is unchanged.
 
 - Real cases (`docs/validation/real-cases.md`, section 6): the official COCO 2017 train annotations with the val annotations. The report finds the two zero-height train boxes as `invalid_box`, its other counts equal an independent count, and `category_mismatch` and `class_absent` appear when a val category is renamed or a class's val annotations are removed. 14.6 s and 2.8 GB on an Apple M3 without image files.
 - Real cases (section 6): the 5,000 COCO val2017 images. The whole report took 1.6–1.9 s and 200 MB from the file cache, and 20 val images copied into a train split are reported as `exact_duplicate` 20, matching an independent sha256 of every file. A test shows a copy differing by one byte is not a duplicate.

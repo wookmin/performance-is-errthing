@@ -219,6 +219,19 @@ def _without_largest(count: int, rmse: float, mae: float, largest: list[dict[str
     return None if rest_mae > rest_rmse * (1 + RELATIVE_TOLERANCE) else rest_rmse - rest_mae
 
 
+def _normal_rest_share(share: float) -> float:
+    """The fraction of RMSE − MAE left when the largest `share` of normally distributed errors is removed."""
+    if share <= 0:
+        return 1.0
+    if share >= 1:
+        return 0.0
+    cut = statistics.NormalDist().inv_cdf(1 - share / 2)
+    density = math.exp(-cut * cut / 2) / math.sqrt(2 * math.pi)
+    mean = 2 * (1 / math.sqrt(2 * math.pi) - density) / (1 - share)
+    mean_square = (1 - share - 2 * cut * density) / (1 - share)
+    return (math.sqrt(mean_square) - mean) / (1 - math.sqrt(2 / math.pi))
+
+
 def _tier_bounds(count: int, quantiles: dict[str, float], power: int) -> tuple[float, float]:
     """Bounds on the sum of the errors raised to power that the quantiles allow. At least floor(share × count)
     samples (one, for max) lie at or above each quantile, and at least floor((1 − share) × count) at or below it."""
@@ -265,6 +278,10 @@ def _error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> tuple[str
         return text + (f"; without the {len(largest)} largest errors, RMSE − MAE would still be {_short(rest_gap)} "
                        f"of {_short(gap)}, so they do not explain the gap"), None
     text += f"; without the {len(largest)} largest errors, RMSE − MAE would be {_short(rest_gap)}"
+    normal_gap = gap * _normal_rest_share(len(largest) / count)
+    if rest_gap >= normal_gap:
+        return text + (f" of {_short(gap)}, but normally distributed errors would leave {_short(normal_gap)} after "
+                       "removing the same share, so they do not explain the gap"), None
     return text, (f"a few samples have large errors: the {len(largest)} largest errors "
                   f"({_pct(len(largest) / count)} of samples) make up {_pct(share)} of the squared error, and without "
                   f"them RMSE − MAE would be {_short(rest_gap)} instead of {_short(gap)}")

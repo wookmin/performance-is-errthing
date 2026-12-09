@@ -309,6 +309,57 @@ class TestRegressionEvidence:
         assert self._relation(tmp_path, gap=1.0)["status"] == "not_observed"
 
 
+    def test_the_twenty_largest_errors_still_explain_the_gap(self, tmp_path: Path) -> None:
+        largest = [{"sample": str(i), "abs_error": e} for i, e in enumerate(sorted(self._errors(), reverse=True)[:20])]
+        result = self._relation(tmp_path, {**self._evidence(), "largest": largest})
+        assert result["status"] == "observed" and "the 20 largest errors" in result["cause"]
+
+
+class TestRegressionWithSpreadErrors:
+    """A linear regression on scikit-learn's diabetes data, whose errors are no heavier-tailed than normal
+    (docs/validation/real-cases.md, section 5)."""
+
+    CASE = CASES / "regression_diabetes"
+
+    def _errors(self) -> list[tuple[str, float]]:
+        rows = csv.DictReader((self.CASE / "holdout.csv").open())
+        return sorted(((r["row_id"], abs(float(r["target"]) - float(r["prediction"]))) for r in rows),
+                      key=lambda item: -item[1])
+
+    def _relation(self, tmp_path: Path, listed: int | None = None) -> dict:
+        content = json.loads((self.CASE / "evaluations.json").read_text())
+        if listed is not None:
+            content["evaluations"][0]["evidence"]["abs_error"]["largest"] = [
+                {"sample": s, "abs_error": e} for s, e in self._errors()[:listed]]
+        (tmp_path / "holdout.csv").touch()
+        (tmp_path / "evaluations.json").write_text(json.dumps(content))
+        report = inspect_project(tmp_path, runner=FakeRunner({}), reader=lambda _: None, now=lambda: NOW,
+                                 sleep=lambda _: None, system="Linux")
+        assert schema_errors("report.schema.json", report) == []
+        return next(d for d in report["evaluations"]["diagnostics"] if d["rule"] == "metric_relation")
+
+    def test_recorded_metrics_match_the_holdout_rows(self) -> None:
+        errors = [e for _, e in self._errors()]
+        metrics = {m["metric_id"]: m["raw_value"] for m in
+                   json.loads((self.CASE / "evaluations.json").read_text())["evaluations"][0]["metrics"]}
+        assert len(errors) == 88
+        assert math.sqrt(statistics.fmean(e * e for e in errors)) == pytest.approx(metrics["rmse"])
+        assert statistics.fmean(errors) == pytest.approx(metrics["mae"])
+
+    def test_the_ten_largest_errors_leave_most_of_the_gap(self, tmp_path: Path) -> None:
+        rest = [e for _, e in self._errors()[10:]]
+        without = math.sqrt(statistics.fmean(e * e for e in rest)) - statistics.fmean(rest)
+        result = self._relation(tmp_path)
+        assert result["status"] == "observed" and result["cause"] is None
+        assert f"would still be {without:.2f} of 9.88" in result["evidence"]
+
+    @pytest.mark.parametrize("listed", [19, 20])
+    def test_more_listed_errors_are_compared_with_normal_errors(self, tmp_path: Path, listed: int) -> None:
+        result = self._relation(tmp_path, listed)
+        assert result["status"] == "observed" and result["cause"] is None
+        assert "normally distributed errors would leave" in result["evidence"]
+
+
 class TestCocoAnnotations:
     """40 images of the official COCO 2017 val annotations, and the two train2017 images with zero-height boxes
     (docs/validation/real-cases.md, section 6)."""

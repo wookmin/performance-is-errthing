@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "diagnostics": [
+    {
+      "metric_id": "mae",
+      "relation_gap": 5
+    }
+  ],
+  "evaluations": [
+    {
+      "evaluation_id": "diabetes-ols-all",
+      "model": {
+        "id": "ols-all-features",
+        "version": null,
+        "checkpoint": null
+      },
+      "task": "regression",
+      "evaluated_at": "2026-12-09T12:50:52+00:00",
+      "split": "test",
+      "dataset": {
+        "id": "sklearn-diabetes",
+        "split_hash": "sha256:c6164afef830770b73a1623adb62dc60373a8eb5a762dcbad7ffa9684717c99d",
+        "subset": null
+      },
+      "training_run": null,
+      "step": null,
+      "evaluator": {
+        "package": "numpy",
+        "version": "2.3.5"
+      },
+      "conditions": {
+        "target": "disease_progression"
+      },
+      "metrics": [
+        {
+          "metric_id": "rmse",
+          "raw_value": 53.26005037113253
+        },
+        {
+          "metric_id": "mae",
+          "raw_value": 43.383492324450074
+        }
+      ],
+      "source": {
+        "kind": "FILE",
+        "path": "holdout.csv",
+        "method": "OLS on all 10 features, seed-0 shuffle, 20% held out"
+      },
+      "evidence": {
+        "abs_error": {
+          "count": 88,
+          "quantiles": {
+            "p50": 38.676558347150156,
+            "p90": 92.43352247702222,
+            "p99": 123.41112874636262,
+            "max": 130.82097548563712
+          },
+          "largest": [
+            {
+              "sample": "205",
+              "abs_error": 130.82097548563712
+            },
+            {
+              "sample": "380",
+              "abs_error": 122.30391026808027
+            },
+            {
+              "sample": "328",
+              "abs_error": 113.81984196092884
+            },
+            {
+              "sample": "387",
+              "abs_error": 108.31747232824259
+            },
+            {
+              "sample": "364",
+              "abs_error": 100.83719191495345
+            },
+            {
+              "sample": "232",
+              "abs_error": 100.44289773901289
+            },
+            {
+              "sample": "222",
+              "abs_error": 99.90210853352588
+            },
+            {
+              "sample": "27",
+              "abs_error": 95.78530179430675
+            },
+            {
+              "sample": "338",
+              "abs_error": 93.06085164708969
+            },
+            {
+              "sample": "252",
+              "abs_error": 92.16466711842187
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
