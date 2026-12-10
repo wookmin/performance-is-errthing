@@ -16,7 +16,7 @@ Validation of the diagnostic rules, the leakage and comparison checks, and the s
 | scikit-learn diabetes regression | Linear regression of disease progression on all 10 features, 88 held-out rows | 1 | The diabetes data bundled with scikit-learn 1.7.2 (Efron et al. 2004); held-out rows and predictions in fixtures |
 | VOC 200 images, overfitting attempts | yolo11n on the same 200 images, otherwise as `default`: from scratch (`yolo11n.yaml`, seed 0); pretrained with SGD `lr0=0.001` (seed 0) and `lr0=0.0003` (seeds 0 and 1) | 100 each; every 10th checkpoint of the `lr0=0.0003` runs also evaluated on train | Local runs; logs in fixtures |
 | VOC 200 and 1,002 images, overfitting validation | yolo11n pretrained, SGD `lr0=0.0003`: 200 images with Ultralytics' default augmentation; 1,002 images (the 20% scaling split) with augmentation off or default; seeds 0 and 1 | 100 each; every 10th checkpoint after a lasting decline also evaluated on train | Local runs; logs in fixtures |
-| VOC 200 images, larger model | yolo11s pretrained, otherwise as the `lr0=0.0003` overfitting attempt, seeds 0 and 1 | 100 each; every 10th checkpoint after the best also evaluated on train | Local runs; logs in fixtures |
+| VOC 200 images, larger model | yolo11s pretrained, otherwise as the `lr0=0.0003` overfitting attempt (augmentation off) or the 200-image validation run (default augmentation), seeds 0 and 1 each | 100 each; every 10th checkpoint after the best also evaluated on train | Local runs; logs in fixtures |
 | VOC crop classifier | yolo11n-cls from scratch on 13,358 VOC box crops in 20 classes (person 36% of train), 60 epochs | 7 checkpoints on train and val, with confusion matrices | Local run; evaluation records in fixtures |
 
 No case was built to pass or fail a rule. The VOC 200-image runs and the crop classifier were set up for this validation, because no public log trains far past its best or evaluates on the train split: few images, no augmentation, and many epochs, with outcomes not known in advance and nothing tuned to the rules' thresholds. Expected results come from an independent implementation of each rule's definition (in `tests/real_cases.py`, with no code shared with the tool) or from what is known about the case, such as the 5 injected duplicates.
@@ -215,6 +215,15 @@ Four recovery episodes from two configurations raised no false alarm, and the ca
 
 Both runs behave as expected. The rule fires at every cut from its first firing to the end, 18 and 10 epochs after the best. Seed 1 is a lasting decline that misses criterion 3 because of one checkpoint dip, while train-split mAP50-95 still rose 7.9pp after the best. Neither run has a recovery episode, so this round tests firing on a larger model, not false alarms.
 
+A second design, also fixed before training, ran the 200-image validation configuration (default augmentation) with yolo11s, because on yolo11n it gave recovery episodes. A firing inside an episode is a false alarm; if neither seed gave an episode, false alarms would be reported as still untested and no other configuration tried.
+
+| Run | Best val mAP50-95 | Last | Recovery episodes (best → regained) | Lasting decline | `overfitting_suspected`: false alarms / first firing / at the end | `below_best_epoch` |
+|---|---|---|---|---|---|---|
+| yolo11s, augmented, seed 0 | 59.02% at epoch 32 | 56.45% | — | Yes | — / 51 / yes | Yes |
+| yolo11s, augmented, seed 1 | 59.97% at epoch 52 | 57.24% | 30 → 43 | Yes | 0 / 62 / yes | Yes |
+
+The one recovery episode raised no false alarm, and both lasting declines are flagged at the end. One episode is thin evidence. As with yolo11n, train-split mAP50-95 rose after the best (81.3% → 85.3% and 84.2% → 86.0%) until mosaic closed for the last 10 epochs, then fell about 2pp, so neither decline meets criterion 3, yet the rule fires on both.
+
 ## Partial IoU evidence from real logs
 
 Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a record with the last evaluation's `box_map50` and `box_map50_95` and `ap_by_iou` of AP50 and AP75 gives an observed `metric_relation` (relation gap 10pp) with a cause. The evidence agrees with the recorded metrics, and the fall is reported as lying between IoU 0.50 and 0.75 with no AP given in between, without claiming where. With AP50 taken from another run (RTMDet-l for RTMDet-s), the evidence does not match and no cause is given.
@@ -231,7 +240,7 @@ Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a re
 
 ## What this does not show
 
-- **Overfitting after a mid-training peak, beyond VOC and yolo11n.** Section 7 has 9 runs whose best epoch is after epoch 10, 4 recovery episodes, and 8 lasting declines, all on VOC with one learning rate; 7 use yolo11n and 2 yolo11s, and the recovery episodes are all from yolo11n. Only 4 of the lasting declines also meet criterion 3 (train accuracy still rising). The rule reads losses, not train-split accuracy, so it cannot tell overfitting from other late declines, and it does not fire when the best epoch is within the first 10.
+- **Overfitting after a mid-training peak, beyond VOC and yolo11n.** Section 7 has 11 runs whose best epoch is after epoch 10, 5 recovery episodes, and 10 lasting declines, all on VOC with one learning rate; 7 use yolo11n and 4 yolo11s, and only 1 recovery episode is from yolo11s. Only 4 of the lasting declines also meet criterion 3 (train accuracy still rising). The rule reads losses, not train-split accuracy, so it cannot tell overfitting from other late declines, and it does not fire when the best epoch is within the first 10.
 - **That the convergence rules can tell a stall from slow improvement.** See section 2. On stalled runs, the default delta calls about one in three windows still improving. A converged verdict says only that the metric did not improve by delta in the window under the schedule so far.
 - **`metric_relation` for regression beyond two cases.** Section 5 has two linear regressions, one whose largest errors cause the gap and one whose errors are spread no wider than normal, both with unitless targets in the record (no unit was declared). The normal comparison is a reference, not a test: errors with a tail slightly heavier than normal can still get the cause, and on small samples the comparison varies with the samples drawn.
 - **Classification with Ultralytics.** The crop classifier was read only through `evaluations.json`. The report's convergence check and training bar support detection results only.

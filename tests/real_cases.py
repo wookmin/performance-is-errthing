@@ -81,8 +81,6 @@ OVERFIT_GROUPS = {
 # Runs trained after the candidate was frozen, to validate it (section 7): data size and augmentation vary.
 OVERFIT_VALIDATION = [f"diag/{config}_s{seed}" for config in ("n200_lowlr3e4_aug", "p20_lowlr3e4_noaug",
                                                                "p20_lowlr3e4_aug") for seed in (0, 1)]
-# The same 200 images and schedule as the mid-training peak runs, with yolo11s instead of yolo11n (section 7).
-OVERFIT_LARGER_MODEL = ["diag/n200_lowlr3e4_11s_s0", "diag/n200_lowlr3e4_11s_s1"]
 
 
 def _loss(row: dict[str, str], split: str) -> float:

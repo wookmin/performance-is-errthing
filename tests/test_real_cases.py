@@ -493,14 +493,18 @@ class TestOverfittingAfterAMidTrainingPeak:
     def test_validation_runs_hold_four_recovery_episodes(self) -> None:
         assert [len(recovery_episodes(n)) for n in OVERFIT_VALIDATION] == [2, 0, 0, 0, 1, 1]
 
-    @pytest.mark.parametrize("name, best, last, first", [("diag/n200_lowlr3e4_11s_s0", 16, "ended at 58.5%", 34),
-                                                         ("diag/n200_lowlr3e4_11s_s1", 20, "ended at 58.4%", 30)])
-    def test_a_larger_model_is_flagged_from_its_first_firing_to_the_end(self, name: str, best: int, last: str,
-                                                                        first: int) -> None:
+    @pytest.mark.parametrize("name, best, last, first, episodes", [
+        ("diag/n200_lowlr3e4_11s_s0", 16, "ended at 58.5%", 34, []),
+        ("diag/n200_lowlr3e4_11s_s1", 20, "ended at 58.4%", 30, []),
+        ("diag/n200_lowlr3e4_aug_11s_s0", 32, "ended at 56.5%", 51, []),
+        ("diag/n200_lowlr3e4_aug_11s_s1", 52, "ended at 57.2%", 62, [(30, 43)]),
+    ])
+    def test_a_larger_model_is_flagged_from_its_first_firing_to_the_end(
+            self, name: str, best: int, last: str, first: int, episodes: list[tuple[int, int]]) -> None:
         rows = read_results_csv(CASES / f"{name}.csv")
         firings = overfitting_firings(name, overfitting_candidate)
         assert self._report(name) == firings.fired_at == tuple(range(first, len(rows) + 1))
-        assert firings.false_alarms == () and recovery_episodes(name) == []
+        assert firings.false_alarms == () and recovery_episodes(name) == episodes
         convergence = convergence_metric(rows, "box_map50_95", CONVERGENCE_DEFAULTS, "")
         observations = {o["id"]: o for o in _training_observations({"training_convergence": convergence})}
         assert f"at epoch {best}" in observations["below_best_epoch"]["fact"]
