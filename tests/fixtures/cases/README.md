@@ -24,6 +24,10 @@ The two logs in `../frameworks/` are also real and are used by the adapter tests
 
 The `results.csv` of the ten runs measured for PRD §12.2: PASCAL VOC2007 trainval, 20 / 40 / 60 / 80 / 100% of 5,011 training images, a fixed 1,000-image validation split, seeds 0 and 1, yolo11n pretrained, 30 epochs, imgsz 320, batch 16, Ultralytics 8.4.226, Apple M3 (MPS). `p20_s0.csv` is `runs/scale/p20_s0/results.csv`, and so on. Only the logs are kept; no images.
 
+## VOC scaling with yolo11s (`voc_11s/`)
+
+`p{20,40,60,80,100}_s{0,1}.csv`: `results.csv` of the VOC scaling runs (`voc/`) repeated with yolo11s pretrained (`yolo11s.pt`, Ultralytics assets v8.3.0) in place of yolo11n, all other arguments unchanged: the same nested VOC2007 subsets (1,002 to 5,011 images) and 1,000-image val split, imgsz 320, batch 16, 30 epochs, seeds 0 and 1. Made on 2026-12-10 with Ultralytics 8.4.226 on an Apple M3 (MPS), for `docs/validation/real-cases.md` section 8.
+
 ## Runs that end below their best (`diag/`)
 
 Local runs made on 2026-12-09 with Ultralytics 8.4.226 on an Apple M3 (MPS), for `docs/validation/real-cases.md` section 4. Only logs and evaluation records are kept; no images or checkpoints.

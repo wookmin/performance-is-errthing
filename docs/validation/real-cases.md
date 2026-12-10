@@ -1,6 +1,6 @@
 # Diagnostic rules on real cases
 
-Validation of the diagnostic rules, the leakage and comparison checks, and the saturation estimate on real training runs (PRD §12.6). Run on 2026-12-08, with sections 4–7 and the runs they add on 2026-12-09, against the code at this commit. `tests/test_real_cases.py` keeps the results below from changing unnoticed, and `python3 tests/real_cases.py` prints the two tables in "Checked against later evaluations".
+Validation of the diagnostic rules, the leakage and comparison checks, and the saturation estimate on real training runs (PRD §12.6). Run on 2026-12-08, with sections 4–7 and the runs they add on 2026-12-09 and 2026-12-10, and section 8 on 2026-12-10, against the code at this commit. `tests/test_real_cases.py` keeps the results below from changing unnoticed, and `python3 tests/real_cases.py` prints the two tables in "Checked against later evaluations".
 
 ## Cases
 
@@ -17,6 +17,7 @@ Validation of the diagnostic rules, the leakage and comparison checks, and the s
 | VOC 200 images, overfitting attempts | yolo11n on the same 200 images, otherwise as `default`: from scratch (`yolo11n.yaml`, seed 0); pretrained with SGD `lr0=0.001` (seed 0) and `lr0=0.0003` (seeds 0 and 1) | 100 each; every 10th checkpoint of the `lr0=0.0003` runs also evaluated on train | Local runs; logs in fixtures |
 | VOC 200 and 1,002 images, overfitting validation | yolo11n pretrained, SGD `lr0=0.0003`: 200 images with Ultralytics' default augmentation; 1,002 images (the 20% scaling split) with augmentation off or default; seeds 0 and 1 | 100 each; every 10th checkpoint after a lasting decline also evaluated on train | Local runs; logs in fixtures |
 | VOC 200 images, larger model | yolo11s pretrained, otherwise as the `lr0=0.0003` overfitting attempt (augmentation off) or the 200-image validation run (default augmentation), seeds 0 and 1 each | 100 each; every 10th checkpoint after the best also evaluated on train | Local runs; logs in fixtures |
+| VOC scaling, larger model | yolo11s pretrained, otherwise as the VOC scaling runs: 5 data scales × 2 seeds | 30 epochs each | Local runs; logs in fixtures |
 | VOC crop classifier | yolo11n-cls from scratch on 13,358 VOC box crops in 20 classes (person 36% of train), 60 epochs | 7 checkpoints on train and val, with confusion matrices | Local run; evaluation records in fixtures |
 
 No case was built to pass or fail a rule. The VOC 200-image runs and the crop classifier were set up for this validation, because no public log trains far past its best or evaluates on the train split: few images, no augmentation, and many epochs, with outcomes not known in advance and nothing tuned to the rules' thresholds. Expected results come from an independent implementation of each rule's definition (in `tests/real_cases.py`, with no code shared with the tool) or from what is known about the case, such as the 5 injected duplicates.
@@ -29,6 +30,7 @@ No case was built to pass or fail a rule. The VOC 200-image runs and the crop cl
 | `performance_degradation` (tolerance 0.5pp) and `still_improving` (window 10 evaluations, delta 0.2pp) on the full log | 9 zoo logs | 18 of 18 verdicts |
 | `training_convergence` (PRD §6.6 defaults) | 10 VOC runs | 10 of 10 verdicts, all `NOT_MET` |
 | Saturation holdout (largest scale held out) | VOC, 10 runs | Predicted 52.71%, measured 52.36% (+0.35pp), inside the 90% interval; A∞ 54.8% (52.8–59.9%). Same as PRD §12.2 |
+| Saturation holdout, yolo11s | VOC, 10 runs | No estimate: `unstable_fit` (seed 0 alone: `non_monotonic_scaling`), because the smallest scale peaks at epoch 1 (section 8) |
 
 ## 2. Checked against later evaluations
 
@@ -224,6 +226,20 @@ A second design, also fixed before training, ran the 200-image validation config
 
 The one recovery episode raised no false alarm, and both lasting declines are flagged at the end. One episode is thin evidence. As with yolo11n, train-split mAP50-95 rose after the best (81.3% → 85.3% and 84.2% → 86.0%) until mosaic closed for the last 10 epochs, then fell about 2pp, so neither decline meets criterion 3, yet the rule fires on both.
 
+## 8. Saturation on a second model
+
+The saturation estimate was checked on yolo11n only. Before training, a design fixed one more set of runs: the VOC scaling runs with yolo11s in place of yolo11n (5 scales × 2 seeds, 30 epochs, the same val split), and the expectation that the measured mean at 5,011 images lies inside the 90% prediction interval of the fit without that scale. An `UNKNOWN` result was to be reported as the outcome, with no run retrained or dropped and the estimate unchanged.
+
+| Images | yolo11s, best val mAP50-95 (epoch), seed 0 / seed 1 | yolo11n, seed 0 / seed 1 |
+|---|---|---|
+| 1,002 | 54.12% (1) / 51.89% (1) | 44.74% (26) / 46.16% (28) |
+| 2,004 | 52.42% (28) / 52.80% (30) | 49.41% (29) / 50.03% (30) |
+| 3,007 | 54.39% (30) / 55.89% (30) | 50.68% (30) / 51.36% (30) |
+| 4,009 | 55.82% (30) / 56.16% (30) | 52.26% (30) / 52.23% (28) |
+| 5,011 | 56.69% (30) / 57.18% (29) | 52.33% (30) / 52.39% (30) |
+
+The estimate gives none. With both seeds it is `UNKNOWN` (`unstable_fit`): accuracy does not follow a saturating power law. The decline check does not stop it, because twice the seed spread at 1,002 images (2.2pp) is above the 0.5pp default tolerance. With seed 0 alone it is `UNKNOWN` (`non_monotonic_scaling`), the 2,004-image mean 1.7pp below the 1,002-image one. At 1,002 images both yolo11s runs score highest at epoch 1 and then fall to 49.34% and 47.78%: COCO-pretrained yolo11s already detects the VOC classes, and 30 epochs on 1,002 images move it away from that start. So the smallest scale's value measures the pretrained start, not what those images teach. The holdout could not be checked on yolo11s. The estimate declined instead of giving a curve, but its reason does not name the epoch-1 peaks; the per-run best epochs are in its details.
+
 ## Partial IoU evidence from real logs
 
 Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a record with the last evaluation's `box_map50` and `box_map50_95` and `ap_by_iou` of AP50 and AP75 gives an observed `metric_relation` (relation gap 10pp) with a cause. The evidence agrees with the recorded metrics, and the fall is reported as lying between IoU 0.50 and 0.75 with no AP given in between, without claiming where. With AP50 taken from another run (RTMDet-l for RTMDet-s), the evidence does not match and no cause is given.
@@ -245,6 +261,6 @@ Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a re
 - **`metric_relation` for regression beyond two cases.** Section 5 has two linear regressions, one whose largest errors cause the gap and one whose errors are spread no wider than normal, both with unitless targets in the record (no unit was declared). The normal comparison is a reference, not a test: errors with a tail slightly heavier than normal can still get the cause, and on small samples the comparison varies with the samples drawn.
 - **Classification with Ultralytics.** The crop classifier was read only through `evaluations.json`. The report's convergence check and training bar support detection results only.
 - **COCO with all its images.** Section 6 hashes the 5,000 val images, from the file cache, and finds duplicates copied between splits of val images. The 118,287 train images (about 18 GB) were not read, time from a cold disk was not measured, and no duplicate between the official train and val splits was looked for. Only byte-identical files count as duplicates. `category_mismatch` and `class_absent` were shown on the official files with one category renamed or removed, not on a dataset where the mismatch occurred naturally.
-- **Saturation.** Checked on one dataset and one model: VOC2007 with yolo11n, holding out one scale. Its accuracy on other data is unknown.
+- **Saturation.** The holdout is checked on one dataset and one model: VOC2007 with yolo11n, holding out one scale. On yolo11s the same runs gave no estimate (section 8), so its accuracy on other models and data is unknown.
 - **Comparison across frameworks.** Detectron2 and MMDetection both compute box AP with pycocotools, but their logs name different evaluator packages, so their values are `NOT_COMPARABLE`. This refuses a comparison that may be valid; it never shows a gap that is not.
 - **Run-to-run noise.** The two VOC seeds differ by up to 1.4pp at the same data scale (20%: 44.7% vs 46.2%). A degradation tolerance or a baseline gap smaller than that can come from the seed alone.

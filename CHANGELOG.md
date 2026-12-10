@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Real cases (section 8): the saturation estimate on the VOC scaling runs with yolo11s, expectations fixed before training. It gives no estimate (`unstable_fit`; seed 0 alone `non_monotonic_scaling`): at 1,002 images both seeds score highest at epoch 1, the COCO-pretrained start, so the holdout could not be checked. A test now also keeps the yolo11n holdout of PRD §12.2 (predicted 52.71%, measured 52.36%).
 - Real cases (section 7): the overfitting rules on yolo11s, two seeds with expectations fixed before training. `overfitting_suspected` fires from epochs 34 and 30 to the end and `below_best_epoch` is raised in both; one seed meets all three positive-case criteria, the other misses criterion 3 by one checkpoint dip. Two more yolo11s seeds with default augmentation: both are lasting declines flagged at the end (first at epochs 51 and 62), and the one recovery episode (best at epoch 30, regained at 43) raised no false alarm.
 - Real cases (section 5): a linear regression on scikit-learn's diabetes data, whose errors are spread no wider than normal. With its 10 largest errors the report gives no cause, as before; with 19 or 20 it gave one, and now gives none. The Auto MPG cause is unchanged.
 

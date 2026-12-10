@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from analyze_scaling import DEFAULTS as SCALING_DEFAULTS
 from analyze_training import CONVERGENCE_DEFAULTS, convergence_metric, is_converged, read_results_csv
 from common import schema_errors
 from conftest import FakeRunner
@@ -40,6 +41,7 @@ from real_cases import (
     zoo_series,
 )
 from run_inspection import inspect_project
+from scaling_fit import ScalingRun, ScalingUnavailable, _base_details, _estimate
 
 NOW = datetime(2026, 12, 8, tzinfo=timezone.utc)
 TOLERANCE = 0.005
@@ -433,6 +435,50 @@ class TestCocoAnnotations:
         profile = self._project(tmp_path, content)
         assert [(c["check"], c["count"]) for c in profile["checks"]] == [("orphan_annotation", 1)]
         assert profile["splits"]["val"]["instances"] == len(content["annotations"]) - 1
+
+
+VOC_SCALE_IMAGES = {20: 1002, 40: 2004, 60: 3007, 80: 4009, 100: 5011}
+
+
+def _scaling(folder: str, seeds: tuple[int, ...]) -> dict:
+    """The saturation estimate on the VOC scaling runs in `folder`, with each run's best epoch as analyze_scaling reads
+    it and the image counts of the nested VOC2007 subsets (PRD §12.2)."""
+    runs = []
+    for seed in seeds:
+        for scale, images in VOC_SCALE_IMAGES.items():
+            name = f"{folder}/p{scale}_s{seed}"
+            rows = read_results_csv(CASES / f"{name}.csv")
+            values = [r["metrics/mAP50-95(B)"] for r in rows]
+            best = max(range(len(values)), key=lambda i: (values[i], -i))
+            runs.append(ScalingRun(results=name, images=images, subset=f"p{scale}", seed=seed, value=values[best],
+                                   best_epoch=best + 1, last_epoch=len(rows), split_hash="sha256:voc",
+                                   evaluator=("ultralytics", "8.4.226"), missing=(), conditions={},
+                                   converged=is_converged(rows, "box_map50_95")))
+    config = {**SCALING_DEFAULTS, "metric_id": "box_map50_95", "source": "scaling_runs.yaml"}
+    try:
+        return _estimate(config, runs).details
+    except ScalingUnavailable as unavailable:
+        return {**_base_details(config, runs), **unavailable.details, "reason_code": unavailable.code}
+
+
+class TestSaturationOnTwoModels:
+    """The holdout of PRD §12.2 on yolo11n, and the same runs with yolo11s (docs/validation/real-cases.md, section 8)."""
+
+    def test_yolo11n_predicts_the_held_out_scale(self) -> None:
+        holdout = _scaling("voc", (0, 1))["holdout"]
+        assert (holdout["predicted"], holdout["actual"], holdout["error_pp"]) == (0.527147, 0.523615, 0.3532)
+        assert holdout["coverage"] == 1.0
+
+    def test_yolo11s_peaks_at_the_first_epoch_on_the_smallest_scale(self) -> None:
+        details = _scaling("voc_11s", (0, 1))
+        assert [(p["images"], p["best_epoch"]) for p in details["points"] if p["best_epoch"] <= 10] == [(1002, 1),
+                                                                                                         (1002, 1)]
+
+    def test_yolo11s_gives_no_estimate(self) -> None:
+        assert _scaling("voc_11s", (0, 1))["reason_code"] == "unstable_fit"
+        seed0 = _scaling("voc_11s", (0,))
+        assert seed0["reason_code"] == "non_monotonic_scaling"
+        assert seed0["decline"] == {"images": 2004, "reference_images": 1002, "drop_pp": 1.7, "tolerance_pp": 0.5}
 
 
 class TestOverfittingAfterAMidTrainingPeak:
