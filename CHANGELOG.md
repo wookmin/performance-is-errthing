@@ -16,6 +16,14 @@ All notable changes to this project are documented here. The format follows [Kee
 - Real cases (`docs/validation/real-cases.md`, section 6): the official COCO 2017 train annotations with the val annotations. The report finds the two zero-height train boxes as `invalid_box`, its other counts equal an independent count, and `category_mismatch` and `class_absent` appear when a val category is renamed or a class's val annotations are removed. 14.6 s and 2.8 GB on an Apple M3 without image files.
 - Real cases (section 6): the 5,000 COCO val2017 images. The whole report took 1.6–1.9 s and 200 MB from the file cache, and 20 val images copied into a train split are reported as `exact_duplicate` 20, matching an independent sha256 of every file. A test shows a copy differing by one byte is not a duplicate.
 
+### Fixed
+
+- `overfitting_suspected` no longer follows the convergence `window` and `delta`: it always uses the 10 epochs and 0.002 it was validated with, and records both in `overfitting_evidence`. A drop of exactly `delta` no longer counts through floating-point error, and a missing loss value only blocks the flag when it falls inside one of the two compared spans.
+- The `overfitting_suspected` and `below_best_epoch` checks no longer call best.pt the metric's best epoch: best.pt follows Ultralytics' fitness, which can peak at another epoch.
+- The regression cause ("a few samples") is no longer given when the listed errors are half the samples or more; with 19 of 20 listed, the one left has no gap by construction.
+- COCO `val_split_hash` is empty when a val image file is missing, instead of a hash that would not identify the images; a missing file could otherwise raise `validation_split_changed` against a hash recorded with the images present.
+- `docs/validation/real-cases.md`, section 7: the train-split falls after mosaic closes now match the records (3.15, 3.09, and 2.95pp; the 200-image run fell at the last checkpoint, not at the one after epoch 91).
+
 ## [0.13.0] - 2026-12-09
 
 ### Changed

@@ -216,15 +216,17 @@ def _split_checks(splits: list[_SplitData], issues: _Issues) -> None:
                 issues.add("class_absent", f"{name}: {split.name}")
 
 
-def _val_hash(split: _SplitData, cache: dict[Path, str]) -> str:
-    def digest(image_id: int) -> str:
-        path = split.files.get(image_id)
-        if path is None:
-            return "-"
+def _val_hash(split: _SplitData, cache: dict[Path, str]) -> str | None:
+    """The evaluation-set digest, or None when an image file is missing and the set's content is therefore unknown."""
+    if any(image_id not in split.files for _, image_id, _ in split.hash_entries):
+        return None
+
+    def digest(path: Path) -> str:
         if path not in cache:
             cache[path] = sha256_file(path)
         return cache[path]
-    return sha256_lines(sorted(f"{name}\t{digest(image_id)}\t{boxes}" for name, image_id, boxes in split.hash_entries))
+    return sha256_lines(sorted(f"{name}\t{digest(split.files[image_id])}\t{boxes}"
+                               for name, image_id, boxes in split.hash_entries))
 
 
 def _profile(splits: list[_SplitData], checks: list[dict[str, Any]], val_hash: str | None) -> dict[str, Any]:

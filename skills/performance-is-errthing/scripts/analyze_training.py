@@ -239,22 +239,32 @@ def _val_loss_min_epoch(rows: list[Row]) -> int | None:
     return _epoch(rows[minimum], minimum)
 
 
-def _overfitting(rows: list[Row], values: list[float], best: int, window: int,
-                 delta: float) -> tuple[bool, dict[str, Any] | None]:
-    """Compare the last `window` epochs with the `window` epochs centred on the best one (PRD §6.6)."""
+# The window and delta the overfitting rule was validated with (docs/validation/real-cases.md, section 7). They do not
+# follow the convergence settings.
+OVERFIT_WINDOW, OVERFIT_DELTA = 10, 0.002
+
+
+def _overfitting(rows: list[Row], values: list[float], best: int) -> tuple[bool, dict[str, Any] | None]:
+    """Compare the last OVERFIT_WINDOW epochs with the OVERFIT_WINDOW epochs centred on the best one (PRD §6.6)."""
+    window, delta = OVERFIT_WINDOW, OVERFIT_DELTA
     if best + 1 <= window or len(values) - 1 - best < window:
-        return False, None
-    val_loss, train_loss = _losses(rows, VAL_LOSS_COLUMNS), _losses(rows, TRAIN_LOSS_COLUMNS)
-    if val_loss is None or train_loss is None:
         return False, None
     peak = slice(max(0, best - window // 2), best + window // 2)
     recent = slice(len(values) - window, len(values))
 
-    def medians(series: list[float]) -> dict[str, float]:
-        return {"peak": round(statistics.median(series[peak]), 6), "recent": round(statistics.median(series[recent]), 6)}
+    def medians(peak_series: list[float] | None, recent_series: list[float] | None) -> dict[str, float] | None:
+        if peak_series is None or recent_series is None:
+            return None
+        return {"peak": round(statistics.median(peak_series), 6), "recent": round(statistics.median(recent_series), 6)}
 
-    accuracy, val, train = medians(values), medians(val_loss), medians(train_loss)
+    val = medians(_losses(rows[peak], VAL_LOSS_COLUMNS), _losses(rows[recent], VAL_LOSS_COLUMNS))
+    train = medians(_losses(rows[peak], TRAIN_LOSS_COLUMNS), _losses(rows[recent], TRAIN_LOSS_COLUMNS))
+    accuracy = medians(values[peak], values[recent])
+    if val is None or train is None or accuracy is None:
+        return False, None
     evidence = {
+        "window": window,
+        "delta": delta,
         "best_epoch": _epoch(rows[best], best),
         "peak_epochs": [_epoch(rows[peak.start], peak.start), _epoch(rows[peak.stop - 1], peak.stop - 1)],
         "recent_epochs": [_epoch(rows[recent.start], recent.start), _epoch(rows[-1], len(rows) - 1)],
@@ -262,7 +272,7 @@ def _overfitting(rows: list[Row], values: list[float], best: int, window: int,
         "val_loss": val,
         "train_loss": train,
     }
-    suspected = (accuracy["peak"] - accuracy["recent"] > delta
+    suspected = (round(accuracy["peak"] - accuracy["recent"], 6) > delta
                  and val["recent"] > val["peak"]
                  and train["recent"] < train["peak"])
     return suspected, evidence
@@ -292,7 +302,7 @@ def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], so
     improvement = max(tail) - max(values[:-window])
     rise = _window_rise(tail)
     best = max(range(len(values)), key=lambda i: (values[i], -i))
-    overfitting, overfitting_evidence = _overfitting(rows, values, best, window, delta)
+    overfitting, overfitting_evidence = _overfitting(rows, values, best)
     conditions = {
         "metric_id": primary,
         "window": window,

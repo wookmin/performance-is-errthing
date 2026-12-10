@@ -79,6 +79,10 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
     return observations
 
 
+BEST_PT_NOTE = ("best.pt holds the epoch with the best Ultralytics fitness, which can differ from epoch {} of this "
+                "metric")
+
+
 def _overfitting_observation(conditions: dict[str, Any]) -> dict[str, Any]:
     evidence = conditions["overfitting_evidence"]
     peak, recent = evidence["peak_epochs"], evidence["recent_epochs"]
@@ -86,13 +90,13 @@ def _overfitting_observation(conditions: dict[str, Any]) -> dict[str, Any]:
     fact = (f"Over epochs {recent[0]}–{recent[1]}, the median {conditions['metric_id']} was "
             f"{accuracy['recent'] * 100:.1f}%, {pp(accuracy['peak'] - accuracy['recent'])} below its median of "
             f"{accuracy['peak'] * 100:.1f}% over epochs {peak[0]}–{peak[1]} around the best epoch "
-            f"{evidence['best_epoch']} (threshold {pp(conditions['delta'])}); between the two spans the median "
+            f"{evidence['best_epoch']} (threshold {pp(evidence['delta'])}); between the two spans the median "
             f"validation loss rose from {val['peak']:.3f} to {val['recent']:.3f} and the median training loss fell "
             f"from {train['peak']:.3f} to {train['recent']:.3f}.")
     return observation(
         "overfitting_suspected", "WARNING", fact,
         ["overfitting to the training set"],
-        f"evaluate best.pt (epoch {evidence['best_epoch']}) and last.pt on the training and validation splits: "
+        f"evaluate best.pt and last.pt on the training and validation splits ({BEST_PT_NOTE.format(evidence['best_epoch'])}): "
         "overfitting shows as training accuracy still rising while validation accuracy falls; then try stronger "
         "augmentation, more data, or keeping best.pt",
         ["training_convergence"],
@@ -120,7 +124,8 @@ def _below_best_epoch(conditions: dict[str, Any], state: str) -> dict[str, Any]:
         causes.append("the learning-rate schedule or another training setting changed late in training")
     return observation(
         "below_best_epoch", "WARNING", fact, causes,
-        f"evaluate best.pt (epoch {best_epoch}) and last.pt on the same validation split and keep the better one; "
+        f"evaluate best.pt and last.pt on the same validation split and keep the better one "
+        f"({BEST_PT_NOTE.format(best_epoch)}); "
         "compare the training and validation losses over the epochs",
         ["training_convergence"],
     )

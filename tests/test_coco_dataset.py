@@ -110,6 +110,12 @@ class TestProfile:
         changed_box = _report(root)["data_profile"]["val_split_hash"]
         assert len({original, changed_bytes, changed_box}) == 3
 
+    @pytest.mark.parametrize("skip", [("d.jpg", "e.jpg"), ("d.jpg",)])
+    def test_no_val_split_hash_when_val_images_are_missing(self, tmp_path: Path, skip: tuple[str, ...]) -> None:
+        report = _report(_project(tmp_path, skip_files=skip))
+        assert report["data_profile"]["val_split_hash"] is None
+        assert "missing_image_file" in _checks(report)
+
     def test_test_split_without_annotations_is_accepted(self, tmp_path: Path) -> None:
         splits = _default() | {"test": {"images": [_image(1, "t.jpg")], "categories": CATEGORIES}}
         profile = _report(_project(tmp_path, splits))["data_profile"]

@@ -212,7 +212,17 @@ class TestRegression:
                                   "largest": largest}}
         result = _one(_report(tmp_path, [_regression(evidence, rmse=5 ** 0.5, mae=2.0)],
                               [{"metric_id": "mae", "relation_gap": 0.1}]), "metric_relation")
-        assert result["cause"] is None and "would be 0 of" in result["evidence"]
+        assert result["cause"] is None and "are 100.0% of samples, not a few" in result["evidence"]
+
+    def test_half_the_samples_or_more_listed_are_not_a_few_samples(self, tmp_path: Path) -> None:
+        errors = [1.0] * 19 + [50.0]
+        rmse, mae = math.sqrt(statistics.fmean(e * e for e in errors)), statistics.fmean(errors)
+        largest = [{"sample": f"s{i}", "abs_error": e} for i, e in enumerate(sorted(errors, reverse=True)[:19])]
+        quantiles = {"p50": 1.0, "p90": 1.0, "p99": 46.08, "max": 50.0}
+        evidence = {"abs_error": {"count": 20, "quantiles": quantiles, "largest": largest}}
+        result = _one(_report(tmp_path, [_regression(evidence, rmse=rmse, mae=mae)], ERROR_GAP), "metric_relation")
+        assert result["status"] == "observed" and result["cause"] is None
+        assert "the 19 largest errors are 95.0% of samples, not a few" in result["evidence"]
 
     @pytest.mark.parametrize("count", [60, 80])
     def test_normally_distributed_errors_give_no_cause(self, tmp_path: Path, count: int) -> None:

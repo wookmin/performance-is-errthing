@@ -210,6 +210,7 @@
               "recent": 0.82
             },
             "best_epoch": 14,
+            "delta": 0.002,
             "peak_epochs": [
               9,
               18
@@ -225,7 +226,8 @@
             "val_loss": {
               "peak": 2.925,
               "recent": 2.565
-            }
+            },
+            "window": 10
           },
           "overfitting_suspected": false,
           "slope_per_epoch": 0.0,

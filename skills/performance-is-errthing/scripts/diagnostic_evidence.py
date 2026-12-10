@@ -274,6 +274,9 @@ def _error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> tuple[str
     if not rmse:
         return text, None
     gap, share = rmse - mae, sum(e["abs_error"] ** 2 for e in largest) / (count * rmse ** 2)
+    if 2 * len(largest) >= count:
+        return text + (f"; the {len(largest)} largest errors are {_pct(len(largest) / count)} of samples, not a few, "
+                       "so they do not explain the gap"), None
     if gap - rest_gap < rest_gap:
         return text + (f"; without the {len(largest)} largest errors, RMSE − MAE would still be {_short(rest_gap)} "
                        f"of {_short(gap)}, so they do not explain the gap"), None

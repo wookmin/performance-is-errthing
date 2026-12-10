@@ -211,6 +211,36 @@ class TestConvergence:
         assert conditions["overfitting_suspected"] is False
         assert conditions["overfitting_evidence"] is None
 
+    def test_convergence_settings_do_not_change_the_overfitting_rule(self) -> None:
+        rows = self._overfit_rows()
+        loose = convergence_metric(rows, "box_map50_95", {"min_epochs": 5, "window": 3, "delta": 0.1}, "r.csv")
+        conditions = loose["provenance"]["conditions"]
+        assert conditions["overfitting_suspected"] is True
+        assert conditions["overfitting_evidence"] == self._conditions(rows)["overfitting_evidence"]
+        assert conditions["overfitting_evidence"]["window"] == 10
+        assert conditions["overfitting_evidence"]["delta"] == 0.002
+
+    def test_a_drop_of_exactly_delta_is_not_flagged(self) -> None:
+        def value(e: int) -> float:
+            return 0.58 if e < 15 else 0.593 if e == 20 else 0.592 if e < 25 else 0.590
+        rows = [{**r, "metrics/mAP50-95(B)": value(e)} for e, r in enumerate(self._overfit_rows(), start=1)]
+        conditions = self._conditions(rows)
+        assert conditions["overfitting_evidence"]["accuracy"] == {"peak": 0.592, "recent": 0.59}
+        assert conditions["overfitting_suspected"] is False
+
+    def test_missing_losses_outside_the_compared_spans_are_ignored(self) -> None:
+        drop = {"train/box_loss", "val/box_loss"}
+        rows = [{k: v for k, v in r.items() if not (e in (1, 2, 27) and k in drop)}
+                for e, r in enumerate(self._overfit_rows(), start=1)]
+        assert self._conditions(rows)["overfitting_suspected"] is True
+
+    def test_missing_losses_inside_a_compared_span_are_not_flagged(self) -> None:
+        for epoch in (15, 40):
+            rows = [{k: v for k, v in r.items() if not (e == epoch and k == "val/box_loss")}
+                    for e, r in enumerate(self._overfit_rows(), start=1)]
+            conditions = self._conditions(rows)
+            assert conditions["overfitting_suspected"] is False and conditions["overfitting_evidence"] is None
+
     def test_rising_validation_loss_alone_is_not_flagged(self) -> None:
         values = [0.5] * 30
         losses = [1.0 - 0.05 * e for e in range(15)] + [0.3 + 0.02 * e for e in range(15)]
