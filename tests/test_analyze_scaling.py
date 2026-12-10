@@ -612,6 +612,39 @@ class TestDecline:
                 project.add_run(scale, seed=1, value=base - 0.01)
         assert project.analyze().details["decline"]["tolerance_pp"] == pytest.approx(0.5)
 
+    def _early_peak_at_40(self, project: ScalingProject) -> str:
+        """The smallest scale scores highest at epoch 1 of 30, above the next scale, then falls."""
+        early = project.add_run(40, curve=[power_law(80) + 0.02] + [power_law(80) - 0.03] * 29)
+        for scale in SIZES[1:]:
+            project.add_run(scale)
+        return early
+
+    def test_a_run_that_peaks_in_the_first_window_is_named(self, scaling_project) -> None:
+        project = scaling_project()
+        early = self._early_peak_at_40(project)
+        analysis = project.analyze()
+        assert analysis.details["reason_code"] == "non_monotonic_scaling"
+        assert analysis.details["early_peak_runs"] == [early]
+
+    def test_runs_that_peak_later_or_stop_within_the_window_are_not_named(self, scaling_project) -> None:
+        project = scaling_project()
+        project.add_run(SIZES[0], curve=[power_law(SIZES[0]) * (0.7 + 0.01 * e) for e in range(30)])
+        for scale in SIZES[1:]:
+            project.add_run(scale)
+        assert project.analyze().details["early_peak_runs"] == []
+
+    def test_the_decline_names_an_early_peak_at_the_smaller_scale_first(self, scaling_project) -> None:
+        project = scaling_project()
+        early = self._early_peak_at_40(project)
+        project.write_config()
+        report = _inspect(project.root)
+        assert schema_errors("report.schema.json", report) == []
+        observation = next(o for o in report["observations"] if o["id"] == "data_scale_decline")
+        assert observation["possible_causes"][0].startswith(
+            "at 40 images, the best epoch is within the first convergence window")
+        markdown = render_markdown(report)
+        assert f"1 run(s) scored highest within the first convergence window and never again: {early}" in markdown
+
     def test_report_records_the_decline_observation(self, scaling_project) -> None:
         project = self._with_value_at(scaling_project(), 120, power_law(80) - 0.02)
         project.write_config()
@@ -622,4 +655,5 @@ class TestDecline:
         assert observation["severity"] == "WARNING"
         assert "120" in observation["fact"] and "80" in observation["fact"]
         assert any("double descent" in cause for cause in observation["possible_causes"])
+        assert "first convergence window" not in " ".join(observation["possible_causes"])
         assert "non_monotonic_scaling" in render_markdown(report)

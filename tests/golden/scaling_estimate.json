@@ -32,6 +32,7 @@
     "decline": null,
     "decline_tolerance": 0.005,
     "distinct_scales": 5,
+    "early_peak_runs": [],
     "epsilon": 0.05,
     "fit": {
       "a": 1.999981,

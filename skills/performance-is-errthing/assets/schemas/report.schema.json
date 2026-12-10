@@ -1127,6 +1127,11 @@
           "items": { "type": "string" },
           "description": "Runs whose best epoch is their last epoch; their accuracy may still have been rising."
         },
+        "early_peak_runs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Runs whose best epoch is within the first convergence window although training went past it; their value may be the pretrained starting point."
+        },
         "fit": {
           "oneOf": [
             { "type": "null" },

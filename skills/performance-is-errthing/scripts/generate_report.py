@@ -25,6 +25,12 @@ def scaling_observations(scaling: dict[str, Any] | None) -> list[dict[str, Any]]
     decline = (scaling or {}).get("decline")
     if not scaling or not decline:
         return []
+    early = set(scaling.get("early_peak_runs") or [])
+    reference = decline["reference_images"]
+    early_cause = ([(f"at {reference} images, the best epoch is within the first convergence window and later epochs never "
+                    "reached it again, so that scale's value may be the pretrained starting point rather than what its "
+                    "data teaches")]
+                   if any(p["results"] in early and p["images"] == reference for p in scaling["points"]) else [])
     return [observation(
         "data_scale_decline", "WARNING",
         (f"Mean {scaling['metric_id']} at {decline['images']} training images is {decline['drop_pp']:.2f}pp below the "
@@ -32,6 +38,7 @@ def scaling_observations(scaling: dict[str, Any] | None) -> list[dict[str, Any]]
          "The saturation curve was not fitted. This is measured only at the listed scales and says nothing about "
          "scales that were not run."),
         [
+            *early_cause,
             "label errors in the added images",
             "the added images differ in distribution from the validation set",
             "too little training for the larger data size (same epochs, more images per epoch)",
@@ -231,7 +238,7 @@ def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> lis
     sufficiency = next(m for m in metrics if m["metric_id"] == "data_sufficiency")
     scales = f"{len(scaling['points'])} runs at {scaling['distinct_scales']} data scales"
     if sufficiency["status"] == "UNKNOWN":
-        return [f"D*: UNKNOWN ({sufficiency['reason']}). Input: {scales}."]
+        return [f"D*: UNKNOWN ({sufficiency['reason']}). Input: {scales}.", *_early_peak_rows(scaling)]
     fit, interval = scaling["fit"], sufficiency["uncertainty"]
     rows = [
         f"D* (`{scaling['metric_id']}`, epsilon {pp(scaling['epsilon'])} per doubling): "
@@ -261,7 +268,16 @@ def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> lis
         rows.append(f"- **WARNING** {len(scaling['unconverged_runs'])} run(s) had not converged (best epoch is the last "
                     "epoch, or the metric still improved in the last convergence window); their "
                     f"accuracy may still have been rising, which may distort D*: {', '.join(scaling['unconverged_runs'])}")
-    return rows
+    return rows + _early_peak_rows(scaling)
+
+
+def _early_peak_rows(scaling: dict[str, Any]) -> list[str]:
+    early = scaling.get("early_peak_runs") or []
+    if not early:
+        return []
+    return [(f"- **WARNING** {len(early)} run(s) scored highest within the first convergence window and never again: "
+            f"{', '.join(early)}. Their value may be the pretrained starting point rather than what their data teaches; "
+            "evaluate the pretrained weights on the same split before training to check")]
 
 
 BAR_WIDTH = 40

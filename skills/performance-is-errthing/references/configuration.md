@@ -86,7 +86,7 @@ runs:
 - Repeats at one scale must differ in seed or subset.
 - If a larger scale's mean accuracy drops below a smaller scale's best mean by more than the tolerance, the curve is not fitted: the result is `UNKNOWN` (`non_monotonic_scaling`) with a `data_scale_decline` observation. The tolerance is `decline_tolerance`, or twice the spread between repeats if that is larger and every scale has repeats.
 - To show the current run on the saturation bar, record the analyzed run's split hash under `training_runs` in `inspector.yaml`, pin the same evaluator version, and train it with the same conditions as the scaling runs.
-- Give each run the best-epoch value enough epochs to plateau; runs whose best epoch is their last are flagged.
+- Give each run the best-epoch value enough epochs to plateau; runs whose best epoch is their last are flagged, and so are runs that peak within the first convergence window and never reach it again (`early_peak_runs`), whose value may be the pretrained start.
 
 ## Choosing the run
 

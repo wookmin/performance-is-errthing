@@ -23,6 +23,7 @@ from scaling_fit import (
     _base_details,
     _estimate,
     canonical,
+    peaked_early,
 )
 
 SCALING_FILE = "scaling_runs.yaml"
@@ -102,7 +103,8 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
                       split_hash=entry["split_hash"],
                       evaluator=(evaluator["package"], evaluator["version"]) if evaluator else None,
                       missing=tuple(k for k in REQUIRED_FIELDS if args.get(k) is None),
-                      conditions=conditions, converged=is_converged(rows, metric_id, convergence))
+                      conditions=conditions, converged=is_converged(rows, metric_id, convergence),
+                      early_peak=peaked_early(_epoch(rows, best), _epoch(rows, len(rows) - 1), convergence["window"]))
 
 
 def _epoch(rows: list[dict[str, float | None]], index: int) -> int:

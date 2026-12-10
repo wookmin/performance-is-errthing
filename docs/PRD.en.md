@@ -426,6 +426,7 @@ runs:
 - Intervals come from a residual bootstrap (400 resamples, fixed seed, residuals inflated by $\sqrt{n/(n-3)}$), reported as 90% percentile intervals. The output is deterministic.
 - With `min_sizes` + 1 or more scales, the largest scale is held out, predicted from the rest, and the error (pp) and the coverage of the 90% prediction interval are reported ([12.2](#122-v02)).
 - Runs whose best epoch is their last epoch, or whose [6.6](#66-training-convergence) convergence verdict (with the `convergence` parameters in `inspector.yaml`) is not met, are listed as possibly unconverged: a run can peak before its last epoch and still be rising over its last window ([12.6](#126-real-cases)). With too few epochs for the verdict, only the best-epoch test applies. Their accuracy may be underestimated, which can distort $D^*$ in either direction depending on which scales are unconverged.
+- Runs whose best epoch is within the first convergence `window`, although training went past it without reaching it again, are listed as `early_peak_runs`: their value may be the pretrained starting point rather than what their data teaches. When the reference scale of a decline (`data_scale_decline`) has such a run, that is its first possible cause (real-cases.md section 8).
 - When `target_value` is set, the report says whether the best observed run and $A_\infty$ reach it.
 
 ---

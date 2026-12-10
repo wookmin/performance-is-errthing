@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- The saturation estimate lists runs that score highest within the first convergence window and never again as `early_peak_runs`, with a warning that their value may be the pretrained starting point. A `data_scale_decline` from such a scale gives this as its first possible cause. On the yolo11s VOC scaling runs, both 1,002-image runs peak at epoch 1.
 - The regression cause for `metric_relation` (a few samples with large errors) now also needs RMSE − MAE without the listed largest errors to be below what removing the same share of samples from normally distributed errors would leave. Before, removing them only had to close half the gap, which the largest fifth of any normal error distribution does, so listing up to 20 errors on fewer than about 95 samples could give the cause for errors no heavier-tailed than normal. The evidence states the normal value when it rules the cause out.
 
 ### Added

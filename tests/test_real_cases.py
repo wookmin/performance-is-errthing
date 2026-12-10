@@ -41,7 +41,7 @@ from real_cases import (
     zoo_series,
 )
 from run_inspection import inspect_project
-from scaling_fit import ScalingRun, ScalingUnavailable, _base_details, _estimate
+from scaling_fit import ScalingRun, ScalingUnavailable, _base_details, _estimate, peaked_early
 
 NOW = datetime(2026, 12, 8, tzinfo=timezone.utc)
 TOLERANCE = 0.005
@@ -453,7 +453,8 @@ def _scaling(folder: str, seeds: tuple[int, ...]) -> dict:
             runs.append(ScalingRun(results=name, images=images, subset=f"p{scale}", seed=seed, value=values[best],
                                    best_epoch=best + 1, last_epoch=len(rows), split_hash="sha256:voc",
                                    evaluator=("ultralytics", "8.4.226"), missing=(), conditions={},
-                                   converged=is_converged(rows, "box_map50_95")))
+                                   converged=is_converged(rows, "box_map50_95"),
+                                   early_peak=peaked_early(best + 1, len(rows), CONVERGENCE_DEFAULTS["window"])))
     config = {**SCALING_DEFAULTS, "metric_id": "box_map50_95", "source": "scaling_runs.yaml"}
     try:
         return _estimate(config, runs).details
@@ -473,6 +474,8 @@ class TestSaturationOnTwoModels:
         details = _scaling("voc_11s", (0, 1))
         assert [(p["images"], p["best_epoch"]) for p in details["points"] if p["best_epoch"] <= 10] == [(1002, 1),
                                                                                                          (1002, 1)]
+        assert details["early_peak_runs"] == ["voc_11s/p20_s0", "voc_11s/p20_s1"]
+        assert _scaling("voc", (0, 1))["early_peak_runs"] == []
 
     def test_yolo11s_gives_no_estimate(self) -> None:
         assert _scaling("voc_11s", (0, 1))["reason_code"] == "unstable_fit"
