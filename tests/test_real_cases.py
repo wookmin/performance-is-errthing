@@ -19,6 +19,7 @@ from analyze_training import CONVERGENCE_DEFAULTS, convergence_metric, is_conver
 from common import schema_errors
 from conftest import FakeRunner
 from detection_rules import _training_observations
+from diagnostic_evidence import _normal_rest_share
 from real_cases import (
     CASES,
     DELTA,
@@ -317,16 +318,18 @@ class TestRegressionEvidence:
         assert result["status"] == "observed" and "the 20 largest errors" in result["cause"]
 
 
-class TestRegressionWithSpreadErrors:
-    """A linear regression on scikit-learn's diabetes data, whose errors are no heavier-tailed than normal
-    (docs/validation/real-cases.md, section 5)."""
-
-    CASE = CASES / "regression_diabetes"
+class _RegressionCase:
+    CASE: Path
+    TARGET = "target"
 
     def _errors(self) -> list[tuple[str, float]]:
         rows = csv.DictReader((self.CASE / "holdout.csv").open())
-        return sorted(((r["row_id"], abs(float(r["target"]) - float(r["prediction"]))) for r in rows),
+        return sorted(((r["row_id"], abs(float(r[self.TARGET]) - float(r["prediction"]))) for r in rows),
                       key=lambda item: -item[1])
+
+    def _metrics(self) -> dict[str, float]:
+        return {m["metric_id"]: m["raw_value"]
+                for m in json.loads((self.CASE / "evaluations.json").read_text())["evaluations"][0]["metrics"]}
 
     def _relation(self, tmp_path: Path, listed: int | None = None) -> dict:
         content = json.loads((self.CASE / "evaluations.json").read_text())
@@ -340,10 +343,16 @@ class TestRegressionWithSpreadErrors:
         assert schema_errors("report.schema.json", report) == []
         return next(d for d in report["evaluations"]["diagnostics"] if d["rule"] == "metric_relation")
 
+
+class TestRegressionWithSpreadErrors(_RegressionCase):
+    """A linear regression on scikit-learn's diabetes data, whose errors are no heavier-tailed than normal
+    (docs/validation/real-cases.md, section 5)."""
+
+    CASE = CASES / "regression_diabetes"
+
     def test_recorded_metrics_match_the_holdout_rows(self) -> None:
         errors = [e for _, e in self._errors()]
-        metrics = {m["metric_id"]: m["raw_value"] for m in
-                   json.loads((self.CASE / "evaluations.json").read_text())["evaluations"][0]["metrics"]}
+        metrics = self._metrics()
         assert len(errors) == 88
         assert math.sqrt(statistics.fmean(e * e for e in errors)) == pytest.approx(metrics["rmse"])
         assert statistics.fmean(errors) == pytest.approx(metrics["mae"])
@@ -360,6 +369,31 @@ class TestRegressionWithSpreadErrors:
         result = self._relation(tmp_path, listed)
         assert result["status"] == "observed" and result["cause"] is None
         assert "normally distributed errors would leave" in result["evidence"]
+
+
+class TestRegressionWithAMildTail(_RegressionCase):
+    """A linear regression on the Engel food expenditure data, whose 47 holdout residuals do not reject normality at
+    0.01 (Shapiro–Wilk p 0.017), yet get the cause (docs/validation/real-cases.md, section 5)."""
+
+    CASE = CASES / "regression_engel"
+    TARGET = "foodexp"
+
+    def test_recorded_metrics_match_the_holdout_rows(self) -> None:
+        errors = [e for _, e in self._errors()]
+        metrics = self._metrics()
+        assert len(errors) == 47
+        assert math.sqrt(statistics.fmean(e * e for e in errors)) == pytest.approx(metrics["rmse"])
+        assert statistics.fmean(errors) == pytest.approx(metrics["mae"])
+
+    def test_the_cause_rests_on_a_margin_below_sampling_noise(self, tmp_path: Path) -> None:
+        rest = [e for _, e in self._errors()[10:]]
+        without = math.sqrt(statistics.fmean(e * e for e in rest)) - statistics.fmean(rest)
+        metrics = self._metrics()
+        normal = (metrics["rmse"] - metrics["mae"]) * _normal_rest_share(10 / 47)
+        assert 0 < normal - without < 0.02
+        result = self._relation(tmp_path)
+        assert result["status"] == "observed"
+        assert result["cause"] is not None and "would be 11.5 instead of 23.2" in result["cause"]
 
 
 class TestCocoAnnotations:

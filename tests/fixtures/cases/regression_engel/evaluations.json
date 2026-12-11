@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "diagnostics": [
+    {
+      "metric_id": "mae",
+      "relation_gap": 10
+    }
+  ],
+  "evaluations": [
+    {
+      "evaluation_id": "engel-ols-income",
+      "model": {
+        "id": "ols-income",
+        "version": null,
+        "checkpoint": null
+      },
+      "task": "regression",
+      "evaluated_at": "2026-12-11T15:22:50+00:00",
+      "split": "test",
+      "dataset": {
+        "id": "statsmodels-engel",
+        "split_hash": "sha256:ef48380e0c889ebd9b55ea648e7530df327c4be4ce873395408f6084e477c2be",
+        "subset": null
+      },
+      "training_run": null,
+      "step": null,
+      "evaluator": {
+        "package": "numpy",
+        "version": "2.3.5"
+      },
+      "conditions": {
+        "target": "food_expenditure_bef"
+      },
+      "metrics": [
+        {
+          "metric_id": "rmse",
+          "raw_value": 87.1023911713761
+        },
+        {
+          "metric_id": "mae",
+          "raw_value": 63.90034947632892
+        }
+      ],
+      "source": {
+        "kind": "FILE",
+        "path": "holdout.csv",
+        "method": "OLS of foodexp on income, seed-0 shuffle, 20% held out"
+      },
+      "evidence": {
+        "abs_error": {
+          "count": 47,
+          "quantiles": {
+            "p50": 37.73496379716073,
+            "p90": 130.72743833424715,
+            "p99": 235.02724930812542,
+            "max": 238.5716195556745
+          },
+          "largest": [
+            {
+              "sample": "118",
+              "abs_error": 238.5716195556745
+            },
+            {
+              "sample": "93",
+              "abs_error": 230.8664668436113
+            },
+            {
+              "sample": "92",
+              "abs_error": 201.86050278498487
+            },
+            {
+              "sample": "148",
+              "abs_error": 146.66578202278606
+            },
+            {
+              "sample": "117",
+              "abs_error": 134.3180383106702
+            },
+            {
+              "sample": "220",
+              "abs_error": 128.33370501663182
+            },
+            {
+              "sample": "192",
+              "abs_error": 117.37523866718232
+            },
+            {
+              "sample": "123",
+              "abs_error": 115.39803640860237
+            },
+            {
+              "sample": "231",
+              "abs_error": 115.28428032795159
+            },
+            {
+              "sample": "155",
+              "abs_error": 115.26990230434808
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
