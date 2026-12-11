@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import statistics
 from pathlib import Path
 from typing import Any
 
 import pytest
 from common import ConfigError
-from diagnostic_evidence import _normal_rest_share
+from diagnostic_evidence import _error_cause, _normal_rest_quantile
 from generate_report import render_markdown
 from test_evaluation_rules import _levels, _observation, _one, _rec, _report
 
@@ -202,9 +203,31 @@ class TestRegression:
         assert result["cause"] is None and "does not match" in result["evidence"]
 
 
-    @pytest.mark.parametrize("share, expected", [(0.0, 1.0), (0.1, 0.651), (0.2, 0.509), (0.25, 0.455), (1.0, 0.0)])
-    def test_normal_rest_share_matches_a_simulation(self, share: float, expected: float) -> None:
-        assert _normal_rest_share(share) == pytest.approx(expected, abs=0.002)
+    @pytest.mark.parametrize("count, listed, expected", [(47, 10, 0.355), (88, 10, 0.522), (200, 10, 0.700)])
+    def test_normal_rest_quantile_matches_a_simulation(self, count: int, listed: int, expected: float) -> None:
+        assert _normal_rest_quantile(count, listed) == pytest.approx(expected, abs=0.02)
+
+    def test_normal_rest_quantile_is_reproducible(self) -> None:
+        assert _normal_rest_quantile(47, 10) == _normal_rest_quantile(47, 10)
+
+    @staticmethod
+    def _cause(errors: list[float], listed: int = 10) -> str | None:
+        count = len(errors)
+        ranked = sorted(errors, reverse=True)
+        rmse, mae = math.sqrt(statistics.fmean(e * e for e in errors)), statistics.fmean(errors)
+        quantiles = {"p50": statistics.median(errors), "p90": ranked[count // 10], "p99": ranked[0], "max": ranked[0]}
+        evidence = {"abs_error": {"count": count, "quantiles": quantiles,
+                                  "largest": [{"sample": f"s{i}", "abs_error": e} for i, e in enumerate(ranked[:listed])]}}
+        return _error_cause(evidence, rmse, mae)[1]
+
+    def test_small_samples_of_normal_errors_rarely_get_the_cause(self) -> None:
+        rng = random.Random(7)
+        causes = sum(self._cause([abs(rng.gauss(0, 10)) for _ in range(47)]) is not None for _ in range(200))
+        assert causes <= 20
+
+    def test_one_far_error_in_a_small_sample_gets_the_cause(self) -> None:
+        rng = random.Random(7)
+        assert self._cause([abs(rng.gauss(0, 1)) for _ in range(46)] + [30.0]) is not None
 
     def test_every_sample_listed_is_not_a_few_samples(self, tmp_path: Path) -> None:
         largest = [{"sample": "a", "abs_error": 1.0}, {"sample": "b", "abs_error": 3.0}]
@@ -234,7 +257,7 @@ class TestRegression:
         evidence = {"abs_error": {"count": count, "quantiles": quantiles, "largest": largest}}
         result = _one(_report(tmp_path, [_regression(evidence, rmse=rmse, mae=mae)], ERROR_GAP), "metric_relation")
         assert result["status"] == "observed" and result["cause"] is None
-        assert "normally distributed errors would leave" in result["evidence"]
+        assert f"in 95% of samples of {count} normally distributed errors" in result["evidence"]
 
     def test_every_sample_listed_with_a_different_rmse_disagrees(self, tmp_path: Path) -> None:
         largest = [{"sample": "a", "abs_error": 1.0}, {"sample": "b", "abs_error": 3.0}]

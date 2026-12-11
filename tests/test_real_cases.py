@@ -19,7 +19,7 @@ from analyze_training import CONVERGENCE_DEFAULTS, convergence_metric, is_conver
 from common import schema_errors
 from conftest import FakeRunner
 from detection_rules import _training_observations
-from diagnostic_evidence import _normal_rest_share
+from diagnostic_evidence import _error_cause, _normal_rest_quantile
 from real_cases import (
     CASES,
     DELTA,
@@ -368,12 +368,13 @@ class TestRegressionWithSpreadErrors(_RegressionCase):
     def test_more_listed_errors_are_compared_with_normal_errors(self, tmp_path: Path, listed: int) -> None:
         result = self._relation(tmp_path, listed)
         assert result["status"] == "observed" and result["cause"] is None
-        assert "normally distributed errors would leave" in result["evidence"]
+        assert "in 95% of samples of 88 normally distributed errors" in result["evidence"]
 
 
 class TestRegressionWithAMildTail(_RegressionCase):
     """A linear regression on the Engel food expenditure data, whose 47 holdout residuals do not reject normality at
-    0.01 (Shapiro–Wilk p 0.017), yet get the cause (docs/validation/real-cases.md, section 5)."""
+    0.01 (Shapiro–Wilk p 0.017) and that lie within the normal sampling spread (docs/validation/real-cases.md,
+    section 5)."""
 
     CASE = CASES / "regression_engel"
     TARGET = "foodexp"
@@ -385,15 +386,47 @@ class TestRegressionWithAMildTail(_RegressionCase):
         assert math.sqrt(statistics.fmean(e * e for e in errors)) == pytest.approx(metrics["rmse"])
         assert statistics.fmean(errors) == pytest.approx(metrics["mae"])
 
-    def test_the_cause_rests_on_a_margin_below_sampling_noise(self, tmp_path: Path) -> None:
+    def test_errors_within_the_normal_sampling_spread_give_no_cause(self, tmp_path: Path) -> None:
         rest = [e for _, e in self._errors()[10:]]
         without = math.sqrt(statistics.fmean(e * e for e in rest)) - statistics.fmean(rest)
         metrics = self._metrics()
-        normal = (metrics["rmse"] - metrics["mae"]) * _normal_rest_share(10 / 47)
-        assert 0 < normal - without < 0.02
+        normal = (metrics["rmse"] - metrics["mae"]) * _normal_rest_quantile(47, 10)
+        assert without > normal
         result = self._relation(tmp_path)
-        assert result["status"] == "observed"
-        assert result["cause"] is not None and "would be 11.5 instead of 23.2" in result["cause"]
+        assert result["status"] == "observed" and result["cause"] is None
+        assert f"would be {without:.3g}" in result["evidence"]
+        assert "in 95% of samples of 47 normally distributed errors" in result["evidence"]
+
+
+def _quantile(ordered: list[float], q: float) -> float:
+    position = q * (len(ordered) - 1)
+    low = math.floor(position)
+    return ordered[low] + (ordered[min(low + 1, len(ordered) - 1)] - ordered[low]) * (position - low)
+
+
+class TestRegressionCauseOnNewData:
+    """The sampling benchmark judged on four statsmodels datasets with expectations fixed before fitting: the cause
+    when Shapiro–Wilk rejects normality at 0.01 with excess kurtosis above 0 (docs/validation/real-cases.md,
+    section 5). randhie is heavy-tailed but no listed 10 of 4,038 errors close half the gap, so it disagrees."""
+
+    @pytest.mark.parametrize("name, listed, share_left, cause", [
+        ("grunfeld", 10, 0.079, True), ("statecrime", 2, 0.369, False), ("macrodata", 10, 0.452, False),
+        ("randhie", 10, 0.678, False)])
+    def test_cause(self, name: str, listed: int, share_left: float, cause: bool) -> None:
+        rows = csv.DictReader((CASES / "regression_statsmodels" / f"{name}.csv").open())
+        errors = sorted((abs(float(r["target"]) - float(r["prediction"])) for r in rows), reverse=True)
+        rmse, mae = math.sqrt(statistics.fmean(e * e for e in errors)), statistics.fmean(errors)
+        ordered = errors[::-1]
+        quantiles = {"p50": _quantile(ordered, 0.5), "p90": _quantile(ordered, 0.9), "p99": _quantile(ordered, 0.99),
+                     "max": ordered[-1]}
+        largest = [{"sample": str(i), "abs_error": e} for i, e in enumerate(errors[:listed])]
+        text, given = _error_cause({"abs_error": {"count": len(errors), "quantiles": quantiles, "largest": largest}},
+                                   rmse, mae)
+        rest = errors[listed:]
+        left = (math.sqrt(statistics.fmean(e * e for e in rest)) - statistics.fmean(rest)) / (rmse - mae)
+        assert left == pytest.approx(share_left, abs=0.001)
+        assert "does not match" not in text
+        assert (given is not None) is cause
 
 
 class TestCocoAnnotations:
