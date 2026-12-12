@@ -117,7 +117,13 @@ def _is_dataset_yaml(path: Path) -> bool | None:
     return isinstance(content, dict) and {"train", "val", "names"} <= content.keys()
 
 
+CLASSIFY_REASON = "the run's task is classify (args.yaml)"
+
+
 def _choose_data_yaml(run: TrainingRun | None, yaml_files: list[Path]) -> tuple[Path | None, str | None]:
+    if run is not None and run.args.get("task") == "classify":
+        return None, (f"{CLASSIFY_REASON}: its data is a folder of class directories, and the profile reads only "
+                      "detection datasets")
     if run is not None and run.data_path is not None:
         return run.data_path, None
     candidates, corrupted = [], []

@@ -308,3 +308,38 @@ class TestCli:
     def test_missing_project_exits_with_error(self, tmp_path: Path, capsys) -> None:
         assert main(["--project", str(tmp_path / "nope")]) == 2
         assert "not a directory" in capsys.readouterr().err
+
+
+class TestClassificationRun:
+    """An Ultralytics classification project (docs/validation/real-cases.md, section 10)."""
+
+    @staticmethod
+    def _project(tmp_path: Path) -> Path:
+        run = tmp_path / "runs" / "classify" / "train"
+        run.mkdir(parents=True)
+        header = "epoch,time,train/loss,metrics/accuracy_top1,metrics/accuracy_top5,val/loss\n"
+        rows = "".join(f"{e},1.0,1.0,{0.3 + 0.01 * e:.2f},0.9,1.0\n" for e in range(1, 31))
+        (run / "results.csv").write_text(header + rows)
+        (run / "args.yaml").write_text(yaml.safe_dump({"task": "classify", "model": "yolo11n-cls.yaml",
+                                                       "data": "datasets/cls", "epochs": 30, "device": "mps"}))
+        for split in ("train", "val"):
+            (tmp_path / "datasets" / "cls" / split / "cat").mkdir(parents=True)
+            (tmp_path / "datasets" / "cls" / split / "cat" / "a.jpg").write_bytes(b"x")
+        return tmp_path
+
+    def test_detection_metrics_name_the_classification_task(self, tmp_path: Path) -> None:
+        report = _inspect(self._project(tmp_path))
+        assert schema_errors("report.schema.json", report) == []
+        for metric_id in ("box_map50_95", "box_map50", "training_convergence"):
+            metric = _metric(report, metric_id)
+            assert metric["status"] == "UNKNOWN"
+            assert metric["reason"].startswith("the run's task is classify (args.yaml)")
+        assert report["progress"]["training"]["reason"].startswith("the run's task is classify (args.yaml)")
+        assert report["data_profile"] is None
+        assert "the run's task is classify (args.yaml)" in render_markdown(report)
+        assert report["observations"] == []
+
+    def test_the_data_profile_reason_names_the_class_folders(self, tmp_path: Path) -> None:
+        markdown = render_markdown(_inspect(self._project(tmp_path)))
+        assert "Dataset could not be profiled: the run's task is classify (args.yaml)" in markdown
+        assert "no dataset YAML with train, val and names keys found" not in markdown

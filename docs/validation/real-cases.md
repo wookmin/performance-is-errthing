@@ -289,6 +289,18 @@ The three misses peak at epoch 1–3, fall far, and climb back slowly while stay
 
 The kept note is shown in the convergence line and among the possible causes of `below_best_epoch`. `default` and `noaug` peak at epoch 1 in both seeds, and `lr0=0.0003` at epochs 48 and 33.
 
+## 10. An Ultralytics classification project
+
+The crop classifier of section 4 was laid out as Ultralytics writes a classification project, `datasets/voc_cls/{train,val}/<class>/` with 13,358 crops and `runs/classify/train/` with its `results.csv` and `args.yaml` (`task: classify`), and inspected as a project. Expectations were written before the tool ran on it.
+
+| Expectation | Before the change | Now |
+|---|---|---|
+| The report completes and validates | Yes | Same |
+| Box mAP, convergence, and the training bar are `UNKNOWN`, naming the classification task | `UNKNOWN`, but the reason was that the column `metrics/mAP50-95(B)` is missing or empty, which reads as a broken file | The reason says the run's task is classify (args.yaml), that these need a detection run, and that classification accuracy can be given in `evaluations.json` |
+| No detection finding or cause for this run | None | Same |
+| The class folders are not profiled as a detection dataset | Not profiled; the reason was that no dataset YAML was found | Not profiled; the reason says the data is a folder of class directories and the profile reads only detection datasets |
+| System profile and runtime as for a detection project | `mps` from args.yaml; runtime `UNKNOWN` without pinned versions | Same |
+
 ## Partial IoU evidence from real logs
 
 Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a record with the last evaluation's `box_map50` and `box_map50_95` and `ap_by_iou` of AP50 and AP75 gives an observed `metric_relation` (relation gap 10pp) with a cause. The evidence agrees with the recorded metrics, and the fall is reported as lying between IoU 0.50 and 0.75 with no AP given in between, without claiming where. With AP50 taken from another run (RTMDet-l for RTMDet-s), the evidence does not match and no cause is given.
@@ -304,6 +316,7 @@ Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a re
 - **Regression cause, sampling spread** (section 5). The normal benchmark was a population value, so with 10 of 47 errors listed, 43% of samples of normal errors got the cause, Engel among them. It is now the 5% quantile over samples of the same size; Engel loses the cause, Auto MPG keeps it, and on four new datasets the two non-heavy-tailed ones lose the cause the old rule gave.
 - **Regression cause** (section 5). The cause was given when removing the listed largest errors closed at least half of RMSE − MAE. Removing the largest fifth of normally distributed errors already does that, so on the diabetes record listing 19 or 20 errors gave the cause for errors no heavier-tailed than normal. The cause now also needs the gap left to be below what removing the same share from normal errors leaves. The Auto MPG cause is unchanged.
 - **Convergence, early best** (section 9). A `MET` verdict whose best value was not reached again (within delta) after the first window now says that it only means that value was not reached again, and that the metric can still be rising below it.
+- **Ultralytics classification runs** (section 10). The detection metrics, convergence, training bar, and data profile of a run with `task: classify` now give that as their reason instead of a missing column or a missing dataset YAML.
 - **`performance_degradation`, possible causes.** The causes named only overfitting and a late schedule change. On real logs, almost every drop before the end of training recovered. The first cause is now a temporary dip that later evaluations may recover from, which is likely if training had not finished. The check starts by asking whether training had finished.
 
 ## What this does not show
@@ -311,7 +324,7 @@ Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a re
 - **Overfitting after a mid-training peak, beyond VOC and yolo11n.** Section 7 has 11 runs whose best epoch is after epoch 10, 5 recovery episodes, and 10 lasting declines, all on VOC with one learning rate; 7 use yolo11n and 4 yolo11s, and only 1 recovery episode is from yolo11s. Only 4 of the lasting declines also meet criterion 3 (train accuracy still rising). The rule reads losses, not train-split accuracy, so it cannot tell overfitting from other late declines, and it does not fire when the best epoch is within the first 10.
 - **That the convergence rules can tell a stall from slow improvement.** See sections 2 and 9. On VOC, 12% of `MET` cuts still rose more than 0.2pp over the next 20 epochs and 48% of `NOT_MET` cuts did not, near the bound set in advance. A converged verdict says only that the metric did not improve by delta in the window under the schedule so far. Section 9 used one dataset, yolo11n, and runs without a step in the learning rate.
 - **The regression cause.** Section 5 has seven linear regressions. The benchmark keeps normal errors from getting the cause in about 95% of samples by construction, but a heavy tail spread over many samples, as in randhie, gets no cause because no few samples explain the gap, and the 5% level and the 500-sample cap were set without a test of their own. The records have no unit for the target.
-- **Classification with Ultralytics.** The crop classifier was read only through `evaluations.json`. The report's convergence check and training bar support detection results only.
+- **Classification with Ultralytics.** A classification project is recognised from `task: classify` and refused with that reason (section 10), but its accuracy is read only through `evaluations.json`: the report's convergence check and training bar support detection results only. Segmentation, pose, and OBB runs were not tried.
 - **COCO with all its images.** Section 6 hashes the 5,000 val images, from the file cache, and finds duplicates copied between splits of val images. The 118,287 train images (about 18 GB) were not read, time from a cold disk was not measured, and no duplicate between the official train and val splits was looked for. Only byte-identical files count as duplicates. `category_mismatch` and `class_absent` were shown on the official files with one category renamed or removed, not on a dataset where the mismatch occurred naturally.
 - **Saturation.** The holdout is checked on one dataset and one model: VOC2007 with yolo11n, holding out one scale. On yolo11s the same runs gave no estimate (section 8), so its accuracy on other models and data is unknown.
 - **Comparison across frameworks.** Detectron2 and MMDetection both compute box AP with pycocotools, but their logs name different evaluator packages, so their values are `NOT_COMPARABLE`. This refuses a comparison that may be valid; it never shows a gap that is not.

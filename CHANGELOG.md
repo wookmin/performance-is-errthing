@@ -25,6 +25,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- An Ultralytics run with `task: classify` is reported as a classification run: box mAP, convergence, the training bar, and the data profile give that as their reason instead of a missing `metrics/mAP50-95(B)` column or a missing dataset YAML (real cases, section 10).
 - `overfitting_suspected` no longer follows the convergence `window` and `delta`: it always uses the 10 epochs and 0.002 it was validated with, and records both in `overfitting_evidence`. A drop of exactly `delta` no longer counts through floating-point error, and a missing loss value only blocks the flag when it falls inside one of the two compared spans.
 - The `overfitting_suspected` and `below_best_epoch` checks no longer call best.pt the metric's best epoch: best.pt follows Ultralytics' fitness, which can peak at another epoch.
 - The regression cause ("a few samples") is no longer given when the listed errors are half the samples or more; with 19 of 20 listed, the one left has no gap by construction.

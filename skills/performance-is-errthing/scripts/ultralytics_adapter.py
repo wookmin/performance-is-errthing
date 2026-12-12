@@ -25,7 +25,7 @@ from common import relpath, unknown
 from metric_definitions import metric_config
 from profile_hardware import deployment_device, training_device
 from scaling_fit import ScalingAnalysis, ScalingFit, ScalingRun, ScalingUnavailable, canonical
-from scan_project import ProjectScan, scan_project, starts_from_weights
+from scan_project import CLASSIFY_REASON, ProjectScan, scan_project, starts_from_weights
 
 SATURATION_INPUTS = [
     f"a {SCALING_FILE} listing training runs at 4 or more distinct data scales (one more for holdout validation)",
@@ -117,6 +117,9 @@ def _training(scan: ProjectScan, primary: str) -> tuple[list[dict[str, Any]], di
     """Accuracy and convergence metrics, and the training bar, from the selected run's results.csv."""
     if scan.run is None:
         reason = "no results.csv from a training run found in the project"
+    elif scan.run.args.get("task") == "classify":
+        reason = (f"{CLASSIFY_REASON}: box mAP, convergence on it, and the training bar need a detection run; "
+                  "classification accuracy can be given in evaluations.json")
     else:
         try:
             rows = read_results_csv(scan.run.results_csv)
