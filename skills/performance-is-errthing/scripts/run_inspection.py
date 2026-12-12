@@ -31,10 +31,11 @@ from generate_report import build_report, render_markdown, saturation_observatio
 from metric_definitions import REPORT_DEFINITIONS, metric_config
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
 from saturation import saturation_progress
-from scan_project import load_config
+from scan_project import CLASSIFY_DATA_INPUT, CLASSIFY_INPUT, load_config
 from ultralytics_adapter import SATURATION_INPUTS, inspect_ultralytics, read_scaling_runs
 
 LOG_DATA_PROFILE_INPUTS = [COCO_INPUT]
+CLASSIFY_METRICS = ("box_map50_95", "box_map50", "training_convergence")
 
 
 @dataclass(frozen=True)
@@ -78,11 +79,12 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
                   "saturation": saturation_progress(yolo.scaling, *yolo.observed, yolo.saturation_inputs)},
         data_profile=yolo.dataset.profile,
         data_profile_reason=yolo.dataset.reason,
-        data_profile_inputs=DATA_PROFILE_INPUTS,
+        data_profile_inputs=[CLASSIFY_DATA_INPUT] if yolo.classify else DATA_PROFILE_INPUTS,
         findings=yolo.dataset.findings,
         data_scaling=yolo.scaling.details,
         records=[],
-        required_inputs=REQUIRED_INPUTS,
+        required_inputs=({**REQUIRED_INPUTS, **{key: [CLASSIFY_INPUT] for key in CLASSIFY_METRICS}} if yolo.classify
+                         else REQUIRED_INPUTS),
         run_observations=scaling_observations(yolo.scaling.details),
     )
 

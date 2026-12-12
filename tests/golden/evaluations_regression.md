@@ -44,8 +44,8 @@ Diagnostics:
 - `performance_degradation` · `rmse` · not_applied: no degradation_tolerance is declared; needs degradation_tolerance for rmse under diagnostics in evaluations.json
 - `still_improving` · `rmse` · not_applied: no convergence is declared; needs convergence for rmse under diagnostics in evaluations.json
 - `metric_relation` · `mae` · observed: rmse 31.8 unitless and mae 21.4 unitless in housing-gbm-val: RMSE − MAE = 10.4 unitless (relation_gap 5 unitless)
-  - Evidence: absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 320; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 320, listing-0932 315, listing-1785 310, listing-3310 305, listing-0057 300; without the 10 largest errors, RMSE − MAE would be 3.73
-  - Possible cause: a few samples have large errors: the 10 largest errors (0.5% of samples) make up 44.6% of the squared error, and without them RMSE − MAE would be 3.73 instead of 10.4
+  - Evidence: absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 320; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 320, listing-0932 315, listing-1785 310, listing-3310 305, listing-0057 300; RMSE − MAE 10.4, without the k largest: 1: 9.74, 2: 9.08, 3: 8.43, 4: 7.78, 5: 7.12, 6: 6.45, 7: 5.77, 8: 5.09, 9: 4.41, 10: 3.73; removing the 8 largest first halves the gap; samples of 2000 independent zero-mean normal errors with equal variance (drawn at 500 and compared as a share of the sample) needed 8 or fewer in 0 of 1,000 draws (p = 0.001, ties included)
+  - Possible cause: the error is concentrated in a few samples: the 8 largest errors (0.4% of samples) make up 36.7% of the squared error, and without them RMSE − MAE is 5.09 instead of 10.4; check those samples' inputs and labels (this shows concentration, not what causes it)
 
 ## Training Progress
 
@@ -70,8 +70,8 @@ Convergence: UNKNOWN (no results.csv from a training run found in the project)
 ## Observations
 
 ### [INFO] metric_relation
-- Observed: rmse 31.8 unitless and mae 21.4 unitless in housing-gbm-val: RMSE − MAE = 10.4 unitless (relation_gap 5 unitless). Evidence: absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 320; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 320, listing-0932 315, listing-1785 310, listing-3310 305, listing-0057 300; without the 10 largest errors, RMSE − MAE would be 3.73
-- Possible causes: a few samples have large errors: the 10 largest errors (0.5% of samples) make up 44.6% of the squared error, and without them RMSE − MAE would be 3.73 instead of 10.4
+- Observed: rmse 31.8 unitless and mae 21.4 unitless in housing-gbm-val: RMSE − MAE = 10.4 unitless (relation_gap 5 unitless). Evidence: absolute errors over 2000 samples: p50 15.2, p90 44, p99 120.5, max 320; RMSE² − MAE² = 553.28 is their variance; largest: listing-4471 320, listing-0932 315, listing-1785 310, listing-3310 305, listing-0057 300; RMSE − MAE 10.4, without the k largest: 1: 9.74, 2: 9.08, 3: 8.43, 4: 7.78, 5: 7.12, 6: 6.45, 7: 5.77, 8: 5.09, 9: 4.41, 10: 3.73; removing the 8 largest first halves the gap; samples of 2000 independent zero-mean normal errors with equal variance (drawn at 500 and compared as a share of the sample) needed 8 or fewer in 0 of 1,000 draws (p = 0.001, ties included)
+- Possible causes: the error is concentrated in a few samples: the 8 largest errors (0.4% of samples) make up 36.7% of the squared error, and without them RMSE − MAE is 5.09 instead of 10.4; check those samples' inputs and labels (this shows concentration, not what causes it)
 - Verify by: check the error distribution and the samples with the largest errors
 
 ## Not Computed

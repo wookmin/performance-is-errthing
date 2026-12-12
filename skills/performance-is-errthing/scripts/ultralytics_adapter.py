@@ -25,7 +25,7 @@ from common import relpath, unknown
 from metric_definitions import metric_config
 from profile_hardware import deployment_device, training_device
 from scaling_fit import ScalingAnalysis, ScalingFit, ScalingRun, ScalingUnavailable, canonical
-from scan_project import CLASSIFY_REASON, ProjectScan, scan_project, starts_from_weights
+from scan_project import CLASSIFY_INPUT, CLASSIFY_REASON, ProjectScan, scan_project, starts_from_weights
 
 SATURATION_INPUTS = [
     f"a {SCALING_FILE} listing training runs at 4 or more distinct data scales (one more for holdout validation)",
@@ -66,6 +66,8 @@ def _observed(scan: ProjectScan, curve: ScalingFit) -> tuple[dict[str, Any] | No
     the same way as a scaling run, so its size and training conditions are directly comparable."""
     if scan.run is None:
         return None, "no training run was analyzed"
+    if scan.run.args.get("task") == "classify":
+        return None, f"{CLASSIFY_REASON}: it is not placed on a detection saturation curve"
     reference = curve.runs[0]
     source = relpath(scan.run.results_csv, scan.root)
     issues = _evaluation_issues(scan, reference)
@@ -100,8 +102,8 @@ def _dataset(scan: ProjectScan) -> DatasetAnalysis:
     return analyze_dataset(scan.root, scan.data_yaml, session_pattern=pattern)
 
 
-def _training_unavailable(reason: str) -> dict[str, Any]:
-    return {"reason": reason, "required_inputs": list(TRAINING_PROGRESS_INPUTS)}
+def _training_unavailable(reason: str, classify: bool = False) -> dict[str, Any]:
+    return {"reason": reason, "required_inputs": [CLASSIFY_INPUT] if classify else list(TRAINING_PROGRESS_INPUTS)}
 
 
 def _with_start(convergence: dict[str, Any], from_weights: bool | None) -> dict[str, Any]:
@@ -129,7 +131,7 @@ def _training(scan: ProjectScan, primary: str) -> tuple[list[dict[str, Any]], di
     if scan.run is None or reason:
         metrics = [unknown("box_map50_95", "ratio", reason), unknown("box_map50", "ratio", reason),
                    unknown("training_convergence", "state", reason)]
-        return metrics, _training_unavailable(reason)
+        return metrics, _training_unavailable(reason, scan.run is not None and scan.run.args.get("task") == "classify")
 
     params = {**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})}
     source = relpath(scan.run.results_csv, scan.root)
@@ -160,6 +162,7 @@ class UltralyticsResult:
     runs: dict[str, Any]
     observed: tuple[dict[str, Any] | None, str | None]
     saturation_inputs: list[str]
+    classify: bool = False
 
 
 def inspect_ultralytics(root: Path, results_csv: Path | None = None) -> UltralyticsResult:
@@ -179,6 +182,7 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None) -> Ultralyt
         runs={"count": scan.run_count, "selected": relpath(scan.run.results_csv, scan.root) if scan.run else None},
         observed=observed_run(scan, scaling),
         saturation_inputs=list(SATURATION_INPUTS),
+        classify=scan.run is not None and scan.run.args.get("task") == "classify",
     )
 
 

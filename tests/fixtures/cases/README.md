@@ -55,6 +55,10 @@ A linear regression of yearly household food expenditure (`foodexp`) on `income`
 
 `grunfeld.csv`, `statecrime.csv`, `macrodata.csv`, `randhie.csv`: the held-out rows (`row_id`, `target`, `prediction`) of ordinary least squares fits on four datasets bundled with statsmodels 0.14.5 (all public domain; no download): `invest ~ value + capital`, `violent ~ poverty + single + urban + hs_grad + white`, `realcons ~ realgdp`, and `mdvis ~` the other nine randhie columns, each with an intercept and 20% held out by a NumPy shuffle with seed 0. Made on 2026-12-12 for `docs/validation/real-cases.md` section 5.
 
+## Regressions for the halving-count rule (`regression_kstar/`)
+
+`anes96.csv`, `star98.csv`, `cancer.csv`, `ccard.csv`, `heart.csv`, `fair.csv`: held-out rows (`row_id`, `target`, `prediction`) of ordinary least squares fits on six datasets bundled with statsmodels 0.14.5 (public domain; no download): `TVnews ~ age + educ + income`, `AVSALK ~ LOWINC + PERMINTE + AVYRSEXP + PTRATIO`, `cancer ~ population`, `AVGEXP ~ AGE + INCOME + INCOMESQ + OWNRENT`, `survival ~ age`, and `affairs ~ rate_marriage + age + yrs_married + children + religious + educ`, each with an intercept and 20% held out by a NumPy permutation with seed 0. Made on 2026-12-12 for `docs/validation/real-cases.md` section 5.
+
 ## COCO annotations (`coco/`)
 
 `instances_val2017_sample.json` holds 40 images of the official COCO 2017 val annotations (`instances_val2017.json` from `annotations_trainval2017.zip`, sha256 `e8c7f7908f1d7278341fae127d0da654f102f11bd7b21d8aeefa635b8c810b6f`; COCO annotations are licensed CC BY 4.0). The images were drawn at random with seed 0. Every annotation of theirs, all 80 categories, and the `info` and `licenses` entries are copied unchanged. No images are kept; the tests create empty files under each `file_name`. Made on 2026-12-09.

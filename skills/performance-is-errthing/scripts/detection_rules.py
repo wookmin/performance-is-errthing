@@ -63,10 +63,12 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
                   and round(conditions["best_value"] - conditions["last_value"], 6) > conditions["delta"])
     if convergence["value"] == "NOT_MET":
         causes = ["training stopped before the metric plateaued (too few epochs or early stopping)"]
-        if below_best and conditions["max_improvement"] <= conditions["delta"]:
+        near = conditions.get("last_near_best_epoch", conditions["best_epoch"])
+        if (below_best and conditions["max_improvement"] <= conditions["delta"]
+                and near <= conditions["last_epoch"] - conditions["window"]):
             causes.insert(0, f"the metric is rising again after falling below its best of "
                              f"{conditions['best_value'] * 100:.1f}% at epoch {conditions['best_epoch']}, "
-                             f"which it has not regained")
+                             f"which it has not come within {pp(conditions['delta'])} of since epoch {near}")
         observations.append(observation(
             "not_converged", "WARNING",
             f"{conditions['metric_id']} improved on its previous best by {pp(conditions['max_improvement'])} and "
@@ -113,22 +115,25 @@ def _overfitting_observation(conditions: dict[str, Any]) -> dict[str, Any]:
 
 def _below_best_epoch(conditions: dict[str, Any], state: str) -> dict[str, Any]:
     best_epoch, last_epoch = conditions["best_epoch"], conditions["last_epoch"]
+    near = conditions.get("last_near_best_epoch", best_epoch)
     fact = (f"{conditions['metric_id']} ended at {conditions['last_value'] * 100:.1f}% at epoch {last_epoch}, "
             f"{pp(conditions['best_value'] - conditions['last_value'])} below its best of "
             f"{conditions['best_value'] * 100:.1f}% at epoch {best_epoch} (threshold {pp(conditions['delta'])}); "
             f"the metrics table reports the best epoch.")
+    if near != best_epoch:
+        fact += f" It was last within {pp(conditions['delta'])} of the best at epoch {near}."
     loss_min = conditions.get("val_loss_min_epoch")
     if loss_min is not None:
         fact += f" Validation loss was lowest at epoch {loss_min}."
     causes = []
-    if best_epoch <= conditions["window"]:
-        causes.append(f"the training schedule (learning rate, warmup) lowered accuracy after epoch {best_epoch}"
+    if near <= conditions["window"]:
+        causes.append(f"the training schedule (learning rate, warmup) lowered accuracy after epoch {near}"
                       + START_EXAMPLE.get(conditions.get("starts_from_weights"), ""))
     if state == "NOT_MET":
         causes.append("the last epochs are a temporary dip that more training may recover from")
     if loss_min is not None and loss_min < last_epoch:
         causes.append("the model kept training past its best point and started to overfit")
-    if best_epoch > conditions["window"]:
+    if near > conditions["window"]:
         causes.append("the learning-rate schedule or another training setting changed late in training")
     early_best = early_best_note(conditions)
     if state == "MET" and early_best:

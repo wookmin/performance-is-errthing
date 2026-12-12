@@ -178,7 +178,14 @@ class TestObservations:
         report = _inspect(make_project(map50_95=curve))
         observation = next(o for o in report["observations"] if o["id"] == "not_converged")
         assert observation["possible_causes"][0] == (
-            "the metric is rising again after falling below its best of 40.0% at epoch 1, which it has not regained")
+            "the metric is rising again after falling below its best of 40.0% at epoch 1, which it has not come "
+            "within 0.2pp of since epoch 1")
+
+    def test_recovery_names_the_last_epoch_near_the_best(self, make_project) -> None:
+        curve = [0.60] + [0.45] * 18 + [0.60] + [0.45 + 0.014 * e for e in range(1, 11)]
+        report = _inspect(make_project(map50_95=curve))
+        cause = next(o for o in report["observations"] if o["id"] == "not_converged")["possible_causes"][0]
+        assert cause.endswith("which it has not come within 0.2pp of since epoch 20")
 
     EARLY_BEST_NOTE = ("no epoch after epoch 1 came within 0.2pp of the best value, and epoch 1 is within the first "
                        "10 epochs, so MET only says that value was not reached again; the metric can still be rising "
@@ -202,6 +209,15 @@ class TestObservations:
         assert _metric(report, "training_convergence")["value"] == "MET"
         assert "was not reached again" not in render_markdown(report)
         assert all("was not reached again" not in c for o in report["observations"] for c in o["possible_causes"])
+
+    def test_a_best_reached_again_is_not_called_unregained(self, make_project) -> None:
+        report = _inspect(make_project(map50_95=[0.60] + [0.45] * 24 + [0.60] + [0.59] * 4))
+        observations = {o["id"]: o for o in report["observations"]}
+        causes = observations["not_converged"]["possible_causes"]
+        assert not any("has not regained" in c for c in causes)
+        below = observations["below_best_epoch"]
+        assert "It was last within 0.2pp of the best at epoch 26." in below["fact"]
+        assert not any("lowered accuracy after epoch 1" in c for c in below["possible_causes"])
 
     def test_a_rise_of_exactly_delta_is_converged(self, make_project) -> None:
         report = _inspect(make_project(map50_95=[0.598] * 20 + [0.600] * 10))
@@ -343,3 +359,26 @@ class TestClassificationRun:
         markdown = render_markdown(_inspect(self._project(tmp_path)))
         assert "Dataset could not be profiled: the run's task is classify (args.yaml)" in markdown
         assert "no dataset YAML with train, val and names keys found" not in markdown
+
+    def test_guidance_does_not_ask_a_classification_run_for_detection_files(self, tmp_path: Path) -> None:
+        markdown = render_markdown(_inspect(self._project(tmp_path)))
+        assert "metric column filled" not in markdown
+        assert "with train, val and names" not in markdown
+        assert "a detection run (task: detect) selected for analysis, with its dataset YAML" in markdown
+        assert "containing this metric" not in markdown
+        assert "a classification run's accuracy is read from evaluations.json records" in markdown
+
+    def test_a_classification_run_is_not_read_as_a_scaling_point(self, tmp_path: Path) -> None:
+        from test_analyze_scaling import SIZES, ScalingProject
+
+        root = self._project(tmp_path)
+        project = ScalingProject(root)
+        for scale in SIZES:
+            project.add_run(scale)
+        project.write_config()
+        report = inspect_project(root, runner=NO_GPU, reader=lambda _: None, now=lambda: NOW, sleep=lambda _: None,
+                                 system="Linux", run="runs/classify/train/results.csv")
+        assert schema_errors("report.schema.json", report) == []
+        assert report["framework"]["source"] == "runs/classify/train/results.csv"
+        reason = report["progress"]["saturation"]["observed_unavailable"]
+        assert reason == "the run's task is classify (args.yaml): it is not placed on a detection saturation curve"

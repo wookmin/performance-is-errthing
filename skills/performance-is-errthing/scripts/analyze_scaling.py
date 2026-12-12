@@ -100,13 +100,13 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
     conditions = {k: v for k, v in args.items() if k not in IDENTITY_FIELDS | OUTPUT_FIELDS}
     evaluator = entry.get("evaluator")
     return ScalingRun(results=results, images=images, subset=subset, seed=seed, value=value,
-                      best_epoch=_epoch(rows, best), last_epoch=_epoch(rows, len(rows) - 1),
+                      best_epoch=_epoch(rows, best), last_epoch=_epoch(rows, scored[-1][1]),
                       split_hash=entry["split_hash"],
                       evaluator=(evaluator["package"], evaluator["version"]) if evaluator else None,
                       missing=tuple(k for k in REQUIRED_FIELDS if args.get(k) is None),
-                      conditions=conditions, converged=is_converged(rows, metric_id, convergence),
+                      conditions=conditions, converged=is_converged(rows[:scored[-1][1] + 1], metric_id, convergence),
                       early_peak=peaked_early(_epoch(rows, _last_near_best(scored, value, convergence["delta"])),
-                                              _epoch(rows, len(rows) - 1), convergence["window"]),
+                                              _epoch(rows, scored[-1][1]), convergence["window"]),
                       from_scratch=starts_from_weights(args) is False)
 
 

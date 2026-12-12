@@ -30,13 +30,16 @@ def power_law(images: float) -> float:
     return A_INF - A_COEF * images ** -B_EXP
 
 
-def _write_results(path: Path, curve: list[float], include_metric: bool = True) -> None:
+def _write_results(path: Path, curve: list[float | None], include_metric: bool = True) -> None:
     header = ["epoch", "metrics/mAP50(B)"] + (["metrics/mAP50-95(B)"] if include_metric else [])
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow([f"{h:>20}" for h in header])
         for epoch, value in enumerate(curve, start=1):
+            if value is None:
+                writer.writerow([epoch, ""] + ([""] if include_metric else []))
+                continue
             writer.writerow([epoch, round(value + 0.2, 6)] + ([round(value, 6)] if include_metric else []))
 
 
@@ -644,6 +647,21 @@ class TestDecline:
         for scale in SIZES[1:]:
             project.add_run(scale)
         assert project.analyze().details["early_peak_runs"] == []
+
+    def test_a_run_without_values_after_its_peak_is_not_named(self, scaling_project) -> None:
+        project = scaling_project()
+        project.add_run(40, curve=[power_law(80) + 0.02] * 10 + [None] * 20)
+        for scale in SIZES[1:]:
+            project.add_run(scale)
+        assert project.analyze().details["early_peak_runs"] == []
+
+    @pytest.mark.parametrize("blank", [0, 20])
+    def test_trailing_blank_rows_do_not_hide_an_unconverged_run(self, scaling_project, blank: int) -> None:
+        project = scaling_project()
+        early = project.add_run(40, curve=[power_law(40) * (0.7 + 0.01 * e) for e in range(30)] + [None] * blank)
+        for scale in SIZES[1:]:
+            project.add_run(scale)
+        assert early in project.analyze().details["unconverged_runs"]
 
     def test_an_early_peak_without_loaded_weights_is_not_called_a_starting_point(self, scaling_project) -> None:
         project = scaling_project()

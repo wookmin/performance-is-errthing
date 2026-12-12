@@ -7,7 +7,7 @@ given only when the evidence agrees with the recorded metrics.
 
 from __future__ import annotations
 
-import heapq
+import functools
 import math
 import random
 import statistics
@@ -204,43 +204,70 @@ def _short(value: float) -> str:
     return f"{value:.3g}"
 
 
-def _without_largest(count: int, rmse: float, mae: float, largest: list[dict[str, Any]]) -> float | None:
-    """RMSE − MAE of the samples left after removing the largest errors, or None if the totals contradict them.
-    When every sample is listed, the listed errors must give RMSE and MAE themselves."""
-    errors = [e["abs_error"] for e in largest]
-    rest = count - len(errors)
-    squared = count * rmse ** 2 - sum(e ** 2 for e in errors)
-    absolute = count * mae - sum(errors)
-    if squared < -RELATIVE_TOLERANCE * count * rmse ** 2 or absolute < -RELATIVE_TOLERANCE * count * mae:
-        return None
-    if not rest:
-        exact = (abs(squared) <= RELATIVE_TOLERANCE * count * rmse ** 2
-                 and abs(absolute) <= RELATIVE_TOLERANCE * count * mae)
-        return 0.0 if exact else None
-    rest_rmse, rest_mae = math.sqrt(max(squared, 0.0) / rest), max(absolute, 0.0) / rest
-    return None if rest_mae > rest_rmse * (1 + RELATIVE_TOLERANCE) else rest_rmse - rest_mae
+def _totals_match(count: int, rmse: float, mae: float, errors: list[float]) -> bool:
+    """With every sample listed, the listed errors must give the recorded RMSE and MAE (within rounding)."""
+    if len(errors) != count:
+        return True
+    squared, absolute = sum(e * e for e in errors), sum(errors)
+    return (abs(squared - count * rmse ** 2) <= RELATIVE_TOLERANCE * count * rmse ** 2
+            and abs(absolute - count * mae) <= RELATIVE_TOLERANCE * count * mae)
 
 
-NORMAL_DRAWS, NORMAL_CAP, NORMAL_QUANTILE = 1000, 500, 0.05
+FLOAT_TOLERANCE = 1e-9
 
 
-def _normal_rest_quantile(count: int, listed: int) -> float:
-    """The 5% quantile, over samples of `count` normally distributed absolute errors, of the share of RMSE − MAE left
-    when the `listed` largest are removed. Drawn with a fixed seed. Above NORMAL_CAP samples it is drawn at NORMAL_CAP
-    with the same share listed, which spreads wider and so gives the cause less often."""
-    draws_of, removed = count, listed
-    if count > NORMAL_CAP:
-        draws_of, removed = NORMAL_CAP, max(1, round(listed * NORMAL_CAP / count))
-    inverse, rng, shares = statistics.NormalDist().inv_cdf, random.Random(0), []
+def _rest_gaps(count: int, rmse: float, mae: float, errors: list[float]) -> tuple[float, list[float]] | None:
+    """RMSE − MAE of all samples and of those left without the k largest, for k = 1 .. len(errors) (at most
+    count − 1), from one source: the errors themselves when every sample is listed, else the recorded RMSE and MAE.
+    None when the rest cannot exist: its absolute sum S and squared sum Q over m samples must satisfy
+    S²/m ≤ Q ≤ S² (errors are nonnegative), which rounded or mismatched totals can break."""
+    if len(errors) == count:
+        squared, absolute = sum(e * e for e in errors), sum(errors)
+    else:
+        squared, absolute = count * rmse ** 2, count * mae
+    tolerance = FLOAT_TOLERANCE * max(squared, 1.0)
+    gap = math.sqrt(squared / count) - absolute / count
+    gaps = []
+    for k, error in enumerate(errors[:count - 1], start=1):
+        squared, absolute, left = squared - error * error, absolute - error, count - k
+        if (squared < -tolerance or absolute < -FLOAT_TOLERANCE * max(count * mae, 1.0)
+                or squared < absolute * absolute / left - tolerance or squared > absolute * absolute + tolerance):
+            return None
+        q, a = max(squared, 0.0), max(absolute, 0.0)
+        gaps.append(max(math.sqrt(q / left) - a / left, 0.0))
+    return gap, gaps
+
+
+def _halving_count(gap: float, gaps: list[float]) -> int | None:
+    """The fewest largest errors whose removal first leaves at most half the gap. Removing more does not always leave
+    less, so every count is checked in order."""
+    return next((k for k, rest in enumerate(gaps, start=1) if rest <= gap / 2), None)
+
+
+NORMAL_DRAWS, NORMAL_CAP, NORMAL_LEVEL = 1000, 500, 0.05
+
+
+@functools.lru_cache(maxsize=64)
+def _normal_halving_counts(count: int) -> tuple[int, ...]:
+    """The halving count of NORMAL_DRAWS samples of `count` absolute values of independent zero-mean normal errors
+    with equal variance, drawn with a fixed seed. Above NORMAL_CAP samples they are drawn at NORMAL_CAP."""
+    size = min(count, NORMAL_CAP)
+    inverse, rng, counts = statistics.NormalDist().inv_cdf, random.Random(0), []
     for _ in range(NORMAL_DRAWS):
-        errors = [inverse(0.5 + rng.random() / 2) for _ in range(draws_of)]
-        top = heapq.nlargest(removed, errors)
-        total, squares = sum(errors), sum(e * e for e in errors)
-        rest, rest_squares, kept = total - sum(top), squares - sum(e * e for e in top), draws_of - removed
-        gap = math.sqrt(squares / draws_of) - total / draws_of
-        shares.append((math.sqrt(max(rest_squares, 0.0) / kept) - rest / kept) / gap)
-    shares.sort()
-    return shares[int(NORMAL_QUANTILE * NORMAL_DRAWS)]
+        errors = sorted((inverse(0.5 + rng.random() / 2) for _ in range(size)), reverse=True)
+        totals = _rest_gaps(size, math.sqrt(statistics.fmean(e * e for e in errors)), statistics.fmean(errors), errors)
+        assert totals is not None
+        counts.append(_halving_count(*totals) or size)
+    return tuple(counts)
+
+
+def _normal_p(count: int, k: int) -> float:
+    """Monte Carlo p-value of a halving count of k or fewer under normal errors, ties included:
+    (1 + #{K_b ≤ k}) / (B + 1). Above NORMAL_CAP samples the counts are compared as shares of the sample."""
+    draws = _normal_halving_counts(count)
+    size = min(count, NORMAL_CAP)
+    at_most = sum(1 for drawn in draws if drawn * count <= k * size)
+    return (1 + at_most) / (len(draws) + 1)
 
 
 def _tier_bounds(count: int, quantiles: dict[str, float], power: int) -> tuple[float, float]:
@@ -269,57 +296,61 @@ def _consistent(count: int, quantiles: dict[str, float], rmse: float, mae: float
     return True
 
 
-def _error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> tuple[str, str | None]:
+REGRESSION_ASSUMPTION = "independent zero-mean normal errors with equal variance"
+
+
+def _error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> tuple[str, str | None, str | None]:
     item = evidence["abs_error"]
-    q, count, largest = item["quantiles"], item["count"], item.get("largest", [])
+    q, count = item["quantiles"], item["count"]
+    largest = sorted(item.get("largest", []), key=lambda e: -e["abs_error"])
     text = (f"absolute errors over {count} samples: p50 {_num(q['p50'])}, p90 {_num(q['p90'])}, p99 {_num(q['p99'])}, "
             f"max {_num(q['max'])}; RMSE² − MAE² = {_num(rmse ** 2 - mae ** 2)} is their variance")
     if not _consistent(count, q, rmse, mae):
-        return text + MISMATCH, None
+        return text + MISMATCH, None, "inconsistent_evidence"
     if not largest:
-        return text + "; without the largest errors, how much of the gap they cause cannot be told", None
+        return text + "; without the largest errors, how much of the gap they cause cannot be told", None, None
+    errors = [e["abs_error"] for e in largest]
     text += "; largest: " + ", ".join(f"{e['sample']} {_num(e['abs_error'])}" for e in largest[:5])
-    rest_gap = _without_largest(count, rmse, mae, largest)
-    if rest_gap is None:
-        return text + MISMATCH, None
-    if not rmse:
-        return text, None
-    gap, listed = rmse - mae, len(largest)
-    few = min(listed, (count - 1) // 2)
-    if not few:
-        return text + (f"; the {listed} largest errors are {_pct(listed / count)} of samples, not a few, so whether a "
-                       "few samples cause the gap cannot be told"), None
-    group = largest[:few]
-    rest_gap = _without_largest(count, rmse, mae, group)
-    assert rest_gap is not None
-    if rest_gap < 0:
-        return text + (f"; without the {few} largest errors, RMSE − MAE comes out below zero, so the recorded RMSE "
-                       "and MAE are too coarse to tell how much of the gap the largest errors cause"), None
-    judged = (f"; the {few} largest are judged, since all {listed} listed are {_pct(listed / count)} of samples, "
-              "not a few" if few < listed else "")
-    if gap - rest_gap < rest_gap:
-        return text + (f"{judged}; without the {few} largest errors, RMSE − MAE would still be {_short(rest_gap)} of "
-                       f"{_short(gap)}, so they do not explain the gap"), None
-    text += f"{judged}; without the {few} largest errors, RMSE − MAE would be {_short(rest_gap)}"
-    normal_gap = gap * _normal_rest_quantile(count, few)
-    if rest_gap >= normal_gap:
-        return text + (f" of {_short(gap)}, but in 95% of samples of {count} normally distributed errors, removing the "
-                       f"{few} largest leaves more than {_short(normal_gap)}, so they do not explain the gap"), None
-    share = sum(e["abs_error"] ** 2 for e in group) / (count * rmse ** 2)
-    return text, (f"a few samples have large errors: the {few} largest errors ({_pct(few / count)} of samples) make "
-                  f"up {_pct(share)} of the squared error, and without them RMSE − MAE would be {_short(rest_gap)} "
-                  f"instead of {_short(gap)}")
+    totals = _rest_gaps(count, rmse, mae, errors) if _totals_match(count, rmse, mae, errors) else None
+    if totals is None:
+        return text + ("; the listed errors and the recorded RMSE and MAE cannot all hold (they may be rounded too "
+                       "coarsely), so no cause is given"), None, "inconsistent_evidence"
+    gap, gaps = totals
+    if not gap:
+        return text, None, None
+    text += f"; RMSE − MAE {_short(gap)}, without the k largest: " + ", ".join(
+        f"{k}: {_short(rest)}" for k, rest in enumerate(gaps, start=1))
+    k = _halving_count(gap, gaps)
+    if k is None:
+        return text + (f"; removing all {len(gaps)} listed errors does not halve the gap, so how many it takes cannot "
+                       "be told from this list"), None, "insufficient_evidence"
+    p_value = _normal_p(count, k)
+    hits = round(p_value * (NORMAL_DRAWS + 1)) - 1
+    drawn = (f" (drawn at {NORMAL_CAP} and compared as a share of the sample)" if count > NORMAL_CAP else "")
+    reach = (f"; removing the {k} largest first halves the gap; samples of {count} {REGRESSION_ASSUMPTION}{drawn} "
+             f"needed {k} or fewer in {hits} of {NORMAL_DRAWS:,} draws (p = {p_value:.3f}, ties included)")
+    if p_value > NORMAL_LEVEL:
+        return text + reach + ", so the gap does not point to a few samples", None, "not_supported"
+    squared = sum(e * e for e in errors) if len(errors) == count else count * rmse ** 2
+    share = sum(e * e for e in errors[:k]) / squared
+    return text + reach, (f"the error is concentrated in a few samples: the {k} largest errors ({_pct(k / count)} of "
+                          f"samples) make up {_pct(share)} of the squared error, and without them RMSE − MAE is "
+                          f"{_short(gaps[k - 1])} instead of {_short(gap)}; check those samples' inputs and labels "
+                          "(this shows concentration, not what causes it)"), "supported"
 
 
-CAUSES = {"macro_f1": _f1_cause, "box_map50_95": _ap_cause, "mae": _error_cause}
+CAUSES = {"macro_f1": _f1_cause, "box_map50_95": _ap_cause}
 
 
 def explain(metric_id: str, record: dict[str, Any], first: float, second: float,
-            observed: bool) -> tuple[str | None, str | None]:
-    """The evidence summary for a metric_relation pair, and its cause when the gap was observed and the evidence
-    agrees with the recorded metrics. Both are None when the record has no evidence for the pair."""
+            observed: bool) -> tuple[str | None, str | None, str | None]:
+    """The evidence summary for a metric_relation pair, its cause when the gap was observed and the evidence
+    supports one, and, for regression, what the evidence shows about the cause. All None without evidence."""
     evidence = record.get("evidence", {})
     if not any(kind in evidence for kind in RELATION_EVIDENCE[metric_id]):
-        return None, None
+        return None, None, None
+    if metric_id == "mae":
+        text, cause, status = _error_cause(evidence, first, second)
+        return text, cause if observed else None, status
     text, cause = CAUSES[metric_id](evidence, first, second)
-    return text, cause if observed else None
+    return text, cause if observed else None, None

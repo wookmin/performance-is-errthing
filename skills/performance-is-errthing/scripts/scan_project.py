@@ -118,6 +118,10 @@ def _is_dataset_yaml(path: Path) -> bool | None:
 
 
 CLASSIFY_REASON = "the run's task is classify (args.yaml)"
+CLASSIFY_INPUT = ("a detection run (task: detect); a classification run's accuracy is read from evaluations.json "
+                  "records")
+CLASSIFY_DATA_INPUT = ("a detection run (task: detect) selected for analysis, with its dataset YAML; datasets of "
+                       "class directories are not profiled")
 
 
 def _choose_data_yaml(run: TrainingRun | None, yaml_files: list[Path]) -> tuple[Path | None, str | None]:

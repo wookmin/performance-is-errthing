@@ -19,7 +19,7 @@ from analyze_training import CONVERGENCE_DEFAULTS, convergence_metric, is_conver
 from common import early_best_note, schema_errors
 from conftest import FakeRunner
 from detection_rules import _training_observations
-from diagnostic_evidence import _error_cause, _normal_rest_quantile
+from diagnostic_evidence import _error_cause, _normal_p
 from real_cases import (
     CASES,
     DELTA,
@@ -292,11 +292,14 @@ class TestRegressionEvidence:
         assert statistics.fmean(errors) == pytest.approx(metrics["mae"])
 
     def test_the_largest_errors_explain_the_rmse_mae_gap(self, tmp_path: Path) -> None:
-        rest = sorted(self._errors())[:-10]
+        rest = sorted(self._errors(), reverse=True)[9:]
         without = math.sqrt(statistics.fmean(e * e for e in rest)) - statistics.fmean(rest)
         result = self._relation(tmp_path)
         assert result["status"] == "observed" and "RMSE − MAE = 0.928787" in result["fact"]
-        assert f"would be {without:.3f} instead of 0.929" in result["cause"]
+        assert result["cause_status"] == "supported"
+        assert "removing the 9 largest first halves the gap" in result["evidence"]
+        assert "the 9 largest errors (11.2% of samples)" in result["cause"]
+        assert f"without them RMSE − MAE is {without:.3g} instead of 0.929" in result["cause"]
 
     def test_quantiles_alone_give_no_cause(self, tmp_path: Path) -> None:
         evidence = {k: v for k, v in self._evidence().items() if k != "largest"}
@@ -312,10 +315,10 @@ class TestRegressionEvidence:
         assert self._relation(tmp_path, gap=1.0)["status"] == "not_observed"
 
 
-    def test_the_twenty_largest_errors_still_explain_the_gap(self, tmp_path: Path) -> None:
+    def test_listing_twenty_errors_gives_the_same_halving_count(self, tmp_path: Path) -> None:
         largest = [{"sample": str(i), "abs_error": e} for i, e in enumerate(sorted(self._errors(), reverse=True)[:20])]
         result = self._relation(tmp_path, {**self._evidence(), "largest": largest})
-        assert result["status"] == "observed" and "the 20 largest errors" in result["cause"]
+        assert result["cause_status"] == "supported" and "the 9 largest errors" in result["cause"]
 
 
 class _RegressionCase:
@@ -357,18 +360,18 @@ class TestRegressionWithSpreadErrors(_RegressionCase):
         assert math.sqrt(statistics.fmean(e * e for e in errors)) == pytest.approx(metrics["rmse"])
         assert statistics.fmean(errors) == pytest.approx(metrics["mae"])
 
-    def test_the_ten_largest_errors_leave_most_of_the_gap(self, tmp_path: Path) -> None:
-        rest = [e for _, e in self._errors()[10:]]
-        without = math.sqrt(statistics.fmean(e * e for e in rest)) - statistics.fmean(rest)
+    def test_ten_listed_errors_do_not_halve_the_gap(self, tmp_path: Path) -> None:
         result = self._relation(tmp_path)
         assert result["status"] == "observed" and result["cause"] is None
-        assert f"would still be {without:.2f} of 9.88" in result["evidence"]
+        assert result["cause_status"] == "insufficient_evidence"
+        assert "removing all 10 listed errors does not halve the gap" in result["evidence"]
 
     @pytest.mark.parametrize("listed", [19, 20])
-    def test_more_listed_errors_are_compared_with_normal_errors(self, tmp_path: Path, listed: int) -> None:
+    def test_nineteen_errors_halve_the_gap_as_normal_errors_do(self, tmp_path: Path, listed: int) -> None:
         result = self._relation(tmp_path, listed)
         assert result["status"] == "observed" and result["cause"] is None
-        assert "in 95% of samples of 88 normally distributed errors" in result["evidence"]
+        assert result["cause_status"] == "not_supported"
+        assert "removing the 19 largest first halves the gap" in result["evidence"]
 
 
 class TestRegressionWithAMildTail(_RegressionCase):
@@ -387,15 +390,11 @@ class TestRegressionWithAMildTail(_RegressionCase):
         assert statistics.fmean(errors) == pytest.approx(metrics["mae"])
 
     def test_errors_within_the_normal_sampling_spread_give_no_cause(self, tmp_path: Path) -> None:
-        rest = [e for _, e in self._errors()[10:]]
-        without = math.sqrt(statistics.fmean(e * e for e in rest)) - statistics.fmean(rest)
-        metrics = self._metrics()
-        normal = (metrics["rmse"] - metrics["mae"]) * _normal_rest_quantile(47, 10)
-        assert without > normal
         result = self._relation(tmp_path)
         assert result["status"] == "observed" and result["cause"] is None
-        assert f"would be {without:.3g}" in result["evidence"]
-        assert "in 95% of samples of 47 normally distributed errors" in result["evidence"]
+        assert result["cause_status"] == "not_supported"
+        assert "removing the 10 largest first halves the gap" in result["evidence"]
+        assert _normal_p(47, 10) > 0.05
 
 
 def _quantile(ordered: list[float], q: float) -> float:
@@ -404,29 +403,50 @@ def _quantile(ordered: list[float], q: float) -> float:
     return ordered[low] + (ordered[min(low + 1, len(ordered) - 1)] - ordered[low]) * (position - low)
 
 
-class TestRegressionCauseOnNewData:
-    """The sampling benchmark judged on four statsmodels datasets with expectations fixed before fitting: the cause
-    when Shapiro–Wilk rejects normality at 0.01 with excess kurtosis above 0 (docs/validation/real-cases.md,
-    section 5). randhie is heavy-tailed but no listed 10 of 4,038 errors close half the gap, so it disagrees."""
-
-    @pytest.mark.parametrize("name, listed, share_left, cause", [
-        ("grunfeld", 10, 0.079, True), ("statecrime", 2, 0.369, False), ("macrodata", 10, 0.452, False),
-        ("randhie", 10, 0.678, False)])
-    def test_cause(self, name: str, listed: int, share_left: float, cause: bool) -> None:
-        rows = csv.DictReader((CASES / "regression_statsmodels" / f"{name}.csv").open())
-        errors = sorted((abs(float(r["target"]) - float(r["prediction"])) for r in rows), reverse=True)
-        rmse, mae = math.sqrt(statistics.fmean(e * e for e in errors)), statistics.fmean(errors)
-        ordered = errors[::-1]
-        quantiles = {"p50": _quantile(ordered, 0.5), "p90": _quantile(ordered, 0.9), "p99": _quantile(ordered, 0.99),
-                     "max": ordered[-1]}
-        largest = [{"sample": str(i), "abs_error": e} for i, e in enumerate(errors[:listed])]
-        text, given = _error_cause({"abs_error": {"count": len(errors), "quantiles": quantiles, "largest": largest}},
+def _halving(path: Path, listed: int) -> tuple[int, str | None, str | None]:
+    """k* from the holdout rows alone, and the report's text and status for a record listing `listed` errors."""
+    rows = csv.DictReader(path.open())
+    errors = sorted((abs(float(r["target"]) - float(r["prediction"])) for r in rows), reverse=True)
+    rmse, mae = math.sqrt(statistics.fmean(e * e for e in errors)), statistics.fmean(errors)
+    gap = rmse - mae
+    k_star = next(k for k in range(1, len(errors))
+                  if math.sqrt(statistics.fmean(e * e for e in errors[k:])) - statistics.fmean(errors[k:]) <= gap / 2)
+    ordered = errors[::-1]
+    quantiles = {"p50": _quantile(ordered, 0.5), "p90": _quantile(ordered, 0.9), "p99": _quantile(ordered, 0.99),
+                 "max": ordered[-1]}
+    largest = [{"sample": str(i), "abs_error": e} for i, e in enumerate(errors[:listed])]
+    text, _, status = _error_cause({"abs_error": {"count": len(errors), "quantiles": quantiles, "largest": largest}},
                                    rmse, mae)
-        rest = errors[listed:]
-        left = (math.sqrt(statistics.fmean(e * e for e in rest)) - statistics.fmean(rest)) / (rmse - mae)
-        assert left == pytest.approx(share_left, abs=0.001)
-        assert "does not match" not in text
-        assert (given is not None) is cause
+    return k_star, text, status
+
+
+class TestRegressionCauseOnDesignData:
+    """The halving-count rule on the four statsmodels datasets that were used, with Auto MPG, diabetes, and Engel, to
+    design it (docs/validation/real-cases.md, section 5). Recorded, not evidence."""
+
+    @pytest.mark.parametrize("name, listed, k_star, status", [
+        ("grunfeld", 10, 2, "supported"), ("statecrime", 2, 1, "not_supported"),
+        ("macrodata", 10, 7, "not_supported"), ("randhie", 20, 28, "insufficient_evidence")])
+    def test_status(self, name: str, listed: int, k_star: int, status: str) -> None:
+        found, text, given = _halving(CASES / "regression_statsmodels" / f"{name}.csv", listed)
+        assert found == k_star and given == status
+        if k_star <= listed:
+            assert f"removing the {k_star} largest first halves the gap" in text
+
+
+class TestRegressionCauseOnNewData:
+    """The halving-count rule judged on six statsmodels datasets with expectations fixed before fitting
+    (docs/validation/real-cases.md, section 5): 5 of 6 agree with a heavy-tail reference; ccard, heavy-tailed with
+    one large error among 14, gets p 0.057."""
+
+    @pytest.mark.parametrize("name, k_star, status", [
+        ("anes96", 73, "insufficient_evidence"), ("star98", 15, "not_supported"), ("cancer", 4, "supported"),
+        ("ccard", 1, "not_supported"), ("heart", 13, "not_supported"), ("fair", 9, "supported")])
+    def test_status(self, name: str, k_star: int, status: str) -> None:
+        path = CASES / "regression_kstar" / f"{name}.csv"
+        listed = min(20, sum(1 for _ in path.open()) - 1)
+        found, _, given = _halving(path, listed)
+        assert found == k_star and given == status
 
 
 class TestCocoAnnotations:

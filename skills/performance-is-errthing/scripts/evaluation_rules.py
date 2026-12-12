@@ -57,9 +57,10 @@ def _value(value: float, unit: str) -> str:
 
 def _result(rule: str, metric_id: str, ids: Iterable[str], status: str, *, fact: str | None = None,
             reason: str | None = None, needs: str | None = None, evidence: str | None = None,
-            cause: str | None = None) -> dict[str, Any]:
-    return {"rule": rule, "metric_id": metric_id, "evaluation_ids": list(ids), "status": status, "fact": fact,
-            "reason": reason, "needs": needs, "evidence": evidence, "cause": cause}
+            cause: str | None = None, cause_status: str | None = None) -> dict[str, Any]:
+    result = {"rule": rule, "metric_id": metric_id, "evaluation_ids": list(ids), "status": status, "fact": fact,
+              "reason": reason, "needs": needs, "evidence": evidence, "cause": cause}
+    return {**result, "cause_status": cause_status} if cause_status else result
 
 
 def _measured(section: dict[str, Any]) -> dict[tuple[str, str], float]:
@@ -351,9 +352,9 @@ def _relation_rules(records: list[dict[str, Any]], values: dict, definitions: di
             fact = (f"{first} {_value(first_value, unit)} and {second} {_value(second_value, unit)} in {eid}: {label} = "
                     f"{_amount(difference, unit)} (relation_gap {_amount(gap, unit)})")
             observed = difference > gap
-            evidence, cause = explain(second, record, first_value, second_value, observed)
+            evidence, cause, cause_status = explain(second, record, first_value, second_value, observed)
             results.append(_result("metric_relation", second, [eid], "observed" if observed else "not_observed",
-                                   fact=fact, evidence=evidence, cause=cause))
+                                   fact=fact, evidence=evidence, cause=cause, cause_status=cause_status))
     return results
 
 

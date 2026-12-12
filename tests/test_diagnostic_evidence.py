@@ -7,13 +7,14 @@ from __future__ import annotations
 import json
 import math
 import random
+import re
 import statistics
 from pathlib import Path
 from typing import Any
 
 import pytest
 from common import ConfigError
-from diagnostic_evidence import _error_cause, _normal_rest_quantile
+from diagnostic_evidence import _error_cause, _normal_p
 from generate_report import render_markdown
 from test_evaluation_rules import _levels, _observation, _one, _rec, _report
 
@@ -167,21 +168,25 @@ class TestDetection:
 
 
 class TestRegression:
-    def test_largest_errors_that_explain_the_gap_are_the_cause(self, tmp_path: Path) -> None:
+    def test_largest_errors_that_halve_the_gap_early_are_the_cause(self, tmp_path: Path) -> None:
         largest = [{"sample": f"s{i}", "abs_error": e} for i, e in enumerate([42.0, 41.0, 40.0, 39.0, 38.0])]
         evidence = {"abs_error": {"count": 1000, "quantiles": {**QUANTILES, "max": 42.0}, "largest": largest}}
         report = _report(tmp_path, [_regression(evidence)], ERROR_GAP)
         result = _one(report, "metric_relation")
         assert "variance" in result["evidence"] and "p99 9.5" in result["evidence"] and "s0" in result["evidence"]
-        assert "5 largest errors (0.5% of samples)" in result["cause"]
-        assert "0.593" in result["cause"] and "78.2%" in result["cause"]
+        assert "without the k largest: 1: 1.85, 2: 1.59, 3: 1.3, 4: 0.979, 5: 0.593" in result["evidence"]
+        assert "removing the 4 largest first halves the gap" in result["evidence"]
+        assert "4 largest errors (0.4% of samples)" in result["cause"]
+        assert "0.979" in result["cause"] and "64.1%" in result["cause"]
+        assert result["cause_status"] == "supported"
         assert _metric(report, "mae")["support_level"] == "diagnose"
 
-    def test_largest_errors_that_do_not_explain_the_gap_give_no_cause(self, tmp_path: Path) -> None:
+    def test_listed_errors_that_never_halve_the_gap_are_insufficient(self, tmp_path: Path) -> None:
         largest = [{"sample": f"s{i}", "abs_error": e} for i, e in enumerate([40.0, 35.0, 30.0, 25.0, 20.0])]
         report = _report(tmp_path, [_regression(_errors(largest=largest))], ERROR_GAP)
         result = _one(report, "metric_relation")
-        assert result["cause"] is None and "would still be 1.39" in result["evidence"]
+        assert result["cause"] is None and result["cause_status"] == "insufficient_evidence"
+        assert "removing all 5 listed errors does not halve the gap" in result["evidence"]
         assert "diagnose" not in _levels(report)
 
     def test_quantiles_alone_give_no_cause(self, tmp_path: Path) -> None:
@@ -203,12 +208,12 @@ class TestRegression:
         assert result["cause"] is None and "does not match" in result["evidence"]
 
 
-    @pytest.mark.parametrize("count, listed, expected", [(47, 10, 0.355), (88, 10, 0.522), (200, 10, 0.700)])
-    def test_normal_rest_quantile_matches_a_simulation(self, count: int, listed: int, expected: float) -> None:
-        assert _normal_rest_quantile(count, listed) == pytest.approx(expected, abs=0.02)
+    def test_normal_p_counts_ties(self) -> None:
+        assert _normal_p(10, 1) > 0.05
+        assert 1 / 1001 <= _normal_p(47, 1) < _normal_p(47, 5) < _normal_p(47, 20) <= 1
 
-    def test_normal_rest_quantile_is_reproducible(self) -> None:
-        assert _normal_rest_quantile(47, 10) == _normal_rest_quantile(47, 10)
+    def test_normal_p_is_reproducible(self) -> None:
+        assert _normal_p(47, 10) == _normal_p(47, 10)
 
     @staticmethod
     def _cause(errors: list[float], listed: int = 10) -> str | None:
@@ -229,13 +234,13 @@ class TestRegression:
         rng = random.Random(7)
         assert self._cause([abs(rng.gauss(0, 1)) for _ in range(46)] + [30.0]) is not None
 
-    def test_every_sample_listed_is_not_a_few_samples(self, tmp_path: Path) -> None:
+    def test_two_samples_give_no_cause(self, tmp_path: Path) -> None:
         largest = [{"sample": "a", "abs_error": 1.0}, {"sample": "b", "abs_error": 3.0}]
         evidence = {"abs_error": {"count": 2, "quantiles": {"p50": 2.0, "p90": 2.8, "p99": 2.98, "max": 3.0},
                                   "largest": largest}}
         result = _one(_report(tmp_path, [_regression(evidence, rmse=5 ** 0.5, mae=2.0)],
                               [{"metric_id": "mae", "relation_gap": 0.1}]), "metric_relation")
-        assert result["cause"] is None and "are 100.0% of samples, not a few, so whether a few samples cause the gap cannot be told" in result["evidence"]
+        assert result["cause"] is None and result["cause_status"] == "not_supported"
 
     @staticmethod
     def _one_far(tmp_path: Path, listed: int) -> dict[str, Any]:
@@ -252,10 +257,12 @@ class TestRegression:
         assert result["status"] == "observed" and result["cause"] is not None
         assert "do not explain" not in result["evidence"]
 
-    def test_half_the_samples_or_more_listed_judges_the_largest_below_half(self, tmp_path: Path) -> None:
-        result = self._one_far(tmp_path, 19)
-        assert "the 9 largest are judged, since all 19 listed are 95.0% of samples, not a few" in result["evidence"]
-        assert result["cause"].startswith("a few samples have large errors: the 9 largest errors (45.0% of samples)")
+    @pytest.mark.parametrize("listed", [1, 5, 10])
+    def test_the_verdict_does_not_depend_on_how_many_errors_are_listed(self, tmp_path: Path, listed: int) -> None:
+        result = _one(_report(tmp_path, [self._record([3.0] + [1.0] * 7 + [0.0] * 2, listed)], ERROR_GAP),
+                      "metric_relation")
+        assert "removing the 1 largest first halves the gap" in result["evidence"]
+        assert result["cause_status"] == "not_supported"
 
     def test_rounded_metrics_that_give_a_negative_rest_gap_give_no_cause(self, tmp_path: Path) -> None:
         largest = [{"sample": "far", "abs_error": 10.0}]
@@ -264,6 +271,65 @@ class TestRegression:
         result = _one(_report(tmp_path, [_regression(evidence, rmse=1.41, mae=1.09)], ERROR_GAP), "metric_relation")
         assert result["cause"] is None
         assert "too coarse" in result["evidence"] and "-0.00" not in result["evidence"]
+
+    @staticmethod
+    def _record(errors: list[float], listed: int, rmse: float | None = None, mae: float | None = None,
+                order: str = "descending") -> dict[str, Any]:
+        ranked = sorted(errors, reverse=True)[:listed]
+        if order == "ascending":
+            ranked = ranked[::-1]
+        count = len(errors)
+        exact_rmse, exact_mae = math.sqrt(statistics.fmean(e * e for e in errors)), statistics.fmean(errors)
+        ordered = sorted(errors)
+        quantiles = {"p50": statistics.median(errors), "p90": ordered[min(count - 1, int(0.9 * count))],
+                     "p99": ordered[-1], "max": ordered[-1]}
+        evidence = {"abs_error": {"count": count, "quantiles": quantiles,
+                                  "largest": [{"sample": f"s{i}", "abs_error": e} for i, e in enumerate(ranked)]}}
+        return _regression(evidence, rmse=exact_rmse if rmse is None else rmse, mae=exact_mae if mae is None else mae)
+
+    def test_rounded_metrics_with_every_error_listed_do_not_stop_the_report(self, tmp_path: Path) -> None:
+        record = self._record([50.0] + [1.0] * 19, 20, rmse=11.22, mae=3.45)
+        result = _one(_report(tmp_path, [record], ERROR_GAP), "metric_relation")
+        assert result["status"] == "observed"
+
+    def test_the_order_of_the_largest_errors_does_not_matter(self, tmp_path: Path) -> None:
+        errors = [50.0] + [1.0] * 19
+        for order in ("descending", "ascending"):
+            (tmp_path / order).mkdir()
+        results = [_one(_report(tmp_path / order, [self._record(errors, 20, order=order)], ERROR_GAP),
+                        "metric_relation") for order in ("descending", "ascending")]
+        assert results[0]["cause"] == results[1]["cause"] and results[0]["cause"] is not None
+
+    def test_floating_point_error_is_not_called_coarse_input(self, tmp_path: Path) -> None:
+        record = self._record([11.0] + [1.0] * 9, 4, rmse=math.sqrt(13), mae=2.0)
+        result = _one(_report(tmp_path, [record], ERROR_GAP), "metric_relation")
+        assert result["cause_status"] != "inconsistent_evidence"
+        assert "without the k largest: 1: 0," in result["evidence"]
+
+    @pytest.mark.parametrize("errors, rmse, mae", [([10.0] + [0.0] * 19, 2.24, 0.5), ([50.0] + [1.0] * 19, 11.22, 3.45)])
+    def test_shares_come_from_the_listed_errors_when_all_are_listed(self, tmp_path: Path, errors: list[float],
+                                                                     rmse: float, mae: float) -> None:
+        result = _one(_report(tmp_path, [self._record(errors, len(errors), rmse=rmse, mae=mae)], ERROR_GAP),
+                      "metric_relation")
+        assert result["cause_status"] == "supported"
+        share = float(re.search(r"make up ([0-9.]+)% of the squared error", result["cause"]).group(1))
+        assert share <= 100.0
+
+    def test_a_rest_that_cannot_exist_is_inconsistent(self, tmp_path: Path) -> None:
+        result = _one(_report(tmp_path, [self._record([11.0] + [0.0] * 9, 1, rmse=3.48, mae=1.1)], ERROR_GAP),
+                      "metric_relation")
+        assert result["cause_status"] == "inconsistent_evidence" and result["cause"] is None
+
+    def test_rounding_rmse_with_every_error_listed_does_not_change_the_verdict(self, tmp_path: Path) -> None:
+        errors = [18.0, 8.0, 8.0, 6.0]
+        verdicts = []
+        for index, rmse in enumerate((math.sqrt(122), 11.05)):
+            (tmp_path / str(index)).mkdir()
+            verdicts.append(_one(_report(tmp_path / str(index), [self._record(errors, 4, rmse=rmse)],
+                                         [{"metric_id": "mae", "relation_gap": 0.1}]), "metric_relation"))
+        tails = [v["evidence"].split("; RMSE − MAE ")[1] for v in verdicts]
+        assert tails[0] == tails[1]
+        assert verdicts[0]["cause_status"] == verdicts[1]["cause_status"]
 
     @pytest.mark.parametrize("count", [60, 80])
     def test_normally_distributed_errors_give_no_cause(self, tmp_path: Path, count: int) -> None:
@@ -275,7 +341,7 @@ class TestRegression:
         evidence = {"abs_error": {"count": count, "quantiles": quantiles, "largest": largest}}
         result = _one(_report(tmp_path, [_regression(evidence, rmse=rmse, mae=mae)], ERROR_GAP), "metric_relation")
         assert result["status"] == "observed" and result["cause"] is None
-        assert f"in 95% of samples of {count} normally distributed errors" in result["evidence"]
+        assert result["cause_status"] in {"not_supported", "insufficient_evidence"}
 
     def test_every_sample_listed_with_a_different_rmse_disagrees(self, tmp_path: Path) -> None:
         largest = [{"sample": "a", "abs_error": 1.0}, {"sample": "b", "abs_error": 3.0}]
@@ -283,7 +349,8 @@ class TestRegression:
                                   "largest": largest}}
         result = _one(_report(tmp_path, [_regression(evidence, rmse=2.5, mae=2.0)],
                               [{"metric_id": "mae", "relation_gap": 0.1}]), "metric_relation")
-        assert result["cause"] is None and "does not match" in result["evidence"]
+        assert result["cause"] is None and "cannot all hold" in result["evidence"]
+        assert result["cause_status"] == "inconsistent_evidence"
 
     def test_mae_above_the_largest_error_disagrees(self, tmp_path: Path) -> None:
         result = _one(_report(tmp_path, [_regression(_errors(), rmse=50.0, mae=45.0)], ERROR_GAP), "metric_relation")
