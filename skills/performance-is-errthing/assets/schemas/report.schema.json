@@ -520,12 +520,12 @@
         "needs": { "type": ["string", "null"] },
         "evidence": { "type": ["string", "null"], "description": "What the record's evidence shows for metric_relation (PRD §10.14); null for the other rules and without evidence." },
         "cause": { "type": ["string", "null"], "description": "The cause the evidence supports. Only an observed metric_relation whose evidence agrees with the recorded metrics has one." },
-        "cause_status": { "enum": ["supported", "not_supported", "insufficient_evidence", "inconsistent_evidence"], "description": "For regression metric_relation: whether the largest errors halve RMSE − MAE with fewer of them than normal errors would (supported) or not (not_supported), the listed errors are too few to halve it (insufficient_evidence), or they do not agree with the recorded metrics (inconsistent_evidence)." }
+        "cause_status": { "enum": ["supported", "not_supported", "insufficient_evidence", "inconsistent_evidence"], "description": "For regression metric_relation: whether the largest errors halve RMSE − MAE with fewer of them than normal errors would (supported) or not (not_supported), the listed errors are too few to halve it or rounding in the recorded RMSE and MAE leaves the count open (insufficient_evidence), or the evidence does not agree with the recorded metrics (inconsistent_evidence)." }
       },
       "if": { "properties": { "status": { "const": "not_applied" } } },
       "then": { "properties": { "fact": { "type": "null" }, "reason": { "type": "string" }, "needs": { "type": "string" }, "evidence": { "type": "null" }, "cause": { "type": "null" } } },
       "else": {
-        "properties": { "fact": { "type": "string" }, "reason": { "type": "null" }, "needs": { "type": "null" } },
+        "properties": { "fact": { "type": "string" }, "reason": { "type": "null" }, "needs": { "type": ["string", "null"], "description": "For a regression metric_relation whose cause_status is insufficient_evidence or inconsistent_evidence, the input that would settle it; null otherwise." } },
         "if": { "properties": { "status": { "const": "not_observed" } } },
         "then": { "properties": { "cause": { "type": "null" } } }
       },

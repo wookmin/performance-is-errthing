@@ -676,6 +676,14 @@ class TestDecline:
         assert schema_errors("report.schema.json", report) == []
         assert f"{early} (epoch 30 of 50)" in render_markdown(report)
 
+    def test_an_unknown_estimate_still_says_where_a_blank_run_is_judged(self, scaling_project) -> None:
+        project = scaling_project()
+        early = project.add_run(40, curve=[power_law(40) * (0.7 + 0.01 * e) for e in range(30)] + [None] * 20)
+        project.write_config()
+        report = _inspect(project.root)
+        markdown = render_markdown(report)
+        assert "D*: UNKNOWN" in markdown and f"{early} (epoch 30 of 50)" in markdown
+
     def test_an_early_peak_without_loaded_weights_is_not_called_a_starting_point(self, scaling_project) -> None:
         project = scaling_project()
         early = self._early_peak_at_40(project, SCRATCH_ARGS)

@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from common import ConfigError, observation
-from diagnostic_evidence import EVIDENCE_NEEDS, STATUS_GUIDANCE, STATUS_NEEDS, check_evidence, explain
+from diagnostic_evidence import EVIDENCE_NEEDS, check_evidence, explain, guidance
 from metric_definitions import HIGHER
 
 EVALUATIONS_FILE = "evaluations.json"
@@ -352,9 +352,9 @@ def _relation_rules(records: list[dict[str, Any]], values: dict, definitions: di
             fact = (f"{first} {_value(first_value, unit)} and {second} {_value(second_value, unit)} in {eid}: {label} = "
                     f"{_amount(difference, unit)} (relation_gap {_amount(gap, unit)})")
             observed = difference > gap
-            evidence, cause, cause_status = explain(second, record, first_value, second_value, observed)
+            evidence, cause, cause_status, need = explain(second, record, first_value, second_value, observed)
             results.append(_result("metric_relation", second, [eid], "observed" if observed else "not_observed",
-                                   fact=fact, evidence=evidence, cause=cause, cause_status=cause_status))
+                                   fact=fact, needs=need, evidence=evidence, cause=cause, cause_status=cause_status))
     return results
 
 
@@ -376,16 +376,18 @@ OBSERVATIONS = {
 }
 
 
+SETTLED = ("supported", "not_supported")
+
+
 def _observation(result: dict[str, Any]) -> dict[str, Any]:
     if result["rule"] == "metric_relation":
         verify = RELATIONS[result["metric_id"]][2]
         if result["cause"]:
             return observation("metric_relation", "INFO", f"{result['fact']}. Evidence: {result['evidence']}",
                                [result["cause"]], f"check {verify}", result["evaluation_ids"])
-        guidance = STATUS_GUIDANCE.get(result.get("cause_status") or "",
-                                       "without evidence that agrees with the recorded metrics no cause is given")
         fact = f"{result['fact']}. Evidence: {result['evidence']}" if result.get("cause_status") else result["fact"]
-        return observation("metric_relation", "INFO", fact, [], f"check {verify}; {guidance}",
+        return observation("metric_relation", "INFO", fact, [],
+                           f"check {verify}; {guidance(result.get('cause_status'), result['needs'])}",
                            result["evaluation_ids"])
     severity, causes, verify = OBSERVATIONS[result["rule"]]
     return observation(result["rule"], severity, result["fact"], causes, verify, result["evaluation_ids"])
@@ -393,13 +395,13 @@ def _observation(result: dict[str, Any]) -> dict[str, Any]:
 
 def _with_levels(section: dict[str, Any], results: list[dict[str, Any]]) -> dict[str, Any]:
     applied = {(eid, r["metric_id"]) for r in results if r["status"] != "not_applied"
-               and (r["rule"] != "metric_relation" or r["cause"] or r.get("cause_status") == "not_supported")
+               and (r["rule"] != "metric_relation" or r["cause"] or r.get("cause_status") in SETTLED)
                for eid in r["evaluation_ids"]}
     needs: dict[tuple[str, str], list[str]] = {}
     for result in results:
         need = result["needs"] if result["status"] == "not_applied" else None
         if result["rule"] == "metric_relation" and result["status"] == "observed" and not result["cause"]:
-            need = STATUS_NEEDS.get(result.get("cause_status") or "", EVIDENCE_NEEDS[result["metric_id"]])
+            need = result["needs"] if result.get("cause_status") else EVIDENCE_NEEDS[result["metric_id"]]
         if need:
             for eid in result["evaluation_ids"]:
                 needs.setdefault((eid, result["metric_id"]), []).append(need)

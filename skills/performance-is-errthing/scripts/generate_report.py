@@ -251,7 +251,8 @@ def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> lis
     sufficiency = next(m for m in metrics if m["metric_id"] == "data_sufficiency")
     scales = f"{len(scaling['points'])} runs at {scaling['distinct_scales']} data scales"
     if sufficiency["status"] == "UNKNOWN":
-        return [f"D*: UNKNOWN ({sufficiency['reason']}). Input: {scales}.", *_early_peak_rows(scaling)]
+        return [f"D*: UNKNOWN ({sufficiency['reason']}). Input: {scales}.", *_blank_tail_rows(scaling),
+                *_early_peak_rows(scaling)]
     fit, interval = scaling["fit"], sufficiency["uncertainty"]
     rows = [
         f"D* (`{scaling['metric_id']}`, epsilon {pp(scaling['epsilon'])} per doubling): "

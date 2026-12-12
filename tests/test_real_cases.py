@@ -415,7 +415,7 @@ def _halving(path: Path, listed: int) -> tuple[int, str | None, str | None]:
     quantiles = {"p50": _quantile(ordered, 0.5), "p90": _quantile(ordered, 0.9), "p99": _quantile(ordered, 0.99),
                  "max": ordered[-1]}
     largest = [{"sample": str(i), "abs_error": e} for i, e in enumerate(errors[:listed])]
-    text, _, status = _error_cause({"abs_error": {"count": len(errors), "quantiles": quantiles, "largest": largest}},
+    text, _, status, _ = _error_cause({"abs_error": {"count": len(errors), "quantiles": quantiles, "largest": largest}},
                                    rmse, mae)
     return k_star, text, status
 
