@@ -301,3 +301,14 @@ def observation(id_: str, severity: str, fact: str, causes: list[str], verificat
         "id": id_, "severity": severity, "fact": fact,
         "possible_causes": causes, "verification": verification, "evidence": evidence,
     }
+
+
+def early_best_note(conditions: dict[str, Any]) -> str | None:
+    """MET whose best value was not reached again after the first window (real-cases.md, section 9)."""
+    near, window = conditions.get("last_near_best_epoch"), conditions.get("window")
+    if near is None or window is None or near > window:
+        return None
+    return (f"no epoch after epoch {near} came within {pp(conditions['delta'])} of the best value, and epoch {near} is "
+            f"within the first {window} epochs, so MET only says that value was not reached again; the metric can "
+            f"still be rising below it")
+

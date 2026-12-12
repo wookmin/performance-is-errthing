@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from common import observation, pp
+from common import early_best_note, observation, pp
 
 IMBALANCE_RATIO = 10
 
@@ -52,11 +52,15 @@ def _leakage_observations(findings: list[dict[str, Any]]) -> list[dict[str, Any]
 
 def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     convergence = metrics.get("training_convergence")
-    if not convergence or convergence["status"] == "UNKNOWN":
+    if not convergence:
         return []
+    if convergence["status"] == "UNKNOWN":
+        conditions = (convergence.get("provenance") or {}).get("conditions") or {}
+        return [_overfitting_observation(conditions)] if conditions.get("overfitting_suspected") else []
     conditions = convergence["provenance"]["conditions"]
     observations = []
-    below_best = "last_value" in conditions and conditions["best_value"] - conditions["last_value"] > conditions["delta"]
+    below_best = ("last_value" in conditions
+                  and round(conditions["best_value"] - conditions["last_value"], 6) > conditions["delta"])
     if convergence["value"] == "NOT_MET":
         causes = ["training stopped before the metric plateaued (too few epochs or early stopping)"]
         if below_best and conditions["max_improvement"] <= conditions["delta"]:
@@ -79,6 +83,10 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
     return observations
 
 
+START_EXAMPLE = {
+    True: ", for example by moving the loaded starting weights away from a better point",
+    None: ", for example by moving starting weights, if the run loaded any, away from a better point",
+}
 BEST_PT_NOTE = ("best.pt holds the epoch with the best Ultralytics fitness, which can differ from epoch {} of this "
                 "metric")
 
@@ -114,14 +122,17 @@ def _below_best_epoch(conditions: dict[str, Any], state: str) -> dict[str, Any]:
         fact += f" Validation loss was lowest at epoch {loss_min}."
     causes = []
     if best_epoch <= conditions["window"]:
-        causes.append(f"the training schedule (learning rate, warmup) lowered accuracy after epoch {best_epoch}, for "
-                      f"example by moving pretrained weights away from a better starting point")
+        causes.append(f"the training schedule (learning rate, warmup) lowered accuracy after epoch {best_epoch}"
+                      + START_EXAMPLE.get(conditions.get("starts_from_weights"), ""))
     if state == "NOT_MET":
         causes.append("the last epochs are a temporary dip that more training may recover from")
     if loss_min is not None and loss_min < last_epoch:
         causes.append("the model kept training past its best point and started to overfit")
     if best_epoch > conditions["window"]:
         causes.append("the learning-rate schedule or another training setting changed late in training")
+    early_best = early_best_note(conditions)
+    if state == "MET" and early_best:
+        causes.append(early_best)
     return observation(
         "below_best_epoch", "WARNING", fact, causes,
         f"evaluate best.pt and last.pt on the same validation split and keep the better one "

@@ -176,6 +176,7 @@
           "best_value": 0.82,
           "delta": 0.002,
           "last_epoch": 30,
+          "last_near_best_epoch": 30,
           "last_value": 0.82,
           "max_improvement": 0.0,
           "metric_id": "box_map50_95",
@@ -206,6 +207,7 @@
           },
           "overfitting_suspected": false,
           "slope_per_epoch": 0.0,
+          "starts_from_weights": true,
           "val_loss_min_epoch": 30,
           "window": 10,
           "window_rise": 0.0

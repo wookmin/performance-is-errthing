@@ -564,6 +564,9 @@ class TestHostileInput:
         assert "bootstrap interval" not in render_markdown(report)
 
 
+SCRATCH_ARGS = {"model": "yolo11n.yaml", "pretrained": False}
+
+
 class TestDecline:
     def _with_value_at(self, project: ScalingProject, size: int, value: float) -> ScalingProject:
         for scale in SIZES:
@@ -612,11 +615,11 @@ class TestDecline:
                 project.add_run(scale, seed=1, value=base - 0.01)
         assert project.analyze().details["decline"]["tolerance_pp"] == pytest.approx(0.5)
 
-    def _early_peak_at_40(self, project: ScalingProject) -> str:
+    def _early_peak_at_40(self, project: ScalingProject, args: dict | None = None) -> str:
         """The smallest scale scores highest at epoch 1 of 30, above the next scale, then falls."""
-        early = project.add_run(40, curve=[power_law(80) + 0.02] + [power_law(80) - 0.03] * 29)
+        early = project.add_run(40, curve=[power_law(80) + 0.02] + [power_law(80) - 0.03] * 29, args=args)
         for scale in SIZES[1:]:
-            project.add_run(scale)
+            project.add_run(scale, args=args)
         return early
 
     def test_a_run_that_peaks_in_the_first_window_is_named(self, scaling_project) -> None:
@@ -633,6 +636,28 @@ class TestDecline:
             project.add_run(scale)
         assert project.analyze().details["early_peak_runs"] == []
 
+    @pytest.mark.parametrize("later", [0.0, -0.002], ids=["reached_again", "within_delta"])
+    def test_a_run_that_reaches_its_early_best_again_is_not_named(self, scaling_project, later: float) -> None:
+        project = scaling_project()
+        high = power_law(80) + 0.02
+        project.add_run(40, curve=[high] + [power_law(80) - 0.03] * 19 + [high + later] * 10)
+        for scale in SIZES[1:]:
+            project.add_run(scale)
+        assert project.analyze().details["early_peak_runs"] == []
+
+    def test_an_early_peak_without_loaded_weights_is_not_called_a_starting_point(self, scaling_project) -> None:
+        project = scaling_project()
+        early = self._early_peak_at_40(project, SCRATCH_ARGS)
+        project.write_config()
+        report = _inspect(project.root)
+        assert schema_errors("report.schema.json", report) == []
+        assert early in report["data_scaling"]["from_scratch_runs"]
+        observation = next(o for o in report["observations"] if o["id"] == "data_scale_decline")
+        assert "an early high that training lowered" in observation["possible_causes"][0]
+        markdown = render_markdown(report)
+        assert f"{early} started without loaded weights" in markdown
+        assert "weights" not in observation["possible_causes"][0] and "evaluate the starting weights" not in markdown
+
     def test_the_decline_names_an_early_peak_at_the_smaller_scale_first(self, scaling_project) -> None:
         project = scaling_project()
         early = self._early_peak_at_40(project)
@@ -642,8 +667,12 @@ class TestDecline:
         observation = next(o for o in report["observations"] if o["id"] == "data_scale_decline")
         assert observation["possible_causes"][0].startswith(
             "at 40 images, the best epoch is within the first convergence window")
+        assert observation["possible_causes"][0].endswith("may come from the starting weights rather than what its data "
+                                                          "teaches")
         markdown = render_markdown(report)
-        assert f"1 run(s) scored highest within the first convergence window and never again: {early}" in markdown
+        assert (f"1 run(s) scored highest within the first convergence window and never came within delta of it "
+                f"again: {early}.") in markdown
+        assert "evaluate the starting weights on the same split before training (epoch 0)" in markdown
 
     def test_report_records_the_decline_observation(self, scaling_project) -> None:
         project = self._with_value_at(scaling_project(), 120, power_law(80) - 0.02)

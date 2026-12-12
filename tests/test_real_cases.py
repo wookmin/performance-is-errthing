@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from analyze_scaling import DEFAULTS as SCALING_DEFAULTS
 from analyze_training import CONVERGENCE_DEFAULTS, convergence_metric, is_converged, read_results_csv
-from common import schema_errors
+from common import early_best_note, schema_errors
 from conftest import FakeRunner
 from detection_rules import _training_observations
 from diagnostic_evidence import _error_cause, _normal_rest_quantile
@@ -576,6 +576,14 @@ class TestOverfittingAfterAMidTrainingPeak:
             f"Over epochs 91–100, the median box_map50_95 was {'47.9' if best == 36 else '47.3'}%")
         assert f"around the best epoch {best}" in observations["overfitting_suspected"]["fact"]
 
+    @pytest.mark.parametrize("window", [10, 99, 100, 200])
+    def test_overfitting_is_reported_whatever_the_convergence_window(self, window: int) -> None:
+        params = {**CONVERGENCE_DEFAULTS, "window": window}
+        convergence = convergence_metric(read_results_csv(CASES / "diag/n200_lowlr3e4_11s_s1.csv"), "box_map50_95",
+                                         params, "")
+        observations = {o["id"] for o in _training_observations({"training_convergence": convergence})}
+        assert "overfitting_suspected" in observations
+
     @pytest.mark.parametrize("name", [n for names in OVERFIT_GROUPS.values() for n in names])
     def test_the_report_rule_matches_the_frozen_candidate_on_every_cut(self, name: str) -> None:
         assert self._report(name) == overfitting_firings(name, overfitting_candidate).fired_at
@@ -631,3 +639,40 @@ class TestOverfittingAfterAMidTrainingPeak:
 
     def test_the_candidate_first_fires_ten_epochs_after_the_peak(self) -> None:
         assert [overfitting_firings(n, overfitting_candidate).fired_at[0] for n in self.POSITIVE] == [46, 44]
+
+
+class TestStallAndSlowImprovement:
+    """The convergence verdict cut after every epoch of the VOC runs, against the median of the 10 epochs ending
+    20 epochs later (docs/validation/real-cases.md, section 9)."""
+
+    DELTA = 0.002
+
+    @classmethod
+    def _cuts(cls, stems: list[str]) -> list[tuple[dict, float]]:
+        cuts = []
+        for stem in stems:
+            rows = read_results_csv(CASES / "diag" / f"{stem}.csv")
+            values = [r["metrics/mAP50-95(B)"] for r in rows]
+            end = len(values) - (10 if "aug" in stem.replace("noaug", "") else 0) - 20
+            for t in range(20, end + 1):
+                verdict = convergence_metric(rows[:t], "box_map50_95", CONVERGENCE_DEFAULTS, "")
+                later = statistics.median(values[t + 10:t + 20]) - statistics.median(values[t - 10:t])
+                cuts.append((verdict, later))
+        return cuts
+
+    def test_first_runs_by_verdict(self) -> None:
+        stems = sorted(p.stem for p in (CASES / "diag").glob("*.csv") if not p.stem.startswith("n200b_"))
+        cuts = self._cuts(stems)
+        met = [later for verdict, later in cuts if verdict["value"] == "MET"]
+        not_met = [later for verdict, later in cuts if verdict["value"] == "NOT_MET"]
+        assert (len(stems), len(met), len(not_met)) == (18, 723, 315)
+        assert sum(later > self.DELTA for later in met) == 90
+        assert sum(later <= self.DELTA for later in not_met) == 152
+
+    def test_early_best_note_on_new_runs(self) -> None:
+        stems = [f"n200b_{c}_s{s}" for c in ("default", "noaug", "lowlr3e4") for s in (0, 1)]
+        met = [(verdict, later) for verdict, later in self._cuts(stems) if verdict["value"] == "MET"]
+        noted = [later for verdict, later in met if early_best_note(verdict["provenance"]["conditions"])]
+        other = [later for verdict, later in met if not early_best_note(verdict["provenance"]["conditions"])]
+        assert (len(noted), sum(later > self.DELTA for later in noted)) == (151, 49)
+        assert (len(other), sum(later > self.DELTA for later in other)) == (72, 0)

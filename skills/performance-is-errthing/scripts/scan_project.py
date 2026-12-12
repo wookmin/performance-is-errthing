@@ -270,3 +270,15 @@ def scan_project(root: Path, results_csv: Path | None = None) -> ProjectScan:
         version_files=tuple(dict.fromkeys(p for p in (evaluator_file, torch_file) if p)),
         run_count=len(results),
     )
+
+
+def starts_from_weights(args: dict[str, Any]) -> bool | None:
+    """Whether an Ultralytics run loaded weights before training, or None when args.yaml does not settle it."""
+    model, pretrained = str(args.get("model") or "").lower(), args.get("pretrained")
+    if isinstance(pretrained, str) and pretrained.lower() not in {"true", "false"}:
+        return True
+    if model.endswith(".pt"):
+        return None if pretrained is False else True
+    if model.endswith((".yaml", ".yml")):
+        return False
+    return None

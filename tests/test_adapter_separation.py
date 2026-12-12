@@ -179,3 +179,9 @@ def test_a_project_without_run_files_names_no_framework(tmp_path: Path) -> None:
     assert report["framework"]["name"] is None and report["framework"]["selected_by"] == "none"
     assert "Ultralytics" not in report["framework"]["label"]
     assert "Framework: none detected" in render_markdown(report)
+
+
+@pytest.mark.parametrize("path", sorted(FIXTURES.glob("report-*.json")), ids=lambda p: p.stem)
+def test_previous_reports_still_render(path: Path) -> None:
+    markdown = render_markdown(json.loads(path.read_text(encoding="utf-8")))
+    assert markdown.startswith("# performance-is-errthing ")

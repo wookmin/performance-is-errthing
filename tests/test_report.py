@@ -180,6 +180,37 @@ class TestObservations:
         assert observation["possible_causes"][0] == (
             "the metric is rising again after falling below its best of 40.0% at epoch 1, which it has not regained")
 
+    EARLY_BEST_NOTE = ("no epoch after epoch 1 came within 0.2pp of the best value, and epoch 1 is within the first "
+                       "10 epochs, so MET only says that value was not reached again; the metric can still be rising "
+                       "below it")
+
+    def test_met_with_an_early_best_says_the_metric_can_still_be_rising(self, make_project) -> None:
+        report = _inspect(make_project(map50_95=[0.40] + [0.30] * 29))
+        assert _metric(report, "training_convergence")["value"] == "MET"
+        assert self.EARLY_BEST_NOTE in render_markdown(report)
+        observation = next(o for o in report["observations"] if o["id"] == "below_best_epoch")
+        assert self.EARLY_BEST_NOTE in observation["possible_causes"]
+
+    @pytest.mark.parametrize("curve", [
+        [0.50] * 30,
+        [0.50] + [0.40] * 10 + [0.50] * 19,
+        [0.50] + [0.40] * 10 + [0.499] * 19,
+        [0.20 + 0.01 * e for e in range(15)] + [0.34] * 15,
+    ], ids=["flat", "best_reached_again", "best_reached_within_delta", "late_best"])
+    def test_met_without_an_unregained_early_best_has_no_note(self, make_project, curve: list[float]) -> None:
+        report = _inspect(make_project(map50_95=curve))
+        assert _metric(report, "training_convergence")["value"] == "MET"
+        assert "was not reached again" not in render_markdown(report)
+        assert all("was not reached again" not in c for o in report["observations"] for c in o["possible_causes"])
+
+    def test_a_rise_of_exactly_delta_is_converged(self, make_project) -> None:
+        report = _inspect(make_project(map50_95=[0.598] * 20 + [0.600] * 10))
+        assert _metric(report, "training_convergence")["value"] == "MET"
+
+    def test_a_fall_of_exactly_delta_is_not_below_best(self, make_project) -> None:
+        report = _inspect(make_project(map50_95=[0.600] * 20 + [0.598] * 10))
+        assert "below_best_epoch" not in _observation_ids(report)
+
     def test_training_bar_shows_the_last_epoch(self, make_project) -> None:
         report = _inspect(make_project(map50_95=[0.40, 0.30, 0.25] + [0.30] * 27))
         assert report["progress"]["training"]["last"] == {"epoch": 30, "value": 0.30}

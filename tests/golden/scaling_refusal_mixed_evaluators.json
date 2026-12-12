@@ -35,6 +35,7 @@
     "early_peak_runs": [],
     "epsilon": 0.01,
     "fit": null,
+    "from_scratch_runs": [],
     "holdout": null,
     "holdout_unavailable": null,
     "max_extrapolation": 4,

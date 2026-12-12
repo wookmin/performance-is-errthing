@@ -45,6 +45,7 @@
       "b": 0.499995,
       "residual_rmse": 0.0
     },
+    "from_scratch_runs": [],
     "holdout": {
       "actual": 0.458579,
       "coverage": 1.0,

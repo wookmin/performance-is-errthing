@@ -25,6 +25,7 @@ from scaling_fit import (
     canonical,
     peaked_early,
 )
+from scan_project import starts_from_weights
 
 SCALING_FILE = "scaling_runs.yaml"
 DEFAULTS = {"epsilon": 0.01, "min_sizes": 4, "max_extrapolation": 4, "decline_tolerance": 0.005}
@@ -104,7 +105,14 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
                       evaluator=(evaluator["package"], evaluator["version"]) if evaluator else None,
                       missing=tuple(k for k in REQUIRED_FIELDS if args.get(k) is None),
                       conditions=conditions, converged=is_converged(rows, metric_id, convergence),
-                      early_peak=peaked_early(_epoch(rows, best), _epoch(rows, len(rows) - 1), convergence["window"]))
+                      early_peak=peaked_early(_epoch(rows, _last_near_best(scored, value, convergence["delta"])),
+                                              _epoch(rows, len(rows) - 1), convergence["window"]),
+                      from_scratch=starts_from_weights(args) is False)
+
+
+def _last_near_best(scored: list[tuple[float, int]], best: float, delta: float) -> int:
+    """The last row index whose value is within delta of the best (rounded to 6 places)."""
+    return max(index for v, index in scored if round(best - v, 6) <= delta)
 
 
 def _epoch(rows: list[dict[str, float | None]], index: int) -> int:

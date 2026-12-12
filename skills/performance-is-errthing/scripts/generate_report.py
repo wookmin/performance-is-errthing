@@ -6,7 +6,14 @@ import itertools
 from datetime import datetime, timezone
 from typing import Any
 
-from common import SCHEMA_VERSION, TOOL_NAME, TOOL_VERSION, observation, pp
+from common import (
+    SCHEMA_VERSION,
+    TOOL_NAME,
+    TOOL_VERSION,
+    early_best_note,
+    observation,
+    pp,
+)
 
 NOTES = (
     (
@@ -26,11 +33,16 @@ def scaling_observations(scaling: dict[str, Any] | None) -> list[dict[str, Any]]
     if not scaling or not decline:
         return []
     early = set(scaling.get("early_peak_runs") or [])
+    scratch = set(scaling.get("from_scratch_runs") or [])
     reference = decline["reference_images"]
-    early_cause = ([(f"at {reference} images, the best epoch is within the first convergence window and later epochs never "
-                    "reached it again, so that scale's value may be the pretrained starting point rather than what its "
-                    "data teaches")]
-                   if any(p["results"] in early and p["images"] == reference for p in scaling["points"]) else [])
+    at_reference = [p["results"] for p in scaling["points"] if p["results"] in early and p["images"] == reference]
+    early_cause = []
+    if at_reference:
+        prefix = (f"at {reference} images, the best epoch is within the first convergence window and later epochs never "
+                  "came within delta of it, so that scale's value ")
+        early_cause = [prefix + ("is an early high that training lowered, not what its data teaches at the end"
+                                 if all(r in scratch for r in at_reference) else
+                                 "may come from the starting weights rather than what its data teaches")]
     return [observation(
         "data_scale_decline", "WARNING",
         (f"Mean {scaling['metric_id']} at {decline['images']} training images is {decline['drop_pp']:.2f}pp below the "
@@ -231,7 +243,8 @@ def _training_rows(metrics: list[dict[str, Any]]) -> list[str]:
         f"{pp(c['max_improvement'])}, rise within window {pp(c.get('window_rise', 0.0))} (threshold "
         f"{pp(c['delta'])} for both), slope {_signed(c['slope_per_epoch'] * 100, 2)}pp/epoch."
     )
-    return [summary]
+    note = early_best_note(c) if convergence["value"] == "MET" else None
+    return [summary + (f" Note: {note}." if note else "")]
 
 
 def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> list[str]:
@@ -275,9 +288,18 @@ def _early_peak_rows(scaling: dict[str, Any]) -> list[str]:
     early = scaling.get("early_peak_runs") or []
     if not early:
         return []
-    return [(f"- **WARNING** {len(early)} run(s) scored highest within the first convergence window and never again: "
-            f"{', '.join(early)}. Their value may be the pretrained starting point rather than what their data teaches; "
-            "evaluate the pretrained weights on the same split before training to check")]
+    scratch = set(scaling.get("from_scratch_runs") or [])
+    loaded = [r for r in early if r not in scratch]
+    rows = [(f"- **WARNING** {len(early)} run(s) scored highest within the first convergence window and never came "
+             f"within delta of it again: {', '.join(early)}.")]
+    if loaded:
+        rows.append(f"  {', '.join(loaded)} may have started from weights, so their value may come from those weights "
+                    "rather than what their data teaches; evaluate the starting weights on the same split before "
+                    "training (epoch 0) to check")
+    if len(loaded) < len(early):
+        rows.append(f"  {', '.join(r for r in early if r in scratch)} started without loaded weights, so their early "
+                    "high is not a starting point; check the learning-rate schedule and warmup")
+    return rows
 
 
 BAR_WIDTH = 40
@@ -639,10 +661,10 @@ def render_markdown(report: dict[str, Any]) -> str:
         *_framework_rows(report.get("framework")),
         "## System Profile", "", *_device_rows(report["devices"]), "",
         "## Metrics", "", *_metric_rows(report["metrics"]), "",
-        "## Evaluations", "", *_evaluation_rows(report["evaluations"]), "",
-        "## Training Progress", "", *_progress_rows(report["progress"]), "",
+        *(["## Evaluations", "", *_evaluation_rows(report["evaluations"]), ""] if "evaluations" in report else []),
+        *(["## Training Progress", "", *_progress_rows(report["progress"]), ""] if "progress" in report else []),
         *(["## Saturation Bar", "", *_saturation_rows(report["progress"]), ""]
-          if "saturation" in report["progress"] else []),
+          if "saturation" in report.get("progress", {}) else []),
         *(["## Environment Best", "", *_environment_rows(report["environment_best"]), ""]
           if "environment_best" in report else []),
         "## Data Profile", "", *_data_rows(report.get("data_profile"), report.get("leakage_findings", []), report.get("data_profile_unavailable")), "",

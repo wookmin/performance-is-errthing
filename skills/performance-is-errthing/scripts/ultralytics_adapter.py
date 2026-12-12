@@ -25,7 +25,7 @@ from common import relpath, unknown
 from metric_definitions import metric_config
 from profile_hardware import deployment_device, training_device
 from scaling_fit import ScalingAnalysis, ScalingFit, ScalingRun, ScalingUnavailable, canonical
-from scan_project import ProjectScan, scan_project
+from scan_project import ProjectScan, scan_project, starts_from_weights
 
 SATURATION_INPUTS = [
     f"a {SCALING_FILE} listing training runs at 4 or more distinct data scales (one more for holdout validation)",
@@ -104,6 +104,15 @@ def _training_unavailable(reason: str) -> dict[str, Any]:
     return {"reason": reason, "required_inputs": list(TRAINING_PROGRESS_INPUTS)}
 
 
+def _with_start(convergence: dict[str, Any], from_weights: bool | None) -> dict[str, Any]:
+    """Record whether training started from loaded weights, which decides how an early best epoch is explained."""
+    provenance = convergence.get("provenance")
+    if not provenance or "conditions" not in provenance:
+        return convergence
+    conditions = {**provenance["conditions"], "starts_from_weights": from_weights}
+    return {**convergence, "provenance": {**provenance, "conditions": conditions}}
+
+
 def _training(scan: ProjectScan, primary: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Accuracy and convergence metrics, and the training bar, from the selected run's results.csv."""
     if scan.run is None:
@@ -121,7 +130,7 @@ def _training(scan: ProjectScan, primary: str) -> tuple[list[dict[str, Any]], di
 
     params = {**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})}
     source = relpath(scan.run.results_csv, scan.root)
-    convergence = convergence_metric(rows, primary, params, source)
+    convergence = _with_start(convergence_metric(rows, primary, params, source), starts_from_weights(scan.run.args))
     metrics = [
         *accuracy_metrics(scan, rows, primary, recorded_split_hash(scan), scan.config.get("baselines", [])),
         convergence,

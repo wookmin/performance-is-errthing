@@ -116,6 +116,14 @@ class TestProfile:
         assert report["data_profile"]["val_split_hash"] is None
         assert "missing_image_file" in _checks(report)
 
+    @pytest.mark.parametrize("skip", [("e.jpg",), ()])
+    def test_no_val_split_hash_when_val_image_ids_repeat(self, tmp_path: Path, skip: tuple[str, ...]) -> None:
+        splits = _default()
+        splits["val"]["images"][1]["id"] = 1
+        report = _report(_project(tmp_path, splits, skip_files=skip))
+        assert report["data_profile"]["val_split_hash"] is None
+        assert "duplicate_id" in _checks(report)
+
     def test_test_split_without_annotations_is_accepted(self, tmp_path: Path) -> None:
         splits = _default() | {"test": {"images": [_image(1, "t.jpg")], "categories": CATEGORIES}}
         profile = _report(_project(tmp_path, splits))["data_profile"]

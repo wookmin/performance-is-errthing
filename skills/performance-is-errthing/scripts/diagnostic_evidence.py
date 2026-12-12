@@ -284,21 +284,31 @@ def _error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> tuple[str
         return text + MISMATCH, None
     if not rmse:
         return text, None
-    gap, share = rmse - mae, sum(e["abs_error"] ** 2 for e in largest) / (count * rmse ** 2)
-    if 2 * len(largest) >= count:
-        return text + (f"; the {len(largest)} largest errors are {_pct(len(largest) / count)} of samples, not a few, "
-                       "so they do not explain the gap"), None
+    gap, listed = rmse - mae, len(largest)
+    few = min(listed, (count - 1) // 2)
+    if not few:
+        return text + (f"; the {listed} largest errors are {_pct(listed / count)} of samples, not a few, so whether a "
+                       "few samples cause the gap cannot be told"), None
+    group = largest[:few]
+    rest_gap = _without_largest(count, rmse, mae, group)
+    assert rest_gap is not None
+    if rest_gap < 0:
+        return text + (f"; without the {few} largest errors, RMSE − MAE comes out below zero, so the recorded RMSE "
+                       "and MAE are too coarse to tell how much of the gap the largest errors cause"), None
+    judged = (f"; the {few} largest are judged, since all {listed} listed are {_pct(listed / count)} of samples, "
+              "not a few" if few < listed else "")
     if gap - rest_gap < rest_gap:
-        return text + (f"; without the {len(largest)} largest errors, RMSE − MAE would still be {_short(rest_gap)} "
-                       f"of {_short(gap)}, so they do not explain the gap"), None
-    text += f"; without the {len(largest)} largest errors, RMSE − MAE would be {_short(rest_gap)}"
-    normal_gap = gap * _normal_rest_quantile(count, len(largest))
+        return text + (f"{judged}; without the {few} largest errors, RMSE − MAE would still be {_short(rest_gap)} of "
+                       f"{_short(gap)}, so they do not explain the gap"), None
+    text += f"{judged}; without the {few} largest errors, RMSE − MAE would be {_short(rest_gap)}"
+    normal_gap = gap * _normal_rest_quantile(count, few)
     if rest_gap >= normal_gap:
         return text + (f" of {_short(gap)}, but in 95% of samples of {count} normally distributed errors, removing the "
-                       f"{len(largest)} largest leaves more than {_short(normal_gap)}, so they do not explain the gap"), None
-    return text, (f"a few samples have large errors: the {len(largest)} largest errors "
-                  f"({_pct(len(largest) / count)} of samples) make up {_pct(share)} of the squared error, and without "
-                  f"them RMSE − MAE would be {_short(rest_gap)} instead of {_short(gap)}")
+                       f"{few} largest leaves more than {_short(normal_gap)}, so they do not explain the gap"), None
+    share = sum(e["abs_error"] ** 2 for e in group) / (count * rmse ** 2)
+    return text, (f"a few samples have large errors: the {few} largest errors ({_pct(few / count)} of samples) make "
+                  f"up {_pct(share)} of the squared error, and without them RMSE − MAE would be {_short(rest_gap)} "
+                  f"instead of {_short(gap)}")
 
 
 CAUSES = {"macro_f1": _f1_cause, "box_map50_95": _ap_cause, "mae": _error_cause}

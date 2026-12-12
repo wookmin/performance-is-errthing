@@ -235,17 +235,35 @@ class TestRegression:
                                   "largest": largest}}
         result = _one(_report(tmp_path, [_regression(evidence, rmse=5 ** 0.5, mae=2.0)],
                               [{"metric_id": "mae", "relation_gap": 0.1}]), "metric_relation")
-        assert result["cause"] is None and "are 100.0% of samples, not a few" in result["evidence"]
+        assert result["cause"] is None and "are 100.0% of samples, not a few, so whether a few samples cause the gap cannot be told" in result["evidence"]
 
-    def test_half_the_samples_or_more_listed_are_not_a_few_samples(self, tmp_path: Path) -> None:
+    @staticmethod
+    def _one_far(tmp_path: Path, listed: int) -> dict[str, Any]:
         errors = [1.0] * 19 + [50.0]
         rmse, mae = math.sqrt(statistics.fmean(e * e for e in errors)), statistics.fmean(errors)
-        largest = [{"sample": f"s{i}", "abs_error": e} for i, e in enumerate(sorted(errors, reverse=True)[:19])]
+        largest = [{"sample": f"s{i}", "abs_error": e} for i, e in enumerate(sorted(errors, reverse=True)[:listed])]
         quantiles = {"p50": 1.0, "p90": 1.0, "p99": 46.08, "max": 50.0}
         evidence = {"abs_error": {"count": 20, "quantiles": quantiles, "largest": largest}}
-        result = _one(_report(tmp_path, [_regression(evidence, rmse=rmse, mae=mae)], ERROR_GAP), "metric_relation")
-        assert result["status"] == "observed" and result["cause"] is None
-        assert "the 19 largest errors are 95.0% of samples, not a few" in result["evidence"]
+        return _one(_report(tmp_path, [_regression(evidence, rmse=rmse, mae=mae)], ERROR_GAP), "metric_relation")
+
+    @pytest.mark.parametrize("listed", [1, 5, 9, 10, 19])
+    def test_listing_more_errors_does_not_reverse_the_cause(self, tmp_path: Path, listed: int) -> None:
+        result = self._one_far(tmp_path, listed)
+        assert result["status"] == "observed" and result["cause"] is not None
+        assert "do not explain" not in result["evidence"]
+
+    def test_half_the_samples_or_more_listed_judges_the_largest_below_half(self, tmp_path: Path) -> None:
+        result = self._one_far(tmp_path, 19)
+        assert "the 9 largest are judged, since all 19 listed are 95.0% of samples, not a few" in result["evidence"]
+        assert result["cause"].startswith("a few samples have large errors: the 9 largest errors (45.0% of samples)")
+
+    def test_rounded_metrics_that_give_a_negative_rest_gap_give_no_cause(self, tmp_path: Path) -> None:
+        largest = [{"sample": "far", "abs_error": 10.0}]
+        quantiles = {"p50": 1.0, "p90": 1.0, "p99": 1.09, "max": 10.0}
+        evidence = {"abs_error": {"count": 100, "quantiles": quantiles, "largest": largest}}
+        result = _one(_report(tmp_path, [_regression(evidence, rmse=1.41, mae=1.09)], ERROR_GAP), "metric_relation")
+        assert result["cause"] is None
+        assert "too coarse" in result["evidence"] and "-0.00" not in result["evidence"]
 
     @pytest.mark.parametrize("count", [60, 80])
     def test_normally_distributed_errors_give_no_cause(self, tmp_path: Path, count: int) -> None:

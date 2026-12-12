@@ -217,8 +217,10 @@ def _split_checks(splits: list[_SplitData], issues: _Issues) -> None:
 
 
 def _val_hash(split: _SplitData, cache: dict[Path, str]) -> str | None:
-    """The evaluation-set digest, or None when an image file is missing and the set's content is therefore unknown."""
-    if any(image_id not in split.files for _, image_id, _ in split.hash_entries):
+    """The evaluation-set digest, or None when an image id repeats or an image file is missing: then the files the
+    entries point to, and so the set's content, are not known."""
+    ids = [image_id for _, image_id, _ in split.hash_entries]
+    if len(set(ids)) != len(ids) or any(image_id not in split.files for image_id in ids):
         return None
 
     def digest(path: Path) -> str:

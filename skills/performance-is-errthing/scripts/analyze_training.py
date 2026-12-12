@@ -287,6 +287,16 @@ def is_converged(rows: list[Row], primary: str, params: dict[str, Any] = CONVERG
     return None if result["status"] != "MEASURED" else result["value"] == "MET"
 
 
+def _rounded(value: float) -> float:
+    """Differences are compared with thresholds at 6 places, so a change of exactly delta is not above it."""
+    return round(value, 6)
+
+
+def _last_near_best(values: list[float], best: int, delta: float) -> int:
+    """The last index whose value is within delta of the best: later epochs that reach the best again count."""
+    return max(i for i, v in enumerate(values) if _rounded(values[best] - v) <= delta)
+
+
 def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], source: str) -> dict[str, Any]:
     window, delta, min_epochs = params["window"], params["delta"], params["min_epochs"]
     column = ACCURACY_COLUMNS[primary]
@@ -294,26 +304,34 @@ def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], so
     values = [v for v in raw if v is not None]
     if len(values) != len(raw):
         return unknown("training_convergence", "state", f"primary metric column '{column}' is missing or incomplete")
+    best = max(range(len(values)), key=lambda i: (values[i], -i)) if values else 0
     required = max(min_epochs, window + 1)
     if len(values) < required:
-        return unknown("training_convergence", "state", f"only {len(values)} epochs logged; {required} required")
+        result = unknown("training_convergence", "state", f"only {len(values)} epochs logged; {required} required")
+        overfitting, evidence = _overfitting(rows, values, best) if values else (False, None)
+        if overfitting:
+            result["provenance"] = {"source": source, "method": "overfitting_only", "conditions": {
+                "metric_id": primary, "overfitting_suspected": True, "overfitting_evidence": evidence}}
+        return result
 
     tail = values[-window:]
-    improvement = max(tail) - max(values[:-window])
-    rise = _window_rise(tail)
-    best = max(range(len(values)), key=lambda i: (values[i], -i))
+    previous_best = max(values[:-window])
+    improvement = _rounded(max(tail) - previous_best)
+    rise = _rounded(_window_rise(tail))
     overfitting, overfitting_evidence = _overfitting(rows, values, best)
+    near = _last_near_best(values, best, delta)
     conditions = {
         "metric_id": primary,
         "window": window,
         "delta": delta,
-        "max_improvement": round(max(improvement, 0.0), 6),
-        "window_rise": round(max(rise, 0.0), 6),
+        "max_improvement": max(improvement, 0.0),
+        "window_rise": max(rise, 0.0),
         "slope_per_epoch": round(_slope(tail), 6),
         "overfitting_suspected": overfitting,
         "overfitting_evidence": overfitting_evidence,
         "val_loss_min_epoch": _val_loss_min_epoch(rows),
         "best_epoch": _epoch(rows[best], best),
+        "last_near_best_epoch": _epoch(rows[near], near),
         "best_value": values[best],
         "last_epoch": _epoch(rows[-1], len(rows) - 1),
         "last_value": values[-1],

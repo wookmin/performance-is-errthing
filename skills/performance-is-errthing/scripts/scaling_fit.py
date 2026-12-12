@@ -64,11 +64,12 @@ class ScalingRun:
     conditions: dict[str, Any]
     converged: bool | None = None
     early_peak: bool = False
+    from_scratch: bool = False
 
 
-def peaked_early(best_epoch: int, last_epoch: int, window: int) -> bool:
-    """The best epoch is within the first convergence window, and training went past it without reaching it again."""
-    return best_epoch <= window < last_epoch
+def peaked_early(last_near_best_epoch: int, last_epoch: int, window: int) -> bool:
+    """Every epoch within delta of the best is in the first convergence window, and training went past it."""
+    return last_near_best_epoch <= window < last_epoch
 
 
 @dataclass(frozen=True)
@@ -253,6 +254,7 @@ def _base_details(config: dict[str, Any], runs: list[ScalingRun]) -> dict[str, A
         "max_observed_images": max((r.images for r in runs), default=None),
         "unconverged_runs": [r.results for r in runs if r.best_epoch == r.last_epoch or r.converged is False],
         "early_peak_runs": [r.results for r in sorted(runs, key=lambda r: (r.images, r.results)) if r.early_peak],
+        "from_scratch_runs": [r.results for r in sorted(runs, key=lambda r: (r.images, r.results)) if r.from_scratch],
         "decline": None,
         "fit": None,
         "d_star_out_of_range": None,
