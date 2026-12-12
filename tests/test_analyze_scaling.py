@@ -661,7 +661,20 @@ class TestDecline:
         early = project.add_run(40, curve=[power_law(40) * (0.7 + 0.01 * e) for e in range(30)] + [None] * blank)
         for scale in SIZES[1:]:
             project.add_run(scale)
-        assert early in project.analyze().details["unconverged_runs"]
+        details = project.analyze().details
+        assert early in details["unconverged_runs"]
+        blank_tail = [{"results": early, "last_epoch": 30, "logged_epoch": 50}] if blank else []
+        assert details["blank_tail_runs"] == blank_tail
+
+    def test_the_report_says_where_a_run_with_blank_values_is_judged(self, scaling_project) -> None:
+        project = scaling_project()
+        early = project.add_run(40, curve=[power_law(40) * (0.7 + 0.01 * e) for e in range(30)] + [None] * 20)
+        for scale in SIZES[1:]:
+            project.add_run(scale)
+        project.write_config()
+        report = _inspect(project.root)
+        assert schema_errors("report.schema.json", report) == []
+        assert f"{early} (epoch 30 of 50)" in render_markdown(report)
 
     def test_an_early_peak_without_loaded_weights_is_not_called_a_starting_point(self, scaling_project) -> None:
         project = scaling_project()

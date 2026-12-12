@@ -436,8 +436,8 @@ class TestRegressionCauseOnDesignData:
 
 class TestRegressionCauseOnNewData:
     """The halving-count rule judged on six statsmodels datasets with expectations fixed before fitting
-    (docs/validation/real-cases.md, section 5): 5 of 6 agree with a heavy-tail reference; ccard, heavy-tailed with
-    one large error among 14, gets p 0.057."""
+    (docs/validation/real-cases.md, section 5): 4 agree with a heavy-tail reference and anes96 is held; ccard,
+    heavy-tailed with one large error among 14, gets p 0.057, which the report marks as near the level."""
 
     @pytest.mark.parametrize("name, k_star, status", [
         ("anes96", 73, "insufficient_evidence"), ("star98", 15, "not_supported"), ("cancer", 4, "supported"),
@@ -445,8 +445,9 @@ class TestRegressionCauseOnNewData:
     def test_status(self, name: str, k_star: int, status: str) -> None:
         path = CASES / "regression_kstar" / f"{name}.csv"
         listed = min(20, sum(1 for _ in path.open()) - 1)
-        found, _, given = _halving(path, listed)
+        found, text, given = _halving(path, listed)
         assert found == k_star and given == status
+        assert ("within the simulation's error" in str(text)) == (name == "ccard")
 
 
 class TestCocoAnnotations:

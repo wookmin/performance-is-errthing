@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from common import ConfigError, observation
-from diagnostic_evidence import EVIDENCE_NEEDS, check_evidence, explain
+from diagnostic_evidence import EVIDENCE_NEEDS, STATUS_GUIDANCE, STATUS_NEEDS, check_evidence, explain
 from metric_definitions import HIGHER
 
 EVALUATIONS_FILE = "evaluations.json"
@@ -382,8 +382,10 @@ def _observation(result: dict[str, Any]) -> dict[str, Any]:
         if result["cause"]:
             return observation("metric_relation", "INFO", f"{result['fact']}. Evidence: {result['evidence']}",
                                [result["cause"]], f"check {verify}", result["evaluation_ids"])
-        return observation("metric_relation", "INFO", result["fact"], [],
-                           f"check {verify}; without evidence that agrees with the recorded metrics no cause is given",
+        guidance = STATUS_GUIDANCE.get(result.get("cause_status") or "",
+                                       "without evidence that agrees with the recorded metrics no cause is given")
+        fact = f"{result['fact']}. Evidence: {result['evidence']}" if result.get("cause_status") else result["fact"]
+        return observation("metric_relation", "INFO", fact, [], f"check {verify}; {guidance}",
                            result["evaluation_ids"])
     severity, causes, verify = OBSERVATIONS[result["rule"]]
     return observation(result["rule"], severity, result["fact"], causes, verify, result["evaluation_ids"])
@@ -391,12 +393,13 @@ def _observation(result: dict[str, Any]) -> dict[str, Any]:
 
 def _with_levels(section: dict[str, Any], results: list[dict[str, Any]]) -> dict[str, Any]:
     applied = {(eid, r["metric_id"]) for r in results if r["status"] != "not_applied"
-               and (r["rule"] != "metric_relation" or r["cause"]) for eid in r["evaluation_ids"]}
+               and (r["rule"] != "metric_relation" or r["cause"] or r.get("cause_status") == "not_supported")
+               for eid in r["evaluation_ids"]}
     needs: dict[tuple[str, str], list[str]] = {}
     for result in results:
         need = result["needs"] if result["status"] == "not_applied" else None
         if result["rule"] == "metric_relation" and result["status"] == "observed" and not result["cause"]:
-            need = EVIDENCE_NEEDS[result["metric_id"]]
+            need = STATUS_NEEDS.get(result.get("cause_status") or "", EVIDENCE_NEEDS[result["metric_id"]])
         if need:
             for eid in result["evaluation_ids"]:
                 needs.setdefault((eid, result["metric_id"]), []).append(need)

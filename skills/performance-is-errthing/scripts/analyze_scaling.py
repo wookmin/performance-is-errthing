@@ -107,7 +107,7 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
                       conditions=conditions, converged=is_converged(rows[:scored[-1][1] + 1], metric_id, convergence),
                       early_peak=peaked_early(_epoch(rows, _last_near_best(scored, value, convergence["delta"])),
                                               _epoch(rows, scored[-1][1]), convergence["window"]),
-                      from_scratch=starts_from_weights(args) is False)
+                      from_scratch=starts_from_weights(args) is False, logged_epoch=_epoch(rows, len(rows) - 1))
 
 
 def _last_near_best(scored: list[tuple[float, int]], best: float, delta: float) -> int:

@@ -7,6 +7,7 @@ given only when the evidence agrees with the recorded metrics.
 
 from __future__ import annotations
 
+import decimal
 import functools
 import math
 import random
@@ -31,6 +32,18 @@ EVIDENCE_NEEDS = {
     "macro_f1": "per_class (F1 and sample count of each class) or confusion_matrix under evidence on the record",
     "box_map50_95": "ap_by_iou (AP at each IoU threshold, including 0.50) under evidence on the record",
     "mae": "abs_error (count, p50/p90/p99/max, and the largest errors) under evidence on the record",
+}
+STATUS_NEEDS = {
+    "insufficient_evidence": "more of the largest absolute errors under abs_error, every error, or RMSE and MAE "
+                             "recorded with more digits",
+    "inconsistent_evidence": "RMSE, MAE and abs_error taken from the same evaluation and recorded with enough digits",
+}
+STATUS_GUIDANCE = {
+    "not_supported": "the evidence was checked and does not point to a few samples, so no cause is given",
+    "insufficient_evidence": "the evidence cannot yet settle a cause; give " + STATUS_NEEDS["insufficient_evidence"],
+    "inconsistent_evidence": "the evidence does not agree with the recorded metrics, so no cause is given; check "
+                             "that " + STATUS_NEEDS["inconsistent_evidence"].replace("taken", "were taken")
+                             .replace("and recorded", "and were recorded"),
 }
 RATIO_TOLERANCE = 0.005
 RELATIVE_TOLERANCE = 0.01
@@ -214,27 +227,65 @@ def _totals_match(count: int, rmse: float, mae: float, errors: list[float]) -> b
 
 
 FLOAT_TOLERANCE = 1e-9
+GRID = 20
 
 
-def _rest_gaps(count: int, rmse: float, mae: float, errors: list[float]) -> tuple[float, list[float]] | None:
-    """RMSE − MAE of all samples and of those left without the k largest, for k = 1 .. len(errors) (at most
-    count − 1), from one source: the errors themselves when every sample is listed, else the recorded RMSE and MAE.
-    None when the rest cannot exist: its absolute sum S and squared sum Q over m samples must satisfy
-    S²/m ≤ Q ≤ S² (errors are nonnegative), which rounded or mismatched totals can break."""
+def _half_unit(value: float) -> float:
+    """Half a unit in the last digit shown: how far a recorded value may be from what it rounds."""
+    exponent = decimal.Decimal(repr(value)).as_tuple().exponent
+    return 0.5 * 10.0 ** exponent if isinstance(exponent, int) else 0.0
+
+
+def _totals_range(count: int, rmse: float, mae: float, errors: list[float]) -> tuple[tuple[float, float], ...]:
+    """The absolute sum S and squared sum Q of all errors, as (low, high) ranges: exact when every sample is listed,
+    else what the recorded MAE and RMSE allow when each may be off by half a unit in the finer of their last shown
+    digits (a recorded number does not keep trailing zeros, so the coarser one may only look coarser)."""
     if len(errors) == count:
-        squared, absolute = sum(e * e for e in errors), sum(errors)
-    else:
-        squared, absolute = count * rmse ** 2, count * mae
-    tolerance = FLOAT_TOLERANCE * max(squared, 1.0)
+        absolute, squared = sum(errors), sum(e * e for e in errors)
+        return (absolute, absolute), (squared, squared)
+    unit = min(_half_unit(mae), _half_unit(rmse))
+    return ((count * max(mae - unit, 0.0), count * (mae + unit)),
+            (count * max(rmse - unit, 0.0) ** 2, count * (rmse + unit) ** 2))
+
+
+def _feasible_totals(count: int, rmse: float, mae: float, errors: list[float]) -> list[tuple[float, float]] | None:
+    """(S, Q) pairs spanning the totals that the recorded RMSE and MAE allow and the listed errors leave room for,
+    the recorded ones (or the nearest that fit) first. The m samples left after the listed errors, none larger than
+    the smallest listed e, have an absolute sum s and squared sum q with 0 ≤ s ≤ m·e and s²/m ≤ q ≤ min(s², e·s).
+    None when no totals fit. Tolerances are relative, so a change of units does not change the result."""
+    absolute, squared = _totals_range(count, rmse, mae, errors)
+    if len(errors) == count:
+        return [(absolute[0], squared[0])]
+    listed_s, listed_q, left, last = sum(errors), sum(e * e for e in errors), count - len(errors), errors[-1]
+    tol_s, tol_q = FLOAT_TOLERANCE * absolute[1], FLOAT_TOLERANCE * squared[1]
+    s_lo, s_hi = max(absolute[0] - listed_s, 0.0), min(absolute[1] - listed_s, left * last)
+    if s_hi < s_lo - tol_s:
+        return None
+    s_hi = max(s_hi, s_lo)
+    q_lo, q_hi = squared[0] - listed_q, squared[1] - listed_q
+
+    def q_range(s: float) -> tuple[float, float] | None:
+        lo, hi = max(q_lo, s * s / left), min(q_hi, s * s, last * s)
+        return (lo, max(lo, hi)) if lo <= hi + tol_q else None
+
+    recorded_s = min(max(count * mae - listed_s, s_lo), s_hi)
+    recorded = q_range(recorded_s)
+    points = ([(recorded_s, min(max(count * rmse ** 2 - listed_q, recorded[0]), recorded[1]))] if recorded else [])
+    for i in range(GRID + 1):
+        s = s_lo + (s_hi - s_lo) * i / GRID
+        bounds = q_range(s)
+        points += [(s, q) for q in bounds] if bounds else []
+    return [(s + listed_s, q + listed_q) for s, q in points] or None
+
+
+def _gaps(count: int, errors: list[float], absolute: float, squared: float) -> tuple[float, list[float]]:
+    """RMSE − MAE of all samples and of those left without the k largest, for k = 1 .. len(errors) (at most
+    count − 1), from the totals S and Q."""
     gap = math.sqrt(squared / count) - absolute / count
     gaps = []
     for k, error in enumerate(errors[:count - 1], start=1):
         squared, absolute, left = squared - error * error, absolute - error, count - k
-        if (squared < -tolerance or absolute < -FLOAT_TOLERANCE * max(count * mae, 1.0)
-                or squared < absolute * absolute / left - tolerance or squared > absolute * absolute + tolerance):
-            return None
-        q, a = max(squared, 0.0), max(absolute, 0.0)
-        gaps.append(max(math.sqrt(q / left) - a / left, 0.0))
+        gaps.append(max(math.sqrt(max(squared, 0.0) / left) - max(absolute, 0.0) / left, 0.0))
     return gap, gaps
 
 
@@ -245,6 +296,7 @@ def _halving_count(gap: float, gaps: list[float]) -> int | None:
 
 
 NORMAL_DRAWS, NORMAL_CAP, NORMAL_LEVEL = 1000, 500, 0.05
+NEAR_LEVEL_Z = 2.576
 
 
 @functools.lru_cache(maxsize=64)
@@ -255,9 +307,7 @@ def _normal_halving_counts(count: int) -> tuple[int, ...]:
     inverse, rng, counts = statistics.NormalDist().inv_cdf, random.Random(0), []
     for _ in range(NORMAL_DRAWS):
         errors = sorted((inverse(0.5 + rng.random() / 2) for _ in range(size)), reverse=True)
-        totals = _rest_gaps(size, math.sqrt(statistics.fmean(e * e for e in errors)), statistics.fmean(errors), errors)
-        assert totals is not None
-        counts.append(_halving_count(*totals) or size)
+        counts.append(_halving_count(*_gaps(size, errors, sum(errors), sum(e * e for e in errors))) or size)
     return tuple(counts)
 
 
@@ -268,6 +318,11 @@ def _normal_p(count: int, k: int) -> float:
     size = min(count, NORMAL_CAP)
     at_most = sum(1 for drawn in draws if drawn * count <= k * size)
     return (1 + at_most) / (len(draws) + 1)
+
+
+def _near_level(p_value: float) -> bool:
+    """Whether the level lies within NEAR_LEVEL_Z standard errors of a Monte Carlo p-value from NORMAL_DRAWS draws."""
+    return abs(p_value - NORMAL_LEVEL) <= NEAR_LEVEL_Z * math.sqrt(p_value * (1 - p_value) / NORMAL_DRAWS)
 
 
 def _tier_bounds(count: int, quantiles: dict[str, float], power: int) -> tuple[float, float]:
@@ -311,16 +366,23 @@ def _error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> tuple[str
         return text + "; without the largest errors, how much of the gap they cause cannot be told", None, None
     errors = [e["abs_error"] for e in largest]
     text += "; largest: " + ", ".join(f"{e['sample']} {_num(e['abs_error'])}" for e in largest[:5])
-    totals = _rest_gaps(count, rmse, mae, errors) if _totals_match(count, rmse, mae, errors) else None
-    if totals is None:
-        return text + ("; the listed errors and the recorded RMSE and MAE cannot all hold (they may be rounded too "
-                       "coarsely), so no cause is given"), None, "inconsistent_evidence"
-    gap, gaps = totals
+    points = _feasible_totals(count, rmse, mae, errors) if _totals_match(count, rmse, mae, errors) else None
+    if points is None:
+        return text + ("; the listed errors and the recorded RMSE and MAE cannot all hold, even allowing for rounding "
+                       "to their last digit, so no cause is given"), None, "inconsistent_evidence"
+    gap, gaps = _gaps(count, errors, *points[0])
     if not gap:
         return text, None, None
     text += f"; RMSE − MAE {_short(gap)}, without the k largest: " + ", ".join(
         f"{k}: {_short(rest)}" for k, rest in enumerate(gaps, start=1))
-    k = _halving_count(gap, gaps)
+    counts = {_halving_count(*_gaps(count, errors, a, q)) for a, q in points}
+    if len(counts) > 1:
+        known = sorted(k for k in counts if k is not None)
+        upper = f"more than {len(gaps)}" if None in counts else str(known[-1])
+        return text + (f"; with RMSE and MAE rounded to their last digit, the number of largest errors that first "
+                       f"halves the gap could be anywhere from {known[0]} to {upper}, so it cannot be told; list every "
+                       "error or record RMSE and MAE with more digits"), None, "insufficient_evidence"
+    k = counts.pop()
     if k is None:
         return text + (f"; removing all {len(gaps)} listed errors does not halve the gap, so how many it takes cannot "
                        "be told from this list"), None, "insufficient_evidence"
@@ -329,10 +391,12 @@ def _error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> tuple[str
     drawn = (f" (drawn at {NORMAL_CAP} and compared as a share of the sample)" if count > NORMAL_CAP else "")
     reach = (f"; removing the {k} largest first halves the gap; samples of {count} {REGRESSION_ASSUMPTION}{drawn} "
              f"needed {k} or fewer in {hits} of {NORMAL_DRAWS:,} draws (p = {p_value:.3f}, ties included)")
+    if _near_level(p_value):
+        reach += (f", within the simulation's error of the {NORMAL_LEVEL} level, so more draws could change the "
+                  "verdict")
     if p_value > NORMAL_LEVEL:
         return text + reach + ", so the gap does not point to a few samples", None, "not_supported"
-    squared = sum(e * e for e in errors) if len(errors) == count else count * rmse ** 2
-    share = sum(e * e for e in errors[:k]) / squared
+    share = sum(e * e for e in errors[:k]) / points[0][1]
     return text + reach, (f"the error is concentrated in a few samples: the {k} largest errors ({_pct(k / count)} of "
                           f"samples) make up {_pct(share)} of the squared error, and without them RMSE − MAE is "
                           f"{_short(gaps[k - 1])} instead of {_short(gap)}; check those samples' inputs and labels "

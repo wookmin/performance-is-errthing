@@ -65,6 +65,7 @@ class ScalingRun:
     converged: bool | None = None
     early_peak: bool = False
     from_scratch: bool = False
+    logged_epoch: int | None = None
 
 
 def peaked_early(last_near_best_epoch: int, last_epoch: int, window: int) -> bool:
@@ -255,6 +256,9 @@ def _base_details(config: dict[str, Any], runs: list[ScalingRun]) -> dict[str, A
         "unconverged_runs": [r.results for r in runs if r.best_epoch == r.last_epoch or r.converged is False],
         "early_peak_runs": [r.results for r in sorted(runs, key=lambda r: (r.images, r.results)) if r.early_peak],
         "from_scratch_runs": [r.results for r in sorted(runs, key=lambda r: (r.images, r.results)) if r.from_scratch],
+        "blank_tail_runs": [{"results": r.results, "last_epoch": r.last_epoch, "logged_epoch": r.logged_epoch}
+                            for r in sorted(runs, key=lambda r: (r.images, r.results))
+                            if r.logged_epoch is not None and r.logged_epoch > r.last_epoch],
         "decline": None,
         "fit": None,
         "d_star_out_of_range": None,

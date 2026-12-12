@@ -281,7 +281,17 @@ def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> lis
         rows.append(f"- **WARNING** {len(scaling['unconverged_runs'])} run(s) had not converged (best epoch is the last "
                     "epoch, or the metric still improved in the last convergence window); their "
                     f"accuracy may still have been rising, which may distort D*: {', '.join(scaling['unconverged_runs'])}")
-    return rows + _early_peak_rows(scaling)
+    return rows + _blank_tail_rows(scaling) + _early_peak_rows(scaling)
+
+
+def _blank_tail_rows(scaling: dict[str, Any]) -> list[str]:
+    blank = scaling.get("blank_tail_runs") or []
+    if not blank:
+        return []
+    runs = ", ".join(f"{b['results']} (epoch {b['last_epoch']} of {b['logged_epoch']})" for b in blank)
+    return [(f"- {len(blank)} run(s) have no {scaling['metric_id']} after the epoch shown; their value and "
+             "convergence here are judged up to that epoch, while the Training section counts a run with blank "
+             f"values as incomplete: {runs}")]
 
 
 def _early_peak_rows(scaling: dict[str, Any]) -> list[str]:

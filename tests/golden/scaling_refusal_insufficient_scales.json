@@ -28,6 +28,7 @@
     "val_split_hash": "sha256:5c44097c6e2969307a9bb627698f797d0a6d51eec43427068806880aec1f6a3c"
   },
   "data_scaling": {
+    "blank_tail_runs": [],
     "d_star_out_of_range": null,
     "decline": null,
     "decline_tolerance": 0.005,

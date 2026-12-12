@@ -1138,6 +1138,20 @@
           "items": { "type": "string" },
           "description": "Runs whose args.yaml shows they started without loaded weights."
         },
+        "blank_tail_runs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["results", "last_epoch", "logged_epoch"],
+            "additionalProperties": false,
+            "properties": {
+              "results": { "type": "string" },
+              "last_epoch": { "type": "integer", "description": "The last epoch with a value; the run is judged up to it." },
+              "logged_epoch": { "type": "integer", "description": "The last epoch logged, with blank values after last_epoch." }
+            }
+          },
+          "description": "Runs whose metric is blank after some epoch; the saturation analysis judges them up to their last value, while training convergence calls them incomplete."
+        },
         "fit": {
           "oneOf": [
             { "type": "null" },
