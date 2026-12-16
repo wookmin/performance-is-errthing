@@ -32,11 +32,11 @@ from generate_report import build_report, render_markdown, saturation_observatio
 from metric_definitions import REPORT_DEFINITIONS, metric_config
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
 from saturation import saturation_progress
-from scan_project import CLASSIFY_DATA_INPUT, CLASSIFY_INPUT, load_config
-from ultralytics_adapter import SATURATION_INPUTS, inspect_ultralytics, read_scaling_runs
+from scan_project import load_config, task_inputs
+from ultralytics_adapter import SATURATION_INPUTS, framework_task, inspect_ultralytics, read_scaling_runs
 
 LOG_DATA_PROFILE_INPUTS = [COCO_INPUT]
-CLASSIFY_METRICS = ("box_map50_95", "box_map50", "training_convergence")
+BOX_METRICS = ("box_map50_95", "box_map50", "training_convergence")
 
 
 @dataclass(frozen=True)
@@ -87,9 +87,10 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
     coco = _declared_coco(root)
     yolo = inspect_ultralytics(root, selection.path, coco)
     dataset = yolo.dataset
+    inputs = task_inputs(yolo.task)
     return AdapterOutput(
         root=yolo.root,
-        framework=_framework(selection, yolo.runs["selected"]),
+        framework={**_framework(selection, yolo.runs["selected"]), **framework_task(yolo.task)},
         config=yolo.config,
         leading_metrics=[*yolo.training_metrics, yolo.scaling.metric],
         trailing_metrics=yolo.project_metrics,
@@ -99,11 +100,11 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
         data_profile=dataset.profile,
         data_profile_reason=dataset.reason,
         data_profile_inputs=(LOG_DATA_PROFILE_INPUTS if coco else
-                             [CLASSIFY_DATA_INPUT] if yolo.classify else DATA_PROFILE_INPUTS),
+                             [inputs[1]] if inputs else DATA_PROFILE_INPUTS),
         findings=_with_run_link(dataset.findings, coco is None and yolo.data_linked),
         data_scaling=yolo.scaling.details,
         records=[],
-        required_inputs=({**REQUIRED_INPUTS, **{key: [CLASSIFY_INPUT] for key in CLASSIFY_METRICS}} if yolo.classify
+        required_inputs=({**REQUIRED_INPUTS, **{key: [inputs[0]] for key in BOX_METRICS}} if inputs
                          else REQUIRED_INPUTS),
         run_observations=scaling_observations(yolo.scaling.details),
         profile_of_run=coco is None,

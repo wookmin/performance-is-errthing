@@ -15,8 +15,6 @@ ACCURACY_COLUMNS = {
     "box_map50_95": "metrics/mAP50-95(B)",
     "box_map50": "metrics/mAP50(B)",
 }
-VAL_LOSS_COLUMNS = ("val/box_loss", "val/cls_loss", "val/dfl_loss")
-TRAIN_LOSS_COLUMNS = ("train/box_loss", "train/cls_loss", "train/dfl_loss")
 THROUGHPUT_CONDITIONS = ("device", "imgsz", "precision", "batch", "includes_pre_post")
 SUPPORTED_ULTRALYTICS_MAJOR = 8
 TORCH_MINIMUM = (1, 8)
@@ -220,8 +218,12 @@ def _window_rise(tail: list[float]) -> float:
     return sum(tail[-half:]) / half - sum(tail[:half]) / half
 
 
-def _losses(rows: list[Row], columns: tuple[str, ...]) -> list[float] | None:
-    """Per-epoch sum of the loss columns, or None when any epoch lacks one of them."""
+def _losses(rows: list[Row], split: str) -> list[float] | None:
+    """Per-epoch sum of every loss column the run logged for the split (box, cls and dfl for detection; segment, pose
+    and obb runs log more), or None when there is none or any epoch lacks one of them."""
+    columns = sorted({c for row in rows for c in row if c.startswith(f"{split}/") and c.endswith("_loss")})
+    if not columns:
+        return None
     losses = []
     for row in rows:
         parts = [row.get(c) for c in columns]
@@ -232,7 +234,7 @@ def _losses(rows: list[Row], columns: tuple[str, ...]) -> list[float] | None:
 
 
 def _val_loss_min_epoch(rows: list[Row]) -> int | None:
-    losses = _losses(rows, VAL_LOSS_COLUMNS) if rows else None
+    losses = _losses(rows, "val")
     if not losses:
         return None
     minimum = min(range(len(losses)), key=lambda i: (losses[i], i))
@@ -257,8 +259,8 @@ def _overfitting(rows: list[Row], values: list[float], best: int) -> tuple[bool,
             return None
         return {"peak": round(statistics.median(peak_series), 6), "recent": round(statistics.median(recent_series), 6)}
 
-    val = medians(_losses(rows[peak], VAL_LOSS_COLUMNS), _losses(rows[recent], VAL_LOSS_COLUMNS))
-    train = medians(_losses(rows[peak], TRAIN_LOSS_COLUMNS), _losses(rows[recent], TRAIN_LOSS_COLUMNS))
+    val = medians(_losses(rows[peak], "val"), _losses(rows[recent], "val"))
+    train = medians(_losses(rows[peak], "train"), _losses(rows[recent], "train"))
     accuracy = medians(values[peak], values[recent])
     if val is None or train is None or accuracy is None:
         return False, None

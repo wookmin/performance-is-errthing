@@ -270,14 +270,14 @@ All files are optional and live in the project root. Detectron2 and MMDetection 
 
 | Item | Support |
 |---|---|
-| Task | Object detection (YOLO, Detectron2, MMDetection); any detection, classification, or regression model through `evaluations.json` |
+| Task | Object detection (YOLO, Detectron2, MMDetection), and the box metrics of Ultralytics segment, pose, and OBB runs; any detection, classification, or regression model through `evaluations.json` |
 | Framework | Ultralytics YOLO (`ultralytics` 8.x): full analysis. Detectron2 (`metrics.json`) and MMDetection 3.x (`vis_data/scalars.json`): COCO box AP from the last evaluation in the training log, and every evaluation as a series for the diagnostic rules |
 | Data format | YOLO (`data.yaml` + `labels/*.txt`); COCO annotation JSON named under `coco` in `inspector.yaml` (Detectron2 and MMDetection projects) |
 | Analysis host | Linux, macOS, and Windows, with or without a GPU; CPU and RAM details on all three (tested in CI) |
 | GPU metrics | NVIDIA GPUs via `nvidia-smi` on Linux and Windows |
 | Python | 3.10, 3.11, 3.12, 3.13 (tested in CI) |
 
-Pose estimation, segmentation, other accelerators, MMDetection 2.x logs, and classification dataset checks are not supported yet.
+Mask and keypoint metrics of segmentation and pose runs, other accelerators, MMDetection 2.x logs, and classification dataset checks are not supported yet.
 
 ## Security model
 

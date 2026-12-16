@@ -89,7 +89,8 @@
     "label": "Ultralytics YOLO",
     "name": "ultralytics",
     "selected_by": "newest_modified",
-    "source": "runs/detect/train/results.csv"
+    "source": "runs/detect/train/results.csv",
+    "task": "detect"
   },
   "generated_at": "2026-12-01T07:00:00Z",
   "leakage_findings": [],

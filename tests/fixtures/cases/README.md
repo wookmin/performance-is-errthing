@@ -64,3 +64,7 @@ A linear regression of yearly household food expenditure (`foodexp`) on `income`
 `instances_val2017_sample.json` holds 40 images of the official COCO 2017 val annotations (`instances_val2017.json` from `annotations_trainval2017.zip`, sha256 `e8c7f7908f1d7278341fae127d0da654f102f11bd7b21d8aeefa635b8c810b6f`; COCO annotations are licensed CC BY 4.0). The images were drawn at random with seed 0. Every annotation of theirs, all 80 categories, and the `info` and `licenses` entries are copied unchanged. No images are kept; the tests create empty files under each `file_name`. Made on 2026-12-09.
 
 `instances_train2017_zero_height.json` holds the two images of the official COCO 2017 train annotations (`instances_train2017.json` from the same zip, sha256 `610fce4944abdeb15354cc765333805529359d12d88f2f711393ca586901d01d`) that have boxes of zero height, images 200365 and 550395. All 24 of their annotations, all 80 categories, and the `info` and `licenses` entries are copied unchanged. Made on 2026-12-09.
+
+## Ultralytics segment, pose, and OBB runs (`tasks/`)
+
+`segment.csv`, `pose.csv`, `obb.csv`: the `results.csv` of three local runs with Ultralytics 8.4.226 and torch 2.15.0 on MPS, each from pretrained weights (Ultralytics assets v8.4.0) for 40 epochs with imgsz 640, batch 4, and seed 0: yolo11n-seg on coco8-seg, yolo11n-pose on coco8-pose, and yolo11n-obb on dota8 (Ultralytics assets v0.0.0). The images and labels are not included. Real cases, section 11.

@@ -25,7 +25,17 @@ from common import relpath, unknown
 from metric_definitions import metric_config
 from profile_hardware import deployment_device, training_device
 from scaling_fit import ScalingAnalysis, ScalingFit, ScalingRun, ScalingUnavailable, canonical
-from scan_project import CLASSIFY_INPUT, CLASSIFY_REASON, ProjectScan, scan_project, starts_from_weights
+from scan_project import (
+    BOX_TASK_RUN,
+    CLASSIFY_REASON,
+    OTHER_TASK,
+    ProjectScan,
+    run_task,
+    scan_project,
+    starts_from_weights,
+    task_inputs,
+    task_refusal,
+)
 
 SATURATION_INPUTS = [
     f"a {SCALING_FILE} listing training runs at 4 or more distinct data scales (one more for holdout validation)",
@@ -66,8 +76,9 @@ def _observed(scan: ProjectScan, curve: ScalingFit) -> tuple[dict[str, Any] | No
     the same way as a scaling run, so its size and training conditions are directly comparable."""
     if scan.run is None:
         return None, "no training run was analyzed"
-    if scan.run.args.get("task") == "classify":
-        return None, f"{CLASSIFY_REASON}: it is not placed on a detection saturation curve"
+    refusal = task_refusal(run_task(scan.run))
+    if refusal:
+        return None, f"{refusal}: it is not placed on a detection saturation curve"
     reference = curve.runs[0]
     source = relpath(scan.run.results_csv, scan.root)
     issues = _evaluation_issues(scan, reference)
@@ -102,8 +113,29 @@ def _dataset(scan: ProjectScan) -> DatasetAnalysis:
     return analyze_dataset(scan.root, scan.data_yaml, session_pattern=pattern)
 
 
-def _training_unavailable(reason: str, classify: bool = False) -> dict[str, Any]:
-    return {"reason": reason, "required_inputs": [CLASSIFY_INPUT] if classify else list(TRAINING_PROGRESS_INPUTS)}
+TASK_NOTES = {
+    "segment": ("The run's task is segment (args.yaml): box_map50_95 and box_map50 are its box metrics; its mask metrics "
+                "(metrics/mAP50-95(M), Ultralytics' metric for this task) are not read, and best.pt is chosen on its "
+                "box and mask metrics together."),
+    "pose": ("The run's task is pose (args.yaml): box_map50_95 and box_map50 are its box metrics; its keypoint metrics "
+             "(metrics/mAP50-95(P), Ultralytics' metric for this task) are not read, and best.pt is chosen on its box "
+             "and keypoint metrics together."),
+    "obb": ("The run's task is obb (args.yaml): box_map50_95 and box_map50 are its oriented-box metrics "
+            "(metrics/mAP50-95(B), Ultralytics' metric for this task)."),
+}
+
+
+def framework_task(task: str | None) -> dict[str, str]:
+    """The run's task for the report's framework section, and what its box metrics are when the task is not detect."""
+    if task is None or task == OTHER_TASK:
+        return {}
+    note = TASK_NOTES.get(task)
+    return {"task": task, **({"task_note": note} if note else {})}
+
+
+def _training_unavailable(reason: str, task: str | None = None) -> dict[str, Any]:
+    inputs = task_inputs(task)
+    return {"reason": reason, "required_inputs": [inputs[0]] if inputs else list(TRAINING_PROGRESS_INPUTS)}
 
 
 def _with_start(convergence: dict[str, Any], from_weights: bool | None) -> dict[str, Any]:
@@ -117,11 +149,14 @@ def _with_start(convergence: dict[str, Any], from_weights: bool | None) -> dict[
 
 def _training(scan: ProjectScan, primary: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Accuracy and convergence metrics, and the training bar, from the selected run's results.csv."""
+    task = run_task(scan.run)
+    refusal = task_refusal(task)
     if scan.run is None:
         reason = "no results.csv from a training run found in the project"
-    elif scan.run.args.get("task") == "classify":
-        reason = (f"{CLASSIFY_REASON}: box mAP, convergence on it, and the training bar need a detection run; "
-                  "classification accuracy can be given in evaluations.json")
+    elif refusal:
+        reason = f"{refusal}: box mAP, convergence on it, and the training bar need {BOX_TASK_RUN}"
+        if refusal == CLASSIFY_REASON:
+            reason += "; classification accuracy can be given in evaluations.json"
     else:
         try:
             rows = read_results_csv(scan.run.results_csv)
@@ -131,7 +166,7 @@ def _training(scan: ProjectScan, primary: str) -> tuple[list[dict[str, Any]], di
     if scan.run is None or reason:
         metrics = [unknown("box_map50_95", "ratio", reason), unknown("box_map50", "ratio", reason),
                    unknown("training_convergence", "state", reason)]
-        return metrics, _training_unavailable(reason, scan.run is not None and scan.run.args.get("task") == "classify")
+        return metrics, _training_unavailable(reason, task)
 
     params = {**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})}
     source = relpath(scan.run.results_csv, scan.root)
@@ -162,7 +197,7 @@ class UltralyticsResult:
     runs: dict[str, Any]
     observed: tuple[dict[str, Any] | None, str | None]
     saturation_inputs: list[str]
-    classify: bool = False
+    task: str | None = None
     data_linked: bool = False
 
 
@@ -186,7 +221,7 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None,
         runs={"count": scan.run_count, "selected": relpath(scan.run.results_csv, scan.root) if scan.run else None},
         observed=observed_run(scan, scaling),
         saturation_inputs=list(SATURATION_INPUTS),
-        classify=scan.run is not None and scan.run.args.get("task") == "classify",
+        task=run_task(scan.run),
         data_linked=scan.data_linked,
     )
 

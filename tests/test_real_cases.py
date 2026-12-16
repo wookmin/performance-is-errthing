@@ -12,6 +12,7 @@ import statistics
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from analyze_scaling import DEFAULTS as SCALING_DEFAULTS
@@ -698,3 +699,36 @@ class TestStallAndSlowImprovement:
         other = [later for verdict, later in met if not early_best_note(verdict["provenance"]["conditions"])]
         assert (len(noted), sum(later > self.DELTA for later in noted)) == (151, 49)
         assert (len(other), sum(later > self.DELTA for later in other)) == (72, 0)
+
+
+class TestTaskRuns:
+    """Section 11: the results.csv of an Ultralytics 8.4 segment, pose and obb run, read with their own columns."""
+
+    OWN_COLUMN: ClassVar[dict[str, str]] = {"segment": "metrics/mAP50-95(M)", "pose": "metrics/mAP50-95(P)",
+                                            "obb": "metrics/mAP50-95(B)"}
+
+    @staticmethod
+    def _report(tmp_path: Path, task: str) -> dict:
+        run = tmp_path / "runs" / task / "train"
+        run.mkdir(parents=True)
+        shutil.copy(CASES / "tasks" / f"{task}.csv", run / "results.csv")
+        (run / "args.yaml").write_text(f"task: {task}\nmode: train\nmodel: yolo11n-{task.replace('ment', '')}.pt\n"
+                                       "epochs: 40\nbatch: 4\nimgsz: 640\ndevice: mps\nseed: 0\n")
+        return inspect_project(tmp_path, runner=FakeRunner({}), reader=lambda _: None, now=lambda: NOW,
+                               sleep=lambda _: None, system="Darwin")
+
+    @pytest.mark.parametrize("task", ["segment", "pose", "obb"])
+    def test_box_metrics_and_every_loss_term_are_read(self, tmp_path: Path, task: str) -> None:
+        report = self._report(tmp_path, task)
+        assert schema_errors("report.schema.json", report) == []
+        assert report["framework"]["task"] == task
+        assert self.OWN_COLUMN[task] in report["framework"]["task_note"]
+        with (CASES / "tasks" / f"{task}.csv").open() as handle:
+            rows = [{k.strip(): float(v) for k, v in row.items()} for row in csv.DictReader(handle)]
+        box = max(row["metrics/mAP50-95(B)"] for row in rows)
+        measured = next(m for m in report["metrics"] if m["metric_id"] == "box_map50_95")
+        assert measured["value"] == pytest.approx(box)
+        losses = [sum(v for k, v in row.items() if k.startswith("val/") and k.endswith("_loss")) for row in rows]
+        assert len({k for k in rows[0] if k.startswith("val/")}) > 3
+        convergence = next(m for m in report["metrics"] if m["metric_id"] == "training_convergence")
+        assert convergence["provenance"]["conditions"]["val_loss_min_epoch"] == losses.index(min(losses)) + 1

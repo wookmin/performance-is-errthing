@@ -364,7 +364,7 @@ class TestClassificationRun:
         markdown = render_markdown(_inspect(self._project(tmp_path)))
         assert "metric column filled" not in markdown
         assert "with train, val and names" not in markdown
-        assert "a detection run (task: detect) selected for analysis, with its dataset YAML" in markdown
+        assert "a run with box metrics (task detect, segment, pose or obb) selected for analysis, with its dataset YAML" in markdown
         assert "containing this metric" not in markdown
         assert "a classification run's accuracy is read from evaluations.json records" in markdown
 
@@ -382,3 +382,61 @@ class TestClassificationRun:
         assert report["framework"]["source"] == "runs/classify/train/results.csv"
         reason = report["progress"]["saturation"]["observed_unavailable"]
         assert reason == "the run's task is classify (args.yaml): it is not placed on a detection saturation curve"
+
+
+class TestTaskRuns:
+    """Ultralytics segment, pose and obb runs, and runs of tasks without box metrics (docs/validation/real-cases.md,
+    section 11)."""
+
+    @staticmethod
+    def _project(make_project, task: str) -> Path:
+        root = make_project()
+        args_yaml = root / "runs" / "detect" / "train" / "args.yaml"
+        args_yaml.write_text(yaml.safe_dump({**yaml.safe_load(args_yaml.read_text()), "task": task}))
+        return root
+
+    @pytest.mark.parametrize(("task", "column", "kind"), [("segment", "metrics/mAP50-95(M)", "mask"),
+                                                          ("pose", "metrics/mAP50-95(P)", "keypoint")])
+    def test_segment_and_pose_runs_say_their_own_metric_is_not_read(self, make_project, task, column, kind) -> None:
+        report = _inspect(self._project(make_project, task))
+        assert schema_errors("report.schema.json", report) == []
+        assert report["framework"]["task"] == task
+        assert _metric(report, "box_map50_95")["status"] == "MEASURED"
+        markdown = render_markdown(report)
+        assert f"The run's task is {task} (args.yaml)" in markdown
+        assert f"its {kind} metrics ({column}, Ultralytics' metric for this task) are not read" in markdown
+        assert f"best.pt is chosen on its box and {kind} metrics together" in markdown
+
+    def test_an_obb_run_reads_oriented_boxes(self, make_project) -> None:
+        report = _inspect(self._project(make_project, "obb"))
+        assert schema_errors("report.schema.json", report) == []
+        assert report["framework"]["task"] == "obb"
+        assert "box_map50_95 and box_map50 are its oriented-box metrics" in render_markdown(report)
+
+    def test_a_detect_run_has_no_task_note(self, make_project) -> None:
+        report = _inspect(make_project())
+        assert report["framework"]["task"] == "detect"
+        assert "task_note" not in report["framework"]
+        assert "The run's task" not in render_markdown(report)
+
+    @pytest.mark.parametrize("task", ["semantic", "depth"])
+    def test_tasks_without_box_metrics_are_refused(self, make_project, task) -> None:
+        report = _inspect(self._project(make_project, task))
+        assert schema_errors("report.schema.json", report) == []
+        reason = f"the run's task is {task} (args.yaml)"
+        for metric_id in ("box_map50_95", "box_map50", "training_convergence"):
+            assert _metric(report, metric_id)["reason"].startswith(reason)
+        assert report["progress"]["training"]["reason"].startswith(reason)
+        assert report["data_profile"] is None
+        assert report["data_profile_unavailable"]["reason"].startswith(reason)
+        assert report["observations"] == []
+        markdown = render_markdown(report)
+        assert "a run with box metrics (task detect, segment, pose or obb)" in markdown
+        assert "metric column filled" not in markdown
+
+    def test_an_unknown_task_is_refused_without_repeating_it(self, make_project) -> None:
+        report = _inspect(self._project(make_project, "<b>weird</b>"))
+        assert schema_errors("report.schema.json", report) == []
+        assert "task" not in report["framework"]
+        assert _metric(report, "box_map50_95")["reason"].startswith("the run's task in args.yaml is not one")
+        assert "weird" not in json.dumps(report)

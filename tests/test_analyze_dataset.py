@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import yaml
 from analyze_dataset import analyze_dataset
 
 
@@ -28,6 +29,59 @@ def test_flags_malformed_labels(make_project) -> None:
     })
     split = analyze_dataset(root, root / "data.yaml").profile["splits"]["train"]
     assert split["malformed_labels"] == 4
+
+
+def _pose_yaml(keypoints: int) -> str:
+    return yaml.safe_dump({"path": "datasets/robot", "train": "images/train", "val": "images/val",
+                           "names": {0: "person", 1: "cup"}, "kpt_shape": [keypoints, 3]})
+
+
+class TestSegmentAndObbLabels:
+    """Polygons (segment) and four corners (obb) are read as Ultralytics reads them: by their bounding box, so corners
+    just outside the image are valid (docs/validation/real-cases.md, section 11)."""
+
+    def test_corners_just_outside_the_image_are_valid(self, make_project) -> None:
+        root = make_project(train_images={
+            "a.jpg": "0 -0.003 0.2 0.1 0.2 0.1 0.4 -0.003 0.4",
+            "b.jpg": "1 0.9 0.1 1.0146 0.1 1.0146 0.3 0.9 0.3\n1 0.2 0.2 0.3 0.2 0.25 0.3",
+        })
+        profile = analyze_dataset(root, root / "data.yaml").profile
+        assert profile["splits"]["train"]["malformed_labels"] == 0
+        assert profile["class_counts"] == {"person": 2, "cup": 3}
+
+    def test_odd_number_of_polygon_values_is_malformed(self, make_project) -> None:
+        root = make_project(train_images={"a.jpg": "0 0.1 0.1 0.2 0.2 0.3 0.3 0.4"})
+        assert analyze_dataset(root, root / "data.yaml").profile["splits"]["train"]["malformed_labels"] == 1
+
+    def test_polygon_outside_the_image_is_malformed(self, make_project) -> None:
+        root = make_project(train_images={"a.jpg": "0 1.5 0.1 1.6 0.1 1.6 0.2 1.5 0.2"})
+        assert analyze_dataset(root, root / "data.yaml").profile["splits"]["train"]["malformed_labels"] == 1
+
+    def test_pose_labels_are_a_box_with_keypoints(self, make_project) -> None:
+        root = make_project(train_images={"a.jpg": "0 0.5 0.5 0.2 0.2 0.5 0.5 2", "b.jpg": "0 0.5 0.5 0.2 0.2 1.5 0.5 2"},
+                            val_images={"v.jpg": "1 0.5 0.5 0.2 0.2 0.5 0.5 2", "w.jpg": "1 0.5 0.5 0.2 0.2"},
+                            data_yaml_text=_pose_yaml(1))
+        profile = analyze_dataset(root, root / "data.yaml").profile
+        assert profile["splits"]["train"]["malformed_labels"] == 1
+        assert profile["splits"]["val"]["malformed_labels"] == 1
+        assert profile["class_counts"] == {"person": 1, "cup": 1}
+
+    def test_pose_labels_are_checked_as_ultralytics_checks_them(self, make_project) -> None:
+        root = make_project(train_images={
+            "a.jpg": "0 0.5 0.5 1.2 0.2 0.5 0.5 2",
+            "b.jpg": "0 0.5 0.5 0.2 0.2 0.5 0.5",
+            "c.jpg": "0 0.5 0.5 0.2 0.2 0.5 0.5 2 0.1",
+            "d.jpg": "0 0.5 0.5 0.2 0.2 -0.2 0.5 0",
+        }, data_yaml_text=_pose_yaml(1))
+        split = analyze_dataset(root, root / "data.yaml").profile["splits"]["train"]
+        assert split["malformed_labels"] == 3
+
+    def test_an_unusable_keypoint_shape_is_refused(self, make_project) -> None:
+        text = _pose_yaml(1).replace("- 3", "- 5")
+        root = make_project(data_yaml_text=text)
+        result = analyze_dataset(root, root / "data.yaml")
+        assert result.profile is None
+        assert result.reason == "data.yaml has a kpt_shape that is not [keypoints, 2 or 3]"
 
 
 def test_image_without_label_file(make_project) -> None:

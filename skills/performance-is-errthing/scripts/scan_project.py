@@ -117,17 +117,50 @@ def _is_dataset_yaml(path: Path) -> bool | None:
     return isinstance(content, dict) and {"train", "val", "names"} <= content.keys()
 
 
+ULTRALYTICS_TASKS = ("detect", "segment", "pose", "obb", "classify", "semantic", "depth")
+BOX_TASKS = ("detect", "segment", "pose", "obb")
+OTHER_TASK = "other"
+BOX_TASK_RUN = "a run with box metrics (task detect, segment, pose or obb)"
 CLASSIFY_REASON = "the run's task is classify (args.yaml)"
-CLASSIFY_INPUT = ("a detection run (task: detect); a classification run's accuracy is read from evaluations.json "
-                  "records")
-CLASSIFY_DATA_INPUT = ("a detection run (task: detect) selected for analysis, with its dataset YAML; datasets of "
-                       "class directories are not profiled")
+CLASSIFY_INPUT = f"{BOX_TASK_RUN}; a classification run's accuracy is read from evaluations.json records"
+CLASSIFY_DATA_INPUT = (f"{BOX_TASK_RUN} selected for analysis, with its dataset YAML; datasets of class directories "
+                       "are not profiled")
+BOX_TASK_DATA_INPUT = f"{BOX_TASK_RUN} selected for analysis, with its dataset YAML"
+
+
+def run_task(run: TrainingRun | None) -> str | None:
+    """The task the run's args.yaml names, OTHER_TASK for one Ultralytics does not define (never repeated, as args.yaml
+    is not trusted), or None without a run or a task."""
+    task = run.args.get("task") if run is not None else None
+    if task is None:
+        return None
+    return task if task in ULTRALYTICS_TASKS else OTHER_TASK
+
+
+def task_refusal(task: str | None) -> str | None:
+    """Why a run of this task has no box metrics to read, or None for a box task or a run that names none."""
+    if task is None or task in BOX_TASKS:
+        return None
+    if task == OTHER_TASK:
+        return "the run's task in args.yaml is not one Ultralytics defines"
+    return f"the run's task is {task} (args.yaml)"
+
+
+def task_inputs(task: str | None) -> tuple[str, str] | None:
+    """What the box metrics and the data profile need instead, for a run whose task has no box metrics."""
+    if task_refusal(task) is None:
+        return None
+    return (CLASSIFY_INPUT, CLASSIFY_DATA_INPUT) if task == "classify" else (BOX_TASK_RUN, BOX_TASK_DATA_INPUT)
 
 
 def _choose_data_yaml(run: TrainingRun | None, yaml_files: list[Path]) -> tuple[Path | None, str | None]:
-    if run is not None and run.args.get("task") == "classify":
+    task = run_task(run)
+    if task == "classify":
         return None, (f"{CLASSIFY_REASON}: its data is a folder of class directories, and the profile reads only "
-                      "detection datasets")
+                      "datasets of runs with box labels")
+    refusal = task_refusal(task)
+    if refusal:
+        return None, f"{refusal}: the profile reads only datasets of runs with box labels (task detect, segment, pose or obb)"
     if run is not None and run.data_path is not None:
         return run.data_path, None
     candidates, corrupted = [], []

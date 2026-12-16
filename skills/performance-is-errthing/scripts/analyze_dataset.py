@@ -18,6 +18,7 @@ SPLITS = ("train", "val", "test")
 DEFAULT_SESSION_PATTERN = r"^(.+?)[_-]\d+$"
 MAX_EXAMPLES = 10
 MAX_IMAGES = 1_000_000
+POLYGON_MIN_FIELDS = 6  # Ultralytics reads a label line with more fields than this as a polygon (segment, obb)
 
 
 class DatasetRefused(Exception):
@@ -113,18 +114,44 @@ def _label_path(image: Path) -> Path:
     return Path(*parts).with_suffix(".txt")
 
 
-def _parse_label_line(line: str, class_count: int) -> int | None:
+def _polygon_box(values: list[float]) -> list[float] | None:
+    """Center and size of the bounding box of a polygon's points, as Ultralytics reads segment and obb labels."""
+    if len(values) % 2:
+        return None
+    xs, ys = values[0::2], values[1::2]
+    return [(min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(xs) - min(xs), max(ys) - min(ys)]
+
+
+def _checked_values(values: list[float], field_count: int, keypoints: tuple[int, int] | None) -> list[float] | None:
+    """The values of a label line that must lie within [0, 1], as Ultralytics checks them, or None when the line has
+    the wrong number of values. A pose line (the dataset declares kpt_shape) is a box and keypoints: its keypoint
+    coordinates are checked and no value may be negative. A line of more than 6 fields is a polygon (segment) or four
+    corners (obb), checked by the center and size of its bounding box, so corners just outside the image are valid.
+    Any other line is a box (x, y, w, h)."""
+    if keypoints:
+        count, dims = keypoints
+        if len(values) != 4 + count * dims or min(values) < 0:
+            return None
+        return [v for i, v in enumerate(values[4:]) if i % dims < 2]
+    if field_count > POLYGON_MIN_FIELDS:
+        return _polygon_box(values)
+    return values if len(values) == 4 else None
+
+
+def _parse_label_line(line: str, class_count: int, keypoints: tuple[int, int] | None) -> int | None:
+    """The class of a valid label line, or None."""
     fields = line.split()
     if len(fields) < 5:
         return None
     try:
         class_value = float(fields[0])
-        coords = [float(v) for v in fields[1:5]]
+        values = [float(v) for v in fields[1:]]
     except ValueError:
         return None
     if not class_value.is_integer() or not 0 <= class_value < class_count:
         return None
-    if any(not 0.0 <= c <= 1.0 for c in coords):
+    checked = _checked_values(values, len(fields), keypoints)
+    if checked is None or any(not 0.0 <= c <= 1.0 for c in checked):
         return None
     return int(class_value)
 
@@ -139,7 +166,9 @@ def _read_label(image: Path, root: Path) -> str | None:
         return None
 
 
-def _profile_split(split: Split, root: Path, names: list[str], counts: Counter) -> dict[str, int]:
+def _profile_split(
+    split: Split, root: Path, names: list[str], counts: Counter, keypoints: tuple[int, int] | None
+) -> dict[str, int]:
     labels = empty = malformed = 0
     for image in split.images:
         text = _read_label(image, root)
@@ -150,7 +179,7 @@ def _profile_split(split: Split, root: Path, names: list[str], counts: Counter) 
         if not lines:
             empty += 1
             continue
-        parsed = [_parse_label_line(ln, len(names)) for ln in lines]
+        parsed = [_parse_label_line(ln, len(names), keypoints) for ln in lines]
         valid = [cls for cls in parsed if cls is not None]
         if len(valid) != len(parsed):
             malformed += 1
@@ -218,7 +247,19 @@ def _split_hash(split: Split, root: Path, cache: dict[Path, str]) -> str:
     return sha256_lines(sorted(entries))
 
 
-def _load_splits(root: Path, data_yaml: Path) -> tuple[list[str], list[Split]]:
+def _keypoint_shape(content: dict[str, Any], source: str) -> tuple[int, int] | None:
+    """The dataset's kpt_shape (keypoints per label, 2 or 3 values each), or None if it declares none."""
+    if "kpt_shape" not in content:
+        return None
+    shape = content["kpt_shape"]
+    if (not isinstance(shape, list) or len(shape) != 2 or any(type(v) is not int for v in shape)
+            or shape[0] < 1 or shape[1] not in (2, 3)):
+        raise DatasetRefused(f"{source} has a kpt_shape that is not [keypoints, 2 or 3]")
+    return shape[0], shape[1]
+
+
+def _load_splits(root: Path, data_yaml: Path) -> tuple[list[str], list[Split], tuple[int, int] | None]:
+    """Class names, splits, and the labels' keypoint shape (kpt_shape) if they carry keypoints."""
     try:
         content = load_yaml(data_yaml)
     except ValueError as error:
@@ -233,12 +274,12 @@ def _load_splits(root: Path, data_yaml: Path) -> tuple[list[str], list[Split]]:
         _resolve_split(root, base, name, content[name], data_yaml.name)
         for name in SPLITS if content.get(name)
     ]
-    return names, splits
+    return names, splits, _keypoint_shape(content, data_yaml.name)
 
 
 def train_split(root: Path, data_yaml: Path) -> Split:
     """The resolved train split of a dataset YAML. Raises DatasetRefused if it cannot be read or has none."""
-    _, splits = _load_splits(Path(root).resolve(), data_yaml)
+    _, splits, _ = _load_splits(Path(root).resolve(), data_yaml)
     train = next((s for s in splits if s.name == "train"), None)
     if train is None:
         raise DatasetRefused(f"{data_yaml.name} has no train split")
@@ -248,7 +289,7 @@ def train_split(root: Path, data_yaml: Path) -> Split:
 def split_hash(root: Path, data_yaml: Path, name: str) -> str:
     """The hash of one split of a dataset YAML, as the report's val_split_hash computes it. Raises DatasetRefused."""
     root = Path(root).resolve()
-    _, splits = _load_splits(root, data_yaml)
+    _, splits, _ = _load_splits(root, data_yaml)
     split = next((s for s in splits if s.name == name), None)
     if split is None:
         raise DatasetRefused(f"{data_yaml.name} has no {name} split")
@@ -258,7 +299,7 @@ def split_hash(root: Path, data_yaml: Path, name: str) -> str:
 def analyze_dataset(root: Path, data_yaml: Path, session_pattern: str | None = None) -> DatasetAnalysis:
     root = Path(root).resolve()
     try:
-        names, splits = _load_splits(root, data_yaml)
+        names, splits, keypoints = _load_splits(root, data_yaml)
     except DatasetRefused as refusal:
         return DatasetAnalysis(profile=None, reason=str(refusal))
 
@@ -266,7 +307,7 @@ def analyze_dataset(root: Path, data_yaml: Path, session_pattern: str | None = N
     profile = {
         "format": "yolo",
         "source": relpath(data_yaml, root),
-        "splits": {split.name: _profile_split(split, root, names, counts) for split in splits},
+        "splits": {split.name: _profile_split(split, root, names, counts, keypoints) for split in splits},
         "class_counts": dict(counts),
     }
     cache: dict[Path, str] = {}

@@ -90,6 +90,15 @@
         "selected_by": {
           "enum": ["command_line", "inspector_yaml", "newest_modified", "none"],
           "description": "How the analyzed run was chosen: --run, run in inspector.yaml, the most recently modified run file, or none found."
+        },
+        "task": {
+          "enum": ["detect", "segment", "pose", "obb", "classify", "semantic", "depth"],
+          "description": "The task named in the Ultralytics run's args.yaml. Absent when it names none or one Ultralytics does not define. Box metrics are read for detect, segment, pose, and obb runs."
+        },
+        "task_note": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For a segment, pose, or obb run: which of the run's metrics the box metrics are, and which are not read."
         }
       }
     },

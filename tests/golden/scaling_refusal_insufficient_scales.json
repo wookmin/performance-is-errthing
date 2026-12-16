@@ -127,7 +127,8 @@
     "label": "Ultralytics YOLO",
     "name": "ultralytics",
     "selected_by": "newest_modified",
-    "source": "runs/n120_o0_s0/results.csv"
+    "source": "runs/n120_o0_s0/results.csv",
+    "task": "detect"
   },
   "generated_at": "2026-12-01T07:00:00Z",
   "leakage_findings": [],

@@ -205,6 +205,15 @@ class TestConvergence:
         rows = [{**r, "train/box_loss": 0.5 + 0.01 * i} for i, r in enumerate(self._overfit_rows())]
         assert self._conditions(rows)["overfitting_suspected"] is False
 
+    def test_validation_loss_sums_every_logged_term(self) -> None:
+        rows = [{**r, "val/seg_loss": abs(e - 5) * 0.5, "val/sem_loss": 0.0}
+                for e, r in enumerate(self._rows([0.5] * 30), start=1)]
+        assert self._conditions(rows)["val_loss_min_epoch"] == 5
+
+    def test_losses_without_dfl_are_read(self) -> None:
+        rows = [{(k.replace("dfl_loss", "l1_loss")): v for k, v in r.items()} for r in self._overfit_rows()]
+        assert self._conditions(rows)["overfitting_suspected"] is True
+
     def test_missing_training_loss_is_not_flagged(self) -> None:
         rows = [{k: v for k, v in r.items() if not k.startswith("train/")} for r in self._overfit_rows()]
         conditions = self._conditions(rows)

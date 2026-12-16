@@ -658,7 +658,8 @@ def _framework_rows(framework: dict[str, Any] | None) -> list[str]:
     others = [f"{count} {name}" for name, count in framework["detected"].items()
               if name != framework["name"] and count]
     also = f"; also found: {', '.join(others)} run file(s), not analyzed" if others else ""
-    return [f"Framework: {framework['label']}{source}{also}.", ""]
+    note = f" {framework['task_note']}" if framework.get("task_note") else ""
+    return [f"Framework: {framework['label']}{source}{also}.{note}", ""]
 
 
 def render_markdown(report: dict[str, Any]) -> str:
