@@ -291,8 +291,8 @@
           "additionalProperties": false,
           "properties": {
             "count": {"type": "integer", "minimum": 1},
-            "sum_abs_error": {"type": "number", "minimum": 0, "description": "The exact sum of the absolute errors; with sum_squared_error, the cause is judged on these instead of the rounded RMSE and MAE."},
-            "sum_squared_error": {"type": "number", "minimum": 0, "description": "The exact sum of the squared errors."},
+            "sum_abs_error": {"type": "number", "minimum": 0, "description": "The sum of the absolute errors, accurate to floating-point error; with sum_squared_error, the cause is judged on these as well as the rounded RMSE and MAE."},
+            "sum_squared_error": {"type": "number", "minimum": 0, "description": "The sum of the squared errors, accurate to floating-point error."},
             "quantiles": {
               "type": "object",
               "required": ["p50", "p90", "p99", "max"],

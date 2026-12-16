@@ -13,7 +13,7 @@ from typing import Any
 from common import ConfigError, exceeds, observation
 from diagnostic_evidence import EVIDENCE_NEEDS, check_evidence, explain, guidance
 from metric_definitions import HIGHER
-from regression_evidence import exact_relation
+from regression_evidence import relation
 
 EVALUATIONS_FILE = "evaluations.json"
 RELATIONS = {
@@ -58,6 +58,11 @@ def _amount(value: float, unit: str) -> str:
 
 def _value(value: float, unit: str) -> str:
     return f"{100 * value:.1f}%" if unit == "ratio" else f"{round(value, 6):g} {unit}".rstrip()
+
+
+def _range(bounds: tuple[float, float], unit: str, show: Any) -> str:
+    low, high = show(bounds[0], unit), show(bounds[1], unit)
+    return low if low == high else f"{low.removesuffix(' ' + unit)}–{high}"
 
 
 def _result(rule: str, metric_id: str, ids: Iterable[str], status: str, *, fact: str | None = None,
@@ -358,11 +363,15 @@ def _relation_rules(records: list[dict[str, Any]], values: dict, definitions: di
             fact = (f"{first} {_value(first_value, unit)} and {second} {_value(second_value, unit)} in {eid}: {label} = "
                     f"{_amount(difference, unit)}")
             observed = exceeds(first_value, second_value, gap)
-            exact = exact_relation(record, first_value, second_value, gap) if second == "mae" else None
-            if exact:
-                exact_first, exact_second, observed = exact
-                fact += (f"; from the exact error sums, {first} {_value(exact_first, unit)} and {second} "
-                         f"{_value(exact_second, unit)}, {label} = {_amount(exact_first - exact_second, unit)}")
+            from_errors = relation(record, first_value, second_value, gap) if second == "mae" else None
+            if from_errors:
+                fact += (f"; from the error sums, {first} {_range(from_errors.rmse, unit, _value)} and {second} "
+                         f"{_range(from_errors.mae, unit, _value)}, {label} = "
+                         f"{_range(from_errors.gap, unit, _amount)}")
+                if from_errors.above is None:
+                    fact += ", which the sums leave on both sides of relation_gap, so the recorded values decide"
+                else:
+                    observed = from_errors.above
             fact += f" (relation_gap {_amount(gap, unit)})"
             evidence, cause, cause_status, need = explain(second, record, first_value, second_value, observed)
             results.append(_result("metric_relation", second, [eid], "observed" if observed else "not_observed",

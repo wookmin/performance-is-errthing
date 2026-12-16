@@ -347,6 +347,16 @@ class TestWithoutRunFile:
         cause = _observation(report, "exact_duplicate")["possible_causes"][0]
         assert "not known to have trained on this dataset" in cause
 
+    def test_a_yolo_run_recorded_hash_is_not_compared_with_the_coco_val_split(self, tmp_path: Path) -> None:
+        recorded = {"training_runs": [{"results": "other/runs/detect/train/results.csv",
+                                       "split_hash": "sha256:" + "0" * 64}]}
+        root = _project(tmp_path, config=recorded)
+        shutil.rmtree(root / "output")
+        build_project(root / "other", ProjectSpec())
+        report = _report(root)
+        assert report["data_profile"]["val_split_hash"]
+        assert not any(o["id"] == "validation_split_changed" for o in report["observations"])
+
     def test_duplicates_between_val_and_test_do_not_blame_training(self, tmp_path: Path) -> None:
         splits = {**_default(), "test": {"images": [_image(1, "f.jpg")], "annotations": [],
                                          "categories": CATEGORIES}}

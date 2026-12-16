@@ -57,6 +57,7 @@ class AdapterOutput:
     records: list[dict[str, Any]]
     required_inputs: dict[str, list[str]]
     run_observations: list[dict[str, Any]]
+    profile_of_run: bool = True
 
 
 def _framework(selection: Selection, source: str | None) -> dict[str, Any]:
@@ -105,6 +106,7 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
         required_inputs=({**REQUIRED_INPUTS, **{key: [CLASSIFY_INPUT] for key in CLASSIFY_METRICS}} if yolo.classify
                          else REQUIRED_INPUTS),
         run_observations=scaling_observations(yolo.scaling.details),
+        profile_of_run=coco is None,
     )
 
 
@@ -180,7 +182,7 @@ def inspect_project(
         run_observations(runs)
         + adapter.run_observations
         + saturation_observations(adapter.progress)
-        + detection_observations(metrics, adapter.data_profile, adapter.findings)
+        + detection_observations(metrics, adapter.data_profile, adapter.findings, adapter.profile_of_run)
         + rule_observations
     )
     return build_report(

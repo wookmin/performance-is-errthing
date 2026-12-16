@@ -9,6 +9,8 @@ import math
 import random
 import re
 import statistics
+import struct
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -392,8 +394,8 @@ class TestRefusals:
         (_detection(_ap([0.4, 0.3], [0.75, 0.9])), "IoU 0.50"),
         (_detection(_ap([0.7, 0.6], [0.5, 0.5])), "repeats"),
         (_regression({"abs_error": {"count": 10, "quantiles": {**QUANTILES, "p90": 0.1}}}), "nondecreasing"),
-        (_regression(_errors(largest=[{"sample": "s", "abs_error": 41.0}])), "max"),
-        (_regression(_errors(largest=[{"sample": "s", "abs_error": 39.0}])), "is not its max"),
+        (_regression(_errors(largest=[{"sample": "s", "abs_error": 46.0}])), "max"),
+        (_regression(_errors(largest=[{"sample": "s", "abs_error": 34.0}])), "is not its max"),
         (_regression({"abs_error": {"count": 10, "quantiles": QUANTILES, "sum_abs_error": 20.0}}), "dependentRequired"),
         (_classification(_classes(("a", 0, 0.5), ("b", 0, 0.5))), "no samples"),
         (_classification({"confusion_matrix": {"labels": ["a", "a"], "counts": [[1, 0], [0, 1]]}}), "duplicate"),
@@ -546,23 +548,25 @@ class TestRegressionExactness:
             result = _one(_report(tmp_path / str(index), [record], [{"metric_id": "mae", "relation_gap": 2.09}]),
                           "metric_relation")
             statuses.append(result["status"])
-            assert "from the exact error sums" in result["fact"]
+            assert "from the error sums" in result["fact"]
         assert statuses == ["not_observed", "not_observed"]
 
     def test_variance_comes_from_the_exact_sums(self) -> None:
         errors = [2.0] + [1.0] * 19
         text = _error_cause(_abs_error(errors, errors[:1], sums=True), 1.0, 1.05)[0]
-        assert "RMSE² − MAE² = 0.0475 is their variance (from the exact sums)" in text
+        assert "RMSE² − MAE² = 0.0475 is their variance;" in text
 
-    @pytest.mark.parametrize("listed, sums", [(16, False), (3, True)])
-    def test_a_gap_halved_exactly_gives_the_same_count_in_any_unit(self, listed: int, sums: bool) -> None:
+    @pytest.mark.parametrize("listed, sums, verdict", [(16, False, ("supported", "1")),
+                                                       (3, True, ("insufficient_evidence", None))])
+    def test_a_gap_halved_exactly_gives_the_same_verdict_in_any_unit(self, listed: int, sums: bool,
+                                                                     verdict: tuple[str, str | None]) -> None:
         verdicts = []
         for scale in (1.0, 0.1, 1e-3):
             scaled = [e * scale for e in self.EDGE]
             text, _, status, _ = _error_cause(_abs_error(self.EDGE, self.EDGE[:listed], scale, sums), *_exact(scaled))
             found = re.search(r"removing the (\d+) largest first", text)
             verdicts.append((status, found.group(1) if found else None))
-        assert verdicts == [("supported", "1")] * 3
+        assert verdicts == [verdict] * 3
 
     def test_one_sample_left_has_no_gap(self) -> None:
         text = _error_cause(_abs_error([3.0, 1.0], [3.0]), 2.24, 2.0)[0]
@@ -609,6 +613,43 @@ class TestRegressionExactness:
         low, high = map(float, re.search(r"without the k largest: 1: ([\d.]+)–([\d.]+)", text).groups())
         rest = _exact(errors[1:])
         assert low <= rest[0] - rest[1] <= high and low > 0
+
+    def test_sums_added_up_in_floats_agree_with_every_error(self) -> None:
+        errors = [1.2345678 * (i + 1) for i in range(20)]
+        evidence = _abs_error(errors, errors, sums=True)
+        assert evidence["abs_error"]["sum_squared_error"] != sum(Fraction(str(e)) ** 2 for e in errors)
+        assert _error_cause(evidence, *_exact(errors))[2] != "inconsistent_evidence"
+        partial = _abs_error(errors, sorted(errors, reverse=True)[:3], sums=True)
+        assert _error_cause(partial, *_exact(errors))[2] != "inconsistent_evidence"
+
+    def test_metrics_computed_in_float32_are_not_called_inconsistent(self) -> None:
+        def single(value: float) -> float:
+            return struct.unpack("f", struct.pack("f", value))[0]
+        errors = [7.3] + [0.1 * (i % 7) + 0.013 * i for i in range(1, 99)]
+        absolute = squared = 0.0
+        for error in errors:
+            absolute, squared = single(absolute + single(error)), single(squared + single(error) * single(error))
+        rmse, mae = single(math.sqrt(squared / len(errors))), single(absolute / len(errors))
+        assert abs(rmse / _exact(errors)[0] - 1) > 1e-9
+        evidence = _abs_error(errors, sorted(errors, reverse=True)[:5], sums=True)
+        assert _error_cause(evidence, rmse, mae)[2] != "inconsistent_evidence"
+
+    def test_a_metric_rounded_to_zero_is_not_taken_as_exact(self) -> None:
+        errors = [0.5] * 4 + [0.0]
+        evidence = _abs_error(errors, errors[:4])
+        assert _error_cause(evidence, 0.0, 0.0)[2] != "inconsistent_evidence"
+        assert _error_cause(_abs_error([1.0] + [0.5] * 3 + [0.0], [1.0, 0.5]), 1.0, 0.0)[2] != "inconsistent_evidence"
+
+    def test_huge_errors_do_not_stop_the_report(self) -> None:
+        errors = [5e300, 2e300] + [1e299] * 18
+        text, _, status, _ = _error_cause(_abs_error(errors, errors[:2]), 1.2e300, 3.95e299)
+        assert status != "inconsistent_evidence" and "e+300" in text
+
+    def test_a_largest_error_within_the_rounding_of_max_is_accepted(self, tmp_path: Path) -> None:
+        evidence = {"abs_error": {"count": 20, "quantiles": {"p50": 0.41, "p90": 1.02, "p99": 3.23, "max": 3.23},
+                                  "largest": [{"sample": "a", "abs_error": 3.2345}]}}
+        report = _report(tmp_path, [_regression(evidence, rmse=1.1, mae=0.6)], ERROR_GAP)
+        assert _one(report, "metric_relation")["cause_status"] != "inconsistent_evidence"
 
     def test_a_count_written_as_a_float_does_not_stop_the_report(self, tmp_path: Path) -> None:
         errors = [50.0] + [1.0] * 19

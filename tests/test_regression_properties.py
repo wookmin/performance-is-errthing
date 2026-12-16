@@ -4,14 +4,17 @@ part of the evidence is the count of the errors themselves; and totals no errors
 
 from __future__ import annotations
 
+import itertools
+import json
 import math
 import random
 import re
+import struct
 from decimal import Decimal, localcontext
 from typing import Any
 
 import pytest
-from regression_evidence import error_cause, exact_relation
+from regression_evidence import error_cause, relation
 
 SEEDS = range(40)
 
@@ -138,15 +141,13 @@ def test_totals_no_errors_can_have_give_no_cause(seed: int) -> None:
 
 
 @pytest.mark.parametrize("scale", [-4, -2, 0, 1, 3])
-def test_a_gap_equal_to_relation_gap_is_not_observed_in_any_unit(scale: int) -> None:
+def test_a_gap_equal_to_relation_gap_is_not_above_it_in_any_unit(scale: int) -> None:
     errors = [Decimal(1)] + [Decimal(0)] * 99
-    evidence = _evidence(errors, 1, sums=True, scale=scale)
+    record = {"evidence": _evidence(errors, 1, sums=True, scale=scale)}
     rmse, mae = _metrics(errors, scale)
-    gap = float(Decimal("0.09").scaleb(scale))
-    record = {"evidence": evidence}
-    result = exact_relation(record, rmse, mae, gap)
-    assert result is not None and result[2] is False
-    assert exact_relation(record, rmse, mae, float(Decimal("0.0899").scaleb(scale)))[2] is True
+    at = relation(record, rmse, mae, float(Decimal("0.09").scaleb(scale)))
+    below = relation(record, rmse, mae, float(Decimal("0.0899").scaleb(scale)))
+    assert at is not None and below is not None and at.above is not True and below.above is True
 
 
 def _large(seed: int) -> list[Decimal]:
@@ -177,3 +178,91 @@ def test_a_search_cut_short_holds_rather_than_guesses(seed: int, monkeypatch: py
     status, k = _verdict(_evidence(errors, listed), *_metrics(errors, places=2))
     if status in ("supported", "not_supported"):
         assert k == _reference(errors)
+
+
+def _single(value: float) -> float:
+    return struct.unpack("f", struct.pack("f", value))[0]
+
+
+def _as_computed(errors: list[Decimal], single: bool) -> tuple[list[float], float, float, float, float]:
+    """Errors as floats, their sums added up in floats, and RMSE and MAE computed in float64 or, with single, float32."""
+    floats = [float(e) for e in errors]
+    absolute, squared = sum(floats), sum(e * e for e in floats)
+    if not single:
+        return floats, absolute, squared, math.sqrt(squared / len(floats)), absolute / len(floats)
+    total = total_squared = 0.0
+    for error in map(_single, floats):
+        total, total_squared = _single(total + error), _single(total_squared + _single(error * error))
+    return floats, absolute, squared, _single(math.sqrt(total_squared / len(floats))), _single(total / len(floats))
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+@pytest.mark.parametrize("single", [False, True])
+def test_float_sums_and_float_metrics_are_read_as_computed(seed: int, single: bool) -> None:
+    rng = random.Random(seed)
+    errors = [e * Decimal("1.0137") for e in _errors(rng)]
+    floats, absolute, squared, rmse, mae = _as_computed(errors, single)
+    listed = rng.randint(1, len(errors))
+    evidence = _evidence(errors, listed)
+    evidence["abs_error"].update(sum_abs_error=absolute, sum_squared_error=squared)
+    status, k = _verdict(evidence, rmse, mae)
+    assert status != "inconsistent_evidence"
+    if status in ("supported", "not_supported"):
+        assert k == _reference([Decimal(repr(e)) for e in floats])
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_values_rounded_to_whole_numbers_or_zero_are_not_taken_as_exact(seed: int) -> None:
+    rng = random.Random(seed)
+    errors = [e / 7 for e in _errors(rng)]
+    evidence = _evidence(errors, rng.randint(1, len(errors) - 1))
+    evidence["abs_error"]["quantiles"] = {k: float(round(v)) for k, v in evidence["abs_error"]["quantiles"].items()}
+    status, k = _verdict(evidence, *_metrics(errors, places=0))
+    assert status != "inconsistent_evidence"
+    if status in ("supported", "not_supported"):
+        assert k == _reference(errors)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_relation_gap_is_decided_only_when_every_total_agrees(seed: int) -> None:
+    rng = random.Random(seed)
+    errors = _errors(rng)
+    if errors[0] == errors[-1]:
+        return
+    with localcontext() as context:
+        context.prec = 50
+        n = len(errors)
+        gap = (sum(e * e for e in errors) / n).sqrt() - sum(errors) / n
+    record = {"evidence": _evidence(errors, rng.randint(1, len(errors)), sums=True)}
+    for factor in ("0.5", "0.999", "1.001", "2"):
+        threshold = float(gap * Decimal(factor))
+        found = relation(record, *_metrics(errors), threshold)
+        assert found is not None
+        assert found.above in (None, gap > Decimal(f"{threshold:.12g}"))
+
+
+def test_every_small_error_vector_agrees_with_the_verdict_on_its_evidence() -> None:
+    """All vectors of 3 or 4 errors from 0 to 3 in steps of 0.5, grouped by the evidence they give with RMSE and MAE
+    rounded to whole numbers: a settled count is the count of every vector in the group."""
+    groups: dict[tuple, list[int]] = {}
+    evidence_of: dict[tuple, tuple[dict[str, Any], float, float]] = {}
+    grid = [Decimal(v) / 2 for v in range(7)]
+    for n in (3, 4):
+        for combination in itertools.combinations_with_replacement(grid, n):
+            errors = sorted(combination, reverse=True)
+            if not errors[0]:
+                continue
+            for listed in range(1, n):
+                evidence = _evidence(errors, listed)
+                rmse, mae = _metrics(errors, places=0)
+                key = (n, json.dumps(evidence, sort_keys=True), rmse, mae)
+                groups.setdefault(key, []).append(_reference(errors))
+                evidence_of[key] = (evidence, rmse, mae)
+    settled = 0
+    for key, counts in groups.items():
+        status, k = _verdict(*evidence_of[key])
+        assert status != "inconsistent_evidence"
+        if status in ("supported", "not_supported"):
+            settled += 1
+            assert set(counts) == {k}
+    assert settled > 100
