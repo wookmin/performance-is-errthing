@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from analyze_dataset import DatasetAnalysis
 from coco_dataset import COCO_INPUT, analyze_coco
 from common import ConfigError, is_within, schema_errors
 from detection_rules import DATA_PROFILE_INPUTS, REQUIRED_INPUTS, detection_observations, run_observations
@@ -66,8 +67,21 @@ def _framework(selection: Selection, source: str | None) -> dict[str, Any]:
             "source": source, "detected": selection.detected, "selected_by": selection.selected_by}
 
 
+def _declared_coco(root: Path, selection: Selection) -> DatasetAnalysis | None:
+    """The COCO dataset named in inspector.yaml, profiled when no run file was found: a project may have its
+    COCO files before its first training run."""
+    if selection.selected_by != "none":
+        return None
+    config, _ = load_config(root)
+    if "coco" not in config:
+        return None
+    return analyze_coco(Path(root).resolve(), config["coco"], config.get("leakage", {}).get("session_pattern"))
+
+
 def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
     yolo = inspect_ultralytics(root, selection.path)
+    coco = _declared_coco(root, selection)
+    dataset = coco or yolo.dataset
     return AdapterOutput(
         root=yolo.root,
         framework=_framework(selection, yolo.runs["selected"]),
@@ -77,10 +91,11 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
         devices=yolo.devices,
         progress={"training": yolo.training_bar,
                   "saturation": saturation_progress(yolo.scaling, *yolo.observed, yolo.saturation_inputs)},
-        data_profile=yolo.dataset.profile,
-        data_profile_reason=yolo.dataset.reason,
-        data_profile_inputs=[CLASSIFY_DATA_INPUT] if yolo.classify else DATA_PROFILE_INPUTS,
-        findings=yolo.dataset.findings,
+        data_profile=dataset.profile,
+        data_profile_reason=dataset.reason,
+        data_profile_inputs=(LOG_DATA_PROFILE_INPUTS if coco else
+                             [CLASSIFY_DATA_INPUT] if yolo.classify else DATA_PROFILE_INPUTS),
+        findings=dataset.findings,
         data_scaling=yolo.scaling.details,
         records=[],
         required_inputs=({**REQUIRED_INPUTS, **{key: [CLASSIFY_INPUT] for key in CLASSIFY_METRICS}} if yolo.classify

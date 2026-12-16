@@ -25,6 +25,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A project with `coco` in inspector.yaml but no training run file yet now profiles that COCO dataset. It took the Ultralytics path, which ignored `coco`, and reported no data profile and no cross-split duplicates (found on the full COCO 2017 train and val images).
 - The next steps for a regression `metric_relation` follow `cause_status`: a `not_supported` verdict asks for nothing more and counts as diagnosed like `supported`, also when the gap is not observed; `insufficient_evidence` asks for the exact sums or more errors (never more than the 20 a record can list); and `inconsistent_evidence` asks to check where the metrics came from. Before, any result without a cause asked for `abs_error` evidence, even with every error listed.
 - The saturation section lists runs whose metric is blank after some epoch (`blank_tail_runs`) and says it judges them up to their last value, while the Training section calls them incomplete; this is shown also when D* is UNKNOWN.
 - `not_converged` no longer says the best was not regained, and `below_best_epoch` no longer blames an early schedule, when a later epoch came back within `delta` of the best; the fact names that epoch. Early peaks in the saturation estimate need values after the first window: a run whose later epochs are blank is not listed.
@@ -67,6 +68,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A project with `coco` in inspector.yaml but no training run file yet now profiles that COCO dataset. It took the Ultralytics path, which ignored `coco`, and reported no data profile and no cross-split duplicates (found on the full COCO 2017 train and val images).
 - `train_val_gap` pairs each train record only with val records of the same model version and checkpoint. It used to pair every train record with every val record of the model, so a run evaluated at several checkpoints got a `not_applied` result for every other checkpoint and seed. A metric without a declared threshold is now reported once.
 - README: Detectron2 and MMDetection datasets are profiled when `coco` in `inspector.yaml` names them; the data profile is not always `UNKNOWN`.
 
@@ -81,6 +83,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A project with `coco` in inspector.yaml but no training run file yet now profiles that COCO dataset. It took the Ultralytics path, which ignored `coco`, and reported no data profile and no cross-split duplicates (found on the full COCO 2017 train and val images).
 - `record_evaluation.py --split-path`: images in a linked class directory are included in the split hash. A link back to a parent directory is entered once.
 - Classification evidence: a `macro_f1` that counts classes without samples as an evaluator does (a never-seen confusion-matrix label as F1 0, or a listed class without samples left out) agrees with the evidence instead of being reported as a mismatch.
 - Regression evidence: when the largest errors list every sample, an RMSE or MAE they do not give is a mismatch, and no cause is given.
@@ -97,6 +100,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A project with `coco` in inspector.yaml but no training run file yet now profiles that COCO dataset. It took the Ultralytics path, which ignored `coco`, and reported no data profile and no cross-split duplicates (found on the full COCO 2017 train and val images).
 - On a host where `nvidia-smi` answers, `--gpu-interval 0` gave a report that failed schema validation (exit 3). The report schema now accepts a sample interval of 0.
 
 ## [0.10.0] - 2026-12-08
@@ -130,6 +134,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A project with `coco` in inspector.yaml but no training run file yet now profiles that COCO dataset. It took the Ultralytics path, which ignored `coco`, and reported no data profile and no cross-split duplicates (found on the full COCO 2017 train and val images).
 - `--run` or `run` naming a directory: a run file in it that resolves outside the project or to a protected file is refused before it is read. Before, its first line was read to detect the framework.
 - `record_evaluation.py`: `--split-path` directories with the same name, such as `batch_01/images` and `batch_02/images`, no longer give the same split hash when their files are swapped. Paths are now relative to the deepest directory holding every given path, and a file reached through two given paths counts once. The hash of a single path is unchanged.
 - `train_val_gap`: a checkpoint known only by name now also needs a step on both records. Before, two evaluations of `best.pt` without a step were taken as the same checkpoint.
@@ -157,6 +162,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A project with `coco` in inspector.yaml but no training run file yet now profiles that COCO dataset. It took the Ultralytics path, which ignored `coco`, and reported no data profile and no cross-split duplicates (found on the full COCO 2017 train and val images).
 - Diagnostic rules no longer take missing values as equal. A series needs a `training_run`, and records not read from one log file also need the exact evaluator version, the `split_hash`, and the metric's required conditions. Before, records without these were grouped into one series.
 - `train_val_gap`: a checkpoint known only by name now needs the same `training_run` on both records, and the metric's required conditions must be recorded.
 - `metric_relation` reads only the last step of a series, so a log's earlier evaluations do not each produce a result.
@@ -179,6 +185,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A project with `coco` in inspector.yaml but no training run file yet now profiles that COCO dataset. It took the Ultralytics path, which ignored `coco`, and reported no data profile and no cross-split duplicates (found on the full COCO 2017 train and val images).
 - Environment best: every condition a measurement declares, other than `device`, `batch_size`, and `includes_pre_post`, must now be declared with the same value by the accuracy record. Before, an INT8 latency could be paired with an accuracy whose precision was not stated. The deployment example's accuracy records now declare `precision: "int8"`.
 - Latency and throughput now also require `input_size`, as PRD §6.3 does for throughput. A comparison without it is `PARTIAL`.
 - Saturation bar: when the current run's data size is outside the curve's supported range, the curve value, the below-the-curve check, and the doubling gain are no longer read from the curve there. The Markdown says so, and the report schema now allows `curve_at_observed` to be null while the current run is shown.
@@ -197,6 +204,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A project with `coco` in inspector.yaml but no training run file yet now profiles that COCO dataset. It took the Ultralytics path, which ignored `coco`, and reported no data profile and no cross-split duplicates (found on the full COCO 2017 train and val images).
 - Environment best: a measurement now counts for a setup only if its record describes the same setup as the accuracy record (model id and version, the accuracy metric's required conditions, and any other condition both records declare, except `device` and `batch_size`), and declares the constraint metric's required conditions. Before, a setup could combine one model's accuracy with another model's latency.
 - Latency and throughput now require `includes_pre_post`, as PRD §6.3 already did for throughput baselines. A comparison without it is `PARTIAL`, not same-condition.
 - Saturation: the curve is no longer read below the smallest observed scale. A small `D*` could give a negative saturation-point accuracy, or stop the report with a division by zero. The `D*` interval, "images to the saturation point", and the data status now treat values outside the supported range as bounds (`> N`, `< N`) instead of counts. A setup whose `D*` is outside that range is left out of the saturation-point ranking.
@@ -240,6 +248,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A project with `coco` in inspector.yaml but no training run file yet now profiles that COCO dataset. It took the Ultralytics path, which ignored `coco`, and reported no data profile and no cross-split duplicates (found on the full COCO 2017 train and val images).
 - Allowlisted commands such as `nvidia-smi` were run by name, so a binary inside the analyzed project (for example in an activated project virtualenv), in the current directory, or on a relative `PATH` entry could be executed in place of the system tool. Commands now run by an absolute path found on `PATH`, and executables that resolve inside the project or the current directory, or that are reached through such a `PATH` entry, are skipped.
 - A `PATH` directory the user could not read, listed before the real tool, raised `PermissionError` while looking for the executable and stopped the whole inspection. Entries that cannot be inspected are now skipped; if no usable executable is found, only the affected hardware details are `UNKNOWN`.
 - An accuracy value outside [0, 1] in `results.csv`, such as a negative first-epoch mAP, made the report fail schema validation and exit with code 3. Such a run is now refused: its accuracy, convergence, and training bar are `UNKNOWN` with the column and epoch, and a scaling run with such values is `unreadable_run`.
@@ -251,6 +260,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A project with `coco` in inspector.yaml but no training run file yet now profiles that COCO dataset. It took the Ultralytics path, which ignored `coco`, and reported no data profile and no cross-split duplicates (found on the full COCO 2017 train and val images).
 - The `validation_split_changed` guidance suggested re-running validation and updating the run's split hash. A standalone validation does not update the run's `results.csv`, so that would attach the old accuracy to the new split and compare it with the new split's baselines. It now says to train a new run and record its hash, and to keep the old run's hash.
 - The personal-skill instructions now create `~/.claude/skills` before copying. Without it, `cp -R` copied the skill's files directly into `~/.claude/skills`, with no `performance-is-errthing` folder.
 - jsonschema older than 4.18 installed alongside a separate `referencing` package passed the dependency check and then crashed. The check now tests the validator's `registry` support directly.
@@ -265,12 +275,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A project with `coco` in inspector.yaml but no training run file yet now profiles that COCO dataset. It took the Ultralytics path, which ignored `coco`, and reported no data profile and no cross-split duplicates (found on the full COCO 2017 train and val images).
 - With jsonschema older than 4.18 (for example Ubuntu 24.04's `python3-jsonschema`), the analysis crashed with a traceback. It now exits with a one-line message asking for `jsonschema>=4.18`, and the installation instructions state that minimum.
 
 ## [0.2.1] - 2026-12-05
 
 ### Fixed
 
+- A project with `coco` in inspector.yaml but no training run file yet now profiles that COCO dataset. It took the Ultralytics path, which ignored `coco`, and reported no data profile and no cross-split duplicates (found on the full COCO 2017 train and val images).
 - The plugin failed to load after `/plugin install` because both `plugin.json` and the marketplace entry declared its components. The marketplace entry no longer lists `skills` or sets `strict: false`; the skill is found in the default `skills/` directory. The report `schema_version` stays `0.2.0`.
 
 ## [0.2.0] - 2026-12-05

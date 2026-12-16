@@ -301,3 +301,25 @@ class TestWithoutConfiguration:
 
     def test_schema_version_is_0_10_0(self, tmp_path: Path) -> None:
         assert _report(_project(tmp_path))["schema_version"] == "0.12.0"
+
+
+class TestWithoutRunFile:
+    """A COCO dataset named in inspector.yaml is profiled even when the project has no training run file yet."""
+
+    def _without_runs(self, tmp_path: Path) -> Path:
+        root = _project(tmp_path)
+        shutil.rmtree(root / "output")
+        return root
+
+    def test_coco_dataset_is_profiled_without_a_run(self, tmp_path: Path) -> None:
+        report = _report(self._without_runs(tmp_path))
+        assert report["framework"]["name"] is None
+        profile = report["data_profile"]
+        assert profile["format"] == "coco" and profile["splits"]["train"]["images"] == 3
+        assert "data_profile_unavailable" not in report
+
+    def test_duplicates_across_splits_are_found_without_a_run(self, tmp_path: Path) -> None:
+        root = self._without_runs(tmp_path)
+        shutil.copy(root / "data" / "train" / "a.jpg", root / "data" / "val" / "d.jpg")
+        report = _report(root)
+        assert report["leakage_findings"][0]["check"] == "exact_duplicate"
