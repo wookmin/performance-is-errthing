@@ -165,7 +165,10 @@ class UltralyticsResult:
     classify: bool = False
 
 
-def inspect_ultralytics(root: Path, results_csv: Path | None = None) -> UltralyticsResult:
+def inspect_ultralytics(root: Path, results_csv: Path | None = None,
+                        dataset: DatasetAnalysis | None = None) -> UltralyticsResult:
+    """The project read as an Ultralytics project. A dataset given here replaces the YOLO dataset, which is then not
+    read."""
     scan = scan_project(root, results_csv)
     config = metric_config(scan.config, scan.config_path, scan.root)
     scaling = analyze_scaling(scan.root, convergence={**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})})
@@ -173,7 +176,7 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None) -> Ultralyt
     return UltralyticsResult(
         root=scan.root,
         config=config,
-        dataset=_dataset(scan),
+        dataset=dataset or _dataset(scan),
         scaling=scaling,
         training_metrics=training_metrics,
         training_bar=training_bar,

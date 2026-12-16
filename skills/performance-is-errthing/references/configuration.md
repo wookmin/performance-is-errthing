@@ -145,7 +145,7 @@ The Data Profile then shows, per split, images, annotated and background images,
 - Only annotations with a known image, a known category, and a valid box are counted as instances.
 - `data_profile.val_split_hash` covers each val image's `file_name`, bytes, and annotations. Record it right after training, as for YOLO. It is empty when any val image file is missing, since the set's content is then unknown.
 - An annotation file larger than 512 MiB, not valid JSON, or whose `images` or `categories` entries lack `id` and `file_name` or `name` leaves the data profile `UNKNOWN` with a reason.
-- Ultralytics projects ignore `coco` and read their YOLO dataset YAML. A project with no training run file yet profiles the dataset `coco` names.
+- `coco` chooses the dataset in any project: an Ultralytics project that names it is profiled from those files, and its YOLO dataset YAML is not read. A project with no training run file yet profiles the dataset `coco` names.
 
 ## evaluations.json
 

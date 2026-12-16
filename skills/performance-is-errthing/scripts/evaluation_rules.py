@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from common import ConfigError, observation
-from diagnostic_evidence import EVIDENCE_NEEDS, check_evidence, explain, guidance
+from diagnostic_evidence import EVIDENCE_NEEDS, check_evidence, exact_rmse_mae, explain, guidance
 from metric_definitions import HIGHER
 
 EVALUATIONS_FILE = "evaluations.json"
@@ -350,7 +350,13 @@ def _relation_rules(records: list[dict[str, Any]], values: dict, definitions: di
             unit = definitions[second]["unit"]
             difference = first_value - second_value
             fact = (f"{first} {_value(first_value, unit)} and {second} {_value(second_value, unit)} in {eid}: {label} = "
-                    f"{_amount(difference, unit)} (relation_gap {_amount(gap, unit)})")
+                    f"{_amount(difference, unit)}")
+            exact = exact_rmse_mae(record, first_value, second_value) if second == "mae" else None
+            if exact:
+                difference = exact[0] - exact[1]
+                fact += (f"; from the exact error sums, {first} {_value(exact[0], unit)} and {second} "
+                         f"{_value(exact[1], unit)}, {label} = {_amount(difference, unit)}")
+            fact += f" (relation_gap {_amount(gap, unit)})"
             observed = difference > gap
             evidence, cause, cause_status, need = explain(second, record, first_value, second_value, observed)
             results.append(_result("metric_relation", second, [eid], "observed" if observed else "not_observed",

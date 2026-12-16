@@ -530,6 +530,63 @@ class TestRegressionProperties:
         assert _near_level(0.057) and not _near_level(0.027) and not _near_level(0.001)
 
 
+class TestRegressionExactness:
+    """The same errors give the same verdict however precisely the metrics are recorded and in whatever unit."""
+
+    FAR = [12.0] + [0.0] * 19
+    EDGE = [1309.0] + [1005.0] * 5 + [789.0] * 10
+
+    def test_exact_sums_decide_whether_the_gap_is_observed(self, tmp_path: Path) -> None:
+        statuses = []
+        for index, rmse in enumerate((2.7, math.sqrt(144 / 20))):
+            (tmp_path / str(index)).mkdir()
+            record = _regression(_abs_error(self.FAR, self.FAR[:1], sums=True), rmse=rmse, mae=0.6)
+            result = _one(_report(tmp_path / str(index), [record], [{"metric_id": "mae", "relation_gap": 2.09}]),
+                          "metric_relation")
+            statuses.append(result["status"])
+            assert "from the exact error sums" in result["fact"]
+        assert statuses == ["not_observed", "not_observed"]
+
+    def test_variance_comes_from_the_exact_sums(self) -> None:
+        errors = [2.0] + [1.0] * 19
+        text = _error_cause(_abs_error(errors, errors[:1], sums=True), 1.0, 1.05)[0]
+        assert "RMSE² − MAE² = 0.0475 is their variance (from the exact sums)" in text
+
+    @pytest.mark.parametrize("listed, sums", [(16, False), (3, True)])
+    def test_a_gap_halved_exactly_gives_the_same_count_in_any_unit(self, listed: int, sums: bool) -> None:
+        verdicts = []
+        for scale in (1.0, 0.1, 1e-3):
+            scaled = [e * scale for e in self.EDGE]
+            text, _, status, _ = _error_cause(_abs_error(self.EDGE, self.EDGE[:listed], scale, sums), *_exact(scaled))
+            found = re.search(r"removing the (\d+) largest first", text)
+            verdicts.append((status, found.group(1) if found else None))
+        assert verdicts == [("supported", "1")] * 3
+
+    def test_one_sample_left_has_no_gap(self) -> None:
+        text = _error_cause(_abs_error([3.0, 1.0], [3.0]), 2.24, 2.0)[0]
+        assert "without the k largest: 1: 0;" in text
+
+    def test_quantiles_the_listed_errors_and_sums_rule_out_are_inconsistent(self) -> None:
+        item = {"abs_error": {"count": 40, "quantiles": {"p50": 0.1, "p90": 0.1, "p99": 40.0, "max": 40.0},
+                              "largest": [{"sample": "a", "abs_error": 40.0}], "sum_abs_error": 40.0,
+                              "sum_squared_error": 1600.0}}
+        assert _error_cause(item, math.sqrt(40), 1.0)[2] == "inconsistent_evidence"
+
+    def test_a_listed_error_above_what_the_quantiles_allow_is_inconsistent(self) -> None:
+        errors = [2.0] * 11 + [0.0] * 9
+        item = _abs_error(errors, errors[:11])
+        assert _error_cause(item, *_exact(errors))[2] != "inconsistent_evidence"
+        item["abs_error"]["quantiles"]["p50"] = 1.0
+        assert _error_cause(item, *_exact(errors))[2] == "inconsistent_evidence"
+
+    def test_a_count_written_as_a_float_does_not_stop_the_report(self, tmp_path: Path) -> None:
+        errors = [50.0] + [1.0] * 19
+        evidence = _abs_error(errors, errors[:1])
+        evidence["abs_error"]["count"] = 20.0
+        report = _report(tmp_path, [_regression(evidence, *_exact(errors))], ERROR_GAP)
+        assert _one(report, "metric_relation")["cause_status"] == "supported"
+
+
 class TestRegressionGuidance:
     SPREAD = TestRegressionProperties.SPREAD
 

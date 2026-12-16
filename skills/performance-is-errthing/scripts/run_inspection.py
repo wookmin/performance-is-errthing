@@ -67,11 +67,9 @@ def _framework(selection: Selection, source: str | None) -> dict[str, Any]:
             "source": source, "detected": selection.detected, "selected_by": selection.selected_by}
 
 
-def _declared_coco(root: Path, selection: Selection) -> DatasetAnalysis | None:
-    """The COCO dataset named in inspector.yaml, profiled when no run file was found: a project may have its
-    COCO files before its first training run."""
-    if selection.selected_by != "none":
-        return None
+def _declared_coco(root: Path) -> DatasetAnalysis | None:
+    """The COCO dataset named in inspector.yaml. Naming it chooses the dataset, so a YOLO dataset or run file elsewhere
+    in the project is not read in its place."""
     config, _ = load_config(root)
     if "coco" not in config:
         return None
@@ -79,9 +77,9 @@ def _declared_coco(root: Path, selection: Selection) -> DatasetAnalysis | None:
 
 
 def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
-    yolo = inspect_ultralytics(root, selection.path)
-    coco = _declared_coco(root, selection)
-    dataset = coco or yolo.dataset
+    coco = _declared_coco(root)
+    yolo = inspect_ultralytics(root, selection.path, coco)
+    dataset = yolo.dataset
     return AdapterOutput(
         root=yolo.root,
         framework=_framework(selection, yolo.runs["selected"]),

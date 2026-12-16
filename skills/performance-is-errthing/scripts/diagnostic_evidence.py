@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import decimal
 import functools
+import itertools
 import math
 import random
 import statistics
 from collections import Counter
-from typing import Any
+from typing import Any, NamedTuple
 
 from common import ConfigError
 
@@ -153,7 +154,7 @@ def _classes(evidence: dict[str, Any]) -> tuple[str, list[tuple[str, int, float]
         return "the confusion matrix", seen, means, sum(counts[i][i] for i in range(len(counts))) / sum(rows)
     per_class = evidence["per_class"]
     divisor = _divisor(per_class)
-    listed = [(c["name"], c["support"], c["f1"] / divisor) for c in per_class["classes"]]
+    listed = [(c["name"], int(c["support"]), c["f1"] / divisor) for c in per_class["classes"]]
     classes = [c for c in listed if c[1]]
     means = [statistics.fmean(f for _, _, f in listed), statistics.fmean(f for _, _, f in classes)]
     return "the per-class list", classes, means, None
@@ -265,11 +266,12 @@ def _recorded_totals(count: int, rmse: float, mae: float) -> tuple[Interval, Int
     return (count * a_lo, count * a_hi), (count * r_lo ** 2, count * r_hi ** 2)
 
 
-def _totals(item: dict[str, Any], rmse: float, mae: float, errors: list[float]) -> tuple[Interval, Interval] | None:
-    """The S and Q ranges the cause is judged on: exact from the errors when every sample is listed, else exact from
-    sum_abs_error and sum_squared_error when given, else what the recorded RMSE and MAE allow. None when the sources
-    given do not agree within the rounding of RMSE and MAE. Listed errors and the sums are taken as exact."""
-    count = item["count"]
+def _totals(item: dict[str, Any], count: int, rmse: float, mae: float,
+            errors: list[float]) -> tuple[tuple[Interval, Interval] | None, bool]:
+    """The S and Q ranges the cause is judged on, and whether they are exact: exact from the errors when every sample
+    is listed, else exact from sum_abs_error and sum_squared_error when given, else what the recorded RMSE and MAE
+    allow. None when the sources given do not agree within the rounding of RMSE and MAE. Listed errors and the sums
+    are taken as exact."""
     sources = [_recorded_totals(count, rmse, mae)]
     exact = None
     if "sum_abs_error" in item:
@@ -279,8 +281,8 @@ def _totals(item: dict[str, Any], rmse: float, mae: float, errors: list[float]) 
         exact = _exact(sum(errors)), _exact(sum(e * e for e in errors))
         sources.append(exact)
     if not all(_overlap(a[i], b[i]) for i in (0, 1) for a in sources for b in sources):
-        return None
-    return exact or sources[0]
+        return None, False
+    return exact or sources[0], exact is not None
 
 
 def _rest_max_squared(total: float, ceiling: float) -> float:
@@ -291,25 +293,59 @@ def _rest_max_squared(total: float, ceiling: float) -> float:
     return full * ceiling ** 2 + (total - full * ceiling) ** 2
 
 
+def _rest_sum_reaching(squared: float, ceiling: float, left: int) -> float:
+    """The smallest sum of `left` nonnegative values, none above ceiling, whose squared sum can reach `squared`: the
+    inverse of _rest_max_squared. Infinite when no such values reach it."""
+    if squared <= 0:
+        return 0.0
+    if ceiling <= 0 or squared > left * ceiling ** 2:
+        return math.inf
+    full = min(math.floor(squared / ceiling ** 2), left)
+    return full * ceiling + math.sqrt(max(squared - full * ceiling ** 2, 0.0))
+
+
 def _hull(count: int, errors: list[float], absolute: Interval, squared: Interval) -> tuple[Interval, Interval] | None:
     """The smallest box of S and Q holding every total in the given ranges that the listed errors leave room for, or
     None when there is none. The m samples left, none above the smallest listed error e, have a sum s with
-    0 ≤ s ≤ m·e and a squared sum q with s²/m ≤ q ≤ ⌊s/e⌋e² + (s mod e)²; both bounds rise with s, so the box is
-    exact and is empty exactly when no total fits."""
+    0 ≤ s ≤ m·e and a squared sum q with s²/m ≤ q ≤ ⌊s/e⌋e² + (s mod e)². Both bounds rise with s, so an s is
+    possible exactly when s²/m is at most the largest q and its largest q reaches the smallest: the box is exact and
+    is empty exactly when no total fits."""
     if len(errors) == count:
         return absolute, squared
     listed_s, listed_q, left, last = sum(errors), sum(e * e for e in errors), count - len(errors), errors[-1]
     tol_s = FLOAT_TOLERANCE * max(absolute[1], listed_s)
     tol_q = FLOAT_TOLERANCE * max(squared[1], listed_q)
-    s_lo, s_hi = max(absolute[0] - listed_s, 0.0), min(absolute[1] - listed_s, left * last)
+    q_box = squared[0] - listed_q, squared[1] - listed_q
+    if q_box[1] < -tol_q:
+        return None
+    s_lo = max(absolute[0] - listed_s, 0.0, _rest_sum_reaching(q_box[0] - tol_q, last, left))
+    s_hi = min(absolute[1] - listed_s, left * last, math.sqrt(left * max(q_box[1], 0.0)))
     if s_hi < s_lo - tol_s:
         return None
     s_hi = max(s_hi, s_lo)
-    q_lo = max(squared[0] - listed_q, s_lo * s_lo / left)
-    q_hi = min(squared[1] - listed_q, _rest_max_squared(s_hi, last))
+    q_lo = max(q_box[0], s_lo * s_lo / left)
+    q_hi = min(q_box[1], _rest_max_squared(s_hi, last))
     if q_hi < q_lo - tol_q:
         return None
     return (s_lo + listed_s, s_hi + listed_s), (q_lo + listed_q, max(q_hi, q_lo) + listed_q)
+
+
+def _feasible_point(count: int, errors: list[float], hull: tuple[Interval, Interval], absolute: float,
+                    squared: float) -> tuple[float, float]:
+    """The S and Q closest to the given ones that the listed errors and the hull allow together: S within the hull,
+    then Q within what the samples left allow at that S."""
+    (s_lo, s_hi), (q_lo, q_hi) = hull
+    s = min(max(absolute, s_lo), s_hi)
+    if len(errors) == count:
+        return s, min(max(squared, q_lo), q_hi)
+    if not errors:
+        low = max(q_lo, s * s / count)
+        return s, min(max(squared, low), max(q_hi, low))
+    listed_s, listed_q, left = sum(errors), sum(e * e for e in errors), count - len(errors)
+    rest = max(s - listed_s, 0.0)
+    low = max(q_lo, listed_q + rest * rest / left)
+    high = max(min(q_hi, listed_q + _rest_max_squared(rest, errors[-1])), low)
+    return s, min(max(squared, low), high)
 
 
 def _gaps(count: int, errors: list[float], absolute: float, squared: float) -> tuple[float, list[float]]:
@@ -323,10 +359,17 @@ def _gaps(count: int, errors: list[float], absolute: float, squared: float) -> t
     return gap, gaps
 
 
-def _halving_count(gap: float, gaps: list[float]) -> int | None:
+def _halving_count(gap: float, gaps: list[float], scale: float) -> int | None:
     """The fewest largest errors whose removal first leaves at most half the gap. Removing more does not always leave
-    less, so every count is checked in order."""
-    return next((k for k, rest in enumerate(gaps, start=1) if rest <= max(gap, 0.0) / 2), None)
+    less, so every count is checked in order. A gap is a difference of values near scale (the RMSE), so float
+    arithmetic leaves it uncertain by a few units in scale's last place; within FLOAT_TOLERANCE × scale of half the
+    gap counts as half, so the same errors in other units give the same count."""
+    half = max(gap, 0.0) / 2 + FLOAT_TOLERANCE * scale
+    return next((k for k, rest in enumerate(gaps, start=1) if rest <= half), None)
+
+
+def _count_at(count: int, errors: list[float], absolute: float, squared: float) -> int | None:
+    return _halving_count(*_gaps(count, errors, absolute, squared), math.sqrt(max(squared, 0.0) / count))
 
 
 def _halving_range(count: int, errors: list[float], hull: tuple[Interval, Interval]) -> tuple[int | None, int | None]:
@@ -335,7 +378,7 @@ def _halving_range(count: int, errors: list[float], hull: tuple[Interval, Interv
     in the hull halves at k when the hardest corner does and none does when the easiest corner does not: the two
     counts are equal exactly when the count is settled."""
     (s_lo, s_hi), (q_lo, q_hi) = hull
-    return (_halving_count(*_gaps(count, errors, s_hi, q_lo)), _halving_count(*_gaps(count, errors, s_lo, q_hi)))
+    return _count_at(count, errors, s_hi, q_lo), _count_at(count, errors, s_lo, q_hi)
 
 
 NORMAL_DRAWS, NORMAL_CAP, NORMAL_LEVEL = 1000, 500, 0.05
@@ -350,7 +393,7 @@ def _normal_halving_counts(count: int) -> tuple[int, ...]:
     inverse, rng, counts = statistics.NormalDist().inv_cdf, random.Random(0), []
     for _ in range(NORMAL_DRAWS):
         errors = sorted((inverse(0.5 + rng.random() / 2) for _ in range(size)), reverse=True)
-        counts.append(_halving_count(*_gaps(size, errors, sum(errors), sum(e * e for e in errors))) or size)
+        counts.append(_count_at(size, errors, sum(errors), sum(e * e for e in errors)) or size)
     return tuple(counts)
 
 
@@ -368,31 +411,55 @@ def _near_level(p_value: float) -> bool:
     return abs(p_value - NORMAL_LEVEL) <= NEAR_LEVEL_Z * math.sqrt(p_value * (1 - p_value) / NORMAL_DRAWS)
 
 
-def _tier_bounds(count: int, quantiles: dict[str, float], power: int) -> tuple[float, float]:
-    """Bounds on the sum of the errors raised to power that the quantiles allow. At least floor(share × count)
-    samples (one, for max) lie at or above each quantile, and at least floor((1 − share) × count) at or below it."""
-    lower, above = 0.0, 0
+def _lower_at(position: int, count: int, quantiles: dict[str, float]) -> float:
+    """The least the error at this position (1 = largest) can be: at least floor(share × count) samples (one, for max)
+    lie at or above each quantile."""
     for name, share in TIERS:
-        at_least = max(above, 1 if name == "max" else math.floor(share * count))
-        lower += (at_least - above) * quantiles[name] ** power
-        above = at_least
-    upper, below = 0.0, 0
-    for name, share in reversed(TIERS):
-        at_most = count if name == "max" else max(below, math.floor((1 - share) * count))
-        upper += (at_most - below) * quantiles[name] ** power
-        below = at_most
+        if position <= (1 if name == "max" else math.floor(share * count)):
+            return quantiles[name]
+    return 0.0
+
+
+def _upper_at(position: int, count: int, quantiles: dict[str, float]) -> float:
+    """The most the error at this position can be: at least floor((1 − share) × count) samples lie at or below each
+    quantile, and none above max."""
+    return min([quantiles["max"]] + [quantiles[name] for name, share in TIERS[1:]
+                                     if position > count - math.floor((1 - share) * count)])
+
+
+def _position_bounds(count: int, low: dict[str, float], high: dict[str, float], errors: list[float],
+                     power: int) -> Interval:
+    """Bounds on the sum of the errors raised to power: the listed largest errors exactly, and each other position
+    between what the quantiles allow, none above the smallest listed error. Positions are taken in runs on which the
+    bounds do not change."""
+    listed = len(errors)
+    cuts = {listed, count, 1, *(math.floor(share * count) for _, share in TIERS[1:]),
+            *(count - math.floor((1 - share) * count) for _, share in TIERS[1:])}
+    edges = sorted(c for c in cuts if listed <= c <= count)
+    exact = sum(e ** power for e in errors)
+    lower = upper = exact
+    for start, stop in itertools.pairwise(edges):
+        top = _upper_at(start + 1, count, high)
+        top = min(top, errors[-1]) if errors else top
+        lower += (stop - start) * _lower_at(start + 1, count, low) ** power
+        upper += (stop - start) * top ** power
     return lower, upper
 
 
-def _consistent(count: int, quantiles: dict[str, float], totals: tuple[Interval, Interval]) -> bool:
-    """Whether the quantiles, each rounded in its own last digit, allow the totals, and the totals allow
-    RMSE ≥ MAE (Q ≥ S²/n)."""
+def _consistent(count: int, quantiles: dict[str, float], totals: tuple[Interval, Interval],
+                errors: list[float]) -> bool:
+    """Whether the quantiles, each rounded in its own last digit, and the listed largest errors allow the totals and
+    each other, and the totals allow RMSE ≥ MAE (Q ≥ S²/n)."""
     low = {name: _around(value)[0] for name, value in quantiles.items()}
     high = {name: _around(value)[1] for name, value in quantiles.items()}
     (s_lo, _), (_, q_hi) = totals
     if q_hi < s_lo * s_lo / count * (1 - FLOAT_TOLERANCE):
         return False
-    return all(_overlap(interval, (_tier_bounds(count, low, power)[0], _tier_bounds(count, high, power)[1]))
+    tolerance = FLOAT_TOLERANCE * high["max"]
+    if any(not _lower_at(j, count, low) - tolerance <= e <= _upper_at(j, count, high) + tolerance
+           for j, e in enumerate(errors, start=1)):
+        return False
+    return all(_overlap(interval, _position_bounds(count, low, high, errors, power))
                for interval, power in zip(totals, (1, 2)))
 
 
@@ -415,26 +482,64 @@ def _sums_need(count: int) -> str:
 Verdict = tuple[str, str | None, str | None, str | None]
 
 
+class _Checked(NamedTuple):
+    """The abs_error evidence checked against the recorded RMSE and MAE. problem is "mismatch" when the totals or
+    quantiles disagree with RMSE and MAE, "listed" when the listed errors leave no room for the totals, else None."""
+    samples: int
+    largest: list[dict[str, Any]]
+    errors: list[float]
+    totals: tuple[Interval, Interval] | None
+    exact: bool
+    hull: tuple[Interval, Interval] | None
+    problem: str | None
+
+
+def _check(item: dict[str, Any], rmse: float, mae: float) -> _Checked:
+    count = int(item["count"])
+    largest = sorted(item.get("largest", []), key=lambda e: -e["abs_error"])
+    errors = [e["abs_error"] for e in largest]
+    totals, exact = _totals(item, count, rmse, mae, errors)
+    if totals is None or not _consistent(count, item["quantiles"], totals, errors):
+        return _Checked(count, largest, errors, None, False, None, "mismatch")
+    hull = _hull(count, errors, *totals) if errors else totals
+    return _Checked(count, largest, errors, totals, exact, hull, None if hull else "listed")
+
+
+def exact_rmse_mae(record: dict[str, Any], rmse: float, mae: float) -> tuple[float, float] | None:
+    """RMSE and MAE from the record's exact error sums, or from every listed error, when they agree with the recorded
+    values and the rest of the evidence; None otherwise. The recorded values are rounded, so a gap near relation_gap
+    is judged on these."""
+    item = record.get("evidence", {}).get("abs_error")
+    if not item:
+        return None
+    checked = _check(item, rmse, mae)
+    if checked.problem or not checked.exact or checked.totals is None:
+        return None
+    (absolute, _), (squared, _) = checked.totals
+    return math.sqrt(squared / checked.samples), absolute / checked.samples
+
+
 def _error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> Verdict:
     """The evidence text, the cause, the cause_status, and what input would settle a held verdict."""
     item = evidence["abs_error"]
-    q, count = item["quantiles"], item["count"]
-    largest = sorted(item.get("largest", []), key=lambda e: -e["abs_error"])
-    errors = [e["abs_error"] for e in largest]
+    q = item["quantiles"]
+    checked = _check(item, rmse, mae)
+    count, largest, errors, hull = checked.samples, checked.largest, checked.errors, checked.hull
+    shown = (count * mae, count * rmse ** 2)
+    if hull is not None:
+        shown = _feasible_point(count, errors if largest else [], hull, *shown)
+    variance = shown[1] / count - (shown[0] / count) ** 2
+    source = " (from the exact sums)" if checked.exact else ""
     text = (f"absolute errors over {count} samples: p50 {_num(q['p50'])}, p90 {_num(q['p90'])}, p99 {_num(q['p99'])}, "
-            f"max {_num(q['max'])}; RMSE² − MAE² = {_num(rmse ** 2 - mae ** 2)} is their variance")
-    totals = _totals(item, rmse, mae, errors)
-    if totals is None or not _consistent(count, q, totals):
+            f"max {_num(q['max'])}; RMSE² − MAE² = {_num(variance)} is their variance{source}")
+    if checked.problem == "mismatch":
         return text + MISMATCH, None, "inconsistent_evidence", INCONSISTENT_NEED
     if not largest:
         return (text + "; without the largest errors, how much of the gap they cause cannot be told", None, None,
                 None)
     text += "; largest: " + ", ".join(f"{e['sample']} {_num(e['abs_error'])}" for e in largest[:5])
-    hull = _hull(count, errors, *totals)
     if hull is None:
         return text + INCONSISTENT, None, "inconsistent_evidence", INCONSISTENT_NEED
-    (s_lo, s_hi), (q_lo, q_hi) = hull
-    shown = min(max(count * mae, s_lo), s_hi), min(max(count * rmse ** 2, q_lo), q_hi)
     gap, gaps = _gaps(count, errors, *shown)
     if gap <= 0:
         return text, None, None, None

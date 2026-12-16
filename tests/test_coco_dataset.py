@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import yaml
 from common import schema_errors
-from conftest import SECRET_VALUE, FakeRunner
+from conftest import SECRET_VALUE, FakeRunner, ProjectSpec, build_project
 from generate_report import render_markdown
 from run_inspection import inspect_project
 
@@ -322,4 +322,24 @@ class TestWithoutRunFile:
         root = self._without_runs(tmp_path)
         shutil.copy(root / "data" / "train" / "a.jpg", root / "data" / "val" / "d.jpg")
         report = _report(root)
+        assert report["leakage_findings"][0]["check"] == "exact_duplicate"
+
+    def test_an_unreadable_yolo_dataset_elsewhere_is_not_read(self, tmp_path: Path) -> None:
+        root = self._without_runs(tmp_path)
+        build_project(root / "other", ProjectSpec(include_results=False, include_args=False))
+        unreadable = root / "other" / "datasets" / "robot" / "images" / "train" / "s1_0001.jpg"
+        unreadable.chmod(0)
+        try:
+            report = _report(root)
+        finally:
+            unreadable.chmod(0o644)
+        assert report["data_profile"]["format"] == "coco"
+
+    def test_a_yolo_run_elsewhere_does_not_replace_the_named_dataset(self, tmp_path: Path) -> None:
+        root = self._without_runs(tmp_path)
+        build_project(root / "other", ProjectSpec())
+        shutil.copy(root / "data" / "train" / "a.jpg", root / "data" / "val" / "d.jpg")
+        report = _report(root)
+        assert report["framework"]["name"] == "ultralytics"
+        assert report["data_profile"]["format"] == "coco"
         assert report["leakage_findings"][0]["check"] == "exact_duplicate"
