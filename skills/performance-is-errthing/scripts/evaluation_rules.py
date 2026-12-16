@@ -10,9 +10,10 @@ import statistics
 from collections.abc import Iterable
 from typing import Any
 
-from common import ConfigError, observation
-from diagnostic_evidence import EVIDENCE_NEEDS, check_evidence, exact_rmse_mae, explain, guidance
+from common import ConfigError, exceeds, observation
+from diagnostic_evidence import EVIDENCE_NEEDS, check_evidence, explain, guidance
 from metric_definitions import HIGHER
+from regression_evidence import exact_relation
 
 EVALUATIONS_FILE = "evaluations.json"
 RELATIONS = {
@@ -45,6 +46,10 @@ def check_declarations(content: dict[str, Any], definitions: dict[str, dict[str,
 
 def _sign(definition: dict[str, Any]) -> int:
     return 1 if definition["direction"] == HIGHER else -1
+
+
+def _train_better(definition: dict[str, Any], train: float, val: float, gap: float) -> bool:
+    return exceeds(train, val, gap) if _sign(definition) > 0 else exceeds(val, train, gap)
 
 
 def _amount(value: float, unit: str) -> str:
@@ -134,8 +139,8 @@ def _degradation(metric_id: str, points: list, unit: str, definition: dict[str, 
                 f"{_amount(drop, ratio_unit)} worse than the best {_value(best, ratio_unit)} at {unit} {best_step}")
     fact = (f"{metric_id} at {unit} {last_step} is {_value(last, ratio_unit)}, {compared} "
             f"(tolerance {_amount(tolerance, ratio_unit)})")
-    return _result("performance_degradation", metric_id, ids, "observed" if drop > tolerance else "not_observed",
-                   fact=fact)
+    worse = exceeds(best, last, tolerance) if sign > 0 else exceeds(last, best, tolerance)
+    return _result("performance_degradation", metric_id, ids, "observed" if worse else "not_observed", fact=fact)
 
 
 def _still_improving(metric_id: str, points: list, unit: str, definition: dict[str, Any],
@@ -317,7 +322,8 @@ def _train_val_rules(records: list[dict[str, Any]], values: dict, definitions: d
                         f"val for the same checkpoint; train is better by {_amount(difference, unit)} "
                         f"(threshold {_amount(gap, unit)})")
                 results.append(_result("train_val_gap", metric_id, [train["evaluation_id"], val["evaluation_id"]],
-                                       "observed" if difference > gap else "not_observed", fact=fact))
+                                       "observed" if _train_better(definitions[metric_id], train_value, val_value,
+                                                                   gap) else "not_observed", fact=fact))
     return results
 
 
@@ -351,13 +357,13 @@ def _relation_rules(records: list[dict[str, Any]], values: dict, definitions: di
             difference = first_value - second_value
             fact = (f"{first} {_value(first_value, unit)} and {second} {_value(second_value, unit)} in {eid}: {label} = "
                     f"{_amount(difference, unit)}")
-            exact = exact_rmse_mae(record, first_value, second_value) if second == "mae" else None
+            observed = exceeds(first_value, second_value, gap)
+            exact = exact_relation(record, first_value, second_value, gap) if second == "mae" else None
             if exact:
-                difference = exact[0] - exact[1]
-                fact += (f"; from the exact error sums, {first} {_value(exact[0], unit)} and {second} "
-                         f"{_value(exact[1], unit)}, {label} = {_amount(difference, unit)}")
+                exact_first, exact_second, observed = exact
+                fact += (f"; from the exact error sums, {first} {_value(exact_first, unit)} and {second} "
+                         f"{_value(exact_second, unit)}, {label} = {_amount(exact_first - exact_second, unit)}")
             fact += f" (relation_gap {_amount(gap, unit)})"
-            observed = difference > gap
             evidence, cause, cause_status, need = explain(second, record, first_value, second_value, observed)
             results.append(_result("metric_relation", second, [eid], "observed" if observed else "not_observed",
                                    fact=fact, needs=need, evidence=evidence, cause=cause, cause_status=cause_status))

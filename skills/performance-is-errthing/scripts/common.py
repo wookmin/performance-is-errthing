@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import decimal
 import hashlib
 import inspect
 import json
 import math
 import re
 from collections.abc import Iterable
+from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -20,6 +22,18 @@ except ImportError as error:  # pragma: no cover - exercised only without depend
 TOOL_NAME = "performance-is-errthing"
 TOOL_VERSION = "0.13.0"
 SCHEMA_VERSION = "0.12.0"
+SIGNIFICANT_DIGITS = 12
+
+
+def exact_decimal(value: float) -> Fraction:
+    """A recorded number as the decimal it was written as: digits past the 12th significant one are float noise from
+    arithmetic such as a change of units (100.5 × 0.1 gives 10.050000000000001)."""
+    return Fraction(decimal.Decimal(f"{value:.{SIGNIFICANT_DIGITS}g}"))
+
+
+def exceeds(first: float, second: float, threshold: float) -> bool:
+    """Whether first − second is above threshold, computed on the decimals as written, so 0.1 − 0.01 equals 0.09."""
+    return exact_decimal(first) - exact_decimal(second) > exact_decimal(threshold)
 JSONSCHEMA_HINT = "performance-is-errthing requires jsonschema>=4.18: pip install -r scripts/requirements.txt"
 
 SKILL_DIR = Path(__file__).resolve().parent.parent

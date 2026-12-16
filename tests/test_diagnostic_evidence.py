@@ -14,8 +14,10 @@ from typing import Any
 
 import pytest
 from common import ConfigError
-from diagnostic_evidence import _error_cause, _near_level, _normal_p
 from generate_report import render_markdown
+from regression_evidence import error_cause as _error_cause
+from regression_evidence import near_level as _near_level
+from regression_evidence import normal_p as _normal_p
 from test_evaluation_rules import _levels, _observation, _one, _rec, _report
 
 F1_GAP = [{"metric_id": "macro_f1", "relation_gap": 0.05}]
@@ -174,7 +176,7 @@ class TestRegression:
         report = _report(tmp_path, [_regression(evidence, rmse=3.2001, mae=1.1001)], ERROR_GAP)
         result = _one(report, "metric_relation")
         assert "variance" in result["evidence"] and "p99 9.5" in result["evidence"] and "s0" in result["evidence"]
-        assert "without the k largest: 1: 1.85, 2: 1.59, 3: 1.3, 4: 0.979, 5: 0.593" in result["evidence"]
+        assert "without the k largest: 1: 1.85, 2: 1.59, 3: 1.3, 4: 0.979, 5: 0.592–0.593" in result["evidence"]
         assert "removing the 4 largest first halves the gap" in result["evidence"]
         assert "4 largest errors (0.4% of samples)" in result["cause"]
         assert "0.979" in result["cause"] and "64.1%" in result["cause"]
@@ -578,6 +580,35 @@ class TestRegressionExactness:
         assert _error_cause(item, *_exact(errors))[2] != "inconsistent_evidence"
         item["abs_error"]["quantiles"]["p50"] = 1.0
         assert _error_cause(item, *_exact(errors))[2] == "inconsistent_evidence"
+
+    def test_a_gap_that_barely_shrinks_is_not_called_halved(self) -> None:
+        errors = [10001.0] * 10 + [10000.0] * 10
+        text, _, status, _ = _error_cause(_abs_error(errors, errors), *_exact(errors))
+        assert status == "not_supported" and "removing the 9 largest first halves" in text
+
+    def test_sums_no_errors_can_have_are_inconsistent_and_judge_the_gap_as_recorded(self, tmp_path: Path) -> None:
+        evidence = {"abs_error": {"count": 20, "quantiles": {"p50": 0.0, "p90": 1.0, "p99": 12.0, "max": 12.0},
+                                  "sum_abs_error": 13.0, "sum_squared_error": 182.0}}
+        report = _report(tmp_path, [_regression(evidence, rmse=3.0, mae=0.65)],
+                         [{"metric_id": "mae", "relation_gap": 2.36}])
+        result = _one(report, "metric_relation")
+        assert result["status"] == "not_observed" and result["cause_status"] == "inconsistent_evidence"
+
+    def test_one_error_left_settles_the_count(self) -> None:
+        assert _error_cause(_abs_error([4.0, 3.0], [4.0]), 3.54, 3.5)[0].count("removing the 1 largest first") == 1
+
+    def test_a_median_the_rest_cannot_have_is_inconsistent(self) -> None:
+        errors = [12.0] + [1.0] * 19
+        evidence = _abs_error(errors, errors[:1], sums=True)
+        evidence["abs_error"]["quantiles"]["p50"] = 0.0
+        assert _error_cause(evidence, *_exact(errors))[2] == "inconsistent_evidence"
+
+    def test_a_gap_left_that_the_quantiles_allow_is_shown_as_a_range_holding_it(self) -> None:
+        errors = [47.0] + [1.5] * 6 + [0.0] * 13
+        text = _error_cause(_abs_error(errors, errors[:1]), 10.5, 2.8)[0]
+        low, high = map(float, re.search(r"without the k largest: 1: ([\d.]+)–([\d.]+)", text).groups())
+        rest = _exact(errors[1:])
+        assert low <= rest[0] - rest[1] <= high and low > 0
 
     def test_a_count_written_as_a_float_does_not_stop_the_report(self, tmp_path: Path) -> None:
         errors = [50.0] + [1.0] * 19

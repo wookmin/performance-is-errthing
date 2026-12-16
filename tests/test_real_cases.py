@@ -19,7 +19,6 @@ from analyze_training import CONVERGENCE_DEFAULTS, convergence_metric, is_conver
 from common import early_best_note, schema_errors
 from conftest import FakeRunner
 from detection_rules import _training_observations
-from diagnostic_evidence import _error_cause, _normal_p
 from real_cases import (
     CASES,
     DELTA,
@@ -41,6 +40,8 @@ from real_cases import (
     yolo_converged,
     zoo_series,
 )
+from regression_evidence import error_cause as _error_cause
+from regression_evidence import normal_p as _normal_p
 from run_inspection import inspect_project
 from scaling_fit import ScalingRun, ScalingUnavailable, _base_details, _estimate, peaked_early
 

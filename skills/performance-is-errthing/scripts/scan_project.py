@@ -249,8 +249,12 @@ def resolve_package_version(root: Path, package: str) -> dict[str, Any]:
     return find_package_version(root, package)[0]
 
 
-def scan_project(root: Path, results_csv: Path | None = None) -> ProjectScan:
-    """The project's YOLO run: the given results.csv, or else the most recently modified one."""
+COCO_CHOSEN = "the COCO dataset named under coco in inspector.yaml is profiled instead of a YOLO dataset YAML"
+
+
+def scan_project(root: Path, results_csv: Path | None = None, read_data_yaml: bool = True) -> ProjectScan:
+    """The project's YOLO run: the given results.csv, or else the most recently modified one. Without
+    read_data_yaml no dataset YAML is opened."""
     root = Path(root).resolve()
     config, config_path = load_config(root)
 
@@ -263,7 +267,7 @@ def scan_project(root: Path, results_csv: Path | None = None) -> ProjectScan:
 
     latest = results_csv or max(results, key=lambda p: (p.stat().st_mtime, str(p)), default=None)
     run = _load_run(root, latest) if latest else None
-    data_yaml, reason = _choose_data_yaml(run, yaml_files)
+    data_yaml, reason = _choose_data_yaml(run, yaml_files) if read_data_yaml else (None, COCO_CHOSEN)
 
     evaluator, evaluator_file = find_package_version(root, "ultralytics")
     torch_version, torch_file = find_package_version(root, "torch")

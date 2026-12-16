@@ -1286,7 +1286,9 @@
         "check": { "enum": ["exact_duplicate", "session_overlap", "missing_image_file", "orphan_annotation", "unknown_category", "duplicate_id", "invalid_box", "category_mismatch", "box_out_of_bounds", "class_absent"] },
         "severity": { "enum": ["ERROR", "WARNING"] },
         "count": { "type": "integer", "minimum": 0 },
-        "examples": { "type": "array", "maxItems": 10, "items": { "type": "string" } }
+        "examples": { "type": "array", "maxItems": 10, "items": { "type": "string" } },
+        "splits": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+        "run_dataset": { "type": "boolean" }
       }
     }
   }

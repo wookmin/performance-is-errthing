@@ -342,4 +342,29 @@ class TestWithoutRunFile:
         report = _report(root)
         assert report["framework"]["name"] == "ultralytics"
         assert report["data_profile"]["format"] == "coco"
-        assert report["leakage_findings"][0]["check"] == "exact_duplicate"
+        finding = report["leakage_findings"][0]
+        assert finding["check"] == "exact_duplicate" and finding["run_dataset"] is False
+        cause = _observation(report, "exact_duplicate")["possible_causes"][0]
+        assert "not known to have trained on this dataset" in cause
+
+    def test_duplicates_between_val_and_test_do_not_blame_training(self, tmp_path: Path) -> None:
+        splits = {**_default(), "test": {"images": [_image(1, "f.jpg")], "annotations": [],
+                                         "categories": CATEGORIES}}
+        root = _project(tmp_path, splits)
+        shutil.rmtree(root / "output")
+        build_project(root / "other", ProjectSpec())
+        shutil.copy(root / "data" / "val" / "d.jpg", root / "data" / "test" / "f.jpg")
+        report = _report(root)
+        assert report["leakage_findings"][0]["splits"] == ["test", "val"]
+        cause = _observation(report, "exact_duplicate")["possible_causes"][0]
+        assert "no train split is involved" in cause and "trained" not in cause
+
+    def test_named_coco_means_no_dataset_yaml_is_opened(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import scan_project
+
+        def refuse(*_: Any) -> None:
+            raise AssertionError("a dataset YAML was read")
+        monkeypatch.setattr(scan_project, "_choose_data_yaml", refuse)
+        root = self._without_runs(tmp_path)
+        build_project(root / "other", ProjectSpec())
+        assert _report(root)["data_profile"]["format"] == "coco"

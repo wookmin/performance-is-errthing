@@ -69,7 +69,7 @@ Convergence: **MET** — over the last 10 epochs: improvement on previous best 0
 
 ### [ERROR] exact_duplicate
 - Observed: 1 identical image(s) appear in more than one split.
-- Possible causes: validation or test scores may be inflated because the model has seen these images during training
+- Possible causes: the analyzed run trained on this dataset's train split, so its val scores may be inflated by these images
 - Verify by: remove the duplicates from val/test, re-run validation, and compare the primary metric
 
 ### [INFO] missing_labels

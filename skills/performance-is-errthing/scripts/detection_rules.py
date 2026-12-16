@@ -28,6 +28,23 @@ DATA_PROFILE_INPUTS = [
 ]
 
 
+def _leakage_cause(finding: dict[str, Any], what: str) -> str:
+    """Why a leak matters, as far as the report knows: the splits it joins, and whether the analyzed run is known to
+    have trained on this dataset. A finding that names no splits keeps the earlier cause."""
+    splits = finding.get("splits")
+    if splits is None:
+        return f"validation or test scores may be inflated because the model has seen {what} during training"
+    joined = " and ".join(splits)
+    if "train" not in splits:
+        return (f"{what} are in {joined}, so scores on those splits are not independent of each other; no train "
+                "split is involved")
+    scored = " and ".join(s for s in splits if s != "train")
+    if finding.get("run_dataset"):
+        return f"the analyzed run trained on this dataset's train split, so its {scored} scores may be inflated by {what}"
+    return (f"a model trained on this train split has seen {what}, so its {scored} scores may be inflated; the "
+            "analyzed run is not known to have trained on this dataset")
+
+
 def _leakage_observations(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     observations = []
     for finding in findings:
@@ -35,7 +52,7 @@ def _leakage_observations(findings: list[dict[str, Any]]) -> list[dict[str, Any]
             observations.append(observation(
                 "exact_duplicate", "ERROR",
                 f"{finding['count']} identical image(s) appear in more than one split.",
-                ["validation or test scores may be inflated because the model has seen these images during training"],
+                [_leakage_cause(finding, "these images")],
                 "remove the duplicates from val/test, re-run validation, and compare the primary metric",
                 ["leakage_findings"],
             ))
@@ -43,7 +60,7 @@ def _leakage_observations(findings: list[dict[str, Any]]) -> list[dict[str, Any]
             observations.append(observation(
                 "session_overlap", "WARNING",
                 f"{finding['count']} capture session(s) have images in more than one split.",
-                ["adjacent frames from the same session are near-duplicates, which can inflate validation scores"],
+                [_leakage_cause(finding, "near-duplicate frames from the same sessions")],
                 "split by session instead of by frame, re-train, and compare the primary metric",
                 ["leakage_findings"],
             ))

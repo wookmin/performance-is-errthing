@@ -93,7 +93,12 @@
       "examples": [
         "train/s1_0001.jpg = val/copy.jpg"
       ],
-      "severity": "ERROR"
+      "run_dataset": true,
+      "severity": "ERROR",
+      "splits": [
+        "train",
+        "val"
+      ]
     }
   ],
   "metrics": [
@@ -398,7 +403,7 @@
       "fact": "1 identical image(s) appear in more than one split.",
       "id": "exact_duplicate",
       "possible_causes": [
-        "validation or test scores may be inflated because the model has seen these images during training"
+        "the analyzed run trained on this dataset's train split, so its val scores may be inflated by these images"
       ],
       "severity": "ERROR",
       "verification": "remove the duplicates from val/test, re-run validation, and compare the primary metric"

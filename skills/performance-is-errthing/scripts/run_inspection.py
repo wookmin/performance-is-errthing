@@ -76,6 +76,12 @@ def _declared_coco(root: Path) -> DatasetAnalysis | None:
     return analyze_coco(Path(root).resolve(), config["coco"], config.get("leakage", {}).get("session_pattern"))
 
 
+def _with_run_link(findings: list[dict[str, Any]], linked: bool) -> list[dict[str, Any]]:
+    """Leakage findings marked with whether the analyzed run is known to have trained on the dataset: only a YOLO
+    dataset that the run's args.yaml names."""
+    return [{**f, "run_dataset": linked} if "splits" in f else f for f in findings]
+
+
 def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
     coco = _declared_coco(root)
     yolo = inspect_ultralytics(root, selection.path, coco)
@@ -93,7 +99,7 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
         data_profile_reason=dataset.reason,
         data_profile_inputs=(LOG_DATA_PROFILE_INPUTS if coco else
                              [CLASSIFY_DATA_INPUT] if yolo.classify else DATA_PROFILE_INPUTS),
-        findings=dataset.findings,
+        findings=_with_run_link(dataset.findings, coco is None and yolo.data_linked),
         data_scaling=yolo.scaling.details,
         records=[],
         required_inputs=({**REQUIRED_INPUTS, **{key: [CLASSIFY_INPUT] for key in CLASSIFY_METRICS}} if yolo.classify
@@ -129,7 +135,7 @@ def _framework_log(root: Path, selection: Selection) -> AdapterOutput:
         data_profile=dataset.profile if dataset else None,
         data_profile_reason=dataset_reason,
         data_profile_inputs=LOG_DATA_PROFILE_INPUTS,
-        findings=dataset.findings if dataset else [],
+        findings=_with_run_link(dataset.findings, False) if dataset else [],
         data_scaling=None,
         records=log.records,
         required_inputs={**REQUIRED_INPUTS, **log.required_inputs},

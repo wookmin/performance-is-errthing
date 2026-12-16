@@ -163,13 +163,14 @@ class UltralyticsResult:
     observed: tuple[dict[str, Any] | None, str | None]
     saturation_inputs: list[str]
     classify: bool = False
+    data_linked: bool = False
 
 
 def inspect_ultralytics(root: Path, results_csv: Path | None = None,
                         dataset: DatasetAnalysis | None = None) -> UltralyticsResult:
     """The project read as an Ultralytics project. A dataset given here replaces the YOLO dataset, which is then not
     read."""
-    scan = scan_project(root, results_csv)
+    scan = scan_project(root, results_csv, read_data_yaml=dataset is None)
     config = metric_config(scan.config, scan.config_path, scan.root)
     scaling = analyze_scaling(scan.root, convergence={**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})})
     training_metrics, training_bar = _training(scan, config["primary_metric"])
@@ -186,6 +187,7 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None,
         observed=observed_run(scan, scaling),
         saturation_inputs=list(SATURATION_INPUTS),
         classify=scan.run is not None and scan.run.args.get("task") == "classify",
+        data_linked=scan.data_linked,
     )
 
 

@@ -185,7 +185,8 @@ def duplicate_finding(splits: list[Split], cache: dict[Path, str]) -> dict[str, 
     if not groups:
         return None
     examples = sorted(" = ".join(sorted(_display(s, image) for s, image in group)) for group in groups)
-    return {"check": "exact_duplicate", "severity": "ERROR", "count": len(groups), "examples": examples[:MAX_EXAMPLES]}
+    return {"check": "exact_duplicate", "severity": "ERROR", "count": len(groups), "examples": examples[:MAX_EXAMPLES],
+            "splits": sorted({s.name for group in groups for s, _ in group})}
 
 
 def session_finding(splits: list[Split], pattern: str, explicit: bool) -> dict[str, Any] | None:
@@ -202,7 +203,8 @@ def session_finding(splits: list[Split], pattern: str, explicit: bool) -> dict[s
     overlapping = sorted(s for s, found_in in sessions.items() if len(found_in) > 1)
     if not overlapping:
         return None
-    return {"check": "session_overlap", "severity": "WARNING", "count": len(overlapping), "examples": overlapping[:MAX_EXAMPLES]}
+    return {"check": "session_overlap", "severity": "WARNING", "count": len(overlapping),
+            "examples": overlapping[:MAX_EXAMPLES], "splits": sorted({n for s in overlapping for n in sessions[s]})}
 
 
 def _split_hash(split: Split, root: Path, cache: dict[Path, str]) -> str:
