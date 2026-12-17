@@ -311,6 +311,31 @@ class TestRegression:
         assert result["cause_status"] != "inconsistent_evidence"
         assert "without the k largest: 1: 0," in result["evidence"]
 
+    @staticmethod
+    def _sixteen(unit: Fraction, gap: Fraction) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Errors 22 and 12 × 15 in the given unit, whose RMSE − MAE (0.22996 units) is just below 0.23 units."""
+        x, y = 22 * unit, 12 * unit
+        evidence = {"abs_error": {"count": 16, "quantiles": {"p50": float(y), "p90": float(y),
+                                                             "p99": float(x - (x - y) * Fraction(15, 100)),
+                                                             "max": float(x)},
+                                  "largest": [{"sample": "x", "abs_error": float(x)}],
+                                  "sum_abs_error": float(x + 15 * y), "sum_squared_error": float(x * x + 15 * y * y)}}
+        record = _regression(evidence, rmse=float(Fraction(129, 10) * unit), mae=float(Fraction(126, 10) * unit))
+        return record, [{"metric_id": "mae", "relation_gap": float(gap * unit)}]
+
+    @pytest.mark.parametrize("unit", [Fraction(1), Fraction(1, 10), Fraction(1, 1000), Fraction(1000)])
+    def test_a_change_of_units_does_not_change_the_verdict(self, tmp_path: Path, unit: Fraction) -> None:
+        record, diagnostics = self._sixteen(unit, Fraction(23, 100))
+        result = _one(_report(tmp_path, [record], diagnostics), "metric_relation")
+        assert (result["status"], result["cause"]) == ("not_observed", None)
+
+    def test_sums_on_both_sides_of_the_gap_hold_the_verdict(self, tmp_path: Path) -> None:
+        exact = Fraction(2644, 16) ** 0.5 - Fraction(202, 16)
+        record, diagnostics = self._sixteen(Fraction(1), Fraction(exact))
+        result = _one(_report(tmp_path, [record], diagnostics), "metric_relation")
+        assert result["status"] == "not_applied" and result["cause"] is None
+        assert "on both sides of relation_gap" in result["reason"]
+
     @pytest.mark.parametrize("errors, rmse, mae", [([10.0] + [0.0] * 19, 2.24, 0.5), ([50.0] + [1.0] * 19, 11.22, 3.45)])
     def test_shares_come_from_the_listed_errors_when_all_are_listed(self, tmp_path: Path, errors: list[float],
                                                                      rmse: float, mae: float) -> None:
@@ -567,6 +592,18 @@ class TestRegressionExactness:
             found = re.search(r"removing the (\d+) largest first", text)
             verdicts.append((status, found.group(1) if found else None))
         assert verdicts == [verdict] * 3
+
+    def test_shown_ranges_hold_the_true_values_when_pieces_are_sampled(self) -> None:
+        errors = sorted([11.0] * 19 + [4.49] * 497 + [0.51] * 485 + [0.0] * 999)
+        quantiles = {"p50": 1, "p90": 4, "p99": 4, "max": 11}
+        item = {"abs_error": {"count": len(errors), "quantiles": quantiles,
+                              "largest": [{"sample": "0", "abs_error": 11.0}]}}
+        rmse, mae = math.sqrt(statistics.mean(e * e for e in errors)), statistics.mean(errors)
+        text = _error_cause(item, round(rmse), round(mae))[0]
+        low, high = (float(v) for v in re.search(r"RMSE² − MAE² = ([0-9.]+)–([0-9.]+) is", text).groups())
+        assert low <= statistics.pvariance(errors) <= high
+        low, high = (float(v) for v in re.search(r"RMSE − MAE ([0-9.]+)–([0-9.]+),", text).groups())
+        assert low <= rmse - mae <= high
 
     def test_one_sample_left_has_no_gap(self) -> None:
         text = _error_cause(_abs_error([3.0, 1.0], [3.0]), 2.24, 2.0)[0]

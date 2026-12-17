@@ -173,6 +173,18 @@ class TestMeasuredRanking:
         ranking = _environment(_write(tmp_path, records, settings))["rankings"]["measured_accuracy"]
         assert "ranked" not in ranking and fragment in ranking["reason"]
 
+    @pytest.mark.parametrize("box_types", [("axis_aligned", "oriented"), ("axis_aligned", None)])
+    def test_accuracy_records_of_different_box_types_are_not_ranked(self, tmp_path: Path,
+                                                                    box_types: tuple[str | None, ...]) -> None:
+        records = [_accuracy("a", 0.40), _bench("a-hw", latency_p95=10, peak_memory=1.0),
+                   _accuracy("b", 0.38), _bench("b-hw", latency_p95=10, peak_memory=1.0)]
+        for record, box_type in zip((records[0], records[2]), box_types):
+            if box_type:
+                record.setdefault("conditions", {})["box_type"] = box_type
+        settings = [_setting("a", "a", "a-hw"), _setting("b", "b", "b-hw")]
+        ranking = _environment(_write(tmp_path, records, settings))["rankings"]["measured_accuracy"]
+        assert "ranked" not in ranking and "box_type" in ranking["reason"]
+
     def test_no_eligible_setting(self, tmp_path: Path) -> None:
         records = [_accuracy("a", 0.4), _bench("a-hw", latency_p95=99, peak_memory=1.0)]
         ranking = _environment(_write(tmp_path, records, [_setting("a", "a", "a-hw")]))["rankings"]["measured_accuracy"]
@@ -257,6 +269,13 @@ class TestSaturationRanking:
         assert ranking["ranked"][1]["difference_pp"] == pytest.approx(-10.0, abs=0.01)
         assert ranking["order_established"] is True
         assert _setting_out(environment, "a")["saturation"]["status"] == "ESTIMATED"
+
+    def test_estimates_of_different_box_types_are_not_ranked(self, tmp_path: Path) -> None:
+        root = self._project(tmp_path)
+        for args in root.glob("runs/*_b/args.yaml"):
+            args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "task": "obb"}))
+        ranking = _environment(root)["rankings"]["saturation_point"]
+        assert "ranked" not in ranking and "box type" in ranking["reason"]
 
     def test_estimate_outside_the_supported_range_is_not_ranked(self, tmp_path: Path) -> None:
         root = self._project(tmp_path)

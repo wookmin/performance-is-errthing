@@ -368,11 +368,16 @@ def _relation_rules(records: list[dict[str, Any]], values: dict, definitions: di
                 fact += (f"; from the error sums, {first} {_range(from_errors.rmse, unit, _value)} and {second} "
                          f"{_range(from_errors.mae, unit, _value)}, {label} = "
                          f"{_range(from_errors.gap, unit, _amount)}")
-                if from_errors.above is None:
-                    fact += ", which the sums leave on both sides of relation_gap, so the recorded values decide"
-                else:
-                    observed = from_errors.above
             fact += f" (relation_gap {_amount(gap, unit)})"
+            if from_errors and from_errors.above is None:
+                results.append(_result(
+                    "metric_relation", second, [eid], "not_applied",
+                    reason=(f"{fact}: the error sums leave {label} on both sides of relation_gap, and the recorded "
+                            "values are coarser, so whether the gap is above it cannot be told"),
+                    needs="sum_abs_error and sum_squared_error accumulated in float64, or every error"))
+                continue
+            if from_errors:
+                observed = bool(from_errors.above)
             evidence, cause, cause_status, need = explain(second, record, first_value, second_value, observed)
             results.append(_result("metric_relation", second, [eid], "observed" if observed else "not_observed",
                                    fact=fact, needs=need, evidence=evidence, cause=cause, cause_status=cause_status))

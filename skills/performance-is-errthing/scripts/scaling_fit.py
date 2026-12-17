@@ -66,6 +66,7 @@ class ScalingRun:
     early_peak: bool = False
     from_scratch: bool = False
     logged_epoch: int | None = None
+    box_type: str | None = None
 
 
 def peaked_early(last_near_best_epoch: int, last_epoch: int, window: int) -> bool:

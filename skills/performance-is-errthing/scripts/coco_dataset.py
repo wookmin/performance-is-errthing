@@ -157,6 +157,13 @@ def _annotation_label(split: str, index: int, annotation: dict[str, Any]) -> str
     return f"{split} annotation {identifier}" if _is(identifier, int) else f"{split} annotations/{index}"
 
 
+def _class_names(categories: list[dict[str, Any]]) -> dict[int, str]:
+    """Each category id's class name. Ids that share a name are told apart by their id, so their instances are neither
+    counted nor hashed as one class."""
+    shared = {name for name, n in Counter(c["name"] for c in categories).items() if n > 1}
+    return {c["id"]: f"{c['name']} (id {c['id']})" if c["name"] in shared else c["name"] for c in categories}
+
+
 def _read_split(root: Path, split: str, entry: dict[str, str], issues: _Issues) -> _SplitData:
     content, images_dir = _load(root, split, entry)
     images = _records(content, split, "images", IMAGE_KEYS)
@@ -167,7 +174,7 @@ def _read_split(root: Path, split: str, entry: dict[str, str], issues: _Issues) 
         raise DatasetRefused(f"the {split} split has more than {MAX_IMAGES} images")
     _duplicates(split, {"images": images, "categories": categories, "annotations": annotations}, issues)
     by_id = {image["id"]: image for image in images}
-    names = {category["id"]: category["name"] for category in categories}
+    names = _class_names(categories)
     counts: Counter = Counter({name: 0 for name in names.values()})
     boxes: dict[int, list[str]] = {}
     crowd = 0
@@ -199,7 +206,7 @@ def _read_split(root: Path, split: str, entry: dict[str, str], issues: _Issues) 
     entries = tuple((image["file_name"], image["id"], sha256_lines(sorted(boxes.get(image["id"], []))))
                     for image in images)
     return _SplitData(split, images_dir, _files(root, split, images_dir, images, issues), profile, annotated, counts,
-                      frozenset(names.items()), tuple(names.values()), entries)
+                      frozenset((c["id"], c["name"]) for c in categories), tuple(names.values()), entries)
 
 
 def _split_checks(splits: list[_SplitData], issues: _Issues) -> None:
@@ -211,9 +218,10 @@ def _split_checks(splits: list[_SplitData], issues: _Issues) -> None:
     if train is None:
         return
     for name, count in train.class_counts.items():
-        for split in splits:
-            if split.name != "train" and split.annotated and count and not split.class_counts.get(name):
-                issues.add("class_absent", f"{name}: {split.name}")
+        missing = [split.name for split in splits
+                   if split.name != "train" and split.annotated and count and not split.class_counts.get(name)]
+        if missing:
+            issues.add("class_absent", f"{name}: {', '.join(missing)}")
 
 
 def _val_hash(split: _SplitData, cache: dict[Path, str]) -> str | None:

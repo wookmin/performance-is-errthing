@@ -185,6 +185,14 @@ class TestObservations:
         assert "may be inflated" not in cause
         assert "differs from the current one, so whether these images were there" in cause
 
+    def test_a_run_not_trained_on_the_profiled_dataset_gets_no_split_warning(self, make_project) -> None:
+        root = make_project()
+        self._record_split(root, analyze_dataset(root, root / "data.yaml").val_split_hash)
+        next((root / "datasets/robot/images/val").glob("*.jpg")).unlink()
+        args = root / "runs/detect/train/args.yaml"
+        args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "data": "missing/original.yaml"}))
+        assert "validation_split_changed" not in _observation_ids(_inspect(root))
+
     def test_unchanged_validation_split_is_not_warned(self, make_project) -> None:
         root = make_project()
         self._record_split(root, analyze_dataset(root, root / "data.yaml").val_split_hash)

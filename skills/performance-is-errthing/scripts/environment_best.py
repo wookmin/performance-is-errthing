@@ -135,7 +135,7 @@ def _saturation(root: Path, path: str | None, read_scaling: ScalingReader) -> di
     config = analysis.curve.config
     return {"source": path, "status": "ESTIMATED", "value": round(value, 6), "interval": interval,
             "epsilon": config["epsilon"], "reason": None,
-            "key": (config["metric_id"], config["epsilon"], run.evaluator, run.split_hash)}
+            "key": (config["metric_id"], config["epsilon"], run.evaluator, run.split_hash, run.box_type)}
 
 
 def _setting(root: Path, setting: dict[str, Any], deployment: dict[str, Any], raw: dict[str, Any],
@@ -164,11 +164,14 @@ def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], defin
     keys = {s["setting_id"]: raw[s["accuracy"]["evaluation_id"]] for s in eligible}
     evaluators = {(r["evaluator"]["package"], r["evaluator"]["version"]) for r in keys.values()}
     splits = {r["dataset"]["split_hash"] for r in keys.values()}
+    box_types = {r.get("conditions", {}).get("box_type") for r in keys.values()}
     issues = []
     if len(evaluators) > 1 or any(version is None for _, version in evaluators):
         issues.append("the accuracy records do not share one evaluator package and exact version")
     if len(splits) > 1 or None in splits:
         issues.append("the accuracy records do not share one known split_hash")
+    if len(box_types) > 1:
+        issues.append("the accuracy records do not share one box_type (declared by all or by none)")
     if issues:
         return {"reason": "; ".join(issues)}
     higher = definition["direction"] == HIGHER
@@ -205,7 +208,8 @@ def _saturation_ranking(eligible: list[dict[str, Any]]) -> dict[str, Any]:
     if unknown:
         return {"reason": f"the saturation estimate is UNKNOWN for {len(unknown)} eligible setting(s)"}
     if len({s["saturation"]["key"] for s in eligible}) > 1:
-        return {"reason": "the saturation estimates differ in metric, epsilon, evaluator version, or split_hash"}
+        return {"reason": ("the saturation estimates differ in metric, epsilon, evaluator version, split_hash, or box "
+                           "type")}
     return rank_saturation([{"setting_id": s["setting_id"], **{k: s["saturation"][k] for k in ("value", "interval")}}
                             for s in eligible])
 

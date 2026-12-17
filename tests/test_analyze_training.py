@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import os
 from pathlib import Path
 from typing import ClassVar
 
@@ -41,6 +43,24 @@ class TestResultsCsv:
         path.write_text("epoch,metrics/mAP50-95(B)\n1,abc\n")
         with pytest.raises(ValueError):
             read_results_csv(path)
+
+    def test_a_field_over_the_csv_limit_raises_value_error(self, tmp_path: Path) -> None:
+        path = tmp_path / "results.csv"
+        path.write_text("epoch,log\n1," + "x" * (csv.field_size_limit() + 1) + "\n")
+        with pytest.raises(ValueError, match="not a readable CSV"):
+            read_results_csv(path)
+
+    @pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                        reason="permissions are not enforced")
+    def test_an_unreadable_file_raises_value_error(self, tmp_path: Path) -> None:
+        path = tmp_path / "results.csv"
+        path.write_text("epoch,metrics/mAP50-95(B)\n1,0.5\n")
+        path.chmod(0)
+        try:
+            with pytest.raises(ValueError, match="could not be read"):
+                read_results_csv(path)
+        finally:
+            path.chmod(0o600)
 
     def test_empty_csv_raises(self, tmp_path: Path) -> None:
         path = tmp_path / "results.csv"
@@ -171,6 +191,29 @@ class TestBoxType:
                                                                                box_type) -> None:
         root = _with_column(_with_task(make_project(), None), column)
         assert _accuracy(root)["box_map50_95"]["provenance"]["conditions"]["box_type"] == box_type
+
+    @pytest.mark.parametrize(("task", "column"), [("detect", "val/angle_loss"), ("obb", "metrics/mAP50-95(M)")])
+    def test_a_task_its_columns_contradict_leaves_the_box_type_unknown(self, make_project, task, column) -> None:
+        root = _with_column(_with_task(make_project(), task), column)
+        metric = _accuracy(root, baselines=[_baseline()])["box_map50_95"]
+        assert "box_type" not in metric["provenance"]["conditions"]
+        assert (metric["comparability"], metric["gap_pp"]) == ("PARTIAL", None)
+
+    def test_a_column_of_the_same_box_type_does_not_conflict(self, make_project) -> None:
+        root = _with_column(_with_task(make_project(), "detect"), "metrics/mAP50-95(M)")
+        assert _accuracy(root)["box_map50_95"]["provenance"]["conditions"]["box_type"] == "axis_aligned"
+
+    @pytest.mark.parametrize("order", [1, -1])
+    def test_the_order_of_the_baselines_does_not_change_the_comparison(self, make_project, order: int) -> None:
+        baselines = [_baseline(), _baseline(box_type="oriented")][::order]
+        metric = _accuracy(_with_task(make_project(), "obb"), baselines=baselines)["box_map50_95"]
+        assert metric["comparability"] == "SAME_CONDITIONS"
+        assert metric["baseline"]["evaluation"]["box_type"] == "oriented"
+
+    def test_two_baselines_that_both_match_give_no_gap(self, make_project) -> None:
+        metric = _accuracy(make_project(), baselines=[_baseline(), _baseline()])["box_map50_95"]
+        assert (metric["comparability"], metric["gap_pp"]) == ("PARTIAL", None)
+        assert "2 baselines match every condition" in metric["reason"]
 
 
 class TestConvergence:

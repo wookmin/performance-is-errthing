@@ -17,7 +17,6 @@ import itertools
 import math
 import random
 import statistics
-import struct
 from collections.abc import Callable
 from fractions import Fraction
 from typing import Any, NamedTuple
@@ -52,38 +51,26 @@ def _half_unit(value: float) -> Fraction:
     return Fraction(1, 2) * Fraction(10) ** exponent if isinstance(exponent, int) else Fraction(0)
 
 
-def _is_float32(value: float) -> bool:
-    """Whether a value may be a float32 widened to a float: one that survives narrowing. Whole numbers count, since a
-    float32 sum of errors can end in one (25,000,016 for 25,000,019); a short decimal such as 3.25 is affected too,
-    but its last digit is coarser."""
-    try:
-        narrowed = struct.unpack("f", struct.pack("f", value))[0]
-    except OverflowError:
-        return False
-    return bool(narrowed == value)
-
-
-def _float_error(value: float) -> Fraction:
-    """The floating-point error of the arithmetic that produced a value: 10⁻⁹ of it, 10⁻⁵ for a float32 value."""
-    relative = FLOAT32_RELATIVE if _is_float32(value) else FLOAT64_RELATIVE
+def _float_error(value: float, relative: Fraction) -> Fraction:
+    """The floating-point error of the arithmetic that produced a value, as a share of it."""
     return relative * abs(exact_decimal(value))
 
 
-def _width(value: float) -> Fraction:
+def _width(value: float, relative: Fraction) -> Fraction:
     """How far a nonzero recorded value may be from the quantity it reports: half a unit in its last significant
     digit or its floating-point error, whichever is larger."""
-    return max(_half_unit(value), _float_error(value))
+    return max(_half_unit(value), _float_error(value, relative))
 
 
-def _bounds(values: dict[str, float], factor: Fraction) -> dict[str, Bound]:
+def _bounds(values: dict[str, float], factor: Fraction, relative: Fraction = FLOAT32_RELATIVE) -> dict[str, Bound]:
     """Each value's range, times factor. A zero carries no digits, so it is taken as rounded like the coarsest nonzero
     value of its group; with none, it has no upper bound (None)."""
-    widths = [_width(v) for v in values.values() if v]
+    widths = [_width(v, relative) for v in values.values() if v]
     zero = max(widths) * factor if widths else None
     found: dict[str, Bound] = {}
     for name, value in values.items():
         if value:
-            exact, width = exact_decimal(value), _width(value)
+            exact, width = exact_decimal(value), _width(value, relative)
             found[name] = (max(exact - width, Fraction(0)) * factor, (exact + width) * factor)
         else:
             found[name] = (Fraction(0), zero)
@@ -505,12 +492,16 @@ def halving_count(region_: Region) -> Count:
     return Count(easiest, None, False)
 
 
-def _samples(region_: Region) -> tuple[list[tuple[Fraction, Fraction]], list[tuple[Fraction, Fraction]]]:
-    """Totals on the region's lower and upper edges, exactly, for showing ranges."""
+Sample = tuple[Fraction, Fraction, int]
+
+
+def _samples(region_: Region) -> tuple[list[Sample], list[Sample]]:
+    """Totals on the region's lower and upper edges, exactly, for showing ranges, each with the number of the piece it
+    lies on (a corner point has its own)."""
     listed_s, listed_q = sum(region_.listed, Fraction(0)), sum((e * e for e in region_.listed), Fraction(0))
     if region_.point is not None:
         s, q = region_.point
-        point = [(listed_s + s, listed_q + q)]
+        point = [(listed_s + s, listed_q + q, 0)]
         return point, point
     lower, lower_points, upper, upper_points = _edges(region_)
     if upper is None:
@@ -518,22 +509,37 @@ def _samples(region_: Region) -> tuple[list[tuple[Fraction, Fraction]], list[tup
         upper = [(p, *clipped) for p in sampled if (clipped := _clip(p, region_))]
 
     def along(pieces: list[tuple[Piece, Interval, Interval]], points: list[tuple[Fraction, Fraction]]
-              ) -> list[tuple[Fraction, Fraction]]:
-        found = [(listed_s + s, listed_q + q) for s, q in points]
-        for piece, outer, inner in pieces:
+              ) -> list[Sample]:
+        found = [(listed_s + s, listed_q + q, -1 - index) for index, (s, q) in enumerate(points)]
+        for number, (piece, outer, inner) in enumerate(pieces):
             low, high = (inner if inner[0] <= inner[1] else outer)
             for i in range(SAMPLES_PER_PIECE):
                 t = low + (high - low) * Fraction(i, SAMPLES_PER_PIECE - 1)
-                found.append((listed_s + piece.s0 + piece.c * t, listed_q + piece.q0 + piece.c * t * t))
+                found.append((listed_s + piece.s0 + piece.c * t, listed_q + piece.q0 + piece.c * t * t, number))
         return found
     return along(lower, lower_points), along(upper, upper_points)
 
 
+def _envelope(points: list[Sample], quantity: Callable[[Fraction, Fraction], float | Fraction], lowest: bool) -> float:
+    """The lowest (or highest) a quantity that falls as S rises and rises as Q rises can be along an edge through the
+    points. S and Q both rise along an edge, so between two neighbouring points the edge stays inside their box, and
+    its far corner bounds the quantity there. Every quantity shown is convex along a piece, so its highest on a piece
+    is at an end; its lowest may be between samples, and either may be on pieces left out between those sampled."""
+    ordered = sorted(set(points))
+    values = [quantity(s, q) for s, q, _ in ordered]
+    if lowest:
+        values += [quantity(max(a[0], b[0]), min(a[1], b[1])) for a, b in itertools.pairwise(ordered)]
+        return float(min(values))
+    values += [quantity(min(a[0], b[0]), max(a[1], b[1])) for a, b in itertools.pairwise(ordered) if a[2] != b[2]]
+    return float(max(values))
+
+
 def spread(region_: Region, quantity: Callable[[Fraction, Fraction], float | Fraction]) -> tuple[float, float]:
-    """The lowest and highest of a quantity that falls as S rises and rises as Q rises, over the region. Totals are
-    exact, so a quantity that subtracts them before converting to a float loses no precision."""
+    """Bounds on a quantity that falls as S rises and rises as Q rises, over the region: every value the region allows
+    lies within them. Totals are exact, so a quantity that subtracts them before converting to a float loses no
+    precision."""
     lower, upper = _samples(region_)
-    return float(min(quantity(s, q) for s, q in lower)), float(max(quantity(s, q) for s, q in upper))
+    return _envelope(lower, quantity, True), _envelope(upper, quantity, False)
 
 
 def gap_at(count: int, listed: list[Fraction], k: int) -> Callable[[Fraction, Fraction], float]:
@@ -605,7 +611,7 @@ def _shift(item: dict[str, Any], rmse: float, mae: float) -> int:
     return decimal.Decimal(f"{largest:.12g}").adjusted() if largest else 0
 
 
-def _gather(item: dict[str, Any], rmse: float, mae: float) -> Evidence | None:
+def _gather(item: dict[str, Any], rmse: float, mae: float, relative: Fraction) -> Evidence | None:
     """The evidence with every range resolved, or None when the sources do not agree. The totals are what every
     source allows: the RMSE and MAE, the sums when given, and the listed errors when they are all of them. A range left
     open by a zero is closed by what the others allow: every error is at most max, and max at most S."""
@@ -613,8 +619,8 @@ def _gather(item: dict[str, Any], rmse: float, mae: float) -> Evidence | None:
     shift = _shift(item, rmse, mae)
     factor = Fraction(10) ** -shift
     listed = sorted((exact_decimal(e["abs_error"]) * factor for e in item.get("largest", [])), reverse=True)
-    quantiles = _bounds(item["quantiles"], factor)
-    metrics = _bounds({"rmse": rmse, "mae": mae}, factor)
+    quantiles = _bounds(item["quantiles"], factor, relative)
+    metrics = _bounds({"rmse": rmse, "mae": mae}, factor, relative)
     (mae_lo, mae_hi), (rmse_lo, rmse_hi) = metrics["mae"], metrics["rmse"]
     s_sources: list[Bound] = [(count * mae_lo, None if mae_hi is None else count * mae_hi)]
     q_sources: list[Bound] = [(count * rmse_lo ** 2, None if rmse_hi is None else count * rmse_hi ** 2)]
@@ -623,7 +629,7 @@ def _gather(item: dict[str, Any], rmse: float, mae: float) -> Evidence | None:
         for sources, name, power in ((s_sources, "sum_abs_error", 1), (q_sources, "sum_squared_error", 2)):
             value = item[name]
             exact = exact_decimal(value)
-            width = _float_error(value)
+            width = _float_error(value, relative)
             sources.append((max(exact - width, Fraction(0)) * factor ** power, (exact + width) * factor ** power))
     point = len(listed) == count
     if point:
@@ -662,16 +668,24 @@ def _unbounded(item: dict[str, Any], rmse: float, mae: float) -> bool:
     return not (rmse or mae or any(item["quantiles"].values()) or "sum_abs_error" in item or item.get("largest"))
 
 
-def check(item: dict[str, Any], rmse: float, mae: float) -> Checked:
+def _checked(item: dict[str, Any], rmse: float, mae: float, relative: Fraction) -> Checked:
     count = int(item["count"])
     largest = sorted(item.get("largest", []), key=lambda e: -e["abs_error"])
     if _unbounded(item, rmse, mae):
         return Checked(count, largest, None, None, "unbounded")
-    found = _gather(item, rmse, mae)
+    found = _gather(item, rmse, mae, relative)
     if found is None or region(count, [], found.low, found.high, found.totals, found.point) is None:
         return Checked(count, largest, found, None, "mismatch")
     fitting = region(count, found.listed, found.low, found.high, found.totals, found.point)
     return Checked(count, largest, found, fitting, None if fitting else "listed")
+
+
+def check(item: dict[str, Any], rmse: float, mae: float) -> Checked:
+    """The evidence read with float64 error (10⁻⁹ of each value), or, only when it cannot all hold at that precision,
+    with float32 error (10⁻⁵). Which applies follows from the evidence as a whole, never from whether one number
+    happens to fit a float32, so a change of units by a power of ten does not change it."""
+    first = _checked(item, rmse, mae, FLOAT64_RELATIVE)
+    return first if first.problem in (None, "unbounded") else _checked(item, rmse, mae, FLOAT32_RELATIVE)
 
 
 def _real(value: float, power: int) -> float:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -209,6 +210,30 @@ class TestChecks:
         check = _checks(report)["class_absent"]
         assert check["severity"] == "WARNING" and check["examples"] == ["cup: val"]
         assert _observation(report, "class_absent")["severity"] == "WARNING"
+
+    def test_a_class_absent_from_two_splits_is_one_class(self, tmp_path: Path) -> None:
+        splits = _default()
+        splits["val"]["annotations"] = [a for a in splits["val"]["annotations"] if a["category_id"] != 2]
+        splits["test"] = deepcopy(splits["val"])
+        report = _report(_project(tmp_path, splits))
+        check = _checks(report)["class_absent"]
+        assert (check["count"], check["examples"]) == (1, ["cup: val, test"])
+        assert _observation(report, "class_absent")["fact"].startswith("1 class(es)")
+
+    def test_ids_that_share_a_name_are_different_classes(self, tmp_path: Path) -> None:
+        hashes = []
+        for category in (1, 2):
+            splits = _default()
+            for split in splits.values():
+                split["categories"] = [{"id": 1, "name": "dog"}, {"id": 2, "name": "dog"}]
+            splits["val"]["annotations"] = splits["val"]["annotations"][:1]
+            splits["val"]["annotations"][0]["category_id"] = category
+            (tmp_path / str(category)).mkdir()
+            profile = _report(_project(tmp_path / str(category), splits))["data_profile"]
+            assert set(profile["class_counts"]) == {"dog (id 1)", "dog (id 2)"}
+            assert _checks({"data_profile": profile})["class_absent"]["examples"] == [f"dog (id {3 - category}): val"]
+            hashes.append(profile["val_split_hash"])
+        assert hashes[0] != hashes[1]
 
     def test_identical_images_across_splits(self, tmp_path: Path) -> None:
         root = _project(tmp_path)

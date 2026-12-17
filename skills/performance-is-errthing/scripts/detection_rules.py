@@ -194,7 +194,7 @@ COCO_OBSERVATIONS = {
     "box_out_of_bounds": ("{count} annotation(s) have a box that extends more than one pixel outside its image.",
                           ["the image width or height in the file is wrong", "boxes were not clipped to the image"],
                           "check the listed images' sizes and clip or fix the boxes"),
-    "class_absent": ("{count} class(es) have training instances but none in an evaluation split.",
+    "class_absent": ("{count} class(es) have training instances but none in one or more evaluation splits.",
                      ["the split was not stratified by class", "rare classes fell entirely into train"],
                      "add evaluation instances of these classes, or report their accuracy as not evaluated"),
 }

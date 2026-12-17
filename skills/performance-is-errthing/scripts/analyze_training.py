@@ -29,7 +29,17 @@ Row = dict[str, float | None]
 
 
 def read_results_csv(path: Path) -> list[Row]:
-    """Parse an Ultralytics results.csv. Raises ValueError if the file is empty or non-numeric."""
+    """Parse an Ultralytics results.csv. Raises ValueError if the file cannot be read, is not CSV, or is empty or
+    non-numeric."""
+    try:
+        return _read_rows(path)
+    except OSError as error:
+        raise ValueError(f"{path.name} could not be read") from error
+    except csv.Error as error:
+        raise ValueError(f"{path.name} is not a readable CSV file") from error
+
+
+def _read_rows(path: Path) -> list[Row]:
     with path.open(newline="", encoding="utf-8-sig", errors="replace") as handle:
         reader = csv.reader(handle)
         header = next(reader, None)
@@ -92,6 +102,15 @@ def resolved_task(run: TrainingRun | None, rows: list[Row]) -> tuple[str | None,
     return (found[0], "results.csv") if len(found) == 1 else (None, None)
 
 
+def _box_type(run: TrainingRun, rows: list[Row]) -> str | None:
+    """The run's box type, or None when its task is unknown or its results.csv logs a column of a task with the other
+    box type: such conflicting evidence leaves the box type unknown."""
+    task = resolved_task(run, rows)[0]
+    logged = [name for name, column in TASK_COLUMNS.items() if rows and column in rows[0]]
+    found = {BOX_TYPES.get(name) for name in [task, *logged] if name}
+    return found.pop() if len(found) == 1 else None
+
+
 def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], epoch: int,
                          split_hash: str | None) -> dict[str, Any]:
     args = run.args
@@ -106,7 +125,7 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], e
     conditions: dict[str, Any] = {"epoch": epoch}
     if isinstance(args.get("imgsz"), int):
         conditions["imgsz"] = args["imgsz"]
-    box_type = BOX_TYPES.get(resolved_task(run, rows)[0] or "")
+    box_type = _box_type(run, rows)
     if box_type:
         conditions["box_type"] = box_type
     return {
@@ -140,7 +159,8 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any]) -> tuple[str,
 
     box_type, baseline_box = provenance["conditions"].get("box_type"), evaluation.get("box_type", "axis_aligned")
     if box_type is None:
-        partial.append("the run's box type is unknown: args.yaml names no task")
+        partial.append("the run's box type is unknown: args.yaml names no task, or results.csv logs a column of a "
+                       "task with the other box type")
     elif box_type != baseline_box:
         unstated = "" if "box_type" in evaluation else ", as a baseline without box_type is taken"
         mismatched.append(f"box type differs ({box_type} vs {baseline_box}{unstated})")
@@ -183,11 +203,21 @@ def recorded_split_hash(scan: ProjectScan) -> str | None:
     return record["split_hash"] if record else None
 
 
+COMPARABILITY_ORDER = ("SAME_CONDITIONS", "PARTIAL", "NOT_COMPARABLE")
+
+
 def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]]) -> dict[str, Any]:
-    baseline = next((b for b in baselines if b["metric_id"] == result["metric_id"]), None)
-    if baseline is None:
+    """The comparison with the baseline whose conditions come closest, so the order of the baselines does not change
+    it. When more than one matches every condition, none is chosen: the gap would depend on which."""
+    compared = [(b, *_compare(result["provenance"], b)) for b in baselines if b["metric_id"] == result["metric_id"]]
+    if not compared:
         return result
-    comparability, issues = _compare(result["provenance"], baseline)
+    compared.sort(key=lambda item: COMPARABILITY_ORDER.index(item[1]))
+    baseline, comparability, issues = compared[0]
+    matching = sum(item[1] == "SAME_CONDITIONS" for item in compared)
+    if matching > 1:
+        comparability = "PARTIAL"
+        issues = [f"{matching} baselines match every condition; keep one per metric and conditions"]
     gap = round(100 * (result["value"] - baseline["value"]), 4) if comparability == "SAME_CONDITIONS" else None
     return {
         **result,

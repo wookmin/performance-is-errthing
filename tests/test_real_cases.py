@@ -44,7 +44,7 @@ from real_cases import (
 from regression_evidence import error_cause as _error_cause
 from regression_evidence import normal_p as _normal_p
 from run_inspection import inspect_project
-from scaling_fit import ScalingRun, ScalingUnavailable, _base_details, _estimate, peaked_early
+from scaling_fit import ScalingRun, ScalingUnavailable, _base_details, _estimate, _holdout, peaked_early
 
 NOW = datetime(2026, 12, 8, tzinfo=timezone.utc)
 TOLERANCE = 0.005
@@ -531,9 +531,9 @@ VOC_SCALE_IMAGES = {20: 1002, 40: 2004, 60: 3007, 80: 4009, 100: 5011}
 KITTI_SCALE_IMAGES = {20: 1197, 40: 2394, 60: 3591, 80: 4788, 100: 5985}
 
 
-def _scaling(folder: str, seeds: tuple[int, ...], scales: dict[int, int] = VOC_SCALE_IMAGES) -> dict:
-    """The saturation estimate on the scaling runs in `folder`, with each run's best epoch as analyze_scaling reads
-    it and the image counts of the nested subsets (PRD §12.2)."""
+def _scaling_runs(folder: str, seeds: tuple[int, ...], scales: dict[int, int]) -> list[ScalingRun]:
+    """The scaling runs in `folder`, with each run's best epoch as analyze_scaling reads it and the image counts of the
+    nested subsets (PRD §12.2)."""
     runs = []
     for seed in seeds:
         for scale, images in scales.items():
@@ -546,6 +546,12 @@ def _scaling(folder: str, seeds: tuple[int, ...], scales: dict[int, int] = VOC_S
                                    evaluator=("ultralytics", "8.4.226"), missing=(), conditions={},
                                    converged=is_converged(rows, "box_map50_95"),
                                    early_peak=peaked_early(best + 1, len(rows), CONVERGENCE_DEFAULTS["window"])))
+    return runs
+
+
+def _scaling(folder: str, seeds: tuple[int, ...], scales: dict[int, int] = VOC_SCALE_IMAGES) -> dict:
+    """The saturation estimate on the scaling runs in `folder`."""
+    runs = _scaling_runs(folder, seeds, scales)
     config = {**SCALING_DEFAULTS, "metric_id": "box_map50_95", "source": "scaling_runs.yaml"}
     try:
         return _estimate(config, runs).details
@@ -584,6 +590,12 @@ class TestSaturationOnASecondDataset:
             details = _scaling("kitti", seeds, KITTI_SCALE_IMAGES)
             assert (details["reason_code"], details["holdout"], details["early_peak_runs"]) == ("unstable_fit", None, [])
             assert len(details["unconverged_runs"]) == 5 * len(seeds)
+
+    def test_the_fit_without_the_largest_scale_fails_too(self) -> None:
+        """The report stops at the full fit, so the holdout's own fit is checked directly."""
+        for seeds in ((0, 1), (0,), (1,)):
+            runs = _scaling_runs("kitti", seeds, KITTI_SCALE_IMAGES)
+            assert _holdout(runs, SCALING_DEFAULTS["min_sizes"]) == (None, "the fit without the largest data scale failed")
 
     def test_the_gain_per_doubling_does_not_shrink(self) -> None:
         points = _scaling("kitti", (0, 1), KITTI_SCALE_IMAGES)["points"]

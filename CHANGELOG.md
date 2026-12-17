@@ -34,6 +34,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A regression record's floating-point error no longer depends on whether one number fits a float32: the evidence is read at 10⁻⁹ and only when it cannot all hold there at 10⁻⁵, so changing units by a power of ten no longer changes `metric_relation` (16 errors of 22 and 12 gave a cause in one unit and none in another). When the error sums leave RMSE − MAE on both sides of `relation_gap`, the rule is `not_applied` instead of falling back to the coarser recorded values.
+- The deployment rankings compare only setups of one box type: the measured ranking needs every accuracy record to declare the same `box_type` or none to, and the saturation-point ranking needs the same box type in every setup's scaling runs.
+- A run whose args.yaml task and results.csv columns point to different box types (detect with `val/angle_loss`) has an unknown box type, so its accuracy comparison is `PARTIAL`. With several baselines for a metric, the closest one is used whatever their order, and two that both match every condition give `PARTIAL`.
+- Regression ranges (the variance, RMSE − MAE with and without the largest errors, the share of the squared error) hold every value the evidence allows: with 2,000 samples the variance range had left out the true value.
+- `validation_split_changed` is raised only when the run trained on the profiled dataset.
+- A results.csv that cannot be read, or holds a field over Python's CSV limit, gives `UNKNOWN` with that reason instead of stopping the report.
+- COCO category ids that share a name are counted and hashed as separate classes (`name (id N)`), and `class_absent` counts each class once with the splits that lack it.
 - A record with a whole number written as a JSON integer (such as `"max": 12`) stopped the regression evidence on Python 3.10 and 3.11, which have no `int.is_integer`.
 - Sums computed in float32 that end in a whole number (25,000,016 for 25,000,019) were read with float64 precision and called `inconsistent_evidence`; any value that survives narrowing to float32 now carries float32 error. The property tests now accumulate the sums in float32.
 - The gaps shown after removing the largest errors were computed in floats after the sums, so [10⁸, 1×19] showed 0.0256 where the gap left is 0 and [10⁸, 1, 0×18] showed 0 where it is 0.177. They are now taken from exact totals.

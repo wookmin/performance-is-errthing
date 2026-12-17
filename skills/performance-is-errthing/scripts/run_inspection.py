@@ -107,7 +107,7 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
         required_inputs=({**REQUIRED_INPUTS, **{key: [inputs[0]] for key in BOX_METRICS}} if inputs
                          else REQUIRED_INPUTS),
         run_observations=scaling_observations(yolo.scaling.details),
-        profile_of_run=coco is None,
+        profile_of_run=coco is None and yolo.data_linked,
     )
 
 
