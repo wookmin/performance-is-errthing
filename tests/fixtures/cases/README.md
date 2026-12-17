@@ -32,6 +32,10 @@ The `results.csv` of the ten runs measured for PRD §12.2: PASCAL VOC2007 trainv
 
 `p{20,40,60,80,100}_s{0,1}.csv`: `results.csv` of yolo11n pretrained on nested subsets of the Ultralytics KITTI train split (`kitti.zip`, Ultralytics assets v0.0.0): 20 / 40 / 60 / 80 / 100% of 5,985 images shuffled with seed 0 (1,197 to 5,985), validated on all 1,496 val images, imgsz 640, batch 16, 30 epochs, seeds 0 and 1. Made on 2026-12-17 with Ultralytics 8.4.226 on Linux with an NVIDIA RTX 5060 Ti, for `docs/validation/real-cases.md` section 12. Only the logs are kept; no images.
 
+## Run-to-run noise (`noise/`)
+
+`voc_p20_s{2..9}.csv` and `kitti_p20_s{2..9}.csv`: `results.csv` of the VOC 1,002-image scaling setup (`voc/p20_*`, Apple M3, MPS) and the KITTI 1,197-image one (`kitti/p20_*`, NVIDIA RTX 5060 Ti, CUDA) repeated with seeds 2 to 9, all other arguments unchanged. `voc_p20_s0_r{1,2}.csv` and `kitti_p20_s0_r{1,2}.csv` repeat seed 0. Made on 2026-12-18 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 13.
+
 ## Runs that end below their best (`diag/`)
 
 Local runs made on 2026-12-09 with Ultralytics 8.4.226 on an Apple M3 (MPS), for `docs/validation/real-cases.md` section 4. Only logs and evaluation records are kept; no images or checkpoints.

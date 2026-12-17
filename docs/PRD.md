@@ -999,6 +999,7 @@ coco:
 | 누수·비교 | VOC 부분집합에 val 중복 5장 주입 | `exact_duplicate` 5건, 제거 후 0건과 `validation_split_changed`, 평가기 버전이 다른 기준값은 `PARTIAL` |
 | 포화 | VOC 10회 | 홀드아웃 오차 +0.35pp, 90% 구간 포함 ([12.2](#122-v02)와 같음) |
 | 포화, yolo11s | VOC 10회 | 추정 없음(`unstable_fit`): 가장 작은 규모의 최고값이 epoch 1에 있다. 사전학습 시작점에 가까운 값일 가능성이 크다(real-cases.md 8절) |
+| run 간 노이즈 | VOC와 KITTI 설정마다 seed 10개 | best mAP50-95 표준편차 0.73pp(VOC, 1,002장)와 0.36pp(KITTI). 같은 seed를 반복하면 같은 run이 나온다. seed 간 차이는 `SAME_CONDITIONS`로 보고된다(real-cases.md 13절) |
 | 포화, KITTI | yolo11n 10회(1,197–5,985장) | 추정 없음(`unstable_fit`): 데이터가 두 배가 될 때마다 앞 구간만큼 올라 상한이 있는 곡선이 맞지 않는다. 학습 전에 기대를 고정했다(real-cases.md 12절) |
 
 결과에 따라 다음을 바꿨다. 포화 추정의 미수렴 실행은 최고 epoch가 마지막 epoch일 때뿐 아니라 [6.6](#66-학습-수렴-판정)의 판정이 미충족일 때도 표시한다(VOC에서 6회 → 10회). `performance_degradation`의 첫 번째 가능한 원인은 이후 평가에서 회복될 수 있는 일시적 하락이다. 최고 epoch보다 수렴 `delta` 넘게 낮게 끝난 Ultralytics 실행은 `below_best_epoch` 경고와 학습 막대의 마지막 값으로 표시한다. 전에는 최고 epoch 값만 보여 하락이 드러나지 않았다. `train_val_gap`은 같은 모델 버전·체크포인트의 val 기록과만 짝짓는다. 전에는 모든 val 기록과 짝지어, 기록 74개에서 `not_applied` 1,381건이 나왔다.

@@ -5,6 +5,7 @@ implementation of the rules, and the documented results of checking each verdict
 from __future__ import annotations
 
 import csv
+import itertools
 import json
 import math
 import shutil
@@ -603,6 +604,36 @@ class TestSaturationOnASecondDataset:
         assert [round(mean[i] * 100, 2) for i in KITTI_SCALE_IMAGES.values()] == [40.6, 47.34, 51.59, 55.12, 57.63]
         assert round((mean[2394] - mean[1197]) * 100, 2) == 6.74
         assert round((mean[4788] - mean[2394]) * 100, 2) == 7.77
+
+
+def _best_pp(path: Path) -> float:
+    return max(r["metrics/mAP50-95(B)"] for r in read_results_csv(path)) * 100
+
+
+def _seed_bests(dataset: str) -> list[float]:
+    return [_best_pp(CASES / dataset / f"p20_s{s}.csv") for s in (0, 1)] + [
+        _best_pp(CASES / "noise" / f"{dataset}_p20_s{s}.csv") for s in range(2, 10)]
+
+
+class TestRunToRunNoise:
+    """Ten seeds and three runs of one seed of one setup, on VOC (MPS) and KITTI (CUDA), with expectations fixed
+    before training (docs/validation/real-cases.md, section 13)."""
+
+    @pytest.mark.parametrize(("dataset", "sd", "spread", "over_half"), [("voc", 0.732, 2.607, 28),
+                                                                         ("kitti", 0.356, 1.102, 19)])
+    def test_the_spread_over_ten_seeds(self, dataset: str, sd: float, spread: float, over_half: int) -> None:
+        bests = _seed_bests(dataset)
+        assert round(statistics.stdev(bests), 3) == sd
+        assert round(max(bests) - min(bests), 3) == spread
+        assert sum(abs(a - b) > 0.5 for a, b in itertools.combinations(bests, 2)) == over_half
+
+    @pytest.mark.parametrize("dataset", ["voc", "kitti"])
+    def test_one_seed_repeats_exactly(self, dataset: str) -> None:
+        def without_time(path: Path) -> list[list[str]]:
+            return [[cell.strip() for i, cell in enumerate(row) if i != 1] for row in csv.reader(path.open())]
+        first = without_time(CASES / dataset / "p20_s0.csv")
+        for repeat in (1, 2):
+            assert without_time(CASES / "noise" / f"{dataset}_p20_s0_r{repeat}.csv") == first
 
 
 class TestOverfittingAfterAMidTrainingPeak:
