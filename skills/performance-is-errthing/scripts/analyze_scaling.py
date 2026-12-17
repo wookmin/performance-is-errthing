@@ -25,7 +25,7 @@ from scaling_fit import (
     canonical,
     peaked_early,
 )
-from scan_project import starts_from_weights
+from scan_project import starts_from_weights, task_of_args, task_refusal
 
 SCALING_FILE = "scaling_runs.yaml"
 DEFAULTS = {"epsilon": 0.01, "min_sizes": 4, "max_extrapolation": 4, "decline_tolerance": 0.005}
@@ -89,6 +89,8 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
         raise ScalingUnavailable("unreadable_run", f"{results}: {range_error}")
     if not isinstance(args, dict) or not args.get("data"):
         raise ScalingUnavailable("unreadable_run", f"args.yaml for {results} has no data entry")
+    if refusal := task_refusal(task_of_args(args)):
+        raise ScalingUnavailable("unreadable_run", f"{results}: {refusal}, so it has no box metrics for a saturation curve")
     scored = [(value, index) for index, row in enumerate(rows) if (value := row.get(column)) is not None]
     if not scored:
         raise ScalingUnavailable("unreadable_run", f"{results} has no {column} values")

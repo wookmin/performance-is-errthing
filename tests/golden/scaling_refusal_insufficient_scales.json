@@ -128,7 +128,8 @@
     "name": "ultralytics",
     "selected_by": "newest_modified",
     "source": "runs/n120_o0_s0/results.csv",
-    "task": "detect"
+    "task": "detect",
+    "task_source": "args.yaml"
   },
   "generated_at": "2026-12-01T07:00:00Z",
   "leakage_findings": [],
@@ -151,6 +152,7 @@
       "metric_id": "box_map50_95",
       "provenance": {
         "conditions": {
+          "box_type": "axis_aligned",
           "epoch": 2,
           "imgsz": 320
         },
@@ -193,6 +195,7 @@
       "metric_id": "box_map50",
       "provenance": {
         "conditions": {
+          "box_type": "axis_aligned",
           "epoch": 2,
           "imgsz": 320
         },

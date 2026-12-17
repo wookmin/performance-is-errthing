@@ -22,7 +22,7 @@ devices:
     runtime: HailoRT
 
 # Accuracy baselines. A gap is computed only if the evaluator version, imgsz,
-# and evaluation split hash all match the project's.
+# evaluation split hash, and box type all match the project's.
 baselines:
   - metric_id: box_map50_95
     value: 0.852            # [0, 1], not percent
@@ -31,6 +31,7 @@ baselines:
       evaluator: { package: ultralytics, version: 8.3.40 }   # exact version; ranges are rejected
       imgsz: 640
       split_hash: "sha256:…" # data_profile.val_split_hash from the report of the baseline's evaluation set
+      box_type: axis_aligned # or oriented for an obb baseline; absent means axis_aligned
 
 # Validation split hash recorded right after each training run. A hash computed later cannot prove
 # which files the run was evaluated on, so without this record accuracy comparisons stay PARTIAL.

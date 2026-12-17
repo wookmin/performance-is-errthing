@@ -278,6 +278,13 @@
             },
             "dataset": {
               "type": "string"
+            },
+            "box_type": {
+              "enum": [
+                "axis_aligned",
+                "oriented"
+              ],
+              "description": "Whether the baseline scored axis-aligned boxes (detect, segment, pose) or oriented boxes (obb). Absent means axis_aligned. A run of the other kind is NOT_COMPARABLE."
             }
           }
         }

@@ -33,7 +33,7 @@ from metric_definitions import REPORT_DEFINITIONS, metric_config
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
 from saturation import saturation_progress
 from scan_project import load_config, task_inputs
-from ultralytics_adapter import SATURATION_INPUTS, framework_task, inspect_ultralytics, read_scaling_runs
+from ultralytics_adapter import SATURATION_INPUTS, inspect_ultralytics, read_scaling_runs
 
 LOG_DATA_PROFILE_INPUTS = [COCO_INPUT]
 BOX_METRICS = ("box_map50_95", "box_map50", "training_convergence")
@@ -90,7 +90,7 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
     inputs = task_inputs(yolo.task)
     return AdapterOutput(
         root=yolo.root,
-        framework={**_framework(selection, yolo.runs["selected"]), **framework_task(yolo.task)},
+        framework={**_framework(selection, yolo.runs["selected"]), **yolo.framework},
         config=yolo.config,
         leading_metrics=[*yolo.training_metrics, yolo.scaling.metric],
         trailing_metrics=yolo.project_metrics,

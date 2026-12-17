@@ -331,6 +331,15 @@ class TestRefusals:
         project.add_run(200, include_metric=False)
         self._assert_unknown(project.analyze(), "unreadable_run", "mAP50-95")
 
+    @pytest.mark.parametrize("task", ["depth", "classify", "<b>other</b>"])
+    def test_runs_of_a_task_without_box_metrics_are_refused(self, scaling_project, task: str) -> None:
+        project = scaling_project()
+        for size in SIZES:
+            project.add_run(size, args={"task": task})
+        result = project.analyze()
+        self._assert_unknown(result, "unreadable_run", "no box metrics")
+        assert "other" not in result.metric["reason"]
+
     def test_data_yaml_outside_project(self, scaling_project) -> None:
         project = _full(scaling_project(), SIZES[:4])
         project.add_run(200, args={"data": "/etc/data.yaml"})

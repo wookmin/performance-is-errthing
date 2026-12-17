@@ -95,10 +95,14 @@
           "enum": ["detect", "segment", "pose", "obb", "classify", "semantic", "depth"],
           "description": "The task named in the Ultralytics run's args.yaml. Absent when it names none or one Ultralytics does not define. Box metrics are read for detect, segment, pose, and obb runs."
         },
+        "task_source": {
+          "enum": ["args.yaml", "results.csv"],
+          "description": "Where the task was read: the run's args.yaml, or, when it names none, the results.csv column that only that task logs (metrics/mAP50-95(M) for segment, metrics/mAP50-95(P) for pose, val/angle_loss for obb)."
+        },
         "task_note": {
           "type": "string",
           "minLength": 1,
-          "description": "For a segment, pose, or obb run: which of the run's metrics the box metrics are, and which are not read."
+          "description": "For a segment, pose, or obb run: which of the run's metrics the box metrics are, and which are not read. For a run whose task is not known: that box metrics are read and its box type is unknown."
         }
       }
     },
@@ -743,7 +747,8 @@
       "properties": {
         "evaluator": { "$ref": "#/$defs/resolved_evaluator" },
         "split_hash": { "$ref": "#/$defs/sha256" },
-        "imgsz": { "type": "integer", "minimum": 1 }
+        "imgsz": { "type": "integer", "minimum": 1 },
+        "box_type": { "enum": ["axis_aligned", "oriented"], "description": "As declared in the baseline; absent means axis_aligned." }
       }
     },
     "throughput_conditions": {
@@ -1297,6 +1302,11 @@
         "count": { "type": "integer", "minimum": 0 },
         "examples": { "type": "array", "maxItems": 10, "items": { "type": "string" } },
         "splits": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+        "split_sets": {
+          "type": "array",
+          "description": "Each distinct set of splits that share an image or a session; a leak is tied only to the splits it joins.",
+          "items": { "type": "array", "minItems": 2, "uniqueItems": true, "items": { "type": "string" } }
+        },
         "run_dataset": { "type": "boolean" }
       }
     }

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 import yaml
 from analyze_dataset import analyze_dataset
 
@@ -75,6 +76,14 @@ class TestSegmentAndObbLabels:
         }, data_yaml_text=_pose_yaml(1))
         split = analyze_dataset(root, root / "data.yaml").profile["splits"]["train"]
         assert split["malformed_labels"] == 3
+
+    @pytest.mark.parametrize(("label", "keypoints"), [("0 0.1 0.2 nan 0.4 0.8 0.6", False),
+                                                     ("0 0.5 0.5 0.2 0.2 0.5 inf 2", True),
+                                                     ("0 0.5 inf 0.2 0.2 0.5 0.5 2", True),
+                                                     ("0 0.5 0.5 nan 0.2", False)])
+    def test_values_that_are_not_finite_are_malformed(self, make_project, label: str, keypoints: bool) -> None:
+        root = make_project(train_images={"a.jpg": label}, data_yaml_text=_pose_yaml(1) if keypoints else None)
+        assert analyze_dataset(root, root / "data.yaml").profile["splits"]["train"]["malformed_labels"] == 1
 
     def test_an_unusable_keypoint_shape_is_refused(self, make_project) -> None:
         text = _pose_yaml(1).replace("- 3", "- 5")

@@ -5,8 +5,10 @@ Every path is resolved and must stay inside the project root; anything outside i
 
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -148,7 +150,7 @@ def _parse_label_line(line: str, class_count: int, keypoints: tuple[int, int] | 
         values = [float(v) for v in fields[1:]]
     except ValueError:
         return None
-    if not class_value.is_integer() or not 0 <= class_value < class_count:
+    if not all(map(math.isfinite, values)) or not class_value.is_integer() or not 0 <= class_value < class_count:
         return None
     checked = _checked_values(values, len(fields), keypoints)
     if checked is None or any(not 0.0 <= c <= 1.0 for c in checked):
@@ -200,6 +202,11 @@ def _hash(path: Path, cache: dict[Path, str]) -> str:
     return cache[path]
 
 
+def _split_sets(groups: Iterable[set[str]]) -> list[list[str]]:
+    """The distinct sets of splits that share an image or a session, so a leak is tied only to the splits it joins."""
+    return [list(names) for names in sorted({tuple(sorted(group)) for group in groups})]
+
+
 def duplicate_finding(splits: list[Split], cache: dict[Path, str]) -> dict[str, Any] | None:
     by_size: dict[int, list[tuple[Split, Path]]] = defaultdict(list)
     for split in splits:
@@ -215,7 +222,8 @@ def duplicate_finding(splits: list[Split], cache: dict[Path, str]) -> dict[str, 
         return None
     examples = sorted(" = ".join(sorted(_display(s, image) for s, image in group)) for group in groups)
     return {"check": "exact_duplicate", "severity": "ERROR", "count": len(groups), "examples": examples[:MAX_EXAMPLES],
-            "splits": sorted({s.name for group in groups for s, _ in group})}
+            "splits": sorted({s.name for group in groups for s, _ in group}),
+            "split_sets": _split_sets({s.name for s, _ in group} for group in groups)}
 
 
 def session_finding(splits: list[Split], pattern: str, explicit: bool) -> dict[str, Any] | None:
@@ -233,7 +241,8 @@ def session_finding(splits: list[Split], pattern: str, explicit: bool) -> dict[s
     if not overlapping:
         return None
     return {"check": "session_overlap", "severity": "WARNING", "count": len(overlapping),
-            "examples": overlapping[:MAX_EXAMPLES], "splits": sorted({n for s in overlapping for n in sessions[s]})}
+            "examples": overlapping[:MAX_EXAMPLES], "splits": sorted({n for s in overlapping for n in sessions[s]}),
+            "split_sets": _split_sets(sessions[s] for s in overlapping)}
 
 
 def _split_hash(split: Split, root: Path, cache: dict[Path, str]) -> str:

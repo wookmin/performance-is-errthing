@@ -185,7 +185,7 @@ def _single(value: float) -> float:
 
 
 def _as_computed(errors: list[Decimal], single: bool) -> tuple[list[float], float, float, float, float]:
-    """Errors as floats, their sums added up in floats, and RMSE and MAE computed in float64 or, with single, float32."""
+    """Errors as floats, and their sums, RMSE and MAE computed in float64 or, with single, accumulated in float32."""
     floats = [float(e) for e in errors]
     absolute, squared = sum(floats), sum(e * e for e in floats)
     if not single:
@@ -193,14 +193,15 @@ def _as_computed(errors: list[Decimal], single: bool) -> tuple[list[float], floa
     total = total_squared = 0.0
     for error in map(_single, floats):
         total, total_squared = _single(total + error), _single(total_squared + _single(error * error))
-    return floats, absolute, squared, _single(math.sqrt(total_squared / len(floats))), _single(total / len(floats))
+    return floats, total, total_squared, _single(math.sqrt(total_squared / len(floats))), _single(total / len(floats))
 
 
 @pytest.mark.parametrize("seed", SEEDS)
 @pytest.mark.parametrize("single", [False, True])
-def test_float_sums_and_float_metrics_are_read_as_computed(seed: int, single: bool) -> None:
+@pytest.mark.parametrize("scale", [Decimal("1.0137"), Decimal("1013.7")])
+def test_float_sums_and_float_metrics_are_read_as_computed(seed: int, single: bool, scale: Decimal) -> None:
     rng = random.Random(seed)
-    errors = [e * Decimal("1.0137") for e in _errors(rng)]
+    errors = [e * scale for e in _errors(rng)]
     floats, absolute, squared, rmse, mae = _as_computed(errors, single)
     listed = rng.randint(1, len(errors))
     evidence = _evidence(errors, listed)

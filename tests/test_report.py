@@ -148,6 +148,43 @@ class TestObservations:
         assert schema_errors("report.schema.json", report) == []
         assert "validation_split_changed" in render_markdown(report)
 
+    @staticmethod
+    def _with_test_split(root: Path) -> Path:
+        base = root / "datasets" / "robot"
+        for name in ("t1_0001.jpg", "t2_0001.jpg"):
+            (base / "images" / "test").mkdir(parents=True, exist_ok=True)
+            (base / "images" / "test" / name).write_bytes(f"test:{name}".encode())
+            (base / "labels" / "test").mkdir(parents=True, exist_ok=True)
+            (base / "labels" / "test" / name.replace(".jpg", ".txt")).write_text("0 0.5 0.5 0.2 0.2")
+        data = yaml.safe_load((root / "data.yaml").read_text())
+        (root / "data.yaml").write_text(yaml.safe_dump({**data, "test": "images/test"}))
+        return root
+
+    def test_a_duplicate_names_only_the_splits_it_joins(self, make_project) -> None:
+        root = self._with_test_split(make_project())
+        images = root / "datasets/robot/images"
+        (images / "val/copy_a.jpg").write_bytes((images / "train/s1_0001.jpg").read_bytes())
+        (images / "test/copy_b.jpg").write_bytes((images / "val/s3_0002.jpg").read_bytes())
+        report = _inspect(root)
+        assert schema_errors("report.schema.json", report) == []
+        finding = next(f for f in report["leakage_findings"] if f["check"] == "exact_duplicate")
+        assert finding["split_sets"] == [["test", "val"], ["train", "val"]]
+        causes = next(o for o in report["observations"] if o["id"] == "exact_duplicate")["possible_causes"]
+        assert causes[0].startswith("the analyzed run trained on this dataset's train split, so its val scores")
+        assert causes[1] == "test and val also share these images, so scores on those splits are not independent"
+        assert not any("test scores" in cause or "test and val scores" in cause for cause in causes)
+
+    def test_a_changed_validation_split_holds_the_cause_about_the_runs_scores(self, make_project) -> None:
+        root = make_project()
+        self._record_split(root, analyze_dataset(root, root / "data.yaml").val_split_hash)
+        images = root / "datasets/robot/images"
+        (images / "val/copy.jpg").write_bytes((images / "train/s1_0001.jpg").read_bytes())
+        report = _inspect(root)
+        assert "validation_split_changed" in _observation_ids(report)
+        cause = next(o for o in report["observations"] if o["id"] == "exact_duplicate")["possible_causes"][0]
+        assert "may be inflated" not in cause
+        assert "differs from the current one, so whether these images were there" in cause
+
     def test_unchanged_validation_split_is_not_warned(self, make_project) -> None:
         root = make_project()
         self._record_split(root, analyze_dataset(root, root / "data.yaml").val_split_hash)
@@ -412,6 +449,26 @@ class TestTaskRuns:
         assert schema_errors("report.schema.json", report) == []
         assert report["framework"]["task"] == "obb"
         assert "box_map50_95 and box_map50 are its oriented-box metrics" in render_markdown(report)
+
+    @pytest.mark.parametrize(("column", "task"), [("metrics/mAP50-95(M)", "segment"), ("val/angle_loss", "obb")])
+    def test_without_args_task_the_task_is_read_from_its_results_columns(self, make_project, column, task) -> None:
+        root = self._project(make_project, "detect")
+        args_yaml = root / "runs" / "detect" / "train" / "args.yaml"
+        args_yaml.write_text(yaml.safe_dump({k: v for k, v in yaml.safe_load(args_yaml.read_text()).items()
+                                             if k != "task"}))
+        results = root / "runs" / "detect" / "train" / "results.csv"
+        lines = results.read_text().splitlines()
+        results.write_text("\n".join([lines[0] + f",{column}", *(line + ",0.1" for line in lines[1:])]) + "\n")
+        report = _inspect(root)
+        assert schema_errors("report.schema.json", report) == []
+        assert (report["framework"]["task"], report["framework"]["task_source"]) == (task, "results.csv")
+        assert f"The run's task is {task} (its results.csv columns; args.yaml names none)" in render_markdown(report)
+
+    def test_a_run_without_any_task_says_so(self, make_project) -> None:
+        report = _inspect(make_project(include_args=False))
+        assert schema_errors("report.schema.json", report) == []
+        assert "task" not in report["framework"]
+        assert "args.yaml names no task" in report["framework"]["task_note"]
 
     def test_a_detect_run_has_no_task_note(self, make_project) -> None:
         report = _inspect(make_project())

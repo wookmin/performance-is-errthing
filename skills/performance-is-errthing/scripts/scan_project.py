@@ -128,13 +128,18 @@ CLASSIFY_DATA_INPUT = (f"{BOX_TASK_RUN} selected for analysis, with its dataset 
 BOX_TASK_DATA_INPUT = f"{BOX_TASK_RUN} selected for analysis, with its dataset YAML"
 
 
-def run_task(run: TrainingRun | None) -> str | None:
-    """The task the run's args.yaml names, OTHER_TASK for one Ultralytics does not define (never repeated, as args.yaml
-    is not trusted), or None without a run or a task."""
-    task = run.args.get("task") if run is not None else None
+def task_of_args(args: dict[str, Any]) -> str | None:
+    """The task an args.yaml names, OTHER_TASK for one Ultralytics does not define (never repeated, as args.yaml is not
+    trusted), or None for none."""
+    task = args.get("task")
     if task is None:
         return None
     return task if task in ULTRALYTICS_TASKS else OTHER_TASK
+
+
+def run_task(run: TrainingRun | None) -> str | None:
+    """The task the run's args.yaml names (task_of_args), or None without a run."""
+    return task_of_args(run.args) if run is not None else None
 
 
 def task_refusal(task: str | None) -> str | None:

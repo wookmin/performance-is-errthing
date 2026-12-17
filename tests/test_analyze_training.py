@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import pytest
+import yaml
 from analyze_training import (
     accuracy_metrics,
     convergence_metric,
@@ -121,6 +122,55 @@ class TestBaselineComparison:
         baseline = {**_baseline(), "metric_id": "box_map50"}
         metric = _accuracy(make_project(), baselines=[baseline])["box_map50_95"]
         assert metric["comparability"] == "N/A"
+
+
+def _with_task(root: Path, task: str | None) -> Path:
+    args_yaml = root / "runs" / "detect" / "train" / "args.yaml"
+    args = {k: v for k, v in yaml.safe_load(args_yaml.read_text()).items() if k != "task"}
+    args_yaml.write_text(yaml.safe_dump({**args, "task": task} if task else args))
+    return root
+
+
+def _with_column(root: Path, column: str) -> Path:
+    results = root / "runs" / "detect" / "train" / "results.csv"
+    lines = results.read_text().splitlines()
+    results.write_text("\n".join([lines[0] + f",{column}", *(line + ",0.1" for line in lines[1:])]) + "\n")
+    return root
+
+
+class TestBoxType:
+    """Oriented boxes (obb) and axis-aligned boxes (detect, segment, pose) are scored differently, so a gap needs the
+    same kind."""
+
+    def test_an_obb_run_is_not_compared_with_an_axis_aligned_baseline(self, make_project) -> None:
+        metric = _accuracy(_with_task(make_project(), "obb"), baselines=[_baseline()])["box_map50_95"]
+        assert metric["provenance"]["conditions"]["box_type"] == "oriented"
+        assert (metric["comparability"], metric["gap_pp"]) == ("NOT_COMPARABLE", None)
+        assert "box type differs (oriented vs axis_aligned" in metric["reason"]
+
+    def test_an_obb_run_is_compared_with_an_oriented_baseline(self, make_project) -> None:
+        baselines = [_baseline(box_type="oriented")]
+        metric = _accuracy(_with_task(make_project(), "obb"), baselines=baselines)["box_map50_95"]
+        assert metric["comparability"] == "SAME_CONDITIONS"
+        assert metric["baseline"]["evaluation"]["box_type"] == "oriented"
+
+    def test_a_detect_run_is_not_compared_with_an_oriented_baseline(self, make_project) -> None:
+        metric = _accuracy(make_project(), baselines=[_baseline(box_type="oriented")])["box_map50_95"]
+        assert metric["provenance"]["conditions"]["box_type"] == "axis_aligned"
+        assert metric["comparability"] == "NOT_COMPARABLE"
+
+    def test_a_run_whose_task_is_unknown_is_partial(self, make_project) -> None:
+        metric = _accuracy(_with_task(make_project(), None), baselines=[_baseline()])["box_map50_95"]
+        assert "box_type" not in metric["provenance"]["conditions"]
+        assert metric["comparability"] == "PARTIAL"
+        assert "box type is unknown" in metric["reason"]
+
+    @pytest.mark.parametrize(("column", "box_type"), [("val/angle_loss", "oriented"),
+                                                     ("metrics/mAP50-95(M)", "axis_aligned")])
+    def test_without_a_task_the_box_type_comes_from_a_column_only_one_task_logs(self, make_project, column,
+                                                                               box_type) -> None:
+        root = _with_column(_with_task(make_project(), None), column)
+        assert _accuracy(root)["box_map50_95"]["provenance"]["conditions"]["box_type"] == box_type
 
 
 class TestConvergence:

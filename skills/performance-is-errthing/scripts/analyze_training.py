@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from common import metric, relpath, unknown
-from scan_project import ProjectScan, TrainingRun
+from scan_project import ProjectScan, TrainingRun, run_task
 
 ACCURACY_COLUMNS = {
     "box_map50_95": "metrics/mAP50-95(B)",
@@ -20,6 +20,10 @@ SUPPORTED_ULTRALYTICS_MAJOR = 8
 TORCH_MINIMUM = (1, 8)
 TRAINING_PROGRESS_INPUTS = ("an Ultralytics results.csv for the analyzed run with the primary metric column filled",)
 
+# A column only one task logs, read for the task when args.yaml names none (Ultralytics 8.4 logs angle_loss for obb).
+TASK_COLUMNS = {"segment": "metrics/mAP50-95(M)", "pose": "metrics/mAP50-95(P)", "obb": "val/angle_loss"}
+# Oriented boxes are matched differently from axis-aligned ones, so their mAP is not compared with each other.
+BOX_TYPES = {"detect": "axis_aligned", "segment": "axis_aligned", "pose": "axis_aligned", "obb": "oriented"}
 RESULTS_CSV_SCALE = "fraction"  # Ultralytics writes mAP to results.csv in [0, 1]
 Row = dict[str, float | None]
 
@@ -79,7 +83,17 @@ def _best_index(rows: list[Row], column: str) -> int | None:
     return min(i for v, i in present if v == best)
 
 
-def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, epoch: int, split_hash: str | None) -> dict[str, Any]:
+def resolved_task(run: TrainingRun | None, rows: list[Row]) -> tuple[str | None, str | None]:
+    """The run's task and where it was read: args.yaml, else the one results.csv column only that task logs."""
+    task = run_task(run)
+    if task is not None:
+        return task, "args.yaml"
+    found = [name for name, column in TASK_COLUMNS.items() if rows and column in rows[0]]
+    return (found[0], "results.csv") if len(found) == 1 else (None, None)
+
+
+def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], epoch: int,
+                         split_hash: str | None) -> dict[str, Any]:
     args = run.args
     target: dict[str, Any] = {"split": "val"}
     if "model" in args:
@@ -92,6 +106,9 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, epoch: int, split_
     conditions: dict[str, Any] = {"epoch": epoch}
     if isinstance(args.get("imgsz"), int):
         conditions["imgsz"] = args["imgsz"]
+    box_type = BOX_TYPES.get(resolved_task(run, rows)[0] or "")
+    if box_type:
+        conditions["box_type"] = box_type
     return {
         "source": relpath(run.results_csv, scan.root),
         "evaluator": scan.evaluator,
@@ -121,6 +138,13 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any]) -> tuple[str,
     elif imgsz != evaluation["imgsz"]:
         mismatched.append(f"imgsz differs ({imgsz} vs {evaluation['imgsz']})")
 
+    box_type, baseline_box = provenance["conditions"].get("box_type"), evaluation.get("box_type", "axis_aligned")
+    if box_type is None:
+        partial.append("the run's box type is unknown: args.yaml names no task")
+    elif box_type != baseline_box:
+        unstated = "" if "box_type" in evaluation else ", as a baseline without box_type is taken"
+        mismatched.append(f"box type differs ({box_type} vs {baseline_box}{unstated})")
+
     project_hash, baseline_hash = provenance["target"].get("split_hash"), evaluation.get("split_hash")
     if not project_hash:
         partial.append("the evaluation split used by the training run is not recorded; the current dataset files "
@@ -145,6 +169,7 @@ def _baseline_record(baseline: dict[str, Any]) -> dict[str, Any]:
             "evaluator": {**evaluation["evaluator"], "version_source": "USER_SPECIFIED"},
             "split_hash": evaluation["split_hash"],
             "imgsz": evaluation["imgsz"],
+            **({"box_type": evaluation["box_type"]} if "box_type" in evaluation else {}),
         }
     return record
 
@@ -196,7 +221,7 @@ def accuracy_metrics(
         if value is None:
             results.append(unknown(metric_id, "ratio", f"column '{column}' is missing or empty at epoch {epoch}"))
             continue
-        measured = metric(metric_id, "ratio", value, provenance=_accuracy_provenance(scan, run, epoch, split_hash),
+        measured = metric(metric_id, "ratio", value, provenance=_accuracy_provenance(scan, run, rows, epoch, split_hash),
                           raw_scale=RESULTS_CSV_SCALE)
         results.append(_with_baseline(measured, baselines))
     return results

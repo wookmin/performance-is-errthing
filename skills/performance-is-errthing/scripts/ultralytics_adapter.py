@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,7 @@ from analyze_training import (
     convergence_metric,
     read_results_csv,
     recorded_split_hash,
+    resolved_task,
     runtime_compatibility_metric,
     throughput_metric,
     training_progress,
@@ -113,24 +114,44 @@ def _dataset(scan: ProjectScan) -> DatasetAnalysis:
     return analyze_dataset(scan.root, scan.data_yaml, session_pattern=pattern)
 
 
+TASK_SOURCES = {"args.yaml": "args.yaml", "results.csv": "its results.csv columns; args.yaml names none"}
 TASK_NOTES = {
-    "segment": ("The run's task is segment (args.yaml): box_map50_95 and box_map50 are its box metrics; its mask metrics "
-                "(metrics/mAP50-95(M), Ultralytics' metric for this task) are not read, and best.pt is chosen on its "
-                "box and mask metrics together."),
-    "pose": ("The run's task is pose (args.yaml): box_map50_95 and box_map50 are its box metrics; its keypoint metrics "
-             "(metrics/mAP50-95(P), Ultralytics' metric for this task) are not read, and best.pt is chosen on its box "
-             "and keypoint metrics together."),
-    "obb": ("The run's task is obb (args.yaml): box_map50_95 and box_map50 are its oriented-box metrics "
-            "(metrics/mAP50-95(B), Ultralytics' metric for this task)."),
+    "segment": ("The run's task is segment ({source}): box_map50_95 and box_map50 are its box metrics; its mask "
+                "metrics (metrics/mAP50-95(M), Ultralytics' metric for this task) are not read, and best.pt is chosen "
+                "on its box and mask metrics together."),
+    "pose": ("The run's task is pose ({source}): box_map50_95 and box_map50 are its box metrics; its keypoint "
+             "metrics (metrics/mAP50-95(P), Ultralytics' metric for this task) are not read, and best.pt is chosen on "
+             "its box and keypoint metrics together."),
+    "obb": ("The run's task is obb ({source}): box_map50_95 and box_map50 are its oriented-box metrics "
+            "(metrics/mAP50-95(B), Ultralytics' metric for this task), compared only with baselines whose box_type is "
+            "oriented."),
 }
+NO_TASK_NOTE = ("args.yaml names no task, and results.csv has no column that only a segment, pose, or obb run logs: "
+                "box_map50_95 and box_map50 are read from metrics/mAP50-95(B), and whether its boxes are oriented is "
+                "unknown.")
 
 
-def framework_task(task: str | None) -> dict[str, str]:
-    """The run's task for the report's framework section, and what its box metrics are when the task is not detect."""
-    if task is None or task == OTHER_TASK:
+def _resolved_task(scan: ProjectScan) -> tuple[str | None, str | None]:
+    if scan.run is None:
+        return None, None
+    try:
+        rows = read_results_csv(scan.run.results_csv)
+    except (OSError, ValueError):
+        rows = []
+    return resolved_task(scan.run, rows)
+
+
+def framework_task(scan: ProjectScan) -> dict[str, str]:
+    """The run's task for the report's framework section, where it was read, and what its box metrics are when the
+    task is not detect or is not known."""
+    task, source = _resolved_task(scan)
+    if task is None:
+        return {"task_note": NO_TASK_NOTE} if scan.run is not None else {}
+    if task == OTHER_TASK or source is None:
         return {}
     note = TASK_NOTES.get(task)
-    return {"task": task, **({"task_note": note} if note else {})}
+    return {"task": task, "task_source": source,
+            **({"task_note": note.format(source=TASK_SOURCES[source])} if note else {})}
 
 
 def _training_unavailable(reason: str, task: str | None = None) -> dict[str, Any]:
@@ -198,6 +219,7 @@ class UltralyticsResult:
     observed: tuple[dict[str, Any] | None, str | None]
     saturation_inputs: list[str]
     task: str | None = None
+    framework: dict[str, str] = field(default_factory=dict)
     data_linked: bool = False
 
 
@@ -222,6 +244,7 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None,
         observed=observed_run(scan, scaling),
         saturation_inputs=list(SATURATION_INPUTS),
         task=run_task(scan.run),
+        framework=framework_task(scan),
         data_linked=scan.data_linked,
     )
 

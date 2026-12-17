@@ -53,13 +53,14 @@ def _half_unit(value: float) -> Fraction:
 
 
 def _is_float32(value: float) -> bool:
-    """Whether a value may be a float32 widened to a float: a fraction that survives narrowing. Integers are left out,
-    since sums of whole errors are whole; a short decimal such as 3.25 is affected, but its last digit is coarser."""
+    """Whether a value may be a float32 widened to a float: one that survives narrowing. Whole numbers count, since a
+    float32 sum of errors can end in one (25,000,016 for 25,000,019); a short decimal such as 3.25 is affected too,
+    but its last digit is coarser."""
     try:
         narrowed = struct.unpack("f", struct.pack("f", value))[0]
     except OverflowError:
         return False
-    return narrowed == value and not value.is_integer()
+    return bool(narrowed == value)
 
 
 def _float_error(value: float) -> Fraction:
@@ -504,43 +505,43 @@ def halving_count(region_: Region) -> Count:
     return Count(easiest, None, False)
 
 
-def _samples(region_: Region) -> tuple[list[tuple[float, float]], list[tuple[float, float]]]:
-    """Totals on the region's lower and upper edges, as floats, for showing ranges."""
+def _samples(region_: Region) -> tuple[list[tuple[Fraction, Fraction]], list[tuple[Fraction, Fraction]]]:
+    """Totals on the region's lower and upper edges, exactly, for showing ranges."""
+    listed_s, listed_q = sum(region_.listed, Fraction(0)), sum((e * e for e in region_.listed), Fraction(0))
     if region_.point is not None:
         s, q = region_.point
-        point = [(float(sum(region_.listed) + s), float(sum(e * e for e in region_.listed) + q))]
+        point = [(listed_s + s, listed_q + q)]
         return point, point
     lower, lower_points, upper, upper_points = _edges(region_)
     if upper is None:
         sampled = region_.rest.sample_full_pieces(region_.s_outer[0], region_.s_outer[1], 50)
         upper = [(p, *clipped) for p in sampled if (clipped := _clip(p, region_))]
-    listed_s, listed_q = float(sum(region_.listed)), float(sum(e * e for e in region_.listed))
 
     def along(pieces: list[tuple[Piece, Interval, Interval]], points: list[tuple[Fraction, Fraction]]
-              ) -> list[tuple[float, float]]:
-        found = [(listed_s + float(s), listed_q + float(q)) for s, q in points]
+              ) -> list[tuple[Fraction, Fraction]]:
+        found = [(listed_s + s, listed_q + q) for s, q in points]
         for piece, outer, inner in pieces:
             low, high = (inner if inner[0] <= inner[1] else outer)
             for i in range(SAMPLES_PER_PIECE):
-                t = float(low + (high - low) * Fraction(i, SAMPLES_PER_PIECE - 1))
-                found.append((listed_s + float(piece.s0) + piece.c * t,
-                              listed_q + float(piece.q0) + piece.c * t * t))
+                t = low + (high - low) * Fraction(i, SAMPLES_PER_PIECE - 1)
+                found.append((listed_s + piece.s0 + piece.c * t, listed_q + piece.q0 + piece.c * t * t))
         return found
     return along(lower, lower_points), along(upper, upper_points)
 
 
-def spread(region_: Region, quantity: Callable[[float, float], float]) -> tuple[float, float]:
-    """The lowest and highest of a quantity that falls as S rises and rises as Q rises, over the region."""
+def spread(region_: Region, quantity: Callable[[Fraction, Fraction], float | Fraction]) -> tuple[float, float]:
+    """The lowest and highest of a quantity that falls as S rises and rises as Q rises, over the region. Totals are
+    exact, so a quantity that subtracts them before converting to a float loses no precision."""
     lower, upper = _samples(region_)
-    return min(quantity(s, q) for s, q in lower), max(quantity(s, q) for s, q in upper)
+    return float(min(quantity(s, q) for s, q in lower)), float(max(quantity(s, q) for s, q in upper))
 
 
-def gap_at(count: int, listed: list[float], k: int) -> Callable[[float, float], float]:
-    """RMSE − MAE of the errors left without the k largest, at totals S and Q."""
-    top_s, top_q, left = sum(listed[:k]), sum(e * e for e in listed[:k]), count - k
+def gap_at(count: int, listed: list[Fraction], k: int) -> Callable[[Fraction, Fraction], float]:
+    """RMSE − MAE of the errors left without the k largest, at totals S and Q, with the largest removed exactly."""
+    top_s, top_q, left = sum(listed[:k], Fraction(0)), sum((e * e for e in listed[:k]), Fraction(0)), count - k
 
-    def gap(s: float, q: float) -> float:
-        root, mean = math.sqrt(max(q - top_q, 0.0) / left), max(s - top_s, 0.0) / left
+    def gap(s: Fraction, q: Fraction) -> float:
+        root, mean = math.sqrt(max(float((q - top_q) / left), 0.0)), max(float((s - top_s) / left), 0.0)
         return 0.0 if root - mean <= DISPLAY_NOISE * root else root - mean
     return gap
 
@@ -647,7 +648,8 @@ def _gather(item: dict[str, Any], rmse: float, mae: float) -> Evidence | None:
 
 class Checked(NamedTuple):
     """abs_error evidence checked against the recorded RMSE and MAE. problem is "mismatch" when the totals disagree
-    with RMSE, MAE or the quantiles, "listed" when the listed errors leave no room for the totals, else None."""
+    with RMSE, MAE or the quantiles, "listed" when the listed errors leave no room for the totals, "unbounded" when
+    every recorded value is 0 and nothing bounds the errors, else None."""
     samples: int
     largest: list[dict[str, Any]]
     evidence: Evidence | None
@@ -655,9 +657,16 @@ class Checked(NamedTuple):
     problem: str | None
 
 
+def _unbounded(item: dict[str, Any], rmse: float, mae: float) -> bool:
+    """Every recorded value is 0 and no sum or listed error bounds the errors, which may all be 0 or rounded to it."""
+    return not (rmse or mae or any(item["quantiles"].values()) or "sum_abs_error" in item or item.get("largest"))
+
+
 def check(item: dict[str, Any], rmse: float, mae: float) -> Checked:
     count = int(item["count"])
     largest = sorted(item.get("largest", []), key=lambda e: -e["abs_error"])
+    if _unbounded(item, rmse, mae):
+        return Checked(count, largest, None, None, "unbounded")
     found = _gather(item, rmse, mae)
     if found is None or region(count, [], found.low, found.high, found.totals, found.point) is None:
         return Checked(count, largest, found, None, "mismatch")
@@ -781,6 +790,9 @@ def error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> Verdict:
             f"max {_num(q['max'])}; RMSE² − MAE² = {_variance(checked, rmse, mae)}")
     if checked.problem == "mismatch":
         return text + MISMATCH, None, "inconsistent_evidence", INCONSISTENT_NEED
+    if checked.problem == "unbounded":
+        return (text + "; every recorded value is 0 and nothing bounds the errors, so no cause is given", None,
+                "insufficient_evidence", _sums_need(count))
     if not largest:
         return (text + "; without the largest errors, how much of the gap they cause cannot be told", None, None,
                 None)
@@ -789,7 +801,7 @@ def error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> Verdict:
     if region_ is None or found_evidence is None:
         return text + INCONSISTENT, None, "inconsistent_evidence", INCONSISTENT_NEED
     show = _shifted(found_evidence.shift)
-    listed = [float(e) for e in found_evidence.listed]
+    listed = found_evidence.listed
     limit = min(len(listed), count - 1)
     gap = spread(region_, gap_at(count, listed, 0))
     if gap[1] <= 0:
@@ -811,8 +823,8 @@ def error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> Verdict:
                   "verdict")
     if p_value > NORMAL_LEVEL:
         return text + reach + ", so the gap does not point to a few samples", None, "not_supported", None
-    top = sum(e * e for e in listed[:k])
-    share = spread(region_, lambda s, q_: -top / q_)
+    top = sum((e * e for e in listed[:k]), Fraction(0))
+    share = spread(region_, lambda s, q_: -top / q_ if q_ else Fraction(-1))
     return text + reach, (f"the error is concentrated in a few samples: the {k} largest errors ({_pct(k / count)} of "
                           f"samples) make up {_span(-share[1], -share[0], _pct)} of the squared error, and without "
                           f"them RMSE − MAE is {_span(*rests[k - 1], show)} instead of {_span(*gap, show)}; check "

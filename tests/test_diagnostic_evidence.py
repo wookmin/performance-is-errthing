@@ -634,6 +634,32 @@ class TestRegressionExactness:
         evidence = _abs_error(errors, sorted(errors, reverse=True)[:5], sums=True)
         assert _error_cause(evidence, rmse, mae)[2] != "inconsistent_evidence"
 
+    def test_float32_sums_that_end_in_a_whole_number_are_not_inconsistent(self) -> None:
+        def single(value: float) -> float:
+            return struct.unpack("f", struct.pack("f", value))[0]
+        errors = [5000.0] + [1.0] * 19
+        evidence = _abs_error(errors, errors)
+        evidence["abs_error"].update(sum_abs_error=5019.0, sum_squared_error=25000016.0)
+        rmse, mae = single(math.sqrt(25000016.0 / 20)), single(5019.0 / 20)
+        assert _error_cause(_abs_error(errors, errors), rmse, mae)[2] == "supported"
+        assert _error_cause(evidence, rmse, mae)[2] == "supported"
+
+    def test_whole_numbers_read_from_json_do_not_stop_the_report(self, tmp_path: Path) -> None:
+        evidence = {"abs_error": {"count": 20, "quantiles": {"p50": 1, "p90": 1, "p99": 50, "max": 50},
+                                  "largest": [{"sample": "a", "abs_error": 50}], "sum_abs_error": 69,
+                                  "sum_squared_error": 2519}}
+        report = _report(tmp_path, [_regression(evidence, rmse=11, mae=3)], ERROR_GAP)
+        assert _one(report, "metric_relation")["cause_status"] in {"supported", "not_supported"}
+
+    @pytest.mark.parametrize(("errors", "shown"), [([1e8] + [1.0] * 19, "1: 0,"), ([1e8, 1.0] + [0.0] * 18, "1: 0.177,")])
+    def test_the_gap_left_is_shown_without_float_cancellation(self, errors: list[float], shown: str) -> None:
+        text = _error_cause(_abs_error(errors, errors), *_exact(errors))[0]
+        assert f"without the k largest: {shown}" in text
+
+    def test_a_record_with_no_error_is_not_inconsistent(self) -> None:
+        evidence = {"abs_error": {"count": 20, "quantiles": {"p50": 0.0, "p90": 0.0, "p99": 0.0, "max": 0.0}}}
+        assert _error_cause(evidence, 0.0, 0.0)[2] != "inconsistent_evidence"
+
     def test_a_metric_rounded_to_zero_is_not_taken_as_exact(self) -> None:
         errors = [0.5] * 4 + [0.0]
         evidence = _abs_error(errors, errors[:4])

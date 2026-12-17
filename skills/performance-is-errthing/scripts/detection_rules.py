@@ -28,31 +28,39 @@ DATA_PROFILE_INPUTS = [
 ]
 
 
-def _leakage_cause(finding: dict[str, Any], what: str) -> str:
-    """Why a leak matters, as far as the report knows: the splits it joins, and whether the analyzed run is known to
-    have trained on this dataset. A finding that names no splits keeps the earlier cause."""
-    splits = finding.get("splits")
-    if splits is None:
-        return f"validation or test scores may be inflated because the model has seen {what} during training"
-    joined = " and ".join(splits)
-    if "train" not in splits:
-        return (f"{what} are in {joined}, so scores on those splits are not independent of each other; no train "
-                "split is involved")
-    scored = " and ".join(s for s in splits if s != "train")
-    if finding.get("run_dataset"):
-        return f"the analyzed run trained on this dataset's train split, so its {scored} scores may be inflated by {what}"
-    return (f"a model trained on this train split has seen {what}, so its {scored} scores may be inflated; the "
-            "analyzed run is not known to have trained on this dataset")
+def _leakage_causes(finding: dict[str, Any], what: str, split_changed: bool) -> list[str]:
+    """Why a leak matters, as far as the report knows: for each set of splits it joins, whether a train split is among
+    them, and whether the analyzed run is known to have trained on this dataset. When the run's recorded validation
+    split differs from the current one, nothing is said about its scores. A finding that names no splits keeps the
+    earlier cause."""
+    sets = finding.get("split_sets") or ([finding["splits"]] if finding.get("splits") is not None else None)
+    if sets is None:
+        return [f"validation or test scores may be inflated because the model has seen {what} during training"]
+    scored = " and ".join(sorted({name for group in sets if "train" in group for name in group if name != "train"}))
+    apart = [" and ".join(group) for group in sets if "train" not in group]
+    if not scored:
+        return [f"{what} are in {joined}, so scores on those splits are not independent of each other; no train split "
+                "is involved" for joined in apart]
+    if finding.get("run_dataset") and split_changed:
+        first = (f"the analyzed run trained on this dataset's train split, but the validation split recorded for it "
+                 f"differs from the current one, so whether {what} were there when its {scored} scores were computed "
+                 "is unknown")
+    elif finding.get("run_dataset"):
+        first = f"the analyzed run trained on this dataset's train split, so its {scored} scores may be inflated by {what}"
+    else:
+        first = (f"a model trained on this train split has seen {what}, so its {scored} scores may be inflated; the "
+                 "analyzed run is not known to have trained on this dataset")
+    return [first, *(f"{joined} also share {what}, so scores on those splits are not independent" for joined in apart)]
 
 
-def _leakage_observations(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _leakage_observations(findings: list[dict[str, Any]], split_changed: bool) -> list[dict[str, Any]]:
     observations = []
     for finding in findings:
         if finding["check"] == "exact_duplicate":
             observations.append(observation(
                 "exact_duplicate", "ERROR",
                 f"{finding['count']} identical image(s) appear in more than one split.",
-                [_leakage_cause(finding, "these images")],
+                _leakage_causes(finding, "these images", split_changed),
                 "remove the duplicates from val/test, re-run validation, and compare the primary metric",
                 ["leakage_findings"],
             ))
@@ -60,7 +68,7 @@ def _leakage_observations(findings: list[dict[str, Any]]) -> list[dict[str, Any]
             observations.append(observation(
                 "session_overlap", "WARNING",
                 f"{finding['count']} capture session(s) have images in more than one split.",
-                [_leakage_cause(finding, "near-duplicate frames from the same sessions")],
+                _leakage_causes(finding, "near-duplicate frames from the same sessions", split_changed),
                 "split by session instead of by frame, re-train, and compare the primary metric",
                 ["leakage_findings"],
             ))
@@ -311,9 +319,10 @@ def detection_observations(
     recorded one only when the profiled dataset is the run's (profile_of_run): a COCO dataset named in an Ultralytics
     project is not what its YOLO run trained on."""
     by_id = {m["metric_id"]: m for m in metrics}
+    split_changed = _split_observations(metrics, profile) if profile_of_run else []
     return (
-        _leakage_observations(findings)
-        + (_split_observations(metrics, profile) if profile_of_run else [])
+        _leakage_observations(findings, bool(split_changed))
+        + split_changed
         + _training_observations(by_id)
         + _data_observations(profile)
         + _comparison_observations(metrics)
