@@ -294,6 +294,7 @@ Mask and keypoint metrics of segmentation and pose runs, other accelerators, MMD
 | [Configuration](skills/performance-is-errthing/references/configuration.md) | `inspector.yaml`, `scaling_runs.yaml`, and `evaluations.json` reference, and how Detectron2 and MMDetection logs are read |
 | [Product requirements](docs/PRD.en.md) ([한국어](docs/PRD.md)) | Design, policies, and acceptance criteria |
 | Validation | [Diagnostic rules on real cases](docs/validation/real-cases.md) · [From installation to report](docs/validation/install.md) |
+| Code review | [Review checklist and reproducible cases (한국어)](docs/validation/review.md) |
 | Schemas | [Report](skills/performance-is-errthing/assets/schemas/report.schema.json) · [Evaluations](skills/performance-is-errthing/assets/schemas/evaluations.schema.json) · [Device](skills/performance-is-errthing/assets/schemas/hardware.schema.json) · [Configuration](skills/performance-is-errthing/assets/schemas/inspector-config.schema.json) · [Scaling runs](skills/performance-is-errthing/assets/schemas/scaling-runs.schema.json) |
 | [Troubleshooting](TROUBLESHOOTING.md) | Installation problems, error messages, and common report questions |
 | [Changelog](CHANGELOG.md) · [Release notes](docs/releases) | Release history |

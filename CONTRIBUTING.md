@@ -59,6 +59,8 @@ mypy skills/performance-is-errthing/scripts --ignore-missing-imports
 
 Coverage must stay at or above 80%. New behavior starts with a failing test.
 
+For a read-only review, follow the [review guide (한국어)](docs/validation/review.md). It covers the commit range, CI checks, and how to replay open findings with `python -m pytest -q -ra tests/review_probes.py`. These probes run separately from the default suite. Once a fix lands, move its case into the relevant `test_*.py` module.
+
 `tests/test_golden.py` compares full reports for representative projects and refusal cases with the files in `tests/golden/`. If a change alters a report on purpose, regenerate them with `UPDATE_GOLDEN=1 pytest tests/test_golden.py` and review the diff in the same pull request; an unexplained golden change is a regression.
 
 ## Principles
