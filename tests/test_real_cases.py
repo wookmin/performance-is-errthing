@@ -660,6 +660,26 @@ class TestOverfittingAfterAMidTrainingPeak:
             "the model kept training past its best point and started to overfit")
         assert f"around the best epoch {best}" in observations["overfitting_suspected"]["fact"]
 
+    @pytest.mark.parametrize("name, best, first", [
+        ("diag/n200_lowlr3e4_aug_11s_s2", 31, 55), ("diag/n200_lowlr3e4_aug_11s_s3", 34, 50),
+        ("diag/p20_lowlr3e4_aug_11s_s0", 17, 34), ("diag/p20_lowlr3e4_aug_11s_s1", 18, 46),
+    ])
+    def test_a_search_for_yolo11s_recovery_episodes_found_lasting_declines(self, name: str, best: int,
+                                                                            first: int) -> None:
+        firings = overfitting_firings(name, overfitting_candidate)
+        assert self._report(name) == firings.fired_at
+        assert (firings.fired_at[0], firings.at_end, firings.false_alarms) == (first, True, ())
+        assert recovery_episodes(name) == []
+        convergence = convergence_metric(read_results_csv(CASES / f"{name}.csv"), "box_map50_95",
+                                         CONVERGENCE_DEFAULTS, "")
+        observations = {o["id"]: o for o in _training_observations({"training_convergence": convergence})}
+        assert f"at epoch {best}" in observations["below_best_epoch"]["fact"]
+        assert f"around the best epoch {best}" in observations["overfitting_suspected"]["fact"]
+
+    def test_the_yolo11s_scaling_runs_never_fire(self) -> None:
+        names = [f"voc_11s/p{scale}_s{seed}" for scale in (20, 40, 60, 80, 100) for seed in (0, 1)]
+        assert all(self._report(n) == () and recovery_episodes(n) == [] for n in names)
+
     def test_the_candidate_first_fires_ten_epochs_after_the_peak(self) -> None:
         assert [overfitting_firings(n, overfitting_candidate).fired_at[0] for n in self.POSITIVE] == [46, 44]
 
@@ -669,6 +689,9 @@ class TestStallAndSlowImprovement:
     20 epochs later (docs/validation/real-cases.md, section 9)."""
 
     DELTA = 0.002
+    # The yolo11s recovery search of section 7, trained after this section's runs.
+    LATER_RUNS: ClassVar[set[str]] = {"n200_lowlr3e4_aug_11s_s2", "n200_lowlr3e4_aug_11s_s3", "p20_lowlr3e4_aug_11s_s0",
+                                      "p20_lowlr3e4_aug_11s_s1"}
 
     @classmethod
     def _cuts(cls, stems: list[str]) -> list[tuple[dict, float]]:
@@ -684,7 +707,8 @@ class TestStallAndSlowImprovement:
         return cuts
 
     def test_first_runs_by_verdict(self) -> None:
-        stems = sorted(p.stem for p in (CASES / "diag").glob("*.csv") if not p.stem.startswith("n200b_"))
+        stems = sorted(p.stem for p in (CASES / "diag").glob("*.csv")
+                       if not p.stem.startswith("n200b_") and p.stem not in self.LATER_RUNS)
         cuts = self._cuts(stems)
         met = [later for verdict, later in cuts if verdict["value"] == "MET"]
         not_met = [later for verdict, later in cuts if verdict["value"] == "NOT_MET"]
