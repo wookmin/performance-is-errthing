@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Real cases (section 12): the saturation holdout on a second dataset, yolo11n on nested KITTI subsets (1,197 to 5,985 images, 2 seeds), with expectations fixed before training. The estimate gives none (`unstable_fit`) with both seeds or either alone: each doubling of the data added as much as the one before (6.74pp, then 7.77pp), so the holdout could not be checked. No rule was changed.
 - Accuracy baselines can state `box_type` (`axis_aligned` or `oriented`). An obb run's box mAP is compared only with an oriented baseline, and a detect, segment, or pose run only with an axis-aligned one (a baseline without `box_type` counts as axis-aligned); otherwise the comparison is `NOT_COMPARABLE`, and `PARTIAL` when the run's task is unknown. Runs record `box_type` in their accuracy provenance.
 - When args.yaml names no task, the task is read from a results.csv column only that task logs (`metrics/mAP50-95(M)` for segment, `metrics/mAP50-95(P)` for pose, `val/angle_loss` for obb) and recorded in `framework.task_source`; with neither, the framework line says the box metrics were read without knowing the task.
 - Leakage findings list each set of splits that share an image or session (`split_sets`).

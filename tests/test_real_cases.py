@@ -528,20 +528,21 @@ class TestCocoAnnotations:
 
 
 VOC_SCALE_IMAGES = {20: 1002, 40: 2004, 60: 3007, 80: 4009, 100: 5011}
+KITTI_SCALE_IMAGES = {20: 1197, 40: 2394, 60: 3591, 80: 4788, 100: 5985}
 
 
-def _scaling(folder: str, seeds: tuple[int, ...]) -> dict:
-    """The saturation estimate on the VOC scaling runs in `folder`, with each run's best epoch as analyze_scaling reads
-    it and the image counts of the nested VOC2007 subsets (PRD §12.2)."""
+def _scaling(folder: str, seeds: tuple[int, ...], scales: dict[int, int] = VOC_SCALE_IMAGES) -> dict:
+    """The saturation estimate on the scaling runs in `folder`, with each run's best epoch as analyze_scaling reads
+    it and the image counts of the nested subsets (PRD §12.2)."""
     runs = []
     for seed in seeds:
-        for scale, images in VOC_SCALE_IMAGES.items():
+        for scale, images in scales.items():
             name = f"{folder}/p{scale}_s{seed}"
             rows = read_results_csv(CASES / f"{name}.csv")
             values = [r["metrics/mAP50-95(B)"] for r in rows]
             best = max(range(len(values)), key=lambda i: (values[i], -i))
             runs.append(ScalingRun(results=name, images=images, subset=f"p{scale}", seed=seed, value=values[best],
-                                   best_epoch=best + 1, last_epoch=len(rows), split_hash="sha256:voc",
+                                   best_epoch=best + 1, last_epoch=len(rows), split_hash=f"sha256:{folder}",
                                    evaluator=("ultralytics", "8.4.226"), missing=(), conditions={},
                                    converged=is_converged(rows, "box_map50_95"),
                                    early_peak=peaked_early(best + 1, len(rows), CONVERGENCE_DEFAULTS["window"])))
@@ -572,6 +573,24 @@ class TestSaturationOnTwoModels:
         seed0 = _scaling("voc_11s", (0,))
         assert seed0["reason_code"] == "non_monotonic_scaling"
         assert seed0["decline"] == {"images": 2004, "reference_images": 1002, "drop_pp": 1.7, "tolerance_pp": 0.5}
+
+
+class TestSaturationOnASecondDataset:
+    """yolo11n on nested KITTI subsets, with expectations fixed before training (docs/validation/real-cases.md,
+    section 12)."""
+
+    def test_no_estimate_with_both_seeds_or_either_alone(self) -> None:
+        for seeds in ((0, 1), (0,), (1,)):
+            details = _scaling("kitti", seeds, KITTI_SCALE_IMAGES)
+            assert (details["reason_code"], details["holdout"], details["early_peak_runs"]) == ("unstable_fit", None, [])
+            assert len(details["unconverged_runs"]) == 5 * len(seeds)
+
+    def test_the_gain_per_doubling_does_not_shrink(self) -> None:
+        points = _scaling("kitti", (0, 1), KITTI_SCALE_IMAGES)["points"]
+        mean = {images: sum(p["value"] for p in points if p["images"] == images) / 2 for images in KITTI_SCALE_IMAGES.values()}
+        assert [round(mean[i] * 100, 2) for i in KITTI_SCALE_IMAGES.values()] == [40.6, 47.34, 51.59, 55.12, 57.63]
+        assert round((mean[2394] - mean[1197]) * 100, 2) == 6.74
+        assert round((mean[4788] - mean[2394]) * 100, 2) == 7.77
 
 
 class TestOverfittingAfterAMidTrainingPeak:
