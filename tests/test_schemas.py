@@ -409,6 +409,13 @@ class TestConfigSchema:
         config["baselines"][0]["value"] = 85.2
         assert _errors(CONFIG, config)
 
+    @pytest.mark.parametrize(("seed_sd", "accepted"), [(0.5, True), (0.51, False), (0.73, False)])
+    def test_baseline_seed_sd_is_at_most_half(self, seed_sd: float, accepted: bool) -> None:
+        # a value in [0, 1] cannot vary with a standard deviation above 0.5; 0.73 is 0.73pp written in the wrong scale
+        config = copy.deepcopy(self.VALID)
+        config["baselines"][0]["seed_sd"] = seed_sd
+        assert (_errors(CONFIG, config) == []) is accepted
+
     def test_baseline_requires_evaluator_version(self) -> None:
         config = copy.deepcopy(self.VALID)
         del config["baselines"][0]["evaluation"]["evaluator"]["version"]

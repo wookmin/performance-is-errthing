@@ -249,10 +249,38 @@ class TestSeedSpread:
         with pytest.raises(ConfigError):
             analyze_evaluations(_write(tmp_path, [_record()], [_baseline(seed_sd=-0.01)]))
 
+    @pytest.mark.parametrize("baseline", [
+        {"seed_sd": 0.51},
+        {"raw_value": 89.7, "raw_scale": "percent", "seed_sd": 51},
+        {"seed_sd": 1e307},
+    ], ids=["ratio_above_half", "percent_above_fifty", "too_large"])
+    def test_a_seed_sd_no_metric_can_have_is_refused(self, tmp_path: Path, baseline: dict) -> None:
+        # 1e307 used to reach the report as an infinite limit, which JSON cannot hold
+        with pytest.raises(ConfigError, match="seed_sd") as error:
+            analyze_evaluations(_write(tmp_path, [_record()], [_baseline(**baseline)]))
+        assert str(baseline["seed_sd"]) not in str(error.value)
+
+    def test_a_seed_sd_of_half_or_of_an_unbounded_unit_is_accepted(self, tmp_path: Path) -> None:
+        assert self._comparison(tmp_path / "a", seed_sd=0.5)["seed_spread"]["within"] is True
+        rmse = {"metrics": [{"metric_id": "rmse", "raw_value": 3.1}], "task": "regression"}
+        comparison = self._comparison(tmp_path / "b", record=_record(**rmse), metric_id="rmse", raw_value=3.5,
+                                      seed_sd=1000.0)
+        assert comparison["seed_spread"]["within"] is True
+
     def test_the_report_shows_the_seed_spread(self, tmp_path: Path) -> None:
         report = _inspect(_write(tmp_path, [_record()], [_baseline(seed_sd=0.007)]))
         assert schema_errors("report.schema.json", report) == []
         assert "within the seed spread (±1.98pp)" in render_markdown(report)
+
+    @pytest.mark.parametrize(("seed_sd", "shown"), [
+        (0.007, "gap +1.6pp, within the seed spread (±1.98pp)"),
+        (0.002, "gap +1.6pp (improved)"),
+    ])
+    def test_a_gap_within_the_seed_spread_is_not_called_a_change(self, tmp_path: Path, seed_sd: float,
+                                                                 shown: str) -> None:
+        markdown = render_markdown(_inspect(_write(tmp_path, [_record()], [_baseline(seed_sd=seed_sd)])))
+        assert shown in markdown
+        assert ("(improved)" in markdown) is (seed_sd == 0.002)
 
 
 class TestSteps:

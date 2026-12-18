@@ -222,7 +222,7 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 
 처리속도 기준값은 장치, 입력 크기, 정밀도(FP32/FP16/INT8), batch 크기, 전·후처리 포함 여부가 모두 일치해야 한다.
 
-같은 조건에서의 차이도 seed에서 생길 수 있다. VOC 설정 하나에서 seed 10개의 표준편차는 0.73pp였다(real-cases.md 13절). `inspector.yaml`의 정확도 기준값과 `evaluations.json`의 기준값은 `seed_sd`를 적을 수 있다(MAY). seed만 다른 run들에서 그 설정의 지표가 갖는 표준편차이며, `inspector.yaml`에서는 [0, 1], `evaluations.json`에서는 `raw_value`의 척도로 적는다. 두 단일 run의 차이는 표준편차가 √2·`seed_sd`이므로, `SAME_CONDITIONS` 차이가 2√2·`seed_sd`(정규 노이즈의 약 95%) 안이면 `seed_spread`에 `within: true`로 기록하고, 정확도 지표에는 그 차이가 seed만으로 생길 수 있다는 INFO 관찰을 낸다. 차이와 비교 가능성은 그대로다. `seed_sd`가 없으면 seed에 대해 아무것도 말하지 않는다.
+같은 조건에서의 차이도 seed에서 생길 수 있다. VOC 설정 하나에서 seed 10개의 표준편차는 0.73pp였다(real-cases.md 13절). `inspector.yaml`의 정확도 기준값과 `evaluations.json`의 기준값은 `seed_sd`를 적을 수 있다(MAY). seed만 다른 run들에서 그 설정의 지표가 갖는 표준편차이며, `inspector.yaml`에서는 [0, 0.5](값이 [0, 1]이면 그보다 더 흩어질 수 없다), `evaluations.json`에서는 `raw_value`의 척도로 적되 비율 지표는 0.5(`raw_scale`이 `percent`면 50) 이하, 모든 지표는 10¹² 이하다. 두 단일 run의 차이는 표준편차가 √2·`seed_sd`이므로, `SAME_CONDITIONS` 차이가 2√2·`seed_sd`(정규 노이즈의 약 95%) 안이면 `seed_spread`에 `within: true`로 기록하고, 학습 run의 정확도 지표에는 그 차이가 seed만으로 생길 수 있다는 INFO 관찰을 내고, `evaluations` 표에서는 그 차이를 개선이나 악화로 부르지 않는다. 차이, `change`, 비교 가능성은 그대로다. `seed_sd`가 없으면 seed에 대해 아무것도 말하지 않는다.
 
 `evaluations.json`의 지연·처리속도 표준 지표(`latency_p50`, `latency_p95`, `throughput`)는 `input_size`, `batch_size`, `precision`, `device`, `includes_pre_post`를 필수 조건으로 가진다. 입력 규격이나 측정 범위(전·후처리 포함 여부)를 모르는 값은 같은 조건으로 비교하지 않는다. 이미지가 아닌 모델은 `input_size`에 입력 규격(예: 시퀀스 길이, 특성 수)을 적는다.
 

@@ -808,7 +808,7 @@
         "source": { "type": "string", "minLength": 1 },
         "evaluation": { "$ref": "#/$defs/accuracy_evaluation" },
         "conditions": { "$ref": "#/$defs/throughput_conditions" },
-        "seed_sd": { "type": "number", "minimum": 0, "description": "As stated in inspector.yaml: how much one run of the baseline's setup varies between seeds, in [0, 1]." }
+        "seed_sd": { "type": "number", "minimum": 0, "description": "As stated in inspector.yaml: how much one run of the baseline's setup varies between seeds, in [0, 0.5]." }
       }
     },
     "uncertainty": {

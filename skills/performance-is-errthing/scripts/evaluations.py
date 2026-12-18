@@ -19,6 +19,7 @@ EVALUATIONS_INPUTS = [
 ]
 NON_NEGATIVE_UNITS = {"ms", "fps", "GiB"}
 MAX_MAGNITUDE = 1e12
+MAX_RATIO_SD = 0.5  # the largest standard deviation a value in [0, 1] can have
 MAX_RECORDS = 1000
 GAP_UNITS = {"ratio": "pp", "ms": "ms", "fps": "fps", "GiB": "GiB", "unitless": "unitless"}
 DIAGNOSTICS_INPUT = "the inputs a diagnostic rule needs (see diagnostics in evaluations.json and its results)"
@@ -85,6 +86,19 @@ def _check_steps(record: dict[str, Any], where: str) -> None:
         )
 
 
+def _check_seed_sd(baseline: dict[str, Any], unit: str, where: str) -> None:
+    """A seed_sd no metric of its unit can have would make every gap look like noise, or overflow the limit."""
+    if "seed_sd" not in baseline:
+        return
+    if baseline["seed_sd"] > MAX_MAGNITUDE:
+        raise ConfigError(f"{EVALUATIONS_FILE}: {where}/seed_sd is above {MAX_MAGNITUDE:g}, too large to compare reliably")
+    if unit == "ratio" and _seed_sd(baseline, unit) > MAX_RATIO_SD:
+        raise ConfigError(
+            f"{EVALUATIONS_FILE}: {where}/seed_sd is above {MAX_RATIO_SD:g} (50 with raw_scale 'percent'): "
+            "a ratio in [0, 1] cannot vary more; give it in the scale of raw_value"
+        )
+
+
 def _validate(root: Path, content: dict[str, Any], definitions: dict[str, Any]) -> None:
     records, baselines = content["evaluations"], content.get("baselines", [])
     _unique(records, "evaluation_id", "evaluations")
@@ -98,6 +112,7 @@ def _validate(root: Path, content: dict[str, Any], definitions: dict[str, Any]) 
         _check_source(root, record["source"], where)
     for index, baseline in enumerate(baselines):
         _require_definition(baseline["metric_id"], definitions, f"baselines/{index}")
+        _check_seed_sd(baseline, definitions[baseline["metric_id"]]["unit"], f"baselines/{index}")
         _check_source(root, baseline["source"], f"baselines/{index}")
 
 

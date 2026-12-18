@@ -360,14 +360,15 @@ def _measured(value: float | None, unit: str) -> str:
     return f"{value:g}{suffix}"
 
 
-def _gap(comparison: dict[str, Any]) -> str:
+def _gap(comparison: dict[str, Any], within_seed_spread: bool) -> str:
+    """The gap, and whether it is an improvement unless the seed alone could explain it."""
     unit, gap = comparison["gap_unit"], comparison["gap"]
     if unit == "pp":
         text = f"{_signed(gap)}pp"
     else:
         suffix = "" if unit == "unitless" else f" {unit}"
         text = f"{'−' if gap < 0 else '+'}{abs(gap):g}{suffix}"
-    return f"{text} ({comparison['change']})"
+    return text if within_seed_spread else f"{text} ({comparison['change']})"
 
 
 def _evaluation_value(metric: dict[str, Any], comparison: dict[str, Any] | None) -> str:
@@ -385,7 +386,7 @@ def _evaluation_value(metric: dict[str, Any], comparison: dict[str, Any] | None)
         unit_text = {"pp": "pp", "unitless": ""}.get(comparison["gap_unit"], f" {comparison['gap_unit']}")
         limit = f"{spread['limit']:.2f}pp" if unit_text == "pp" else f"{spread['limit']:g}{unit_text}"
         within = f", within the seed spread (±{limit})"
-    return f"current {current}, baseline {baseline}, gap {_gap(comparison)}{within}"
+    return f"current {current}, baseline {baseline}, gap {_gap(comparison, bool(within))}{within}"
 
 
 def _evaluation_source(source: dict[str, Any]) -> str:
