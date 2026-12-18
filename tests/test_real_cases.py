@@ -585,6 +585,35 @@ class TestSaturationOnTwoModels:
         assert seed0["decline"] == {"images": 2004, "reference_images": 1002, "drop_pp": 1.7, "tolerance_pp": 0.5}
 
 
+class TestSaturationWithYolov8n:
+    """yolov8n on the VOC scaling files, with expectations fixed before training (docs/validation/real-cases.md,
+    section 8)."""
+
+    def test_no_estimate_with_both_seeds_or_either_alone(self) -> None:
+        for seeds in ((0, 1), (0,), (1,)):
+            details = _scaling("voc_v8n", seeds)
+            assert (details["reason_code"], details["holdout"]) == ("unstable_fit", None)
+            assert len(details["unconverged_runs"]) == 5 * len(seeds)
+        assert _scaling("voc_v8n", (0, 1))["early_peak_runs"] == ["voc_v8n/p20_s1"]
+
+    def test_the_gain_per_doubling_does_not_shrink(self) -> None:
+        points = _scaling("voc_v8n", (0, 1))["points"]
+        mean = {images: sum(p["value"] for p in points if p["images"] == images) / 2 for images in VOC_SCALE_IMAGES.values()}
+        assert [round(mean[i] * 100, 2) for i in VOC_SCALE_IMAGES.values()] == [47.11, 49.31, 51.44, 51.86, 53.12]
+        assert round((mean[2004] - mean[1002]) * 100, 2) == 2.2
+        assert round((mean[4009] - mean[2004]) * 100, 2) == 2.55
+
+    def test_the_seed_0_fit_without_the_largest_scale_misses_it(self) -> None:
+        """The report stops at the full fit; the four-scale fit of seed 0 alone succeeds, with an interval a tenth as
+        wide as yolo11n's, and the measured value falls outside it."""
+        holdout, _ = _holdout(_scaling_runs("voc_v8n", (0,), VOC_SCALE_IMAGES), SCALING_DEFAULTS["min_sizes"])
+        assert holdout is not None
+        assert (holdout["predicted"], holdout["actual"], holdout["error_pp"]) == (0.526995, 0.53142, -0.4425)
+        assert (holdout["interval"]["lower"], holdout["interval"]["upper"], holdout["coverage"]) == (0.525719, 0.52826, 0.0)
+        for seeds in ((0, 1), (1,)):
+            assert _holdout(_scaling_runs("voc_v8n", seeds, VOC_SCALE_IMAGES), SCALING_DEFAULTS["min_sizes"])[0] is None
+
+
 class TestSaturationOnASecondDataset:
     """yolo11n on nested KITTI subsets, with expectations fixed before training (docs/validation/real-cases.md,
     section 12)."""

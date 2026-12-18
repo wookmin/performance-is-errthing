@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Real cases (section 8): the saturation holdout with yolov8n on the VOC scaling files, expectations fixed before training. It gives no estimate (`unstable_fit`) with both seeds and with either alone: the gain per doubling does not shrink (2.20 then 2.55pp). The seed-0 fit without the largest scale, which the report does not show, misses it by 0.44pp with a 0.25pp-wide interval.
 - Real cases (section 13): the VOC run-to-run noise setup again on CUDA with seeds 0–9, only the device changed, expectations fixed before training. The spread is the same as on MPS (0.67pp against 0.73pp), the means differ by 0.28pp, within the seed noise (±0.63pp), and 4 of 100 cross-device pairs fall outside the seed limit; the same seed gives alike but not identical runs (correlation 0.76, expected below 0.5). The `seed_sd` docs now state this instead of leaving devices unmeasured.
 - `seed_sd` docs state what it assumes: the baseline value is one run (a mean over n seeds needs only 2·`seed_sd`·√(1 + 1/n)), and it covers the seed, not a change of device or software version.
 - Deployment settings can state `seed_sd`, in the scale of their accuracy record's `raw_value`. The measured-accuracy ranking marks a setup whose difference from the best is within 2·√(its `seed_sd`² + the best's `seed_sd`²) as `within_seed_spread` and reports `order_established` as `false`, or as `null` when a `seed_sd` the check needs is not stated; before, a difference of 0.1pp named a single best setup.

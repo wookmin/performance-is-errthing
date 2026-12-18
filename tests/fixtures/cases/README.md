@@ -28,13 +28,17 @@ The `results.csv` of the ten runs measured for PRD §12.2: PASCAL VOC2007 trainv
 
 `p{20,40,60,80,100}_s{0,1}.csv`: `results.csv` of the VOC scaling runs (`voc/`) repeated with yolo11s pretrained (`yolo11s.pt`, Ultralytics assets v8.3.0) in place of yolo11n, all other arguments unchanged: the same nested VOC2007 subsets (1,002 to 5,011 images) and 1,000-image val split, imgsz 320, batch 16, 30 epochs, seeds 0 and 1. Made on 2026-12-10 with Ultralytics 8.4.226 on an Apple M3 (MPS), for `docs/validation/real-cases.md` section 8.
 
+## VOC scaling with yolov8n (`voc_v8n/`)
+
+`p{20,40,60,80,100}_s{0,1}.csv`: `results.csv` of yolov8n pretrained (sha256 f59b3d83…) on the same nested VOC2007 subsets and `val_1000` as `voc/`, imgsz 320, batch 16, workers 2, 30 epochs, seeds 0 and 1; a sha256 over the images and labels matched the Mac's before training. Made on 2026-12-18 with Ultralytics 8.4.226 on Linux with an NVIDIA RTX 5060 Ti, for `docs/validation/real-cases.md` section 8. Only the logs are kept; no images.
+
 ## KITTI scaling (`kitti/`)
 
 `p{20,40,60,80,100}_s{0,1}.csv`: `results.csv` of yolo11n pretrained on nested subsets of the Ultralytics KITTI train split (`kitti.zip`, Ultralytics assets v0.0.0): 20 / 40 / 60 / 80 / 100% of 5,985 images shuffled with seed 0 (1,197 to 5,985), validated on all 1,496 val images, imgsz 640, batch 16, 30 epochs, seeds 0 and 1. Made on 2026-12-17 with Ultralytics 8.4.226 on Linux with an NVIDIA RTX 5060 Ti, for `docs/validation/real-cases.md` section 12. Only the logs are kept; no images.
 
 ## Run-to-run noise (`noise/`)
 
-`voc_p20_s{2..9}.csv` and `kitti_p20_s{2..9}.csv`: `results.csv` of the VOC 1,002-image scaling setup (`voc/p20_*`, Apple M3, MPS) and the KITTI 1,197-image one (`kitti/p20_*`, NVIDIA RTX 5060 Ti, CUDA) repeated with seeds 2 to 9, all other arguments unchanged. `voc_p20_s0_r{1,2}.csv` and `kitti_p20_s0_r{1,2}.csv` repeat seed 0. Made on 2026-12-18 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 13.
+`voc_p20_s{2..9}.csv` and `kitti_p20_s{2..9}.csv`: `results.csv` of the VOC 1,002-image scaling setup (`voc/p20_*`, Apple M3, MPS) and the KITTI 1,197-image one (`kitti/p20_*`, NVIDIA RTX 5060 Ti, CUDA) repeated with seeds 2 to 9, all other arguments unchanged. `voc_p20_s0_r{1,2}.csv` and `kitti_p20_s0_r{1,2}.csv` repeat seed 0. `voc_p20_cuda_s{0..9}.csv` train the VOC 1,002-image setup again on an NVIDIA RTX 5060 Ti (CUDA) with seeds 0 to 9, only the device changed. Made on 2026-12-18 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 13.
 
 ## Runs that end below their best (`diag/`)
 
