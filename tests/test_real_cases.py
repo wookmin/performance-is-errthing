@@ -630,6 +630,19 @@ class TestRunToRunNoise:
         assert round(max(bests) - min(bests), 3) == spread
         assert sum(abs(a - b) > 0.5 for a, b in itertools.combinations(bests, 2)) == over_half
 
+    def test_the_same_setup_on_another_device(self) -> None:
+        """The VOC setup again on CUDA (RTX 5060 Ti) with seeds 0-9, only the device changed (section 13)."""
+        mps = _seed_bests("voc")
+        cuda = [_best_pp(CASES / "noise" / f"voc_p20_cuda_s{s}.csv") for s in range(10)]
+        sd_mps, sd_cuda = statistics.stdev(mps), statistics.stdev(cuda)
+        assert round(statistics.mean(cuda), 3) == 46.466 and round(sd_cuda, 3) == 0.665
+        shift = statistics.mean(cuda) - statistics.mean(mps)
+        assert round(shift, 3) == 0.277 and abs(shift) <= 2 * math.sqrt(sd_mps ** 2 / 10 + sd_cuda ** 2 / 10)
+        limit = 2 * math.hypot(sd_mps, sd_cuda)
+        assert sum(abs(a - b) > limit for a in mps for b in cuda) == 4
+        assert not any(a == b for a, b in zip(mps, cuda))
+        assert round(statistics.correlation(mps, cuda), 3) == 0.763
+
     @pytest.mark.parametrize("dataset", ["voc", "kitti"])
     def test_one_seed_repeats_exactly(self, dataset: str) -> None:
         def without_time(path: Path) -> list[list[str]]:

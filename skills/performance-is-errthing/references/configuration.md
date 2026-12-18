@@ -34,7 +34,7 @@ baselines:
       box_type: axis_aligned # or oriented for an obb baseline; absent means axis_aligned
     seed_sd: 0.0073          # optional: standard deviation of this metric over runs of the baseline's setup that
                              # differ only in seed, in [0, 0.5]; a gap within 2√2 × seed_sd is noted as possibly the seed
-                             # (value: one run, not a mean over seeds; seed_sd: from runs on one device and version)
+                             # (value: one run, not a mean over seeds; seed_sd: from one setup's runs on one device)
 
 # Validation split hash recorded right after each training run. A hash computed later cannot prove
 # which files the run was evaluated on, so without this record accuracy comparisons stay PARTIAL.
