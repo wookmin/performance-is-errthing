@@ -605,9 +605,10 @@ The two bases are ranked separately and MUST NOT be merged into one ranking.
 
 | Basis | Condition | Shown |
 |---|---|---|
-| Measured accuracy (default) | Every candidate's accuracy record has the same evaluator package, exact version, and `split_hash`, and all or none declare the same `box_type` | The accuracy ranking, the difference from the best in the metric's unit, and "best among measured setups" |
+| Measured accuracy (default) | Every candidate's accuracy record has the same evaluator package, exact version, and `split_hash`, and all or none declare the same `box_type` | The accuracy ranking, the difference from the best in the metric's unit, and "best among measured setups". A setup within the seed spread of the best leaves the order not established; without the `seed_sd` that check needs, the order is reported as not checked against seed noise |
 | Saturation-point performance | Every candidate has `scaling_runs`, every estimate is `ESTIMATED`, and all share the metric, $\epsilon$, evaluator version, `split_hash`, and box type (from the runs' task) | The $A(D^*)$ ranking with intervals. If a candidate's interval overlaps the best one's, the order is reported as not established |
 
+- A setting MAY state `seed_sd`, the standard deviation of its accuracy over runs that differ only in seed, in the scale of its accuracy record's `raw_value`, bounded like a baseline's ([6.3](#63-comparability-conditions)). Two single runs with standard deviations $s_a$ and $s_b$ differ with standard deviation $\sqrt{s_a^2 + s_b^2}$, so a setting whose difference from the best is within $2\sqrt{s_a^2 + s_b^2}$ (2√2·`seed_sd` when both are equal, about 95% of normal noise) is marked `within_seed_spread`, and `order_established` is `false`. When no setting is within it but one needed for the check states no `seed_sd`, `order_established` is `null`; otherwise `true`. The ranking and `best` are unchanged; on one VOC setup ten seeds varied by 0.73pp (real-cases.md section 13), so a measured difference of a few tenths of a point does not by itself pick a setup.
 - An estimate whose $D^*$ lies outside the supported range is `UNKNOWN` for the saturation-point ranking, because $A(D^*)$ there is an extrapolation.
 - If a basis's condition is not met, its ranking is `UNKNOWN` with the reason. Differences in the setup itself, such as input size, are what is being compared and are not part of the condition.
 - If several setups share the best value, all are shown as best.
@@ -978,7 +979,7 @@ Limits: in 6 of the 10 runs the best epoch was the last, and by the convergence 
 | Category | Criterion |
 |---|---|
 | Constraint checks | Only values measured on the deployment device are used. Measurements on another device, or none, are `unmeasured` and are left out of the ranking. A value equal to the limit passes. |
-| Measured accuracy ranking | Only setups that pass every constraint are listed by accuracy, with the difference from the best in the metric's unit. For lower-is-better metrics such as `rmse`, the lowest value is best. |
+| Measured accuracy ranking | Only setups that pass every constraint are listed by accuracy, with the difference from the best in the metric's unit. For lower-is-better metrics such as `rmse`, the lowest value is best. A setup within the seed spread of the best makes the order reported as not established, and a missing `seed_sd` makes it reported as not checked against seed noise. |
 | Comparability | If any candidate's evaluator version or `split_hash` differs, the measured accuracy ranking is `UNKNOWN` with the reason. |
 | Saturation ranking | The $A(D^*)$ ranking appears only when every candidate has a saturation estimate. A candidate whose interval overlaps the best one's makes the order reported as not established. If any estimate is missing, the ranking is `UNKNOWN` with the reason. |
 | Separation | The measured accuracy ranking and the saturation ranking are never merged into one ranking or score. |

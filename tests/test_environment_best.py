@@ -195,6 +195,86 @@ class TestMeasuredRanking:
         assert "scaling_runs" in ranking["reason"]
 
 
+class TestSeedSpreadInRanking:
+    """A setting may state seed_sd, how much one run of its setup varies between seeds, in its accuracy record's
+    raw_value scale. A difference from the best within 2·√(sd² + sd_best²), the spread of two single runs' difference
+    (2√2·sd when both are equal), may come from the seed alone, so the order is not established."""
+
+    def _ranking(self, tmp_path: Path, values: dict[str, float], seed_sd: dict[str, float],
+                 metric_id: str = "box_map50_95", raw_scale: str | None = None) -> dict:
+        records, settings = [], []
+        for setting_id, value in values.items():
+            record = _accuracy(setting_id, value, metric_id=metric_id)
+            if raw_scale:
+                record["metrics"][0]["raw_scale"] = raw_scale
+            records += [record, _bench(f"{setting_id}-hw", latency_p95=10, peak_memory=1.0)]
+            setting = _setting(setting_id, setting_id, f"{setting_id}-hw")
+            settings.append(setting | ({"seed_sd": seed_sd[setting_id]} if setting_id in seed_sd else {}))
+        root = _write(tmp_path, records, settings, accuracy_metric=metric_id)
+        return _environment(root)["rankings"]["measured_accuracy"]
+
+    def test_a_difference_within_the_seed_spread_leaves_the_order_open(self, tmp_path: Path) -> None:
+        ranking = self._ranking(tmp_path, {"a": 0.461, "b": 0.460}, {"a": 0.0073, "b": 0.0073})
+        assert ranking["best"] == ["a"] and ranking["order_established"] is False
+        second = ranking["ranked"][1]
+        assert second["within_seed_spread"] is True
+        assert second["seed_limit"] == pytest.approx(2 * (2 * 0.73 ** 2) ** 0.5, abs=1e-6)
+
+    def test_a_difference_beyond_the_seed_spread_establishes_the_order(self, tmp_path: Path) -> None:
+        ranking = self._ranking(tmp_path, {"a": 0.46, "b": 0.40}, {"a": 0.0073, "b": 0.0073})
+        assert ranking["order_established"] is True and ranking["ranked"][1]["within_seed_spread"] is False
+
+    @pytest.mark.parametrize(("second", "within"), [(0.451, True), (0.449, False)])
+    def test_unequal_spreads_add_in_quadrature(self, tmp_path: Path, second: float, within: bool) -> None:
+        # 2·√(0.3² + 0.4²) = 1.0pp: 0.9pp is within it and 1.1pp is not
+        ranking = self._ranking(tmp_path, {"a": 0.46, "b": second}, {"a": 0.003, "b": 0.004})
+        assert ranking["ranked"][1]["seed_limit"] == pytest.approx(1.0)
+        assert ranking["ranked"][1]["within_seed_spread"] is within
+        assert ranking["order_established"] is not within
+
+    def test_without_every_seed_sd_the_order_is_not_checked(self, tmp_path: Path) -> None:
+        ranking = self._ranking(tmp_path, {"a": 0.46, "b": 0.40}, {"a": 0.0073})
+        assert ranking["order_established"] is None
+        assert ranking["ranked"][1]["within_seed_spread"] is None and ranking["ranked"][1]["seed_limit"] is None
+
+    def test_one_known_tie_settles_the_order_even_when_another_seed_sd_is_missing(self, tmp_path: Path) -> None:
+        ranking = self._ranking(tmp_path, {"a": 0.461, "b": 0.460, "c": 0.30}, {"a": 0.0073, "b": 0.0073})
+        assert ranking["order_established"] is False
+
+    def test_a_single_setting_has_an_established_order(self, tmp_path: Path) -> None:
+        assert self._ranking(tmp_path, {"a": 0.46}, {})["order_established"] is True
+
+    def test_seed_sd_takes_the_accuracy_records_scale(self, tmp_path: Path) -> None:
+        ranking = self._ranking(tmp_path, {"a": 46.1, "b": 46.0}, {"a": 0.73, "b": 0.73}, raw_scale="percent")
+        assert ranking["ranked"][1]["seed_limit"] == pytest.approx(2.0648, abs=1e-4)
+
+    def test_a_lower_is_better_metric_uses_its_own_unit(self, tmp_path: Path) -> None:
+        ranking = self._ranking(tmp_path, {"a": 3.5, "b": 3.1}, {"a": 0.2, "b": 0.2}, metric_id="rmse")
+        assert [r["setting_id"] for r in ranking["ranked"]] == ["b", "a"]
+        assert ranking["ranked"][1]["seed_limit"] == pytest.approx(0.565685, abs=1e-6)
+        assert ranking["order_established"] is False
+
+    @pytest.mark.parametrize("seed_sd", [0.51, 1e307])
+    def test_a_seed_sd_no_metric_can_have_is_refused(self, tmp_path: Path, seed_sd: float) -> None:
+        with pytest.raises(ConfigError, match="settings/0/seed_sd") as error:
+            self._ranking(tmp_path, {"a": 0.46}, {"a": seed_sd})
+        assert str(seed_sd) not in str(error.value)
+
+    def test_the_report_says_when_the_order_is_open_or_unchecked(self, tmp_path: Path) -> None:
+        def section(root: Path) -> str:
+            return render_markdown(_report(root)).split("Measured accuracy ranking", 1)[1].split("Saturation", 1)[0]
+
+        self._ranking(tmp_path / "open", {"a": 0.461, "b": 0.460}, {"a": 0.0073, "b": 0.0073})
+        opened = section(tmp_path / "open")
+        assert "(−0.1pp, within the seed spread of the best (±2.06pp))" in opened
+        assert "The order is not established" in opened
+        self._ranking(tmp_path / "unchecked", {"a": 0.46, "b": 0.40}, {"a": 0.0073})
+        assert "1 setting(s) state no seed_sd" in section(tmp_path / "unchecked")
+        self._ranking(tmp_path / "settled", {"a": 0.46, "b": 0.40}, {"a": 0.0073, "b": 0.0073})
+        settled = section(tmp_path / "settled")
+        assert "seed" not in settled and "not established" not in settled
+
+
 class TestLinkedSetup:
     @pytest.mark.parametrize("bench, fragment", [
         (_bench("a-hw", model="yolo11s", latency_p95=10, peak_memory=1.0), "different model"),

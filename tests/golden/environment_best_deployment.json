@@ -67,20 +67,26 @@
         "best": [
           "yolo11s-320"
         ],
+        "order_established": null,
         "ranked": [
           {
             "difference": 0.0,
             "difference_unit": "pp",
+            "seed_limit": null,
             "setting_id": "yolo11s-320",
-            "value": 0.468
+            "value": 0.468,
+            "within_seed_spread": null
           },
           {
             "difference": -5.6,
             "difference_unit": "pp",
+            "seed_limit": null,
             "setting_id": "yolo11n-320",
-            "value": 0.412
+            "value": 0.412,
+            "within_seed_spread": null
           }
-        ]
+        ],
+        "unstated_seed_sd": 2
       },
       "saturation_point": {
         "reason": "2 eligible setting(s) have no scaling_runs"

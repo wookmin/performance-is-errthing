@@ -68,6 +68,7 @@ The setups in `evaluations.json`'s `deployment` section, checked against the dep
 - `unmeasured` means there is no usable measurement on the deployment device. It does not mean the setup passes or fails; say what to measure.
 - Relay the two rankings separately. The measured-accuracy ranking reflects today's trained models. The saturation-point ranking reflects each setup's own data scaling curve. Do not combine them, and do not pick a winner across them.
 - If the saturation ranking says the order is not established, the intervals overlap, so do not state which setup saturates higher.
+- If the measured ranking's `order_established` is `false`, a setup marked `within_seed_spread` may differ from the best by the seed alone: do not say which of them is better, and suggest several seeds per setup. If it is `null`, some setups state no `seed_sd`, so the ranking does not account for seed noise: say so with the ranking, and suggest stating `seed_sd` for each setup.
 
 ## Training progress
 

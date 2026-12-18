@@ -294,7 +294,7 @@ An optional `deployment` section in `evaluations.json` picks the best among meas
   ],
   "settings": [
     {"setting_id": "yolo11s-320", "accuracy": "s320-val", "measurements": ["s320-hailo"],
-     "scaling_runs": "experiments/s320/scaling_runs.yaml"}
+     "scaling_runs": "experiments/s320/scaling_runs.yaml", "seed_sd": 0.0073}
   ]
 }
 ```
@@ -303,5 +303,6 @@ An optional `deployment` section in `evaluations.json` picks the best among meas
 - A measurement must describe the same setup as the accuracy record: the same `model.id` and `model.version`, and the accuracy metric's required conditions (such as `input_size`) on both with the same value. Every other condition the measurement declares, such as `precision`, must also be on the accuracy record with the same value: an INT8 latency needs the INT8 model's accuracy. `device`, `batch_size`, and `includes_pre_post` are not compared, because they do not change accuracy, and neither is the checkpoint, because export changes it. A measurement must also declare the constraint metric's required conditions, so a latency without `includes_pre_post` is `unmeasured`.
 - A limit is a maximum for lower-is-better metrics (`latency_p95`, `peak_memory`) and a minimum for higher-is-better ones (`throughput`). A value equal to the limit passes.
 - The measured-accuracy ranking needs every eligible setup's accuracy record to share one evaluator package and exact version, and one `split_hash`. Input size and other setup differences are what is being compared.
+- `seed_sd` is optional: how much one run of the setup's accuracy varies between seeds, the standard deviation of the accuracy metric over runs that differ only in seed, in the scale of the accuracy record's `raw_value` (for a ratio metric at most 0.5, or 50 with `raw_scale` `percent`). A setup whose difference from the best is within 2·√(its `seed_sd`² + the best's `seed_sd`²) may differ from it by the seed alone, so the order is reported as not established. When a setup needed for that check states no `seed_sd`, the order is reported as not checked against seed noise.
 - `scaling_runs` is optional: a project-relative `scaling_runs.yaml`-format file with that setup's saturation runs. Run paths inside it are relative to the project root. A separate saturation-point ranking appears only when every eligible setup has an `ESTIMATED` estimate with the same metric, `epsilon`, evaluator version, and `split_hash`.
 - The two rankings are shown separately and never merged. Setups that were not measured are never estimated.

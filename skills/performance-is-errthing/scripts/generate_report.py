@@ -591,11 +591,21 @@ def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
         return [f"Measured accuracy ranking: UNKNOWN ({ranking['reason']})"]
     rows = ["Measured accuracy ranking (best among measured setups that meet the constraints):"]
     for position, entry in enumerate(ranking["ranked"], start=1):
-        note = "best" if entry["setting_id"] in ranking["best"] else (
-            f"{_signed(entry['difference'], 1 if entry['difference_unit'] == 'pp' else 4)}"
-            + ("pp" if entry["difference_unit"] == "pp" else "" if entry["difference_unit"] == "unitless"
-               else f" {entry['difference_unit']}"))
+        suffix = ("pp" if entry["difference_unit"] == "pp" else "" if entry["difference_unit"] == "unitless"
+                  else f" {entry['difference_unit']}")
+        digits = 1 if entry["difference_unit"] == "pp" else 4
+        note = "best" if entry["setting_id"] in ranking["best"] else f"{_signed(entry['difference'], digits)}{suffix}"
+        if entry.get("within_seed_spread"):
+            note += f", within the seed spread of the best (±{entry['seed_limit']:.{max(digits, 2)}f}{suffix})"
         rows.append(f"{position}. `{entry['setting_id']}` {_measured(entry['value'], unit)} ({note})")
+    if "order_established" not in ranking:
+        return rows
+    if ranking["order_established"] is False:
+        rows.append("- The order is not established: a setup is within the seed spread of the best, so the "
+                    "difference may come from the seed alone.")
+    elif ranking["order_established"] is None:
+        rows.append(f"- The order is not checked against seed noise: {ranking['unstated_seed_sd']} setting(s) state "
+                    "no seed_sd, and a small difference may come from the seed alone.")
     return rows
 
 

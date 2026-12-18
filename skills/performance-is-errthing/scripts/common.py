@@ -315,6 +315,12 @@ def seed_spread(difference: float, sd: float) -> tuple[float, bool]:
     return limit, abs(difference) <= limit
 
 
+def pair_seed_limit(sd_a: float, sd_b: float) -> float:
+    """How far apart two single runs can be from the seed alone when they vary between seeds with standard deviations
+    sd_a and sd_b: twice the standard deviation of their difference, 2·√(sd_a² + sd_b²) (2√2·sd when equal)."""
+    return 2 * math.hypot(sd_a, sd_b)
+
+
 def pp(value: float) -> str:
     """A [0, 1] difference in percentage points."""
     return f"{value * 100:.1f}pp"

@@ -86,13 +86,11 @@ def _check_steps(record: dict[str, Any], where: str) -> None:
         )
 
 
-def _check_seed_sd(baseline: dict[str, Any], unit: str, where: str) -> None:
+def check_seed_sd(seed_sd: float, raw_scale: str | None, unit: str, where: str) -> None:
     """A seed_sd no metric of its unit can have would make every gap look like noise, or overflow the limit."""
-    if "seed_sd" not in baseline:
-        return
-    if baseline["seed_sd"] > MAX_MAGNITUDE:
+    if seed_sd > MAX_MAGNITUDE:
         raise ConfigError(f"{EVALUATIONS_FILE}: {where}/seed_sd is above {MAX_MAGNITUDE:g}, too large to compare reliably")
-    if unit == "ratio" and _seed_sd(baseline, unit) > MAX_RATIO_SD:
+    if unit == "ratio" and seed_sd_in_unit(seed_sd, raw_scale, unit) > MAX_RATIO_SD:
         raise ConfigError(
             f"{EVALUATIONS_FILE}: {where}/seed_sd is above {MAX_RATIO_SD:g} (50 with raw_scale 'percent'): "
             "a ratio in [0, 1] cannot vary more; give it in the scale of raw_value"
@@ -112,7 +110,9 @@ def _validate(root: Path, content: dict[str, Any], definitions: dict[str, Any]) 
         _check_source(root, record["source"], where)
     for index, baseline in enumerate(baselines):
         _require_definition(baseline["metric_id"], definitions, f"baselines/{index}")
-        _check_seed_sd(baseline, definitions[baseline["metric_id"]]["unit"], f"baselines/{index}")
+        if "seed_sd" in baseline:
+            check_seed_sd(baseline["seed_sd"], baseline.get("raw_scale"), definitions[baseline["metric_id"]]["unit"],
+                          f"baselines/{index}")
         _check_source(root, baseline["source"], f"baselines/{index}")
 
 
@@ -256,14 +256,14 @@ def _baseline(baseline: dict[str, Any], definitions: dict[str, Any]) -> dict[str
         "dataset": baseline["dataset"],
         "conditions": baseline.get("conditions", {}),
         "source": baseline["source"],
-        **({"seed_sd": _seed_sd(baseline, unit)} if "seed_sd" in baseline else {}),
+        **({"seed_sd": seed_sd_in_unit(baseline["seed_sd"], baseline.get("raw_scale"), unit)}
+           if "seed_sd" in baseline else {}),
     }
 
 
-def _seed_sd(baseline: dict[str, Any], unit: str) -> float:
+def seed_sd_in_unit(seed_sd: float, raw_scale: str | None, unit: str) -> float:
     """seed_sd in the metric's unit: it is given in the scale of raw_value."""
-    sd = baseline["seed_sd"]
-    return sd / 100 if unit == "ratio" and baseline.get("raw_scale") == "percent" else sd
+    return seed_sd / 100 if unit == "ratio" and raw_scale == "percent" else seed_sd
 
 
 def _record(record: dict[str, Any], definitions: dict[str, Any], baselines: list[dict[str, Any]]) -> dict[str, Any]:

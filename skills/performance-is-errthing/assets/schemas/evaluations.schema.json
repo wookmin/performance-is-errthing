@@ -75,7 +75,12 @@
               "setting_id": {"$ref": "#/$defs/identifier"},
               "accuracy": {"$ref": "#/$defs/identifier"},
               "measurements": {"type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/identifier"}},
-              "scaling_runs": {"$ref": "#/$defs/relative_path"}
+              "scaling_runs": {"$ref": "#/$defs/relative_path"},
+              "seed_sd": {
+                "type": "number",
+                "minimum": 0,
+                "description": "How much one run of this setup's accuracy varies between seeds: the standard deviation of the accuracy metric over runs that differ only in seed, in the scale of the accuracy record's raw_value; for a ratio metric at most 0.5 (50 with raw_scale percent), and at most 1e12. A setup whose difference from the best is within 2·√(seed_sd² + best's seed_sd²) leaves the measured order not established."
+              }
             }
           }
         }

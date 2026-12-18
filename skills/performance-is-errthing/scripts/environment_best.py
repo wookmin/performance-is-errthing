@@ -6,8 +6,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file
-from evaluations import EVALUATIONS_FILE, GAP_UNITS
+from common import ConfigError, contained_file, pair_seed_limit
+from evaluations import EVALUATIONS_FILE, GAP_UNITS, check_seed_sd, seed_sd_in_unit
 from metric_definitions import HIGHER
 from saturation import saturation_point
 from scaling_fit import ScalingAnalysis
@@ -41,8 +41,12 @@ def _validate(root: Path, deployment: dict[str, Any], definitions: dict[str, Any
         for evaluation_id in [setting["accuracy"], *setting["measurements"]]:
             if evaluation_id not in records:
                 raise _fail(f"{where} refers to an unknown evaluation_id")
-        if not any(m["metric_id"] == deployment["accuracy_metric"] for m in records[setting["accuracy"]]["metrics"]):
+        accuracy = _metric_out(records[setting["accuracy"]], deployment["accuracy_metric"])
+        if accuracy is None:
             raise _fail(f"{where}/accuracy refers to a record without the accuracy_metric")
+        if "seed_sd" in setting:
+            check_seed_sd(setting["seed_sd"], accuracy.get("raw_scale"),
+                          definitions[deployment["accuracy_metric"]]["unit"], f"deployment/{where}")
         path = setting.get("scaling_runs")
         if path is not None and not contained_file(root / path, root):
             raise _fail(f"{where}/scaling_runs is missing, resolves outside the project, or is a protected file")
@@ -158,7 +162,38 @@ def _setting(root: Path, setting: dict[str, Any], deployment: dict[str, Any], ra
     }
 
 
-def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], definition: dict[str, Any]) -> dict[str, Any]:
+def _seed_sds(deployment: dict[str, Any], raw: dict[str, Any], unit: str) -> dict[str, float | None]:
+    """Each setting's seed_sd in the accuracy metric's unit, or None when it states none."""
+    sds: dict[str, float | None] = {}
+    for setting in deployment["settings"]:
+        accuracy = _metric_out(raw[setting["accuracy"]], deployment["accuracy_metric"]) or {}
+        sd = setting.get("seed_sd")
+        sds[setting["setting_id"]] = None if sd is None else seed_sd_in_unit(sd, accuracy.get("raw_scale"), unit)
+    return sds
+
+
+def _seed_spread(ordered: list[dict[str, Any]], best: float, seed_sds: dict[str, float | None],
+                 scale: float) -> tuple[list[dict[str, Any]], bool | None]:
+    """For each setting below the best, whether its difference could come from the seed alone, and whether the order
+    is established: not when one could, unknown when a seed_sd needed to tell is missing."""
+    tops = [seed_sds[s["setting_id"]] for s in ordered if s["accuracy"]["value"] == best]
+    fields: list[dict[str, Any]] = []
+    within_any, unchecked = False, False
+    for setting in ordered:
+        own = seed_sds[setting["setting_id"]]
+        if setting["accuracy"]["value"] == best or own is None or None in tops:
+            unchecked = unchecked or setting["accuracy"]["value"] != best
+            fields.append({"within_seed_spread": None, "seed_limit": None})
+            continue
+        limit = max(pair_seed_limit(own, top) for top in tops if top is not None)
+        within = abs(setting["accuracy"]["value"] - best) <= limit
+        within_any = within_any or within
+        fields.append({"within_seed_spread": within, "seed_limit": round(scale * limit, 6)})
+    return fields, False if within_any else (None if unchecked else True)
+
+
+def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], definition: dict[str, Any],
+                      seed_sds: dict[str, float | None]) -> dict[str, Any]:
     if not eligible:
         return {"reason": "no setting meets every constraint with a measured accuracy"}
     keys = {s["setting_id"]: raw[s["accuracy"]["evaluation_id"]] for s in eligible}
@@ -179,11 +214,15 @@ def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], defin
                                               s["setting_id"]))
     best = ordered[0]["accuracy"]["value"]
     scale = 100 if definition["unit"] == "ratio" else 1
+    spread, established = _seed_spread(ordered, best, seed_sds, scale)
     return {
         "ranked": [{"setting_id": s["setting_id"], "value": s["accuracy"]["value"],
                     "difference": round(scale * (s["accuracy"]["value"] - best), 6),
-                    "difference_unit": GAP_UNITS[definition["unit"]]} for s in ordered],
+                    "difference_unit": GAP_UNITS[definition["unit"]], **seed}
+                   for s, seed in zip(ordered, spread)],
         "best": [s["setting_id"] for s in ordered if s["accuracy"]["value"] == best],
+        "order_established": established,
+        "unstated_seed_sd": sum(seed_sds[s["setting_id"]] is None for s in ordered),
     }
 
 
@@ -228,8 +267,10 @@ def analyze_environment(root: Path, loaded: tuple[dict[str, Any], dict[str, Any]
     _validate(root, deployment, definitions, raw)
     settings = [_setting(root, s, deployment, raw, out, definitions, read_scaling) for s in deployment["settings"]]
     eligible = [s for s in settings if s["eligible"]]
+    accuracy_unit = definitions[deployment["accuracy_metric"]]["unit"]
     rankings = {
-        "measured_accuracy": _measured_ranking(eligible, raw, definitions[deployment["accuracy_metric"]]),
+        "measured_accuracy": _measured_ranking(eligible, raw, definitions[deployment["accuracy_metric"]],
+                                               _seed_sds(deployment, raw, accuracy_unit)),
         "saturation_point": _saturation_ranking(eligible),
     }
     public = [{**s, "saturation": s["saturation"] and {k: v for k, v in s["saturation"].items() if k != "key"}}

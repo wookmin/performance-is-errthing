@@ -125,6 +125,7 @@ Deployment device: RPi 5 + Hailo-8L · constraints: latency_p95 ≤ 50 ms, peak_
 Measured accuracy ranking (best among measured setups that meet the constraints):
 1. `yolo11s-320` 46.8% (best)
 2. `yolo11n-320` 41.2% (−5.6pp)
+- The order is not checked against seed noise: 2 setting(s) state no seed_sd, and a small difference may come from the seed alone.
 
 Saturation-point ranking: UNKNOWN (2 eligible setting(s) have no scaling_runs)
 
