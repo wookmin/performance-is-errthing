@@ -162,7 +162,9 @@ def _comparison(item: dict[str, Any]) -> str:
     current = _format_value(item["value"], item["unit"])
     if item["gap_pp"] is not None:
         baseline = _format_value(item["baseline"]["value"], "ratio")
-        return f"current {current}, baseline {baseline}, gap {_signed(item['gap_pp'])}pp"
+        spread = item.get("seed_spread")
+        within = f", within the seed spread (±{spread['limit_pp']:.2f}pp)" if spread and spread["within"] else ""
+        return f"current {current}, baseline {baseline}, gap {_signed(item['gap_pp'])}pp{within}"
     if item["gap_fps"] is not None:
         baseline = _format_value(item["baseline"]["value"], "fps")
         return f"current {current}, baseline {baseline}, gap {_signed(item['gap_fps'])} fps"
@@ -377,7 +379,13 @@ def _evaluation_value(metric: dict[str, Any], comparison: dict[str, Any] | None)
     if comparison is None or comparison["gap"] is None:
         return current
     baseline = _measured(comparison["baseline_value"], unit)
-    return f"current {current}, baseline {baseline}, gap {_gap(comparison)}"
+    spread = comparison.get("seed_spread")
+    within = ""
+    if spread and spread["within"]:
+        unit_text = {"pp": "pp", "unitless": ""}.get(comparison["gap_unit"], f" {comparison['gap_unit']}")
+        limit = f"{spread['limit']:.2f}pp" if unit_text == "pp" else f"{spread['limit']:g}{unit_text}"
+        within = f", within the seed spread (±{limit})"
+    return f"current {current}, baseline {baseline}, gap {_gap(comparison)}{within}"
 
 
 def _evaluation_source(source: dict[str, Any]) -> str:

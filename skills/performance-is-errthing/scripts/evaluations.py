@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, load_json, schema_errors
+from common import ConfigError, contained_file, load_json, schema_errors, seed_spread
 from metric_definitions import HIGHER, NON_NEGATIVE_METRICS, STANDARD_DEFINITIONS
 
 EVALUATIONS_FILE = "evaluations.json"
@@ -176,9 +176,15 @@ def compare(
     if unknown:
         return {**result, "comparability": "PARTIAL"}
     difference = value - baseline["value"]
-    gap = round(100 * difference, 4) if definition["unit"] == "ratio" else round(difference, 6)
-    return {**result, "comparability": "SAME_CONDITIONS", "gap": gap, "gap_unit": GAP_UNITS[definition["unit"]],
-            "change": _change(difference, definition["direction"])}
+    ratio = definition["unit"] == "ratio"
+    gap = round(100 * difference, 4) if ratio else round(difference, 6)
+    result = {**result, "comparability": "SAME_CONDITIONS", "gap": gap, "gap_unit": GAP_UNITS[definition["unit"]],
+              "change": _change(difference, definition["direction"])}
+    if baseline.get("seed_sd") is not None:
+        limit, within = seed_spread(difference, baseline["seed_sd"])
+        shown = (lambda v: round(100 * v, 4)) if ratio else (lambda v: round(v, 6))
+        result["seed_spread"] = {"sd": shown(baseline["seed_sd"]), "limit": shown(limit), "within": within}
+    return result
 
 
 def _next_inputs(metric_id: str, definition: dict[str, Any], level: str, reason: str | None) -> list[str]:
@@ -235,7 +241,14 @@ def _baseline(baseline: dict[str, Any], definitions: dict[str, Any]) -> dict[str
         "dataset": baseline["dataset"],
         "conditions": baseline.get("conditions", {}),
         "source": baseline["source"],
+        **({"seed_sd": _seed_sd(baseline, unit)} if "seed_sd" in baseline else {}),
     }
+
+
+def _seed_sd(baseline: dict[str, Any], unit: str) -> float:
+    """seed_sd in the metric's unit: it is given in the scale of raw_value."""
+    sd = baseline["seed_sd"]
+    return sd / 100 if unit == "ratio" and baseline.get("raw_scale") == "percent" else sd
 
 
 def _record(record: dict[str, Any], definitions: dict[str, Any], baselines: list[dict[str, Any]]) -> dict[str, Any]:

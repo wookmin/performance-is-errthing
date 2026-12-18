@@ -304,6 +304,17 @@ def _describe_error(error: Any) -> str:
     return f"fails the '{keyword}' constraint"
 
 
+SEED_SPREAD_FACTOR = 2 * 2 ** 0.5
+
+
+def seed_spread(difference: float, sd: float) -> tuple[float, bool]:
+    """The difference two single runs of one setup can show from the seed alone, when one run varies between seeds
+    with standard deviation sd (their difference varies with √2·sd; twice that holds about 95% of normal noise), and
+    whether a difference lies within it."""
+    limit = SEED_SPREAD_FACTOR * sd
+    return limit, abs(difference) <= limit
+
+
 def pp(value: float) -> str:
     """A [0, 1] difference in percentage points."""
     return f"{value * 100:.1f}pp"

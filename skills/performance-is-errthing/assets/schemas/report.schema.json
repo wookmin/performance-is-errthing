@@ -639,7 +639,14 @@
         "gap": { "type": ["number", "null"] },
         "gap_unit": { "enum": ["pp", "ms", "fps", "GiB", "unitless", null] },
         "change": { "enum": ["improved", "worsened", "unchanged", null] },
-        "reasons": { "type": "array", "items": { "type": "string" } }
+        "reasons": { "type": "array", "items": { "type": "string" } },
+        "seed_spread": {
+          "type": "object",
+          "description": "Two single runs of the baseline's setup can differ by up to limit from the seed alone: 2√2 × the baseline's seed_sd. within says whether the gap lies inside it. In gap_unit; present only under SAME_CONDITIONS with a baseline seed_sd.",
+          "required": ["sd", "limit", "within"],
+          "additionalProperties": false,
+          "properties": { "sd": { "type": "number", "minimum": 0 }, "limit": { "type": "number", "minimum": 0 }, "within": { "type": "boolean" } }
+        }
       },
       "if": { "properties": { "comparability": { "const": "SAME_CONDITIONS" } } },
       "then": { "properties": { "gap": { "type": "number" }, "gap_unit": { "type": "string" }, "change": { "type": "string" }, "baseline_value": { "type": "number" } } },
@@ -659,7 +666,8 @@
         "evaluator": { "$ref": "evaluations.schema.json#/$defs/evaluator" },
         "dataset": { "$ref": "evaluations.schema.json#/$defs/dataset" },
         "conditions": { "$ref": "evaluations.schema.json#/$defs/conditions" },
-        "source": { "$ref": "evaluations.schema.json#/$defs/source" }
+        "source": { "$ref": "evaluations.schema.json#/$defs/source" },
+        "seed_sd": { "type": "number", "minimum": 0, "description": "The baseline's seed_sd in the metric's unit." }
       }
     },
     "unavailable": {
@@ -799,7 +807,8 @@
         "value": { "type": "number" },
         "source": { "type": "string", "minLength": 1 },
         "evaluation": { "$ref": "#/$defs/accuracy_evaluation" },
-        "conditions": { "$ref": "#/$defs/throughput_conditions" }
+        "conditions": { "$ref": "#/$defs/throughput_conditions" },
+        "seed_sd": { "type": "number", "minimum": 0, "description": "As stated in inspector.yaml: how much one run of the baseline's setup varies between seeds, in [0, 1]." }
       }
     },
     "uncertainty": {
@@ -832,7 +841,14 @@
         "reason": { "type": ["string", "null"] },
         "definition": { "$ref": "#/$defs/report_metric_definition" },
         "raw_value": { "description": "The value as the source reported it, before any scale conversion." },
-        "raw_scale": { "enum": ["fraction", "percent", null] }
+        "raw_scale": { "enum": ["fraction", "percent", null] },
+        "seed_spread": {
+          "type": "object",
+          "description": "Two single runs of the baseline's setup can differ by up to limit from the seed alone: 2√2 × the baseline's seed_sd. within says whether the gap lies inside it. Present only under SAME_CONDITIONS with a baseline seed_sd.",
+          "required": ["sd_pp", "limit_pp", "within"],
+          "additionalProperties": false,
+          "properties": { "sd_pp": { "type": "number", "minimum": 0 }, "limit_pp": { "type": "number", "minimum": 0 }, "within": { "type": "boolean" } }
+        }
       },
       "allOf": [
         { "$ref": "#/$defs/rule_unknown" },

@@ -287,6 +287,12 @@
               "description": "Whether the baseline scored axis-aligned boxes (detect, segment, pose) or oriented boxes (obb). Absent means axis_aligned. A run of the other kind is NOT_COMPARABLE."
             }
           }
+        },
+        "seed_sd": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "How much one run of the baseline's setup varies between seeds: the standard deviation of the metric over runs that differ only in seed, in [0, 1]. A gap within 2√2 × seed_sd is noted as possibly coming from the seed alone."
         }
       }
     },

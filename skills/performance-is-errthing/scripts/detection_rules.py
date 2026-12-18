@@ -263,6 +263,17 @@ def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
 def _comparison_observations(metrics: list[dict[str, Any]]) -> list[dict[str, Any]]:
     observations = []
     for item in metrics:
+        spread = item.get("seed_spread")
+        if spread and spread["within"]:
+            observations.append(observation(
+                f"gap_within_seed_spread_{item['metric_id']}", "INFO",
+                (f"The {item['metric_id']} gap ({item['gap_pp']:+.2f}pp) is within the seed spread the baseline states: "
+                 f"one run varies by {spread['sd_pp']:.2f}pp between seeds, so two single runs of the same setup "
+                 f"can differ by up to about {spread['limit_pp']:.2f}pp (2√2 × that) from the seed alone."),
+                ["the two runs differ only in seed, or in a change too small to show above that spread"],
+                "train both setups with several seeds and compare their means",
+                [item["metric_id"]],
+            ))
         if item["comparability"] in {"PARTIAL", "NOT_COMPARABLE"}:
             observations.append(observation(
                 f"baseline_{item['comparability'].lower()}_{item['metric_id']}", "INFO",

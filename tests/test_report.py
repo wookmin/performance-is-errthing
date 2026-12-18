@@ -14,6 +14,7 @@ from conftest import SECRET_VALUE, FakeRunner, rising_curve
 from generate_report import render_markdown
 from profile_hardware import GPU_SPEC_COMMAND, GPU_USAGE_COMMAND
 from run_inspection import inspect_project, main
+from test_golden import _same_conditions_baseline
 
 NOW = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
 NO_GPU = FakeRunner({})
@@ -192,6 +193,18 @@ class TestObservations:
         args = root / "runs/detect/train/args.yaml"
         args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "data": "missing/original.yaml"}))
         assert "validation_split_changed" not in _observation_ids(_inspect(root))
+
+    @pytest.mark.parametrize(("seed_sd", "noted"), [(0.2, True), (0.0001, False)])
+    def test_a_gap_within_the_baselines_seed_spread_is_noted(self, make_project, seed_sd: float, noted: bool) -> None:
+        root = make_project()
+        _same_conditions_baseline(root)
+        config_path = root / "inspector.yaml"
+        config = yaml.safe_load(config_path.read_text())
+        config["baselines"][0]["seed_sd"] = seed_sd
+        config_path.write_text(yaml.safe_dump(config))
+        report = _inspect(root)
+        assert ("gap_within_seed_spread_box_map50_95" in _observation_ids(report)) is noted
+        assert ("within the seed spread" in render_markdown(report)) is noted
 
     def test_unchanged_validation_split_is_not_warned(self, make_project) -> None:
         root = make_project()

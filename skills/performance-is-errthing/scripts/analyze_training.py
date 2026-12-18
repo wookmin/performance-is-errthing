@@ -8,7 +8,7 @@ import statistics
 from pathlib import Path
 from typing import Any
 
-from common import metric, relpath, unknown
+from common import metric, relpath, seed_spread, unknown
 from scan_project import ProjectScan, TrainingRun, run_task
 
 ACCURACY_COLUMNS = {
@@ -183,6 +183,8 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any]) -> tuple[str,
 
 def _baseline_record(baseline: dict[str, Any]) -> dict[str, Any]:
     record: dict[str, Any] = {"value": baseline["value"], "source": baseline["source"]}
+    if "seed_sd" in baseline:
+        record["seed_sd"] = baseline["seed_sd"]
     evaluation = baseline["evaluation"]
     if evaluation.get("split_hash"):
         record["evaluation"] = {
@@ -218,14 +220,20 @@ def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]]) -> d
     if matching > 1:
         comparability = "PARTIAL"
         issues = [f"{matching} baselines match every condition; keep one per metric and conditions"]
-    gap = round(100 * (result["value"] - baseline["value"]), 4) if comparability == "SAME_CONDITIONS" else None
-    return {
+    same = comparability == "SAME_CONDITIONS"
+    gap = round(100 * (result["value"] - baseline["value"]), 4) if same else None
+    compared_result = {
         **result,
         "comparability": comparability,
         "baseline": _baseline_record(baseline),
         "gap_pp": gap,
         "reason": "; ".join(issues) or None,
     }
+    if same and "seed_sd" in baseline:
+        limit, within = seed_spread(result["value"] - baseline["value"], baseline["seed_sd"])
+        compared_result["seed_spread"] = {"sd_pp": round(100 * baseline["seed_sd"], 4),
+                                          "limit_pp": round(100 * limit, 4), "within": within}
+    return compared_result
 
 
 def accuracy_metrics(

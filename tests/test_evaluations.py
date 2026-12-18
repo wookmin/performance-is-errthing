@@ -220,6 +220,41 @@ class TestComparison:
         assert metric["comparisons"] == []
 
 
+class TestSeedSpread:
+    """A baseline may state how much one run of its setup varies between seeds (seed_sd, in raw_value's scale). Two
+    single runs then differ with a standard deviation of √2·seed_sd, so a gap within 2√2·seed_sd may be the seed."""
+
+    def _comparison(self, tmp_path: Path, record: dict | None = None, **baseline: Any) -> dict:
+        section = analyze_evaluations(_write(tmp_path, [record or _record()], [_baseline(**baseline)]))
+        return _metric(section)["comparisons"][0]
+
+    def test_a_gap_within_the_seed_spread_says_so(self, tmp_path: Path) -> None:
+        comparison = self._comparison(tmp_path, seed_sd=0.007)
+        assert comparison["gap"] == pytest.approx(1.6)
+        assert comparison["seed_spread"] == {"sd": 0.7, "limit": 1.9799, "within": True}
+
+    def test_a_gap_beyond_the_seed_spread_says_so(self, tmp_path: Path) -> None:
+        assert self._comparison(tmp_path, seed_sd=0.002)["seed_spread"] == {"sd": 0.2, "limit": 0.5657, "within": False}
+
+    def test_seed_sd_takes_the_baselines_scale(self, tmp_path: Path) -> None:
+        comparison = self._comparison(tmp_path, raw_value=89.7, raw_scale="percent", seed_sd=0.7)
+        assert comparison["seed_spread"] == {"sd": 0.7, "limit": 1.9799, "within": True}
+
+    def test_without_seed_sd_or_a_gap_there_is_no_seed_spread(self, tmp_path: Path) -> None:
+        assert "seed_spread" not in self._comparison(tmp_path / "a")
+        partial = self._comparison(tmp_path / "b", seed_sd=0.007, conditions={})
+        assert partial["comparability"] == "PARTIAL" and "seed_spread" not in partial
+
+    def test_a_negative_seed_sd_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigError):
+            analyze_evaluations(_write(tmp_path, [_record()], [_baseline(seed_sd=-0.01)]))
+
+    def test_the_report_shows_the_seed_spread(self, tmp_path: Path) -> None:
+        report = _inspect(_write(tmp_path, [_record()], [_baseline(seed_sd=0.007)]))
+        assert schema_errors("report.schema.json", report) == []
+        assert "within the seed spread (±1.98pp)" in render_markdown(report)
+
+
 class TestSteps:
     def test_iteration_step_is_kept_and_not_read_as_epoch(self, tmp_path: Path) -> None:
         record = _record(step={"value": 5000, "unit": "iteration"})

@@ -222,6 +222,8 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 
 처리속도 기준값은 장치, 입력 크기, 정밀도(FP32/FP16/INT8), batch 크기, 전·후처리 포함 여부가 모두 일치해야 한다.
 
+같은 조건에서의 차이도 seed에서 생길 수 있다. VOC 설정 하나에서 seed 10개의 표준편차는 0.73pp였다(real-cases.md 13절). `inspector.yaml`의 정확도 기준값과 `evaluations.json`의 기준값은 `seed_sd`를 적을 수 있다(MAY). seed만 다른 run들에서 그 설정의 지표가 갖는 표준편차이며, `inspector.yaml`에서는 [0, 1], `evaluations.json`에서는 `raw_value`의 척도로 적는다. 두 단일 run의 차이는 표준편차가 √2·`seed_sd`이므로, `SAME_CONDITIONS` 차이가 2√2·`seed_sd`(정규 노이즈의 약 95%) 안이면 `seed_spread`에 `within: true`로 기록하고, 정확도 지표에는 그 차이가 seed만으로 생길 수 있다는 INFO 관찰을 낸다. 차이와 비교 가능성은 그대로다. `seed_sd`가 없으면 seed에 대해 아무것도 말하지 않는다.
+
 `evaluations.json`의 지연·처리속도 표준 지표(`latency_p50`, `latency_p95`, `throughput`)는 `input_size`, `batch_size`, `precision`, `device`, `includes_pre_post`를 필수 조건으로 가진다. 입력 규격이나 측정 범위(전·후처리 포함 여부)를 모르는 값은 같은 조건으로 비교하지 않는다. 이미지가 아닌 모델은 `input_size`에 입력 규격(예: 시퀀스 길이, 특성 수)을 적는다.
 
 ### 6.4 평가기 버전
@@ -999,7 +1001,7 @@ coco:
 | 누수·비교 | VOC 부분집합에 val 중복 5장 주입 | `exact_duplicate` 5건, 제거 후 0건과 `validation_split_changed`, 평가기 버전이 다른 기준값은 `PARTIAL` |
 | 포화 | VOC 10회 | 홀드아웃 오차 +0.35pp, 90% 구간 포함 ([12.2](#122-v02)와 같음) |
 | 포화, yolo11s | VOC 10회 | 추정 없음(`unstable_fit`): 가장 작은 규모의 최고값이 epoch 1에 있다. 사전학습 시작점에 가까운 값일 가능성이 크다(real-cases.md 8절) |
-| run 간 노이즈 | VOC와 KITTI 설정마다 seed 10개 | best mAP50-95 표준편차 0.73pp(VOC, 1,002장)와 0.36pp(KITTI). 같은 seed를 반복하면 같은 run이 나온다. seed 간 차이는 `SAME_CONDITIONS`로 보고된다(real-cases.md 13절) |
+| run 간 노이즈 | VOC와 KITTI 설정마다 seed 10개 | best mAP50-95 표준편차 0.73pp(VOC, 1,002장)와 0.36pp(KITTI). 같은 seed를 반복하면 같은 run이 나온다. seed 간 차이는 `SAME_CONDITIONS`로 보고되므로 기준값에 `seed_sd`를 적을 수 있다(real-cases.md 13절) |
 | 포화, KITTI | yolo11n 10회(1,197–5,985장) | 추정 없음(`unstable_fit`): 데이터가 두 배가 될 때마다 앞 구간만큼 올라 상한이 있는 곡선이 맞지 않는다. 학습 전에 기대를 고정했다(real-cases.md 12절) |
 
 결과에 따라 다음을 바꿨다. 포화 추정의 미수렴 실행은 최고 epoch가 마지막 epoch일 때뿐 아니라 [6.6](#66-학습-수렴-판정)의 판정이 미충족일 때도 표시한다(VOC에서 6회 → 10회). `performance_degradation`의 첫 번째 가능한 원인은 이후 평가에서 회복될 수 있는 일시적 하락이다. 최고 epoch보다 수렴 `delta` 넘게 낮게 끝난 Ultralytics 실행은 `below_best_epoch` 경고와 학습 막대의 마지막 값으로 표시한다. 전에는 최고 epoch 값만 보여 하락이 드러나지 않았다. `train_val_gap`은 같은 모델 버전·체크포인트의 val 기록과만 짝짓는다. 전에는 모든 val 기록과 짝지어, 기록 74개에서 `not_applied` 1,381건이 나왔다.
