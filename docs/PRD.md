@@ -222,7 +222,7 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 
 처리속도 기준값은 장치, 입력 크기, 정밀도(FP32/FP16/INT8), batch 크기, 전·후처리 포함 여부가 모두 일치해야 한다.
 
-같은 조건에서의 차이도 seed에서 생길 수 있다. VOC 설정 하나에서 seed 10개의 표준편차는 0.73pp였다(real-cases.md 13절). `inspector.yaml`의 정확도 기준값과 `evaluations.json`의 기준값은 `seed_sd`를 적을 수 있다(MAY). seed만 다른 run들에서 그 설정의 지표가 갖는 표준편차이며, `inspector.yaml`에서는 [0, 0.5](값이 [0, 1]이면 그보다 더 흩어질 수 없다), `evaluations.json`에서는 `raw_value`의 척도로 적되 비율 지표는 0.5(`raw_scale`이 `percent`면 50) 이하, 모든 지표는 10¹² 이하다. 두 단일 run의 차이는 표준편차가 √2·`seed_sd`이므로, `SAME_CONDITIONS` 차이가 2√2·`seed_sd`(정규 노이즈의 약 95%) 안이면 `seed_spread`에 `within: true`로 기록하고, 학습 run의 정확도 지표에는 그 차이가 seed만으로 생길 수 있다는 INFO 관찰을 내고, `evaluations` 표에서는 그 차이를 개선이나 악화로 부르지 않는다. 차이, `change`, 비교 가능성은 그대로다. `seed_sd`가 없으면 seed에 대해 아무것도 말하지 않는다.
+같은 조건에서의 차이도 seed에서 생길 수 있다. VOC 설정 하나에서 seed 10개의 표준편차는 0.73pp였다(real-cases.md 13절). `inspector.yaml`의 정확도 기준값과 `evaluations.json`의 기준값은 `seed_sd`를 적을 수 있다(MAY). seed만 다른 run들에서 그 설정의 지표가 갖는 표준편차이며, `inspector.yaml`에서는 [0, 0.5](값이 [0, 1]이면 그보다 더 흩어질 수 없다), `evaluations.json`에서는 `raw_value`의 척도로 적되 비율 지표는 0.5(`raw_scale`이 `percent`면 50) 이하, 모든 지표는 10¹² 이하다. 두 단일 run의 차이는 표준편차가 √2·`seed_sd`이므로, `SAME_CONDITIONS` 차이가 2√2·`seed_sd`(정규 노이즈의 약 95%) 안이면 `seed_spread`에 `within: true`로 기록하고, 학습 run의 정확도 지표에는 그 차이가 seed만으로 생길 수 있다는 INFO 관찰을 내고, `evaluations` 표에서는 그 차이를 개선이나 악화로 부르지 않는다. 차이, `change`, 비교 가능성은 그대로다. `seed_sd`가 없으면 seed에 대해 아무것도 말하지 않는다. 이 한도는 기준값과 현재 값이 각각 run 하나라고 가정한다. 기준값이 seed n개의 평균이면 필요보다 넓다(2·`seed_sd`·√(1 + 1/n)이면 된다). `seed_sd`는 seed만 다룬다. 같은 장치에서 같은 seed를 반복하면 같은 run이 나왔지만, 장치나 소프트웨어 버전이 다른 run은 다른 이유로도 달라질 수 있으며, 한 장치와 버전에서 잰 `seed_sd`는 그 차이를 담지 않는다.
 
 `evaluations.json`의 지연·처리속도 표준 지표(`latency_p50`, `latency_p95`, `throughput`)는 `input_size`, `batch_size`, `precision`, `device`, `includes_pre_post`를 필수 조건으로 가진다. 입력 규격이나 측정 범위(전·후처리 포함 여부)를 모르는 값은 같은 조건으로 비교하지 않는다. 이미지가 아닌 모델은 `input_size`에 입력 규격(예: 시퀀스 길이, 특성 수)을 적는다.
 
@@ -605,7 +605,7 @@ box_map50_95 포화 막대 · yolo11n 320 · 데이터를 두 배로 늘려도 +
 
 | 기준 | 조건 | 표시 |
 |---|---|---|
-| 측정 정확도 (기본) | 후보 전체의 정확도 기록이 같은 평가기 패키지·정확한 버전과 `split_hash`를 가지고, 모두 같은 `box_type`을 적거나 모두 적지 않는다 | 정확도 순위, 최선과의 차이(지표 단위), "측정한 설정 중 최선". 최선과의 차이가 seed 범위 안인 설정이 있으면 순서가 확정되지 않았다고 표시하고, 그 확인에 필요한 `seed_sd`가 없으면 seed 노이즈를 확인하지 않았다고 표시 |
+| 측정 정확도 (기본) | 후보 전체의 정확도 기록이 같은 평가기 패키지·정확한 버전과 `split_hash`를 가지고, 같은 `conditions.box_type`을 가진다(기준값처럼 적지 않으면 `axis_aligned`이므로 obb 기록은 `oriented`를 적어야 한다) | 정확도 순위, 최선과의 차이(지표 단위), "측정한 설정 중 최선". 최선과의 차이가 seed 범위 안인 설정이 있으면 순서가 확정되지 않았다고 표시하고, 그 확인에 필요한 `seed_sd`가 없으면 seed 노이즈를 확인하지 않았다고 표시 |
 | 포화 지점 성능 | 모든 후보에 `scaling_runs`가 있고, 모두 `ESTIMATED`이며, 같은 지표·$\epsilon$·평가기 버전·`split_hash`·박스 종류(실행의 task로 정함)를 가진다 | $A(D^*)$ 순위와 구간. 최선의 구간과 겹치는 후보가 있으면 순서가 확정되지 않았다고 표시 |
 
 - 설정은 `seed_sd`를 적을 수 있다(MAY). seed만 다른 run들에서 그 설정의 정확도가 갖는 표준편차이며, 정확도 기록의 `raw_value` 척도로 적고 기준값의 `seed_sd`와 같은 범위로 제한한다([6.3](#63-비교-가능-조건)). 표준편차가 $s_a$와 $s_b$인 두 단일 run의 차이는 표준편차가 $\sqrt{s_a^2 + s_b^2}$이므로, 최선과의 차이가 $2\sqrt{s_a^2 + s_b^2}$(둘이 같으면 2√2·`seed_sd`, 정규 노이즈의 약 95%) 안인 설정은 `within_seed_spread`로 표시하고 `order_established`는 `false`다. 그 안인 설정은 없지만 확인에 필요한 설정이 `seed_sd`를 적지 않았으면 `null`, 그 밖에는 `true`다. 순위와 `best`는 그대로다. VOC 설정 하나에서 seed 10개가 0.73pp 흩어졌으므로(real-cases.md 13절) 측정한 차이가 1pp에 못 미치면 그 차이만으로 설정을 고를 수 없다.
@@ -1002,7 +1002,7 @@ coco:
 | 누수·비교 | VOC 부분집합에 val 중복 5장 주입 | `exact_duplicate` 5건, 제거 후 0건과 `validation_split_changed`, 평가기 버전이 다른 기준값은 `PARTIAL` |
 | 포화 | VOC 10회 | 홀드아웃 오차 +0.35pp, 90% 구간 포함 ([12.2](#122-v02)와 같음) |
 | 포화, yolo11s | VOC 10회 | 추정 없음(`unstable_fit`): 가장 작은 규모의 최고값이 epoch 1에 있다. 사전학습 시작점에 가까운 값일 가능성이 크다(real-cases.md 8절) |
-| run 간 노이즈 | VOC와 KITTI 설정마다 seed 10개 | best mAP50-95 표준편차 0.73pp(VOC, 1,002장)와 0.36pp(KITTI). 같은 seed를 반복하면 같은 run이 나온다. seed 간 차이는 `SAME_CONDITIONS`로 보고되므로 기준값에 `seed_sd`를 적을 수 있다(real-cases.md 13절) |
+| run 간 노이즈 | VOC와 KITTI 설정마다 seed 10개 | best mAP50-95 표준편차 0.73pp(VOC, 1,002장)와 0.36pp(KITTI). 같은 장치에서 같은 seed를 반복하면 같은 run이 나온다. seed 간 차이는 `SAME_CONDITIONS`로 보고되므로 기준값에 `seed_sd`를 적을 수 있다(real-cases.md 13절) |
 | 포화, KITTI | yolo11n 10회(1,197–5,985장) | 추정 없음(`unstable_fit`): 데이터가 두 배가 될 때마다 앞 구간만큼 올라 상한이 있는 곡선이 맞지 않는다. 학습 전에 기대를 고정했다(real-cases.md 12절) |
 
 결과에 따라 다음을 바꿨다. 포화 추정의 미수렴 실행은 최고 epoch가 마지막 epoch일 때뿐 아니라 [6.6](#66-학습-수렴-판정)의 판정이 미충족일 때도 표시한다(VOC에서 6회 → 10회). `performance_degradation`의 첫 번째 가능한 원인은 이후 평가에서 회복될 수 있는 일시적 하락이다. 최고 epoch보다 수렴 `delta` 넘게 낮게 끝난 Ultralytics 실행은 `below_best_epoch` 경고와 학습 막대의 마지막 값으로 표시한다. 전에는 최고 epoch 값만 보여 하락이 드러나지 않았다. `train_val_gap`은 같은 모델 버전·체크포인트의 val 기록과만 짝짓는다. 전에는 모든 val 기록과 짝지어, 기록 74개에서 `not_applied` 1,381건이 나왔다.

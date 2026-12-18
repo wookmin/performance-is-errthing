@@ -29,6 +29,7 @@ from real_cases import (
     OVERFIT_WINDOW,
     Series,
     against_later,
+    csv_rows,
     degraded,
     diag_series,
     dips,
@@ -199,23 +200,25 @@ class TestRunsEndingBelowTheirBest:
         assert "overfitting_suspected" not in self._observations(DIAG[name])
 
 
+@pytest.fixture(scope="module")
+def diagnostics(tmp_path_factory: pytest.TempPathFactory) -> list[dict]:
+    """The diagnostics of the report on the diag evaluations, built once for TestTrainAndClassBreakdowns."""
+    root = tmp_path_factory.mktemp("diag")
+    content = json.loads((CASES / "diag" / "evaluations.json").read_text())
+    for record in content["evaluations"]:
+        source = root / record["source"]["path"]
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.touch()
+    (root / "evaluations.json").write_text(json.dumps(content))
+    report = inspect_project(root, runner=FakeRunner({}), reader=lambda _: None, now=lambda: NOW,
+                             sleep=lambda _: None, system="Linux")
+    assert schema_errors("report.schema.json", report) == []
+    return report["evaluations"]["diagnostics"]
+
+
 class TestTrainAndClassBreakdowns:
     """Every saved checkpoint of the four 200-image runs and the VOC crop classifier, evaluated on its train and val
     splits (docs/validation/real-cases.md, section 4)."""
-
-    @pytest.fixture(scope="class")
-    def diagnostics(self, tmp_path_factory: pytest.TempPathFactory) -> list[dict]:
-        root = tmp_path_factory.mktemp("diag")
-        content = json.loads((CASES / "diag" / "evaluations.json").read_text())
-        for record in content["evaluations"]:
-            source = root / record["source"]["path"]
-            source.parent.mkdir(parents=True, exist_ok=True)
-            source.touch()
-        (root / "evaluations.json").write_text(json.dumps(content))
-        report = inspect_project(root, runner=FakeRunner({}), reader=lambda _: None, now=lambda: NOW,
-                                 sleep=lambda _: None, system="Linux")
-        assert schema_errors("report.schema.json", report) == []
-        return report["evaluations"]["diagnostics"]
 
     def _results(self, diagnostics: list[dict], rule: str, metric_id: str) -> list[dict]:
         return [d for d in diagnostics if d["rule"] == rule and d["metric_id"] == metric_id]
@@ -267,7 +270,7 @@ class TestRegressionEvidence:
     """A linear regression on UCI Auto MPG (docs/validation/real-cases.md, section 5)."""
 
     def _errors(self) -> list[float]:
-        rows = list(csv.DictReader((CASES / "regression" / "holdout.csv").open()))
+        rows = csv_rows(CASES / "regression" / "holdout.csv")
         return [abs(float(r["mpg"]) - float(r["prediction"])) for r in rows]
 
     def _relation(self, tmp_path: Path, evidence: dict | None = None, gap: float = 0.5) -> dict:
@@ -329,7 +332,7 @@ class _RegressionCase:
     TARGET = "target"
 
     def _errors(self) -> list[tuple[str, float]]:
-        rows = csv.DictReader((self.CASE / "holdout.csv").open())
+        rows = csv_rows(self.CASE / "holdout.csv")
         return sorted(((r["row_id"], abs(float(r[self.TARGET]) - float(r["prediction"]))) for r in rows),
                       key=lambda item: -item[1])
 
@@ -408,7 +411,7 @@ def _quantile(ordered: list[float], q: float) -> float:
 
 def _halving(path: Path, listed: int) -> tuple[int, str | None, str | None]:
     """k* from the holdout rows alone, and the report's text and status for a record listing `listed` errors."""
-    rows = csv.DictReader(path.open())
+    rows = csv_rows(path)
     errors = sorted((abs(float(r["target"]) - float(r["prediction"])) for r in rows), reverse=True)
     rmse, mae = math.sqrt(statistics.fmean(e * e for e in errors)), statistics.fmean(errors)
     gap = rmse - mae
@@ -447,7 +450,7 @@ class TestRegressionCauseOnNewData:
         ("ccard", 1, "not_supported"), ("heart", 13, "not_supported"), ("fair", 9, "supported")])
     def test_status(self, name: str, k_star: int, status: str) -> None:
         path = CASES / "regression_kstar" / f"{name}.csv"
-        listed = min(20, sum(1 for _ in path.open()) - 1)
+        listed = min(20, len(csv_rows(path)))
         found, text, given = _halving(path, listed)
         assert found == k_star and given == status
         assert ("within the simulation's error" in str(text)) == (name == "ccard")
@@ -630,7 +633,8 @@ class TestRunToRunNoise:
     @pytest.mark.parametrize("dataset", ["voc", "kitti"])
     def test_one_seed_repeats_exactly(self, dataset: str) -> None:
         def without_time(path: Path) -> list[list[str]]:
-            return [[cell.strip() for i, cell in enumerate(row) if i != 1] for row in csv.reader(path.open())]
+            with path.open(newline="") as handle:
+                return [[cell.strip() for i, cell in enumerate(row) if i != 1] for row in csv.reader(handle)]
         first = without_time(CASES / dataset / "p20_s0.csv")
         for repeat in (1, 2):
             assert without_time(CASES / "noise" / f"{dataset}_p20_s0_r{repeat}.csv") == first

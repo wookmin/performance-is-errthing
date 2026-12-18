@@ -14,6 +14,7 @@ from scaling_fit import ScalingAnalysis
 
 ScalingReader = Callable[[Path, str], ScalingAnalysis]
 SETUP_INDEPENDENT = {"device", "batch_size", "includes_pre_post"}
+DEFAULT_BOX_TYPE = "axis_aligned"  # as for an inspector.yaml baseline without box_type
 
 ENVIRONMENT_INPUTS = [
     (f"a deployment section in {EVALUATIONS_FILE} naming the device, the accuracy metric, the constraints, and the "
@@ -199,14 +200,14 @@ def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], defin
     keys = {s["setting_id"]: raw[s["accuracy"]["evaluation_id"]] for s in eligible}
     evaluators = {(r["evaluator"]["package"], r["evaluator"]["version"]) for r in keys.values()}
     splits = {r["dataset"]["split_hash"] for r in keys.values()}
-    box_types = {r.get("conditions", {}).get("box_type") for r in keys.values()}
+    box_types = {r.get("conditions", {}).get("box_type", DEFAULT_BOX_TYPE) for r in keys.values()}
     issues = []
     if len(evaluators) > 1 or any(version is None for _, version in evaluators):
         issues.append("the accuracy records do not share one evaluator package and exact version")
     if len(splits) > 1 or None in splits:
         issues.append("the accuracy records do not share one known split_hash")
     if len(box_types) > 1:
-        issues.append("the accuracy records do not share one box_type (declared by all or by none)")
+        issues.append("the accuracy records do not share one box_type (absent means axis_aligned)")
     if issues:
         return {"reason": "; ".join(issues)}
     higher = definition["direction"] == HIGHER

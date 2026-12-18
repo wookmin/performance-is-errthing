@@ -48,8 +48,14 @@ def _zoo(path: Path) -> Series:
     return Series(path.stem, tuple(points), WINDOW_EVALUATIONS, "evaluation_index", path)
 
 
+def csv_rows(path: Path) -> list[dict[str, str]]:
+    """The rows of a CSV file, read and closed."""
+    with path.open(newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
 def _voc(path: Path, prefix: str = "voc") -> Series:
-    rows = list(csv.DictReader(path.open()))
+    rows = csv_rows(path)
     points = tuple((int(r["epoch"]), float(r["metrics/mAP50-95(B)"])) for r in rows)
     return Series(f"{prefix}_{path.stem}", points, WINDOW_EVALUATIONS, "epoch", path)
 
@@ -118,7 +124,7 @@ class Firings:
 def overfitting_firings(name: str, rule: Callable[[list[dict[str, str]]], bool]) -> Firings:
     """A rule applied to a run cut after every epoch past the first window. A firing is a false alarm when a later
     epoch regains the best val mAP50-95 seen up to the cut."""
-    rows = list(csv.DictReader((CASES / f"{name}.csv").open()))
+    rows = csv_rows(CASES / f"{name}.csv")
     values = [float(r["metrics/mAP50-95(B)"]) for r in rows]
     cuts = range(OVERFIT_WINDOW + 1, len(rows) + 1)
     fired = tuple(n for n in cuts if rule(rows[:n]))
@@ -129,7 +135,7 @@ def overfitting_firings(name: str, rule: Callable[[list[dict[str, str]]], bool])
 def recovery_episodes(name: str) -> list[tuple[int, int]]:
     """(best epoch, epoch that regains it), 1-based: a best-so-far epoch after the first window, followed by at least
     a window of epochs below it, then an epoch at or above it (section 7)."""
-    values = [float(r["metrics/mAP50-95(B)"]) for r in csv.DictReader((CASES / f"{name}.csv").open())]
+    values = [float(r["metrics/mAP50-95(B)"]) for r in csv_rows(CASES / f"{name}.csv")]
     found: list[tuple[int, int]] = []
     start = OVERFIT_WINDOW
     while True:

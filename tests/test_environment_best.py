@@ -173,17 +173,26 @@ class TestMeasuredRanking:
         ranking = _environment(_write(tmp_path, records, settings))["rankings"]["measured_accuracy"]
         assert "ranked" not in ranking and fragment in ranking["reason"]
 
-    @pytest.mark.parametrize("box_types", [("axis_aligned", "oriented"), ("axis_aligned", None)])
-    def test_accuracy_records_of_different_box_types_are_not_ranked(self, tmp_path: Path,
-                                                                    box_types: tuple[str | None, ...]) -> None:
+    @staticmethod
+    def _box_ranking(tmp_path: Path, box_types: tuple[str | None, ...]) -> dict:
         records = [_accuracy("a", 0.40), _bench("a-hw", latency_p95=10, peak_memory=1.0),
                    _accuracy("b", 0.38), _bench("b-hw", latency_p95=10, peak_memory=1.0)]
         for record, box_type in zip((records[0], records[2]), box_types):
             if box_type:
                 record.setdefault("conditions", {})["box_type"] = box_type
         settings = [_setting("a", "a", "a-hw"), _setting("b", "b", "b-hw")]
-        ranking = _environment(_write(tmp_path, records, settings))["rankings"]["measured_accuracy"]
+        return _environment(_write(tmp_path, records, settings))["rankings"]["measured_accuracy"]
+
+    @pytest.mark.parametrize("box_types", [("axis_aligned", "oriented"), ("oriented", None)])
+    def test_accuracy_records_of_different_box_types_are_not_ranked(self, tmp_path: Path,
+                                                                    box_types: tuple[str | None, ...]) -> None:
+        ranking = self._box_ranking(tmp_path, box_types)
         assert "ranked" not in ranking and "box_type" in ranking["reason"]
+
+    @pytest.mark.parametrize("box_types", [("axis_aligned", None), (None, None)])
+    def test_a_record_without_box_type_is_axis_aligned(self, tmp_path: Path, box_types: tuple[str | None, ...]) -> None:
+        # as for an inspector.yaml baseline: no box_type means axis_aligned, so it ranks with a declared axis_aligned
+        assert [r["setting_id"] for r in self._box_ranking(tmp_path, box_types)["ranked"]] == ["a", "b"]
 
     def test_no_eligible_setting(self, tmp_path: Path) -> None:
         records = [_accuracy("a", 0.4), _bench("a-hw", latency_p95=99, peak_memory=1.0)]
