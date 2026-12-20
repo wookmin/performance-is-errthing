@@ -11,6 +11,7 @@ import math
 import shutil
 import statistics
 from collections import Counter
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import ClassVar
@@ -535,13 +536,17 @@ VOC_SCALE_IMAGES = {20: 1002, 40: 2004, 60: 3007, 80: 4009, 100: 5011}
 KITTI_SCALE_IMAGES = {20: 1197, 40: 2394, 60: 3591, 80: 4788, 100: 5985}
 
 
-def _scaling_runs(folder: str, seeds: tuple[int, ...], scales: dict[int, int]) -> list[ScalingRun]:
-    """The scaling runs in `folder`, with each run's best epoch as analyze_scaling reads it and the image counts of the
-    nested subsets (PRD §12.2)."""
+RunFile = Callable[[int, int], str]
+
+
+def _scaling_runs(folder: str, seeds: tuple[int, ...], scales: dict[int, int],
+                  file: RunFile | None = None) -> list[ScalingRun]:
+    """The scaling runs in `folder` (or where `file` puts each scale and seed), with each run's best epoch as
+    analyze_scaling reads it and the image counts of the nested subsets (PRD §12.2)."""
     runs = []
     for seed in seeds:
         for scale, images in scales.items():
-            name = f"{folder}/p{scale}_s{seed}"
+            name = file(scale, seed) if file else f"{folder}/p{scale}_s{seed}"
             rows = read_results_csv(CASES / f"{name}.csv")
             values = [r["metrics/mAP50-95(B)"] for r in rows]
             best = max(range(len(values)), key=lambda i: (values[i], -i))
@@ -553,9 +558,10 @@ def _scaling_runs(folder: str, seeds: tuple[int, ...], scales: dict[int, int]) -
     return runs
 
 
-def _scaling(folder: str, seeds: tuple[int, ...], scales: dict[int, int] = VOC_SCALE_IMAGES) -> dict:
+def _scaling(folder: str, seeds: tuple[int, ...], scales: dict[int, int] = VOC_SCALE_IMAGES,
+             file: RunFile | None = None) -> dict:
     """The saturation estimate on the scaling runs in `folder`."""
-    runs = _scaling_runs(folder, seeds, scales)
+    runs = _scaling_runs(folder, seeds, scales, file)
     config = {**SCALING_DEFAULTS, "metric_id": "box_map50_95", "source": "scaling_runs.yaml"}
     try:
         return _estimate(config, runs).details
@@ -612,6 +618,60 @@ class TestSaturationWithYolov8n:
         assert (holdout["interval"]["lower"], holdout["interval"]["upper"], holdout["coverage"]) == (0.525719, 0.52826, 0.0)
         for seeds in ((0, 1), (1,)):
             assert _holdout(_scaling_runs("voc_v8n", seeds, VOC_SCALE_IMAGES), SCALING_DEFAULTS["min_sizes"])[0] is None
+
+
+def _calib_file(scale: int, seed: int) -> str:
+    """The VOC yolo11n runs on CUDA: 1,002 images from the run-to-run noise check, the larger scales from section 14."""
+    return f"noise/voc_p20_cuda_s{seed}" if scale == 20 else f"calib/p{scale}_s{seed}"
+
+
+class TestPredictionIntervalCalibration:
+    """yolo11n on the five VOC scales with ten seeds on CUDA, trained to validate a corrected prediction interval
+    fixed before training (docs/validation/real-cases.md, section 14). The corrected rule was not adopted."""
+
+    SEEDS = tuple(range(10))
+
+    def _runs(self, seeds: tuple[int, ...]) -> list[ScalingRun]:
+        return _scaling_runs("calib", seeds, VOC_SCALE_IMAGES, _calib_file)
+
+    def _holdout(self, seeds: tuple[int, ...]) -> dict | None:
+        return _holdout(self._runs(seeds), SCALING_DEFAULTS["min_sizes"])[0]
+
+    def test_the_mean_and_seed_spread_at_each_scale(self) -> None:
+        by_scale: dict[int, list[float]] = {}
+        for run in self._runs(self.SEEDS):
+            by_scale.setdefault(run.images, []).append(100 * run.value)
+        assert [round(statistics.fmean(v), 2) for v in by_scale.values()] == [46.47, 49.63, 50.99, 52.18, 52.84]
+        assert [round(statistics.stdev(v), 2) for v in by_scale.values()] == [0.67, 0.61, 0.44, 0.34, 0.48]
+
+    def test_one_seed_rarely_fits_and_misses_when_it_does(self) -> None:
+        fitted = {seed: self._holdout((seed,)) for seed in self.SEEDS}
+        assert [seed for seed, holdout in fitted.items() if holdout] == [0]
+        holdout = fitted[0]
+        assert holdout is not None
+        assert (holdout["error_pp"], holdout["coverage"]) == (-1.3061, 0.0)
+        assert round(100 * (holdout["interval"]["upper"] - holdout["interval"]["lower"]), 2) == 1.54
+
+    def test_one_of_the_five_disjoint_pairs_fits(self) -> None:
+        pairs = [(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)]
+        assert [pair for pair in pairs if self._holdout(pair)] == [(0, 1)]
+
+    def test_the_ten_seeds_give_an_estimate_far_above_the_first_pair(self) -> None:
+        details = _scaling("calib", self.SEEDS, VOC_SCALE_IMAGES, _calib_file)
+        assert details.get("reason_code") is None and details["d_star_out_of_range"] is True
+        assert details["fit"]["a_inf"] == 0.645897
+        assert details["fit"]["a_inf_interval"] == {"level": 0.9, "lower": 0.576085, "upper": 0.845142}
+        assert details["holdout"] is None
+        assert details["holdout_unavailable"] == "82 of 400 bootstrap refits without the largest data scale failed"
+        assert details["early_peak_runs"] == ["noise/voc_p20_cuda_s6", "noise/voc_p20_cuda_s8"]
+        # the two MPS seeds of PRD §12.2 put A_inf at 54.8% with an interval that ends below the ten seeds' value
+        mps = _scaling("voc", (0, 1))["fit"]["a_inf_interval"]
+        assert mps["upper"] < details["fit"]["a_inf"]
+
+    def test_an_estimate_for_three_of_the_ten_single_seeds(self) -> None:
+        given = [seed for seed in self.SEEDS
+                 if _scaling("calib", (seed,), VOC_SCALE_IMAGES, _calib_file).get("reason_code") is None]
+        assert len(given) == 3
 
 
 class TestSaturationOnASecondDataset:

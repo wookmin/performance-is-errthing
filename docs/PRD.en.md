@@ -936,7 +936,7 @@ To support a cause for `metric_relation`, an evaluation record may carry breakdo
 | Error predicting 5,011 images with it held out | +0.42pp | +0.35pp (predicted 52.71%, measured mean 52.36%) |
 | 90% prediction interval coverage | 1/1 | 2/2 |
 
-Limits: in 6 of the 10 runs the best epoch was the last, and by the convergence verdict ([6.6](#66-training-convergence)) none of the 10 had converged, so longer training could raise their accuracy (the report flags this). This is one dataset and one held-out scale; it does not establish accuracy in general.
+Limits: in 6 of the 10 runs the best epoch was the last, and by the convergence verdict ([6.6](#66-training-convergence)) none of the 10 had converged, so longer training could raise their accuracy (the report flags this). This is one dataset and one held-out scale; it does not establish accuracy in general. It is also one pair of seeds: the same setup with ten seeds on CUDA gives an estimate for 19 of 45 seed pairs, A∞ from 54.2% to 66.2% among them, and 64.6% (57.6–84.5%) with all ten, above this pair's interval; of the four one-seed holdouts that fitted on real runs, three missed. A corrected prediction interval, fixed before those runs, could not be checked on them and was not adopted (real-cases.md section 14).
 
 ### 12.3 v0.3
 
@@ -1003,6 +1003,7 @@ The diagnostic rules, the leakage and comparison checks, and the saturation esti
 | Saturation | 10 VOC runs | Holdout error +0.35pp, inside the 90% interval (as in [12.2](#122-v02)) |
 | Saturation, yolo11s | 10 VOC runs | No estimate (`unstable_fit`): the smallest scale peaks at epoch 1, likely near the pretrained start (real-cases.md section 8) |
 | Saturation, yolov8n | 10 VOC runs | No estimate (`unstable_fit`): the gain per doubling does not shrink (real-cases.md section 8) |
+| Saturation, ten seeds | 50 VOC runs on CUDA | An estimate for 3 of 10 single seeds and 19 of 45 pairs (A∞ 54.2–66.2%); 64.6% with all ten; a corrected interval was not adopted (real-cases.md section 14) |
 | Run-to-run noise | 10 seeds each of a VOC and a KITTI setup | Best mAP50-95 standard deviation 0.73pp (VOC, 1,002 images) and 0.36pp (KITTI); one seed repeated on the same device gives the same run; the VOC setup on CUDA gives 0.67pp and a mean 0.28pp higher, within the seed noise, and the same seed alike runs (correlation 0.76); a seed-to-seed gap is reported as `SAME_CONDITIONS`, so a baseline can state `seed_sd` (real-cases.md section 13) |
 | Saturation, KITTI | 10 yolo11n runs (1,197–5,985 images) | No estimate (`unstable_fit`): each doubling of the data adds as much as the last, so no ceiling fits; expectations fixed before training (real-cases.md section 12) |
 
