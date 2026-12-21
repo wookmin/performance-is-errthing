@@ -10,13 +10,13 @@ from typing import Any
 from analyze_dataset import DatasetRefused, train_split
 from analyze_training import (
     ACCURACY_COLUMNS,
-    BOX_TYPES,
     CONVERGENCE_DEFAULTS,
     accuracy_range_error,
+    box_type_of,
     is_converged,
     read_results_csv,
 )
-from common import ConfigError, contained_file, load_yaml, schema_errors, sha256_lines, unknown
+from common import ConfigError, contained_file, load_yaml, schema_errors, sha256_file, sha256_lines, unknown
 from scaling_fit import (
     ScalingAnalysis,
     ScalingRun,
@@ -84,7 +84,8 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
     try:
         rows = read_results_csv(csv_path)
         args = load_yaml(args_path)
-    except ValueError as error:
+        digest = sha256_file(csv_path)
+    except (ValueError, OSError) as error:
         raise ScalingUnavailable("unreadable_run", f"{results}: {error}") from error
     if range_error := accuracy_range_error(rows):
         raise ScalingUnavailable("unreadable_run", f"{results}: {range_error}")
@@ -111,7 +112,7 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
                       early_peak=peaked_early(_epoch(rows, _last_near_best(scored, value, convergence["delta"])),
                                               _epoch(rows, scored[-1][1]), convergence["window"]),
                       from_scratch=starts_from_weights(args) is False, logged_epoch=_epoch(rows, len(rows) - 1),
-                      box_type=BOX_TYPES.get(str(task_of_args(args))))
+                      box_type=box_type_of(task_of_args(args), rows), digest=digest)
 
 
 def _last_near_best(scored: list[tuple[float, int]], best: float, delta: float) -> int:
@@ -173,12 +174,17 @@ def _check_comparable(runs: list[ScalingRun]) -> None:
     if differing:
         raise ScalingUnavailable("incomparable_runs", f"training conditions differ: {', '.join(differing)}")
     seen: dict[tuple[str, str], str] = {}
+    copies: dict[tuple[int, str], str] = {}
     for run in runs:
-        key = (run.subset, repr(run.seed))
+        key, copy = (run.subset, str(run.seed)), (run.images, run.digest or run.results)
         if key in seen:
             raise ScalingUnavailable(
                 "incomparable_runs", f"{seen[key]} and {run.results} use the same training subset and seed")
-        seen[key] = run.results
+        if copy in copies:
+            raise ScalingUnavailable(
+                "incomparable_runs", f"{copies[copy]} and {run.results} have identical results.csv files at one data "
+                "scale, so they are one run, not two repeats")
+        seen[key], copies[copy] = run.results, run.results
 
 
 def analyze_scaling(root: Path, relative: str = SCALING_FILE,

@@ -250,18 +250,19 @@ class TestSeedSpread:
             analyze_evaluations(_write(tmp_path, [_record()], [_baseline(seed_sd=-0.01)]))
 
     @pytest.mark.parametrize("baseline", [
-        {"seed_sd": 0.51},
-        {"raw_value": 89.7, "raw_scale": "percent", "seed_sd": 51},
+        {"seed_sd": 0.75},
+        {"raw_value": 89.7, "raw_scale": "percent", "seed_sd": 75},
         {"seed_sd": 1e307},
-    ], ids=["ratio_above_half", "percent_above_fifty", "too_large"])
+    ], ids=["ratio_above_root_half", "percent_above_70", "too_large"])
     def test_a_seed_sd_no_metric_can_have_is_refused(self, tmp_path: Path, baseline: dict) -> None:
         # 1e307 used to reach the report as an infinite limit, which JSON cannot hold
         with pytest.raises(ConfigError, match="seed_sd") as error:
             analyze_evaluations(_write(tmp_path, [_record()], [_baseline(**baseline)]))
         assert str(baseline["seed_sd"]) not in str(error.value)
 
-    def test_a_seed_sd_of_half_or_of_an_unbounded_unit_is_accepted(self, tmp_path: Path) -> None:
-        assert self._comparison(tmp_path / "a", seed_sd=0.5)["seed_spread"]["within"] is True
+    def test_a_sample_sd_of_two_runs_or_of_an_unbounded_unit_is_accepted(self, tmp_path: Path) -> None:
+        # the sample standard deviation of runs at 0 and 0.8 is 0.5657, above the 0.5 a population of [0, 1] can have
+        assert self._comparison(tmp_path / "a", seed_sd=0.5657)["seed_spread"]["within"] is True
         rmse = {"metrics": [{"metric_id": "rmse", "raw_value": 3.1}], "task": "regression"}
         comparison = self._comparison(tmp_path / "b", record=_record(**rmse), metric_id="rmse", raw_value=3.5,
                                       seed_sd=1000.0)

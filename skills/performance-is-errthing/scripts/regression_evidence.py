@@ -40,6 +40,7 @@ ROOT_CONTEXT = decimal.Context(prec=45)
 ROOT_SLACK = Fraction(1, 10 ** 38)
 FLOAT64_RELATIVE = Fraction(1, 10 ** 9)
 FLOAT32_RELATIVE = Fraction(1, 10 ** 5)
+FLOAT32_UNIT = 2 ** 24
 Interval = tuple[Fraction, Fraction]
 Bound = tuple[Fraction, Fraction | None]
 
@@ -701,13 +702,7 @@ class Relation(NamedTuple):
     above: bool | None
 
 
-def relation(record: dict[str, Any], rmse: float, mae: float, threshold: float) -> Relation | None:
-    """RMSE − MAE against relation_gap from the sums or every listed error, when given and in agreement with the
-    record; None otherwise."""
-    item = record.get("evidence", {}).get("abs_error")
-    if not item:
-        return None
-    checked = check(item, rmse, mae)
+def _relation(checked: Checked, threshold: float) -> Relation | None:
     found, region_ = checked.evidence, checked.region
     if checked.problem or found is None or region_ is None or not (found.point or found.sums):
         return None
@@ -721,6 +716,23 @@ def relation(record: dict[str, Any], rmse: float, mae: float, threshold: float) 
     def real(pair: tuple[float, float]) -> tuple[float, float]:
         return _real(pair[0], shift), _real(pair[1], shift)
     return Relation(real(rmse_range), real((-mae_range[1], -mae_range[0])), real(gap_range), above)
+
+
+def relation(record: dict[str, Any], rmse: float, mae: float, threshold: float) -> Relation | None:
+    """RMSE − MAE against relation_gap from the sums or every listed error, when given and in agreement with the
+    record; None otherwise. Sums that fit a float64 reading may still have been added up in float32, with an error of
+    up to count × 2⁻²⁴ of each value (at most 10⁻⁵): when that could change whether the gap is above relation_gap, the
+    float32 reading is given and the verdict held."""
+    item = record.get("evidence", {}).get("abs_error")
+    if not item:
+        return None
+    checked = check(item, rmse, mae)
+    found = _relation(checked, threshold)
+    if found is None or found.above is None or checked.evidence is None or checked.evidence.point:
+        return found
+    float32 = min(Fraction(int(item["count"]), FLOAT32_UNIT), FLOAT32_RELATIVE)
+    wide = _relation(_checked(item, rmse, mae, float32), threshold)
+    return wide if wide is not None and wide.above != found.above else found
 
 
 def _short(value: float) -> str:
@@ -772,7 +784,7 @@ def _variance(checked: Checked, rmse: float, mae: float) -> str:
         shown = decimal.Decimal(recorded.numerator) / decimal.Decimal(recorded.denominator)
         return f"{_shifted(0, _num)(float(shown)) if abs(shown) < 10 ** 300 else f'{shown:.6g}'} is their variance"
     power = 2 * checked.evidence.shift
-    low, high = spread(checked.region, lambda s, q: q / count - (s / count) ** 2)
+    low, high = (max(bound, 0.0) for bound in spread(checked.region, lambda s, q: q / count - (s / count) ** 2))
     if checked.region.point is not None:
         return f"{_shifted(power, _num)(low)} is their variance (from every error)"
     return f"{_span(low, high, _shifted(power))} is their variance"

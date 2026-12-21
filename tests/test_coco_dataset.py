@@ -235,6 +235,20 @@ class TestChecks:
             hashes.append(profile["val_split_hash"])
         assert hashes[0] != hashes[1]
 
+    def test_a_name_that_looks_like_a_told_apart_name_stays_its_own_class(self, tmp_path: Path) -> None:
+        profiles = []
+        for category in (1, 3):
+            splits = _default()
+            for split in splits.values():
+                split["categories"] = [{"id": 1, "name": "dog"}, {"id": 2, "name": "dog"},
+                                       {"id": 3, "name": "dog (id 1)"}]
+            splits["val"]["annotations"][0]["category_id"] = category
+            (tmp_path / str(category)).mkdir()
+            profiles.append(_report(_project(tmp_path / str(category), splits))["data_profile"])
+        assert len(profiles[0]["class_counts"]) == 3
+        assert profiles[0]["class_counts"] != profiles[1]["class_counts"]
+        assert profiles[0]["val_split_hash"] != profiles[1]["val_split_hash"]
+
     def test_identical_images_across_splits(self, tmp_path: Path) -> None:
         root = _project(tmp_path)
         shutil.copy(root / "data" / "train" / "a.jpg", root / "data" / "val" / "d.jpg")

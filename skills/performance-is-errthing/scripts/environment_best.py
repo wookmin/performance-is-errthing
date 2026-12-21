@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, pair_seed_limit
+from common import ConfigError, comparable, contained_file, pair_seed_limit, within
 from evaluations import EVALUATIONS_FILE, GAP_UNITS, check_seed_sd, seed_sd_in_unit
 from metric_definitions import HIGHER
 from saturation import saturation_point
@@ -182,19 +182,20 @@ def _seed_spread(ordered: list[dict[str, Any]], best: float, seed_sds: dict[str,
                  scale: float) -> tuple[list[dict[str, Any]], bool | None]:
     """For each setting below the best, whether its difference could come from the seed alone, and whether the order
     is established: not when one could, unknown when a seed_sd needed to tell is missing."""
-    tops = [seed_sds[s["setting_id"]] for s in ordered if s["accuracy"]["value"] == best]
+    tops = [seed_sds[s["setting_id"]] for s in ordered if comparable(s["accuracy"]["value"]) == best]
     fields: list[dict[str, Any]] = []
     within_any, unchecked = False, False
     for setting in ordered:
         own = seed_sds[setting["setting_id"]]
-        if setting["accuracy"]["value"] == best or own is None or None in tops:
-            unchecked = unchecked or setting["accuracy"]["value"] != best
+        top = comparable(setting["accuracy"]["value"]) == best
+        if top or own is None or None in tops:
+            unchecked = unchecked or not top
             fields.append({"within_seed_spread": None, "seed_limit": None})
             continue
         limit = max(pair_seed_limit(own, top) for top in tops if top is not None)
-        within = abs(setting["accuracy"]["value"] - best) <= limit
-        within_any = within_any or within
-        fields.append({"within_seed_spread": within, "seed_limit": round(scale * limit, 6)})
+        close = within(setting["accuracy"]["value"] - best, limit)
+        within_any = within_any or close
+        fields.append({"within_seed_spread": close, "seed_limit": round(scale * limit, 6)})
     return fields, False if within_any else (None if unchecked else True)
 
 
@@ -216,17 +217,17 @@ def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], defin
     if issues:
         return {"reason": "; ".join(issues)}
     higher = definition["direction"] == HIGHER
-    ordered = sorted(eligible, key=lambda s: (-s["accuracy"]["value"] if higher else s["accuracy"]["value"],
-                                              s["setting_id"]))
-    best = ordered[0]["accuracy"]["value"]
+    ordered = sorted(eligible, key=lambda s: (-comparable(s["accuracy"]["value"]) if higher
+                                              else comparable(s["accuracy"]["value"]), s["setting_id"]))
+    best = comparable(ordered[0]["accuracy"]["value"])
     scale = 100 if definition["unit"] == "ratio" else 1
     spread, established = _seed_spread(ordered, best, seed_sds, scale)
     return {
         "ranked": [{"setting_id": s["setting_id"], "value": s["accuracy"]["value"],
-                    "difference": round(scale * (s["accuracy"]["value"] - best), 6),
+                    "difference": round(scale * (comparable(s["accuracy"]["value"]) - best), 6),
                     "difference_unit": GAP_UNITS[definition["unit"]], **seed}
                    for s, seed in zip(ordered, spread)],
-        "best": [s["setting_id"] for s in ordered if s["accuracy"]["value"] == best],
+        "best": [s["setting_id"] for s in ordered if comparable(s["accuracy"]["value"]) == best],
         "order_established": established,
         "unstated_seed_sd": sum(seed_sds[s["setting_id"]] is None for s in ordered),
     }

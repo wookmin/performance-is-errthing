@@ -20,6 +20,7 @@ from generate_report import render_markdown
 from regression_evidence import error_cause as _error_cause
 from regression_evidence import near_level as _near_level
 from regression_evidence import normal_p as _normal_p
+from regression_evidence import relation
 from test_evaluation_rules import _levels, _observation, _one, _rec, _report
 
 F1_GAP = [{"metric_id": "macro_f1", "relation_gap": 0.05}]
@@ -773,3 +774,43 @@ class TestRegressionGuidance:
         verify = _observation(report, "metric_relation")["verification"]
         assert "does not agree with the recorded metrics" in verify and "were taken from the same evaluation" in verify
         assert "every error" not in verify
+
+
+class TestSumsOfUnknownPrecision:
+    """Sums accumulated in float32 fit a float64 reading too; a gap verdict that float32 error could change is held."""
+
+    VALUE = 1_010_000
+
+    @staticmethod
+    def _float32(number: float) -> float:
+        return struct.unpack("f", struct.pack("f", number))[0]
+
+    def _item(self, squared: float, listed: int = 0) -> dict[str, Any]:
+        item: dict[str, Any] = {"count": 20, "quantiles": dict.fromkeys(["p50", "p90", "p99", "max"], self.VALUE),
+                                "sum_abs_error": 20 * self.VALUE, "sum_squared_error": squared}
+        if listed:
+            item["largest"] = [{"sample": str(i), "abs_error": self.VALUE} for i in range(listed)]
+        return item
+
+    def _above(self, item: dict[str, Any]) -> bool | None:
+        found = relation({"evidence": {"abs_error": item}}, self.VALUE, self.VALUE, 0.01)
+        assert found is not None
+        return found.above
+
+    def test_a_float32_sum_of_squares_is_not_read_as_a_gap(self) -> None:
+        squared = 0.0
+        for _ in range(20):
+            squared = self._float32(squared + self._float32(self.VALUE * self.VALUE))
+        assert squared != 20 * self.VALUE ** 2
+        assert self._above(self._item(squared)) is None
+
+    def test_exact_sums_and_every_error_still_decide(self) -> None:
+        assert self._above(self._item(20 * self.VALUE ** 2, listed=20)) is False
+
+
+def test_a_variance_range_never_goes_below_zero(tmp_path: Path) -> None:
+    item = {"count": 20, "quantiles": dict.fromkeys(["p50", "p90", "p99", "max"], 1),
+            "largest": [{"sample": "0", "abs_error": 1}]}
+    result = _one(_report(tmp_path, [_regression({"abs_error": item}, rmse=1, mae=1)],
+                          [{"metric_id": "mae", "relation_gap": 0.01}]), "metric_relation")
+    assert "RMSE² − MAE² = 0–0.25 is their variance" in result["evidence"]

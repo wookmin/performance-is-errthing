@@ -19,7 +19,7 @@ EVALUATIONS_INPUTS = [
 ]
 NON_NEGATIVE_UNITS = {"ms", "fps", "GiB"}
 MAX_MAGNITUDE = 1e12
-MAX_RATIO_SD = 0.5  # the largest standard deviation a value in [0, 1] can have
+MAX_RATIO_SD = 0.5 ** 0.5  # the largest sample standard deviation values in [0, 1] can have: two runs at 0 and 1
 MAX_RECORDS = 1000
 GAP_UNITS = {"ratio": "pp", "ms": "ms", "fps": "fps", "GiB": "GiB", "unitless": "unitless"}
 DIAGNOSTICS_INPUT = "the inputs a diagnostic rule needs (see diagnostics in evaluations.json and its results)"
@@ -92,7 +92,8 @@ def check_seed_sd(seed_sd: float, raw_scale: str | None, unit: str, where: str) 
         raise ConfigError(f"{EVALUATIONS_FILE}: {where}/seed_sd is above {MAX_MAGNITUDE:g}, too large to compare reliably")
     if unit == "ratio" and seed_sd_in_unit(seed_sd, raw_scale, unit) > MAX_RATIO_SD:
         raise ConfigError(
-            f"{EVALUATIONS_FILE}: {where}/seed_sd is above {MAX_RATIO_SD:g} (50 with raw_scale 'percent'): "
+            f"{EVALUATIONS_FILE}: {where}/seed_sd is above {MAX_RATIO_SD:.4f} ({100 * MAX_RATIO_SD:.2f} with raw_scale "
+            "'percent'): "
             "a ratio in [0, 1] cannot vary more; give it in the scale of raw_value"
         )
 

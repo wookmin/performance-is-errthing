@@ -159,9 +159,12 @@ def _annotation_label(split: str, index: int, annotation: dict[str, Any]) -> str
 
 def _class_names(categories: list[dict[str, Any]]) -> dict[int, str]:
     """Each category id's class name. Ids that share a name are told apart by their id, so their instances are neither
-    counted nor hashed as one class."""
-    shared = {name for name, n in Counter(c["name"] for c in categories).items() if n > 1}
-    return {c["id"]: f"{c['name']} (id {c['id']})" if c["name"] in shared else c["name"] for c in categories}
+    counted nor hashed as one class; the id is added again while a name so made matches another category's name."""
+    names = {c["id"]: c["name"] for c in categories}
+    while shared := {name for name, n in Counter(names.values()).items() if n > 1}:
+        names = {identifier: f"{name} (id {identifier})" if name in shared else name
+                 for identifier, name in names.items()}
+    return names
 
 
 def _read_split(root: Path, split: str, entry: dict[str, str], issues: _Issues) -> _SplitData:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -205,6 +206,16 @@ class TestObservations:
         report = _inspect(root)
         assert ("gap_within_seed_spread_box_map50_95" in _observation_ids(report)) is noted
         assert ("within the seed spread" in render_markdown(report)) is noted
+
+    def test_a_run_without_accuracy_still_has_its_recorded_split_compared(self, make_project) -> None:
+        root = make_project()
+        _same_conditions_baseline(root)
+        images = root / "datasets/robot/images"
+        shutil.copyfile(images / "train/s1_0001.jpg", images / "val/s3_0001.jpg")
+        (root / "runs/detect/train/results.csv").write_text("epoch,train/loss\n1,1.5\n")
+        duplicate = next(o for o in _inspect(root)["observations"] if o["id"] == "exact_duplicate")
+        assert "is unknown" in duplicate["possible_causes"][0]
+        assert "may be inflated" not in duplicate["possible_causes"][0]
 
     def test_unchanged_validation_split_is_not_warned(self, make_project) -> None:
         root = make_project()

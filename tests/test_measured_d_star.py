@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from typing import ClassVar
 
 import pytest
 from scaling_fit import ScalingRun, d_star_value, measured_d_star
@@ -92,3 +93,42 @@ class TestFittedDStarRange:
 
     def test_inside_the_range_is_a_count(self) -> None:
         assert d_star_value(137.4, 40, 200, 4) == (137, None)
+
+
+class TestShrinkingGains:
+    """Rule M assumes the gain per doubling shrinks as data grows; measured scale pairs that contradict each other under
+    that assumption leave D* undetermined rather than letting the largest doubling override them."""
+
+    REVIEW: ClassVar[dict[int, float]] = {40: 0.485, 60: 0.4975, 80: 0.500, 120: 0.5085, 160: 0.509, 200: 0.514}
+
+    def _runs(self, means: dict[int, float], spread: float = 0.0001) -> list[ScalingRun]:
+        return _runs({images: [mean - spread / 2, mean + spread / 2] for images, mean in means.items()})
+
+    def test_an_exact_doubling_below_epsilon_vetoes_a_wider_one_above_it(self) -> None:
+        value, reason, gain = measured_d_star(self._runs(self.REVIEW), 0.01)
+        assert value is None
+        assert reason.startswith("undetermined_d_star: ")
+        assert "doubling from 160 to 200 images gained 1.55pp" in reason and "do not shrink" in reason
+        assert "while doubling from 60 to 80 images gained 0.60pp" in reason
+        assert gain is not None and (gain["from_images"], gain["to_images"]) == (80, 200)
+
+    def test_without_the_contradicting_scales_the_statement_stands(self) -> None:
+        means = {k: v for k, v in self.REVIEW.items() if k in (40, 80, 200)}
+        assert measured_d_star(self._runs(means), 0.01)[0] == {"greater_than": 80}
+
+    def test_shrinking_gains_at_every_scale_keep_the_statement(self) -> None:
+        means = {images: 0.6 - 2 * images ** -0.5 for images in (40, 80, 120, 160, 200)}
+        assert measured_d_star(self._runs(means), 0.01)[0] == {"greater_than": 80}
+
+    def test_a_single_run_scale_takes_no_part(self) -> None:
+        runs = self._runs({k: v for k, v in self.REVIEW.items() if k in (40, 80, 200)}) + [_run(160, 0, 0.509)]
+        assert measured_d_star(runs, 0.01)[0] == {"greater_than": 80}
+
+
+class TestEpsilonBoundary:
+    @pytest.mark.parametrize(("means", "epsilon"), [((0.500, 0.509), 0.009), ((0.500, 0.535), 0.035),
+                                                    ((0.500, 0.510), 0.01)])
+    def test_a_gain_equal_to_epsilon_is_undetermined(self, means: tuple[float, float], epsilon: float) -> None:
+        runs = _runs({100: [means[0], means[0]], 200: [means[1], means[1]]})
+        value, reason, _ = measured_d_star(runs, epsilon)
+        assert value is None and "contains epsilon" in reason

@@ -326,14 +326,18 @@ def detection_observations(
     profile: dict[str, Any] | None,
     findings: list[dict[str, Any]],
     profile_of_run: bool = True,
+    recorded_split: str | None = None,
 ) -> list[dict[str, Any]]:
     """Observations from the metrics and the data profile. The profile's val split hash is compared with the run's
-    recorded one only when the profiled dataset is the run's (profile_of_run): a COCO dataset named in an Ultralytics
-    project is not what its YOLO run trained on."""
+    recorded one (recorded_split, from inspector.yaml) only when the profiled dataset is the run's (profile_of_run): a
+    COCO dataset named in an Ultralytics project is not what its YOLO run trained on. A leak's cause uses the recorded
+    hash even when the run has no accuracy to be stale."""
     by_id = {m["metric_id"]: m for m in metrics}
     split_changed = _split_observations(metrics, profile) if profile_of_run else []
+    current = (profile or {}).get("val_split_hash")
+    recorded_differs = profile_of_run and None not in (recorded_split, current) and recorded_split != current
     return (
-        _leakage_observations(findings, bool(split_changed))
+        _leakage_observations(findings, bool(split_changed) or recorded_differs)
         + split_changed
         + _training_observations(by_id)
         + _data_observations(profile)

@@ -126,7 +126,7 @@ python -m pytest -p no:cacheprovider -vv --tb=long 'tests/review_probes.py::test
 | `unlinked_split` | 검증 이미지를 교체한 뒤 원래 학습 경로를 찾을 수 없게 만든다 | 현재 중복은 알리되 이 실행의 검증 세트가 바뀌었다고 단정하지 않는다 |
 | `classify_long_field`, `coco_unreadable_csv` | 긴 CSV 필드, 읽을 수 없는 CSV | 분석이 끝나고 확인 가능한 COCO 정보는 보존된다. 권한 제한을 재현할 수 없으면 건너뛴다 |
 | `coco_same_name_ids`, `coco_absent_count` | 이름이 같은 두 ID를 바꾸거나 한 클래스를 val·test에서 모두 제거 | ID를 구분하거나 중복 이름을 명시적으로 거부한다. 클래스 수와 클래스·split 쌍의 수를 구분한다 |
-| `kitti_holdout` 세 경우 | 시드 0, 시드 1, 두 시드 합산으로 각각 4개·5개 규모를 따로 적합 | 각 적합에서 `unstable_fit`을 확인한다. `holdout=None`만으로는 4개 규모를 검사했는지 알 수 없다 |
+| `kitti_holdout` 세 경우 | 시드 0, 시드 1, 두 시드 합산으로 각각 4개·5개 규모를 따로 적합 | 각 적합에서 `fit_unavailable`이 `unstable_fit`으로 시작하는지 확인한다(`71b4c03`부터 곡선 실패는 `reason_code`가 아니라 여기에 기록되고, `reason_code`는 D* 판정의 사유다: seed 하나면 `undetermined_d_star`, 둘이면 없음). `holdout=None`만으로는 4개 규모를 검사했는지 알 수 없다 |
 
 macOS·Python 3.13에서 `04ad415`의 기본 테스트는 통과했다. 이 커밋에는 아직 `review_probes.py`가 없어서 같은 코드의 임시 복제본에 반례 파일을 추가해 실행했다. 별도 반례는 11개 실패, 4개 통과였다. 통과한 항목은 OBB 대조군과 KITTI 세 경우다. **이 개수는 과거 실행 기록이다.** 수정 후에는 각 항목의 결과를 다시 확인한다. 수정 담당자는 해결한 반례를 해당 `test_*.py`에 옮겨 기본 검사에 포함하고 이 표의 경로를 갱신한다.
 

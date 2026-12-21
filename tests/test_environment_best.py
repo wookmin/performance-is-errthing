@@ -229,6 +229,23 @@ class TestSeedSpreadInRanking:
         assert second["within_seed_spread"] is True
         assert second["seed_limit"] == pytest.approx(2 * (2 * 0.73 ** 2) ** 0.5, abs=1e-6)
 
+    @pytest.mark.parametrize("values", [{"a": 0.46, "b": 0.45}, {"a": 0.41, "b": 0.40}])
+    def test_a_difference_equal_to_the_limit_is_within_it_at_any_level(self, tmp_path: Path,
+                                                                       values: dict[str, float]) -> None:
+        ranking = self._ranking(tmp_path, values, {"a": 0.003, "b": 0.004})
+        assert ranking["ranked"][1]["within_seed_spread"] is True and ranking["order_established"] is False
+
+    @pytest.mark.parametrize("percent", ["a", "b"])
+    def test_one_value_in_two_scales_is_a_tie(self, tmp_path: Path, percent: str) -> None:
+        records, settings = [], []
+        for label in ("a", "b"):
+            record = _accuracy(label, 40.3 if label == percent else 0.403)
+            record["metrics"][0]["raw_scale"] = "percent" if label == percent else "fraction"
+            records += [record, _bench(f"{label}-hw", latency_p95=10, peak_memory=1.0)]
+            settings.append(_setting(label, label, f"{label}-hw") | {"seed_sd": 0})
+        ranking = _environment(_write(tmp_path, records, settings))["rankings"]["measured_accuracy"]
+        assert ranking["best"] == ["a", "b"]
+
     def test_a_difference_beyond_the_seed_spread_establishes_the_order(self, tmp_path: Path) -> None:
         ranking = self._ranking(tmp_path, {"a": 0.46, "b": 0.40}, {"a": 0.0073, "b": 0.0073})
         assert ranking["order_established"] is True and ranking["ranked"][1]["within_seed_spread"] is False
@@ -263,7 +280,7 @@ class TestSeedSpreadInRanking:
         assert ranking["ranked"][1]["seed_limit"] == pytest.approx(0.565685, abs=1e-6)
         assert ranking["order_established"] is False
 
-    @pytest.mark.parametrize("seed_sd", [0.51, 1e307])
+    @pytest.mark.parametrize("seed_sd", [0.75, 1e307])
     def test_a_seed_sd_no_metric_can_have_is_refused(self, tmp_path: Path, seed_sd: float) -> None:
         with pytest.raises(ConfigError, match="settings/0/seed_sd") as error:
             self._ranking(tmp_path, {"a": 0.46}, {"a": seed_sd})
@@ -363,6 +380,14 @@ class TestSaturationRanking:
         root = self._project(tmp_path)
         for args in root.glob("runs/*_b/args.yaml"):
             args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "task": "obb"}))
+        ranking = _environment(root)["rankings"]["saturation_point"]
+        assert "ranked" not in ranking and "box type" in ranking["reason"]
+
+    def test_a_log_of_another_box_type_than_args_yaml_names_is_not_ranked(self, tmp_path: Path) -> None:
+        root = self._project(tmp_path)
+        for path in root.glob("runs/*_b/results.csv"):
+            rows = path.read_text().splitlines()
+            path.write_text("\n".join(row + (",val/angle_loss" if i == 0 else ",0.2") for i, row in enumerate(rows)) + "\n")
         ranking = _environment(root)["rankings"]["saturation_point"]
         assert "ranked" not in ranking and "box type" in ranking["reason"]
 

@@ -324,6 +324,18 @@ class TestRefusals:
         project.add_run(200, seed=0, value=power_law(200) + 0.001, tag="_again")
         self._assert_unknown(project.analyze(), "incomparable_runs", "same training subset and seed")
 
+    def test_a_seed_written_as_a_string_is_the_same_seed(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        project.add_run(200, seed=0, value=power_law(200) + 0.001, args={"seed": "0"}, tag="_again")
+        self._assert_unknown(project.analyze(), "incomparable_runs", "same training subset and seed")
+
+    @pytest.mark.parametrize("args", [{"seed": 1}, {"fraction": 0.999}])
+    def test_a_copied_results_file_is_not_a_repeat(self, scaling_project, args: dict) -> None:
+        project = _full(scaling_project())
+        path = project.add_run(200, seed=0, args=args, tag="_copy")
+        assert (project.root / path).read_bytes() == (project.root / "runs/n200_o0_s0/results.csv").read_bytes()
+        self._assert_unknown(project.analyze(), "incomparable_runs", "identical results.csv")
+
     def test_missing_results(self, scaling_project) -> None:
         project = _full(scaling_project())
         project.entries.append({"results": "runs/ghost/results.csv", "split_hash": SPLIT_HASH})

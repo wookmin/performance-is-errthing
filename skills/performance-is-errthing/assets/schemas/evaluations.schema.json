@@ -79,7 +79,7 @@
               "seed_sd": {
                 "type": "number",
                 "minimum": 0,
-                "description": "How much one run of this setup's accuracy varies between seeds: the standard deviation of the accuracy metric over runs that differ only in seed, in the scale of the accuracy record's raw_value; for a ratio metric at most 0.5 (50 with raw_scale percent), and at most 1e12. A setup whose difference from the best is within 2·√(seed_sd² + best's seed_sd²) leaves the measured order not established."
+                "description": "How much one run of this setup's accuracy varies between seeds: the standard deviation of the accuracy metric over runs that differ only in seed, in the scale of the accuracy record's raw_value; for a ratio metric at most 0.7071 (70.71 with raw_scale percent), and at most 1e12. A setup whose difference from the best is within 2·√(seed_sd² + best's seed_sd²) leaves the measured order not established."
               }
             }
           }
@@ -339,7 +339,7 @@
         "seed_sd": {
           "type": "number",
           "minimum": 0,
-          "description": "How much one run of the baseline's setup varies between seeds: the standard deviation of the metric over runs that differ only in seed, in the scale of raw_value; for a ratio metric at most 0.5 (50 with raw_scale percent), and at most 1e12. A gap within 2√2 × seed_sd is noted as possibly coming from the seed alone."
+          "description": "How much one run of the baseline's setup varies between seeds: the standard deviation of the metric over runs that differ only in seed, in the scale of raw_value; for a ratio metric at most 0.7071 (70.71 with raw_scale percent), and at most 1e12. A gap within 2√2 × seed_sd is noted as possibly coming from the seed alone."
         }
       }
     }

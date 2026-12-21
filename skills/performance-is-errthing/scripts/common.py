@@ -305,6 +305,17 @@ def _describe_error(error: Any) -> str:
 
 
 SEED_SPREAD_FACTOR = 2 * 2 ** 0.5
+COMPARE_DIGITS = 10
+
+
+def comparable(value: float) -> float:
+    """A value rounded past floating-point noise, so 0.46 − 0.45 and 0.41 − 0.40 compare alike and 40.3% read as a
+    fraction equals 0.403."""
+    return round(value, COMPARE_DIGITS)
+
+
+def within(difference: float, limit: float) -> bool:
+    return comparable(abs(difference)) <= comparable(limit)
 
 
 def seed_spread(difference: float, sd: float) -> tuple[float, bool]:
@@ -312,7 +323,7 @@ def seed_spread(difference: float, sd: float) -> tuple[float, bool]:
     with standard deviation sd (their difference varies with √2·sd; twice that holds about 95% of normal noise), and
     whether a difference lies within it."""
     limit = SEED_SPREAD_FACTOR * sd
-    return limit, abs(difference) <= limit
+    return limit, within(difference, limit)
 
 
 def pair_seed_limit(sd_a: float, sd_b: float) -> float:

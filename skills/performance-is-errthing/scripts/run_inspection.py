@@ -58,6 +58,7 @@ class AdapterOutput:
     required_inputs: dict[str, list[str]]
     run_observations: list[dict[str, Any]]
     profile_of_run: bool = True
+    recorded_split: str | None = None
 
 
 def _framework(selection: Selection, source: str | None) -> dict[str, Any]:
@@ -108,6 +109,7 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
                          else REQUIRED_INPUTS),
         run_observations=scaling_observations(yolo.scaling.details),
         profile_of_run=coco is None and yolo.data_linked,
+        recorded_split=yolo.recorded_split,
     )
 
 
@@ -183,7 +185,8 @@ def inspect_project(
         run_observations(runs)
         + adapter.run_observations
         + saturation_observations(adapter.progress)
-        + detection_observations(metrics, adapter.data_profile, adapter.findings, adapter.profile_of_run)
+        + detection_observations(metrics, adapter.data_profile, adapter.findings, adapter.profile_of_run,
+                                 adapter.recorded_split)
         + rule_observations
     )
     return build_report(

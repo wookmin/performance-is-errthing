@@ -102,13 +102,18 @@ def resolved_task(run: TrainingRun | None, rows: list[Row]) -> tuple[str | None,
     return (found[0], "results.csv") if len(found) == 1 else (None, None)
 
 
-def _box_type(run: TrainingRun, rows: list[Row]) -> str | None:
-    """The run's box type, or None when its task is unknown or its results.csv logs a column of a task with the other
-    box type: such conflicting evidence leaves the box type unknown."""
-    task = resolved_task(run, rows)[0]
+def box_type_of(task: str | None, rows: list[Row]) -> str | None:
+    """The box type of a run whose args.yaml names task (or none), or None when the task is unknown or its results.csv
+    logs a column of a task with the other box type: such conflicting evidence leaves the box type unknown."""
     logged = [name for name, column in TASK_COLUMNS.items() if rows and column in rows[0]]
+    if task is None and len(logged) == 1:
+        task = logged[0]
     found = {BOX_TYPES.get(name) for name in [task, *logged] if name}
     return found.pop() if len(found) == 1 else None
+
+
+def _box_type(run: TrainingRun, rows: list[Row]) -> str | None:
+    return box_type_of(run_task(run), rows)
 
 
 def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], epoch: int,

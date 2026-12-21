@@ -221,6 +221,7 @@ class UltralyticsResult:
     task: str | None = None
     framework: dict[str, str] = field(default_factory=dict)
     data_linked: bool = False
+    recorded_split: str | None = None
 
 
 def inspect_ultralytics(root: Path, results_csv: Path | None = None,
@@ -246,6 +247,7 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None,
         task=run_task(scan.run),
         framework=framework_task(scan),
         data_linked=scan.data_linked,
+        recorded_split=recorded_split_hash(scan),
     )
 
 

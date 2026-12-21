@@ -669,13 +669,21 @@ class TestPredictionIntervalCalibration:
         pairs = [(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)]
         assert [pair for pair in pairs if self._holdout(pair)] == [(0, 1)]
 
+    def test_the_order_of_the_runs_does_not_change_the_estimate(self) -> None:
+        config = {**SCALING_DEFAULTS, "metric_id": "box_map50_95", "source": "scaling_runs.yaml"}
+        runs = self._runs(self.SEEDS)
+        orders = [runs, runs[::-1], sorted(runs, key=lambda r: r.images)]
+        details = [_estimate(config, ordered).details for ordered in orders]
+        assert details[0] == details[1] == details[2]
+
     def test_the_ten_seeds_give_an_estimate_far_above_the_first_pair(self) -> None:
         details = _scaling("calib", self.SEEDS, VOC_SCALE_IMAGES, _calib_file)
         assert details["reason_code"] is None and _gain(details) == (2004, 5011, 2.424, 2.1012, 2.7469)
         assert details["fit"]["a_inf"] == 0.645897
-        assert details["fit"]["a_inf_interval"] == {"level": 0.9, "lower": 0.576085, "upper": 0.845142}
-        assert details["holdout"] is None
-        assert details["holdout_unavailable"] == "82 of 400 bootstrap refits without the largest data scale failed"
+        assert details["fit"]["a_inf_interval"] == {"level": 0.9, "lower": 0.574729, "upper": 0.841953}
+        # with the runs drawn in file order (section 14) the holdout was not run: 82 of 400 refits failed
+        holdout = details["holdout"]
+        assert (holdout["error_pp"], holdout["coverage"]) == (0.0106, 0.9)
         assert details["early_peak_runs"] == ["noise/voc_p20_cuda_s6", "noise/voc_p20_cuda_s8"]
         # the two MPS seeds of PRD §12.2 put A_inf at 54.8% with an interval that ends below the ten seeds' value
         mps = _scaling("voc", (0, 1))["fit"]["a_inf_interval"]
@@ -713,14 +721,14 @@ class TestDStarAcrossSeeds:
     def test_two_sets_of_ten_seeds_disagree_on_d_star(self) -> None:
         shown_a, point_a, low_a, high_a = _d_star("calib", tuple(range(10)), _calib_file)
         shown_b, point_b, low_b, high_b = _d_star("dstar", tuple(range(10, 20)))
-        assert (round(point_a), round(low_a)) == (65713, 10494)
-        assert (round(point_b), round(low_b), round(high_b)) == (11751, 5588, 124618)
+        assert (round(point_a), round(low_a)) == (65713, 10318)
+        assert (round(point_b), round(low_b), round(high_b)) == (11751, 4946, 110790)
         assert low_a <= point_b <= high_a and low_b <= point_a <= high_b
         assert high_b > self.SUPPORTED[1]  # the report showed 11,751 without its interval
         assert shown_a == shown_b == {"greater_than": 2004}  # what both sets measure (section 16)
 
-    @pytest.mark.parametrize(("seeds", "point", "low", "high"), [((17, 18), 2416, 1930, 3486),
-                                                                 ((18, 19), 3338, 2301, 6069)])
+    @pytest.mark.parametrize(("seeds", "point", "low", "high"), [((17, 18), 2416, 1932, 3610),
+                                                                 ((18, 19), 3338, 2326, 6158)])
     def test_an_interval_inside_the_range_can_exclude_both_references(self, seeds: tuple[int, int], point: int,
                                                                       low: int, high: int) -> None:
         shown, fitted, lower, upper = _d_star("dstar", seeds)
@@ -779,8 +787,8 @@ class TestMeasuredDStar:
         assert ten is not None and curve is not None
         epsilon = config["epsilon"]
         interval = percentile_interval([min(f.d_star(epsilon), 1e9) for f in ten.fits])
-        assert (round(ten.fit.d_star(epsilon)), round(interval["lower"]), round(interval["upper"])) == (23003, 8451,
-                                                                                                    100653)
+        assert (round(ten.fit.d_star(epsilon)), round(interval["lower"]), round(interval["upper"])) == (23003, 7230,
+                                                                                                    84338)
         assert round(curve.fit.d_star(epsilon)) == fitted < interval["lower"]
 
     def test_on_the_voc_development_seeds_no_pair_says_d_star_is_below_the_largest_scale(self) -> None:
