@@ -53,6 +53,7 @@ from scaling_fit import (
     _base_details,
     _estimate,
     _holdout,
+    measured_d_star,
     peaked_early,
     percentile_interval,
 )
@@ -592,8 +593,10 @@ class TestSaturationOnTwoModels:
         assert details["early_peak_runs"] == ["voc_11s/p20_s0", "voc_11s/p20_s1"]
         assert _scaling("voc", (0, 1))["early_peak_runs"] == []
 
-    def test_yolo11s_gives_no_estimate(self) -> None:
-        assert _scaling("voc_11s", (0, 1))["reason_code"] == "unstable_fit"
+    def test_yolo11s_gives_no_curve_but_a_measured_d_star(self) -> None:
+        details = _scaling("voc_11s", (0, 1))
+        assert details["reason_code"] is None and details["fit_unavailable"].startswith("unstable_fit: ")
+        assert _gain(details) == (2004, 5011, 3.2718, 2.5816, 3.9619)  # D* > 2,004
         seed0 = _scaling("voc_11s", (0,))
         assert seed0["reason_code"] == "non_monotonic_scaling"
         assert seed0["decline"] == {"images": 2004, "reference_images": 1002, "drop_pp": 1.7, "tolerance_pp": 0.5}
@@ -603,12 +606,14 @@ class TestSaturationWithYolov8n:
     """yolov8n on the VOC scaling files, with expectations fixed before training (docs/validation/real-cases.md,
     section 8)."""
 
-    def test_no_estimate_with_both_seeds_or_either_alone(self) -> None:
+    def test_no_curve_with_both_seeds_or_either_alone(self) -> None:
         for seeds in ((0, 1), (0,), (1,)):
             details = _scaling("voc_v8n", seeds)
-            assert (details["reason_code"], details["holdout"]) == ("unstable_fit", None)
+            assert details["fit_unavailable"].startswith("unstable_fit: ") and details["holdout"] is None
+            assert details["reason_code"] == (None if len(seeds) == 2 else "undetermined_d_star")
             assert len(details["unconverged_runs"]) == 5 * len(seeds)
         assert _scaling("voc_v8n", (0, 1))["early_peak_runs"] == ["voc_v8n/p20_s1"]
+        assert _gain(_scaling("voc_v8n", (0, 1))) == (2004, 5011, 2.8774, 1.59, 4.1648)  # D* > 2,004
 
     def test_the_gain_per_doubling_does_not_shrink(self) -> None:
         points = _scaling("voc_v8n", (0, 1))["points"]
@@ -666,7 +671,7 @@ class TestPredictionIntervalCalibration:
 
     def test_the_ten_seeds_give_an_estimate_far_above_the_first_pair(self) -> None:
         details = _scaling("calib", self.SEEDS, VOC_SCALE_IMAGES, _calib_file)
-        assert details.get("reason_code") is None and details["d_star_out_of_range"] is True
+        assert details["reason_code"] is None and _gain(details) == (2004, 5011, 2.424, 2.1012, 2.7469)
         assert details["fit"]["a_inf"] == 0.645897
         assert details["fit"]["a_inf_interval"] == {"level": 0.9, "lower": 0.576085, "upper": 0.845142}
         assert details["holdout"] is None
@@ -676,15 +681,21 @@ class TestPredictionIntervalCalibration:
         mps = _scaling("voc", (0, 1))["fit"]["a_inf_interval"]
         assert mps["upper"] < details["fit"]["a_inf"]
 
-    def test_an_estimate_for_three_of_the_ten_single_seeds(self) -> None:
-        given = [seed for seed in self.SEEDS
-                 if _scaling("calib", (seed,), VOC_SCALE_IMAGES, _calib_file).get("reason_code") is None]
-        assert len(given) == 3
+    def test_a_curve_for_three_of_the_ten_single_seeds(self) -> None:
+        details = [_scaling("calib", (seed,), VOC_SCALE_IMAGES, _calib_file) for seed in self.SEEDS]
+        assert sum(d["fit"] is not None for d in details) == 3
+        assert {d["reason_code"] for d in details} == {"undetermined_d_star"}  # one run per scale gives no D*
+
+
+def _gain(details: dict) -> tuple[int, int, float, float, float]:
+    """The measured gain per doubling behind D*: from and to which scale, its value and 90% interval in pp."""
+    gain = details["doubling_gain"]
+    return gain["from_images"], gain["to_images"], gain["value_pp"], gain["interval"]["lower"], gain["interval"]["upper"]
 
 
 def _d_star(folder: str, seeds: tuple[int, ...], file: RunFile | None = None) -> tuple[Any, float, float, float]:
-    """The D* the report shows, the fitted D*, and the 90% bootstrap interval of D* (capped at 10^9) before the report
-    checks it against the supported range (docs/validation/real-cases.md, section 15)."""
+    """The D* the report shows, and the fitted D* with its 90% bootstrap interval (capped at 10^9), which the report
+    showed before D* was read from the runs (docs/validation/real-cases.md, sections 15 and 16)."""
     config = {**SCALING_DEFAULTS, "metric_id": "box_map50_95", "source": "scaling_runs.yaml"}
     analysis = _estimate(config, _scaling_runs(folder, seeds, VOC_SCALE_IMAGES, file))
     assert analysis.curve is not None
@@ -702,30 +713,98 @@ class TestDStarAcrossSeeds:
     def test_two_sets_of_ten_seeds_disagree_on_d_star(self) -> None:
         shown_a, point_a, low_a, high_a = _d_star("calib", tuple(range(10)), _calib_file)
         shown_b, point_b, low_b, high_b = _d_star("dstar", tuple(range(10, 20)))
-        assert (shown_a, round(point_a), round(low_a)) == ({"greater_than": 20044}, 65713, 10494)
-        assert (shown_b, round(point_b), round(low_b), round(high_b)) == (11751, 11751, 5588, 124618)
+        assert (round(point_a), round(low_a)) == (65713, 10494)
+        assert (round(point_b), round(low_b), round(high_b)) == (11751, 5588, 124618)
         assert low_a <= point_b <= high_a and low_b <= point_a <= high_b
-        assert high_b > self.SUPPORTED[1]  # the report shows 11,751 without its interval
+        assert high_b > self.SUPPORTED[1]  # the report showed 11,751 without its interval
+        assert shown_a == shown_b == {"greater_than": 2004}  # what both sets measure (section 16)
 
     @pytest.mark.parametrize(("seeds", "point", "low", "high"), [((17, 18), 2416, 1930, 3486),
                                                                  ((18, 19), 3338, 2301, 6069)])
     def test_an_interval_inside_the_range_can_exclude_both_references(self, seeds: tuple[int, int], point: int,
                                                                       low: int, high: int) -> None:
         shown, fitted, lower, upper = _d_star("dstar", seeds)
-        assert (shown, round(fitted), round(lower), round(upper)) == (point, point, low, high)
+        assert (round(fitted), round(lower), round(upper)) == (point, low, high)
+        assert shown is None  # the pair's measured gain per doubling contains epsilon (section 16)
         assert self.SUPPORTED[0] <= lower and upper <= self.SUPPORTED[1]
         assert upper < 11751  # below both ten-seed points, 11,751 and 65,713
+
+
+WILDLIFE_SCALE_IMAGES = {64: 64, 128: 128, 256: 256, 513: 513, 1027: 1027}
+
+
+def _wildlife_file(scale: int, seed: int) -> str:
+    return f"wildlife/n{scale}_s{seed}"
+
+
+def _voc_twenty_file(scale: int, seed: int) -> str:
+    return _calib_file(scale, seed) if seed < 10 else f"dstar/p{scale}_s{seed}"
+
+
+class TestMeasuredDStar:
+    """D* read from the measured gain over the largest doubling, a rule chosen on the VOC seeds 0-19 and fixed before
+    50 african-wildlife runs validated it (docs/validation/real-cases.md, section 16)."""
+
+    SEEDS = tuple(range(10))
+
+    def _runs(self, seeds: tuple[int, ...]) -> list[ScalingRun]:
+        return _scaling_runs("wildlife", seeds, WILDLIFE_SCALE_IMAGES, _wildlife_file)
+
+    def test_the_mean_and_seed_spread_at_each_scale(self) -> None:
+        by_scale: dict[int, list[float]] = {}
+        for run in self._runs(self.SEEDS):
+            by_scale.setdefault(run.images, []).append(100 * run.value)
+        assert [round(statistics.fmean(v), 2) for v in by_scale.values()] == [51.04, 59.7, 66.16, 71.08, 75.39]
+        assert [round(statistics.stdev(v), 2) for v in by_scale.values()] == [2.7, 0.98, 0.81, 0.57, 0.6]
+
+    def test_ten_seeds_put_d_star_above_513_images(self) -> None:
+        value, _, gain = measured_d_star(self._runs(self.SEEDS), SCALING_DEFAULTS["epsilon"])
+        assert value == {"greater_than": 513}
+        assert gain is not None and (gain["value_pp"], gain["interval"]["lower"], gain["interval"]["upper"]) == (
+            4.3024, 3.8488, 4.756)
+
+    def test_every_seed_pair_agrees_with_the_ten_seeds(self) -> None:
+        results = [measured_d_star(self._runs(pair), SCALING_DEFAULTS["epsilon"])
+                   for pair in itertools.combinations(self.SEEDS, 2)]
+        assert {str(value) for value, _, _ in results} == {"{'greater_than': 513}"}
+        lowers = [gain["interval"]["lower"] for _, _, gain in results if gain]
+        assert (len(lowers), min(lowers), max(lowers)) == (45, 1.1032, 4.2549)
+
+    @pytest.mark.parametrize(("pair", "fitted"), [((2, 6), 4059), ((6, 7), 2943), ((6, 9), 3810)])
+    def test_the_fitted_d_star_shown_before_lay_below_the_ten_seed_interval(self, pair: tuple[int, int],
+                                                                          fitted: int) -> None:
+        config = {**SCALING_DEFAULTS, "metric_id": "box_map50_95", "source": "scaling_runs.yaml"}
+        ten = _estimate(config, self._runs(self.SEEDS)).curve
+        curve = _estimate(config, self._runs(pair)).curve
+        assert ten is not None and curve is not None
+        epsilon = config["epsilon"]
+        interval = percentile_interval([min(f.d_star(epsilon), 1e9) for f in ten.fits])
+        assert (round(ten.fit.d_star(epsilon)), round(interval["lower"]), round(interval["upper"])) == (23003, 8451,
+                                                                                                    100653)
+        assert round(curve.fit.d_star(epsilon)) == fitted < interval["lower"]
+
+    def test_on_the_voc_development_seeds_no_pair_says_d_star_is_below_the_largest_scale(self) -> None:
+        def statement(seeds: tuple[int, ...]) -> Any:
+            runs = _scaling_runs("dstar", seeds, VOC_SCALE_IMAGES, _voc_twenty_file)
+            return measured_d_star(runs, SCALING_DEFAULTS["epsilon"])[0]
+
+        assert statement(tuple(range(20))) == {"greater_than": 2004}
+        pairs = [statement(pair) for pair in itertools.combinations(range(20), 2)]
+        assert (pairs.count({"greater_than": 2004}), pairs.count(None), len(pairs)) == (118, 72, 190)
 
 
 class TestSaturationOnASecondDataset:
     """yolo11n on nested KITTI subsets, with expectations fixed before training (docs/validation/real-cases.md,
     section 12)."""
 
-    def test_no_estimate_with_both_seeds_or_either_alone(self) -> None:
+    def test_no_curve_with_both_seeds_or_either_alone(self) -> None:
         for seeds in ((0, 1), (0,), (1,)):
             details = _scaling("kitti", seeds, KITTI_SCALE_IMAGES)
-            assert (details["reason_code"], details["holdout"], details["early_peak_runs"]) == ("unstable_fit", None, [])
+            assert details["fit_unavailable"].startswith("unstable_fit: ")
+            assert (details["holdout"], details["early_peak_runs"]) == (None, [])
+            assert details["reason_code"] == (None if len(seeds) == 2 else "undetermined_d_star")
             assert len(details["unconverged_runs"]) == 5 * len(seeds)
+        assert _gain(_scaling("kitti", (0, 1), KITTI_SCALE_IMAGES)) == (2394, 5985, 7.7841, 6.7394, 8.8288)
 
     def test_the_fit_without_the_largest_scale_fails_too(self) -> None:
         """The report stops at the full fit, so the holdout's own fit is checked directly."""

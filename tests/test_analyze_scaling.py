@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import math
 from collections.abc import Callable
 from pathlib import Path
 
@@ -109,6 +110,18 @@ def _full(project: ScalingProject, sizes: tuple[int, ...] = SIZES) -> ScalingPro
     return project
 
 
+def _repeated(project: ScalingProject, curve: Callable[[float], float] = power_law, spread: float = 0.002,
+              sizes: tuple[int, ...] = SIZES) -> ScalingProject:
+    for size in sizes:
+        project.add_run(size, seed=0, value=curve(size) - spread / 2)
+        project.add_run(size, seed=1, value=curve(size) + spread / 2)
+    return project
+
+
+def _nearly_flat(images: float) -> float:
+    return 0.6 - 0.02 * images ** -0.5
+
+
 def _expected_d_star(epsilon: float) -> float:
     return (A_COEF * (1 - 2 ** -B_EXP) / epsilon) ** (1 / B_EXP)
 
@@ -164,15 +177,18 @@ class TestMissingInput:
 
 
 class TestEstimate:
-    def test_recovers_saturation_scale(self, scaling_project) -> None:
-        project = _full(scaling_project())
-        result = project.analyze(epsilon=0.05, max_extrapolation=10)
+    def test_d_star_is_read_from_the_largest_doubling(self, scaling_project) -> None:
+        result = _repeated(scaling_project()).analyze(epsilon=0.05, max_extrapolation=10)
         metric = result.metric
         assert metric["status"] == "ESTIMATED"
         assert metric["unit"] == "images"
-        assert metric["value"] == pytest.approx(_expected_d_star(0.05), rel=0.05)
-        assert metric["uncertainty"]["kind"] == "bootstrap_interval"
-        assert metric["uncertainty"]["lower"] <= metric["value"] <= metric["uncertainty"]["upper"]
+        assert metric["value"] == {"greater_than": 80}
+        assert metric["uncertainty"] is None
+        gain = result.details["doubling_gain"]
+        assert (gain["from_images"], gain["to_images"], gain["runs"]) == (80, 200, {"from": 2, "to": 2})
+        assert gain["value_pp"] == pytest.approx(100 * (power_law(200) - power_law(80)) / math.log2(2.5), abs=1e-3)
+        assert "above 80 images" in metric["reason"]
+        assert metric["provenance"]["method"] == "measured_doubling_gain"
         assert metric["provenance"]["source"] == "scaling_runs.yaml"
         assert metric["provenance"]["conditions"]["metric_id"] == "box_map50_95"
         assert metric["provenance"]["evaluator"] == {**EVALUATOR, "version_source": "USER_SPECIFIED"}
@@ -188,25 +204,28 @@ class TestEstimate:
         assert [p["images"] for p in details["points"]] == list(SIZES)
         assert details["points"][0]["value"] == pytest.approx(power_law(40), abs=1e-5)
 
-    def test_d_star_beyond_range_is_not_a_number(self, scaling_project) -> None:
+    def test_one_run_per_scale_leaves_d_star_undetermined_but_fits_the_curve(self, scaling_project) -> None:
         result = _full(scaling_project()).analyze(epsilon=0.001)
-        assert result.metric["status"] == "ESTIMATED"
-        assert result.metric["value"] == {"greater_than": 800}
-        assert result.details["d_star_out_of_range"] is True
-        assert "4" in result.metric["reason"]
+        assert (result.metric["status"], result.metric["value"]) == ("UNKNOWN", None)
+        assert result.metric["reason"].startswith("undetermined_d_star: ")
+        assert "at least 2 runs at 80 and at 200 images" in result.metric["reason"]
+        assert result.details["reason_code"] == "undetermined_d_star"
+        assert result.details["doubling_gain"] is None
+        assert result.details["fit"]["a_inf"] == pytest.approx(A_INF, abs=0.01)
+        assert result.curve is not None
 
     def test_repeated_seeds_at_one_scale_are_accepted(self, scaling_project) -> None:
         project = _full(scaling_project())
         project.add_run(200, seed=1, value=power_law(200) + 0.002)
         result = project.analyze()
-        assert result.metric["status"] == "ESTIMATED"
+        assert result.details["fit"] is not None
         assert result.details["distinct_scales"] == 5
         assert len(result.details["points"]) == 6
 
     def test_different_subsets_of_the_same_size_are_repeats(self, scaling_project) -> None:
         project = _full(scaling_project())
         project.add_run(160, offset=7, value=power_law(160) - 0.002)
-        assert project.analyze().metric["status"] == "ESTIMATED"
+        assert project.analyze().details["fit"] is not None
 
     def test_fraction_scales_the_counted_images(self, scaling_project) -> None:
         project = scaling_project()
@@ -216,15 +235,11 @@ class TestEstimate:
         details = project.analyze().details
         assert [p["images"] for p in details["points"]] == [40, 80, 120, 160, 200]
 
-    def test_d_star_below_smallest_scale_is_a_bound_not_zero(self, scaling_project) -> None:
-        project = scaling_project()
-        for size in SIZES:
-            project.add_run(size, value=0.6 - 0.02 * size ** -0.5)
-        result = project.analyze()
+    def test_a_doubling_below_epsilon_puts_d_star_below_the_largest_scale(self, scaling_project) -> None:
+        result = _repeated(scaling_project(), _nearly_flat).analyze()
         assert result.metric["status"] == "ESTIMATED"
-        assert result.metric["value"] == {"less_than": 40}
-        assert result.details["d_star_out_of_range"] is True
-        assert "smallest" in result.metric["reason"]
+        assert result.metric["value"] == {"less_than": 200}
+        assert "below 200 images" in result.metric["reason"]
 
     def test_is_deterministic(self, scaling_project) -> None:
         project = _full(scaling_project())
@@ -374,13 +389,12 @@ class TestRefusals:
         with pytest.raises(ConfigError):
             project.analyze()
 
-    def test_asymptote_above_one_is_refused(self, scaling_project) -> None:
-        project = scaling_project()
-        for size in SIZES:
-            project.add_run(size, value=1.3 - 8 * size ** -0.5)
-        result = project.analyze()
-        self._assert_unknown(result, "unstable_fit", "100%")
-        assert result.details["fit"] is None
+    def test_asymptote_above_one_gives_no_curve(self, scaling_project) -> None:
+        result = _repeated(scaling_project(), lambda size: 1.3 - 8 * size ** -0.5).analyze()
+        assert result.metric["value"] == {"greater_than": 80}
+        assert result.details["fit"] is None and result.curve is None
+        assert result.details["fit_unavailable"].startswith("unstable_fit: ")
+        assert "100%" in result.details["fit_unavailable"]
 
     def test_accuracy_falling_with_more_data_is_a_decline_not_a_fit(self, scaling_project) -> None:
         project = scaling_project()
@@ -388,11 +402,11 @@ class TestRefusals:
             project.add_run(size, value=0.7 - size / 1000)
         self._assert_unknown(project.analyze(), "non_monotonic_scaling")
 
-    def test_flat_accuracy_is_still_unstable(self, scaling_project) -> None:
-        project = scaling_project()
-        for size in SIZES:
-            project.add_run(size, value=0.5)
-        self._assert_unknown(project.analyze(), "unstable_fit")
+    def test_flat_accuracy_gives_d_star_without_a_curve(self, scaling_project) -> None:
+        result = _repeated(scaling_project(), lambda size: 0.5).analyze()
+        assert result.metric["value"] == {"less_than": 200}
+        assert result.details["fit_unavailable"].startswith("unstable_fit")
+        assert result.details["holdout"] is None
 
 
 def _inspect(root: Path) -> dict:
@@ -419,7 +433,7 @@ class TestOutOfRange:
 
 class TestReportIntegration:
     def test_estimate_is_schema_valid_and_rendered(self, scaling_project) -> None:
-        project = _full(scaling_project())
+        project = _repeated(scaling_project())
         project.write_config(target_value=0.55, epsilon=0.05, max_extrapolation=10)
         report = _inspect(project.root)
         assert schema_errors("report.schema.json", report) == []
@@ -427,25 +441,41 @@ class TestReportIntegration:
         assert report["data_scaling"]["holdout"]["held_out_images"] == 200
         markdown = render_markdown(report)
         assert "## Data Saturation" in markdown
-        assert f"{_sufficiency(report)['value']} images" in markdown
+        assert "**> 80 images** — doubling from 80 to 200 images gained" in markdown
         assert "holdout" in markdown.lower()
         assert "target 55.0%" in markdown
 
-    def test_out_of_range_is_schema_valid_and_rendered(self, scaling_project) -> None:
+    def test_undetermined_d_star_is_schema_valid_and_rendered_with_the_fit(self, scaling_project) -> None:
         project = _full(scaling_project())
         project.write_config(epsilon=0.001)
         report = _inspect(project.root)
         assert schema_errors("report.schema.json", report) == []
-        assert "> 800 images" in render_markdown(report)
+        markdown = render_markdown(report)
+        assert "per doubling): UNKNOWN (undetermined_d_star: " in markdown
+        assert "- Fit: A(D) = " in markdown
 
-    def test_below_smallest_scale_is_schema_valid_and_rendered(self, scaling_project) -> None:
-        project = scaling_project()
-        for size in SIZES:
-            project.add_run(size, value=0.6 - 0.02 * size ** -0.5)
+    def test_d_star_below_the_largest_scale_is_schema_valid_and_rendered(self, scaling_project) -> None:
+        project = _repeated(scaling_project(), _nearly_flat)
         project.write_config()
         report = _inspect(project.root)
         assert schema_errors("report.schema.json", report) == []
-        assert "< 40 images" in render_markdown(report)
+        assert "**< 200 images**" in render_markdown(report)
+
+    def test_d_star_without_a_curve_is_schema_valid_and_rendered(self, scaling_project) -> None:
+        project = _repeated(scaling_project(), lambda size: 0.5)
+        project.write_config()
+        report = _inspect(project.root)
+        assert schema_errors("report.schema.json", report) == []
+        markdown = render_markdown(report)
+        assert "**< 200 images**" in markdown and "- Fit: not available (unstable_fit" in markdown
+        assert report["progress"]["saturation"]["reason"].startswith("unstable_fit")
+
+    def test_holdout_not_run_is_rendered_with_the_fit(self, scaling_project) -> None:
+        project = _repeated(scaling_project(), sizes=SIZES[:4])
+        project.write_config()
+        markdown = render_markdown(_inspect(project.root))
+        assert "- Fit: A(D) = " in markdown
+        assert "- Holdout: not run (holdout validation needs 5 distinct data scales, found 4)" in markdown
 
     def test_unconverged_warning_does_not_claim_a_direction(self, scaling_project) -> None:
         project = _full(scaling_project(), SIZES[:-1])
@@ -509,7 +539,7 @@ class TestHostileInput:
         project = scaling_project()
         for size in SIZES:
             project.add_run(size, args={"freeze": {1: "a", "b": 2}})
-        assert project.analyze().metric["status"] == "ESTIMATED"
+        assert project.analyze().details["fit"] is not None
 
     def test_recursive_yaml_alias_is_refused_not_crashed(self, scaling_project) -> None:
         project = _full(scaling_project(), SIZES[:4])
@@ -532,8 +562,9 @@ class TestHostileInput:
         assert "nested" in result.metric["reason"]
 
     def test_tiny_epsilon_does_not_overflow(self, scaling_project) -> None:
-        result = _full(scaling_project()).analyze(epsilon=1e-9)
-        assert result.metric["value"] == {"greater_than": 800}
+        result = _repeated(scaling_project()).analyze(epsilon=1e-9)
+        assert result.metric["value"] == {"greater_than": 80}
+        assert result.curve is not None
 
     def test_runs_read_before_a_refusal_are_kept(self, scaling_project) -> None:
         project = _full(scaling_project())

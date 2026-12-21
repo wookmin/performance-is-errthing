@@ -72,7 +72,7 @@ version: 1
 metric_id: box_map50_95      # every run is fitted on this one metric
 epsilon: 0.01                # optional: gain per doubling of the data, in [0, 1] units
 min_sizes: 4                 # optional: distinct data scales required (holdout needs one more)
-max_extrapolation: 4         # optional: D* beyond this multiple of the largest scale is shown as "> N"
+max_extrapolation: 4         # optional: the curve is not read beyond this multiple of the largest scale
 decline_tolerance: 0.005     # optional: a larger scale whose mean accuracy drops more than this is a decline
 target_value: 0.6            # optional: report whether the best run and the asymptote reach it
 runs:

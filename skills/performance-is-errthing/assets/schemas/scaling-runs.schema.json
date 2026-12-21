@@ -37,7 +37,7 @@
       "type": "number",
       "minimum": 1,
       "default": 4,
-      "description": "D* larger than this multiple of the largest observed scale is reported as out of range instead of a number."
+      "description": "The fitted curve is not read beyond this multiple of the largest observed scale (curve values, doubling gain, data needed for a target, and the saturation-point ranking). D* itself is read from the runs and never extrapolated."
     },
     "target_value": {
       "type": "number",

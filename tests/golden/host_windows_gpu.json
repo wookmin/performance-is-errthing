@@ -253,7 +253,7 @@
       "baseline": null,
       "comparability": "N/A",
       "definition": {
-        "aggregation": "power_law_fit",
+        "aggregation": "measured_doubling_gain",
         "direction": null,
         "kind": "data",
         "origin": "standard",
@@ -464,7 +464,8 @@
       "metric_id": "data_sufficiency",
       "reason": "no scaling_runs.yaml with runs at several data scales",
       "required_inputs": [
-        "scaling_runs.yaml listing training runs at min_sizes (default 4) or more data scales, trained under identical conditions and evaluated on one fixed evaluation split"
+        "scaling_runs.yaml listing training runs at min_sizes (default 4) or more data scales, trained under identical conditions and evaluated on one fixed evaluation split",
+        "for D*: at least 2 runs (seeds) at the largest data scale and at a scale at most half of it"
       ]
     },
     {

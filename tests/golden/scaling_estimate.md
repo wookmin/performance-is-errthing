@@ -2,7 +2,7 @@
 
 Primary metric: `box_map50_95`; secondary: `box_map50`.
 
-Framework: Ultralytics YOLO (`runs/n200_o0_s0/results.csv`, the most recently modified run file).
+Framework: Ultralytics YOLO (`runs/n200_o0_s1/results.csv`, the most recently modified run file).
 
 ## System Profile
 
@@ -16,10 +16,10 @@ Framework: Ultralytics YOLO (`runs/n200_o0_s0/results.csv`, the most recently mo
 
 | Metric | Value | Status | Comparability | Source |
 |---|---|---|---|---|
-| box_map50_95 | 45.9% | MEASURED | N/A | runs/n200_o0_s0/results.csv |
-| box_map50 | 65.9% | MEASURED | N/A | runs/n200_o0_s0/results.csv |
+| box_map50_95 | 46.0% | MEASURED | N/A | runs/n200_o0_s1/results.csv |
+| box_map50 | 66.0% | MEASURED | N/A | runs/n200_o0_s1/results.csv |
 | training_convergence | — | UNKNOWN | N/A | only 3 epochs logged; 11 required |
-| data_sufficiency | 137 images | ESTIMATED | N/A | scaling_runs.yaml |
+| data_sufficiency | > 80 images | ESTIMATED | N/A | scaling_runs.yaml |
 | gpu_memory_used | — | UNKNOWN | N/A | nvidia-smi is unavailable or returned no readable GPU usage on the analysis host |
 | gpu_compute_activity | — | UNKNOWN | N/A | nvidia-smi is unavailable or returned no readable GPU usage on the analysis host |
 | throughput | — | UNKNOWN | N/A | no throughput_measurements in inspector.yaml |
@@ -31,10 +31,10 @@ Evaluation records not read: no evaluations.json in the project. Needs: an evalu
 
 ## Training Progress
 
-`box_map50_95` · `runs/n200_o0_s0/results.csv`
+`box_map50_95` · `runs/n200_o0_s1/results.csv`
 
 ```text
-first epoch 36.7% → best 45.9% (epoch 2 of 3, +9.2pp) → last 45.8% (epoch 3, −0.1pp from best)
+first epoch 36.8% → best 46.0% (epoch 2 of 3, +9.2pp) → last 45.9% (epoch 3, −0.1pp from best)
 0% ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███░░░░░░░░░░░░░░░░░░░░░░ 100%
 ```
 
@@ -50,10 +50,10 @@ first epoch 36.7% → best 45.9% (epoch 2 of 3, +9.2pp) → last 45.8% (epoch 3,
 
 █ current measurement · │ saturation point · ┊ A∞ (reference)
 - current measurement not shown: no split hash is recorded for the analyzed run under training_runs in inspector.yaml; the analyzed run's evaluator version is unknown
-- Accuracy: saturation point 42.9% (42.9–42.9%)
-- Data: saturation point about 137 images (137–137)
-- A∞ 60.0% (60.0–60.0%) is approached only with unlimited data; the saturation point lies below it and is not a maximum.
-- Target 55.0%: below the A∞ interval (60.0–60.0%); the curve predicts reaching it with about 1,600 training images (1,600–1,600)
+- Accuracy: saturation point 42.9% (42.3–43.8%)
+- Data: D* > 80 images
+- A∞ 60.0% (58.3–62.3%) is approached only with unlimited data; the saturation point lies below it and is not a maximum.
+- Target 55.0%: below the A∞ interval (58.3–62.3%); the curve predicts reaching it with about 1,600 training images (1,178–> 2,000 (beyond the observed range))
 
 ## Environment Best
 
@@ -77,16 +77,16 @@ Convergence: UNKNOWN (only 3 epochs logged; 11 required)
 
 ## Data Saturation
 
-D* (`box_map50_95`, epsilon 5.0pp per doubling): **137 images**, 90% bootstrap interval 137–137 images
-- Fit: A(D) = 0.6000 − 2·D^−0.500, residual RMSE 0.0pp, 5 runs at 5 data scales, largest 200 images
-- Asymptote A∞ 60.0% (60.0–60.0%). D* is where doubling the data stops paying off, not where a target accuracy is reached.
+D* (`box_map50_95`, epsilon 5.0pp per doubling): **> 80 images** — doubling from 80 to 200 images gained 6.22pp per doubling (90% interval 5.90–6.53pp), more than epsilon 5.00pp: D* is above 80 images; the runs do not say how far
+- Fit: A(D) = 0.6000 − 2·D^−0.500, residual RMSE 0.1pp, 10 runs at 5 data scales, largest 200 images
+- Asymptote A∞ 60.0% (58.3–62.3%). D* is where doubling the data stops paying off, not where a target accuracy is reached; it is read from the runs, not from this curve.
 - target 55.0%: the best observed run is below it; the Saturation Bar section shows how it relates to the A∞ interval
 - Holdout: fitted without 200 images, predicted 45.86% vs actual 45.86% (+0.00pp); coverage of the 90% prediction interval 100%
 
 ## Observations
 
 ### [INFO] multiple_runs
-- Observed: 5 training runs were found; the most recently modified one was analyzed: runs/n200_o0_s0/results.csv.
+- Observed: 10 training runs were found; the most recently modified one was analyzed: runs/n200_o0_s1/results.csv.
 - Possible causes: several experiments in the project; file modification times can change when the project is copied
 - Verify by: confirm the analyzed run is the one you meant; to analyze another without moving or deleting files, set run in inspector.yaml or pass --run
 

@@ -8,7 +8,6 @@ from typing import Any
 from scaling_fit import PowerLaw, ScalingAnalysis, ScalingFit, percentile_interval, rounded
 
 EXTRAPOLATION_CLIP = 10.0
-FINITE_CEILING = 1e300
 
 
 def _power(base: float, exponent: float) -> float:
@@ -25,70 +24,13 @@ def _images(value: float, cap: float) -> Any:
     return round(value)
 
 
-def _bounded(images: float, smallest: int, cap: float) -> Any:
-    """An image count inside the supported range, or the bound it lies beyond (PRD §8.5)."""
-    if images > cap:
-        return {"greater_than": round(cap)}
-    if images < smallest:
-        return {"less_than": smallest}
-    return round(images)
-
-
-def _images_interval(curve: ScalingFit, smallest: int, cap: float) -> dict[str, Any]:
-    """The bootstrap interval of D*. A bound outside the supported range stays a bound, never a count."""
-    epsilon = curve.config["epsilon"]
-    spread = percentile_interval([min(f.d_star(epsilon), FINITE_CEILING) for f in curve.fits])
-    return {"level": spread["level"], "lower": _bounded(spread["lower"], smallest, cap),
-            "upper": _bounded(spread["upper"], smallest, cap)}
-
-
-def _certainly_below(images: int, bound: Any) -> bool:
-    if isinstance(bound, dict):
-        return "greater_than" in bound and images <= bound["greater_than"]
-    return bool(images < bound)
-
-
-def _certainly_above(images: int, bound: Any) -> bool:
-    if isinstance(bound, dict):
-        return "less_than" in bound and images >= bound["less_than"]
-    return bool(images > bound)
-
-
-def _certainly_at_least(images: int, bound: Any) -> bool:
-    if isinstance(bound, dict):
-        return "less_than" in bound and images >= bound["less_than"]
-    return bool(images >= bound)
-
-
-def _certainly_at_most(images: int, bound: Any) -> bool:
-    if isinstance(bound, dict):
-        return "greater_than" in bound and images <= bound["greater_than"]
-    return bool(images <= bound)
-
-
-def _data_status(images: int, interval: dict[str, Any]) -> str:
-    """Where the data size lies against the D* interval; unknown when a bound outside the supported range could
-    lie on either side of it."""
-    lower, upper = interval["lower"], interval["upper"]
-    if _certainly_below(images, lower):
+def _data_status(images: int, d_star: Any) -> str:
+    """Where the data size lies against the D* the runs measured; unknown when the statement does not reach it."""
+    if isinstance(d_star, dict) and "greater_than" in d_star and images <= d_star["greater_than"]:
         return "below_saturation"
-    if _certainly_above(images, upper):
+    if isinstance(d_star, dict) and "less_than" in d_star and images >= d_star["less_than"]:
         return "at_or_above_saturation"
-    return "within_interval" if _certainly_at_least(images, lower) and _certainly_at_most(images, upper) else "unknown"
-
-
-def _remaining(bound: Any, images: int) -> Any:
-    if not isinstance(bound, dict):
-        return max(0, bound - images)
-    if "greater_than" in bound:
-        return {"greater_than": bound["greater_than"] - images} if images <= bound["greater_than"] else {"at_least": 0}
-    return 0 if images >= bound["less_than"] else {"less_than": bound["less_than"] - images}
-
-
-def _additional(images: int, d_star: Any, interval: dict[str, Any]) -> dict[str, Any]:
-    return {"value": _remaining(d_star, images),
-            "interval": {"level": interval["level"], "lower": _remaining(interval["lower"], images),
-                         "upper": _remaining(interval["upper"], images)}}
+    return "unknown"
 
 
 def _curve_at(curve: ScalingFit, images: int) -> dict[str, Any]:
@@ -105,8 +47,7 @@ def _doubling_gain(curve: ScalingFit, images: int) -> dict[str, Any]:
 
 
 def _observed_effects(curve: ScalingFit, observed: dict[str, Any], scaling: ScalingAnalysis,
-                      saturation_value: float, d_interval: dict[str, Any], smallest: int,
-                      cap: float) -> dict[str, Any]:
+                      saturation_value: float, smallest: int, cap: float) -> dict[str, Any]:
     """Values read from the curve at the observed size exist only inside the supported range [smallest, cap]."""
     images, value = observed["images"], observed["value"]
     readable = smallest <= images <= cap
@@ -114,9 +55,8 @@ def _observed_effects(curve: ScalingFit, observed: dict[str, Any], scaling: Scal
     return {
         "curve_at_observed": curve_value,
         "accuracy_gap_pp": round(100 * (saturation_value - value), 4),
-        "data_status": _data_status(images, d_interval),
+        "data_status": _data_status(images, scaling.metric["value"]),
         "doubling_gain_pp": _doubling_gain(curve, images) if readable and 2 * images <= cap else None,
-        "additional_images": _additional(images, scaling.metric["value"], d_interval),
         "below_scaling_curve": curve_value is not None and round(value, 6) < curve_value["interval"]["lower"],
     }
 
@@ -167,18 +107,18 @@ def saturation_progress(scaling: ScalingAnalysis, observed: dict[str, Any] | Non
     observed is the analyzed run's {source, images, value}, given only when an adapter found it comparable."""
     curve = scaling.curve
     if curve is None:
-        return {"reason": scaling.metric["reason"], "required_inputs": list(required_inputs)}
+        reason = (scaling.details or {}).get("fit_unavailable") or scaling.metric["reason"]
+        return {"reason": reason, "required_inputs": list(required_inputs)}
     fit, fits, config = curve.fit, curve.fits, curve.config
     epsilon = config["epsilon"]
     cap = config["max_extrapolation"] * max(r.images for r in curve.runs)
     smallest = min(r.images for r in curve.runs)
-    images_interval = _images_interval(curve, smallest, cap)
     saturation_value, saturation_interval = saturation_point(curve)
     asymptote = {"value": round(fit.a_inf, 6), "interval": rounded(percentile_interval([f.a_inf for f in fits]))}
     reference = curve.runs[0].conditions
     imgsz = reference.get("imgsz")
     empty: dict[str, Any] = {"curve_at_observed": None, "accuracy_gap_pp": None, "data_status": None,
-                             "doubling_gain_pp": None, "additional_images": None, "below_scaling_curve": False}
+                             "doubling_gain_pp": None, "below_scaling_curve": False}
     return {
         "metric_id": config["metric_id"],
         "epsilon": epsilon,
@@ -188,11 +128,10 @@ def saturation_progress(scaling: ScalingAnalysis, observed: dict[str, Any] | Non
         "observed_unavailable": None if observed else observed_reason,
         "saturation": {
             "images": scaling.metric["value"],
-            "images_interval": images_interval,
             "value": round(saturation_value, 6),
             "interval": saturation_interval,
         },
         "asymptote": asymptote,
-        **(empty if observed is None else _observed_effects(curve, observed, scaling, saturation_value, images_interval, smallest, cap)),
+        **(empty if observed is None else _observed_effects(curve, observed, scaling, saturation_value, smallest, cap)),
         "target": _target(curve, cap, asymptote),
     }

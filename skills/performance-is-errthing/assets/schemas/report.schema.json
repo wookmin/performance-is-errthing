@@ -413,9 +413,9 @@
     },
     "saturation_progress": {
       "type": "object",
-      "description": "Values behind the saturation bar (PRD §9.3, §9.4). The data-size status and the accuracy gap are separate judgments and are never combined. The saturation point is not a maximum: the asymptote lies above it by epsilon / (1 − 2^−b). Image counts and interval bounds outside the supported range are bounds, not counts. When D* is below the smallest observed scale, the saturation value is the curve at that scale.",
+      "description": "Values behind the saturation bar (PRD §9.3, §9.4). The data-size status and the accuracy gap are separate judgments and are never combined. The saturation point is not a maximum: the asymptote lies above it by epsilon / (1 − 2^−b). saturation.images is D* as data_sufficiency gives it, read from the runs. Image counts read from the curve outside the supported range are bounds, not counts. When the curve's D* is below the smallest observed scale, the saturation value is the curve at that scale.",
       "required": ["metric_id", "epsilon", "model", "imgsz", "observed", "observed_unavailable", "saturation", "asymptote",
-                   "curve_at_observed", "accuracy_gap_pp", "data_status", "doubling_gain_pp", "additional_images",
+                   "curve_at_observed", "accuracy_gap_pp", "data_status", "doubling_gain_pp",
                    "below_scaling_curve", "target"],
       "additionalProperties": false,
       "properties": {
@@ -441,10 +441,10 @@
         "observed_unavailable": { "type": ["string", "null"] },
         "saturation": {
           "type": "object",
-          "required": ["images", "images_interval", "value", "interval"],
+          "required": ["images", "value", "interval"],
           "additionalProperties": false,
           "properties": {
-            "images": { "$ref": "#/$defs/image_count" },
+            "images": { "description": "D* as data_sufficiency gives it; null when the runs do not determine it.", "oneOf": [{ "$ref": "#/$defs/image_count" }, { "type": "null" }] },
             "images_interval": { "$ref": "#/$defs/image_interval" },
             "value": { "type": "number" },
             "interval": { "$ref": "#/$defs/value_interval" }
@@ -986,7 +986,7 @@
       "if": { "properties": { "metric_id": { "const": "data_sufficiency" } } },
       "then": {
         "allOf": [{ "$ref": "#/$defs/no_comparison" }],
-        "description": "Data saturation scale D* in training images (PRD §8). Beyond max_extrapolation x the largest observed scale only a lower bound is reported; below the smallest observed scale only an upper bound.",
+        "description": "Data saturation scale D* in training images (PRD §8), read from the measured gain over the largest doubling: greater_than its start when the whole interval exceeds epsilon, less_than its end when it lies below, UNKNOWN (undetermined_d_star) otherwise. Reports before this gave the fitted D* as a number, or a bound outside the supported range.",
         "properties": {
           "unit": { "const": "images" },
           "status": { "enum": ["ESTIMATED", "UNKNOWN"] },
@@ -1113,7 +1113,7 @@
     "data_scaling": {
       "type": "object",
       "required": ["metric_id", "epsilon", "min_sizes", "max_extrapolation", "points", "distinct_scales",
-                   "max_observed_images", "unconverged_runs", "fit", "d_star_out_of_range", "target", "holdout",
+                   "max_observed_images", "unconverged_runs", "fit", "target", "holdout",
                    "holdout_unavailable", "reason_code"],
       "additionalProperties": false,
       "properties": {
@@ -1203,7 +1203,31 @@
             }
           ]
         },
-        "d_star_out_of_range": { "type": ["boolean", "null"] },
+        "d_star_out_of_range": { "description": "Reports before D* was read from the runs: whether the fitted D* fell outside the supported range.", "type": ["boolean", "null"] },
+        "doubling_gain": {
+          "description": "The measured gain per doubling from from_images, the largest scale at most half the largest, to to_images, the largest scale, with a t interval from the pooled spread of the runs at both (PRD §8). D* is read from it, not from the fitted curve.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["from_images", "to_images", "runs", "value_pp", "interval"],
+              "additionalProperties": false,
+              "properties": {
+                "from_images": { "type": "integer", "minimum": 1 },
+                "to_images": { "type": "integer", "minimum": 2 },
+                "runs": {
+                  "type": "object",
+                  "required": ["from", "to"],
+                  "additionalProperties": false,
+                  "properties": { "from": { "type": "integer", "minimum": 2 }, "to": { "type": "integer", "minimum": 2 } }
+                },
+                "value_pp": { "type": "number" },
+                "interval": { "$ref": "#/$defs/interval" }
+              }
+            }
+          ]
+        },
+        "fit_unavailable": { "description": "Why the saturation curve was not fitted although D* was read from the runs.", "type": ["string", "null"] },
         "target": {
           "oneOf": [
             { "type": "null" },
@@ -1238,7 +1262,7 @@
           ]
         },
         "holdout_unavailable": { "type": ["string", "null"] },
-        "reason_code": { "enum": [null, "insufficient_scales", "incomparable_runs", "non_monotonic_scaling", "unstable_fit", "unreadable_run", "unsupported_metric"] }
+        "reason_code": { "enum": [null, "insufficient_scales", "incomparable_runs", "non_monotonic_scaling", "unstable_fit", "unreadable_run", "unsupported_metric", "undetermined_d_star"] }
       }
     },
     "data_profile": {

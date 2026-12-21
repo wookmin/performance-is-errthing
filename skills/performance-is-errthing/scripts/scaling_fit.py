@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from common import metric
+from student_t import t_quantile
 
 B_BOUNDS = (0.01, 5.0)
 GRID_POINTS = 60
@@ -261,8 +262,9 @@ def _base_details(config: dict[str, Any], runs: list[ScalingRun]) -> dict[str, A
                             for r in sorted(runs, key=lambda r: (r.images, r.results))
                             if r.logged_epoch is not None and r.logged_epoch > r.last_epoch],
         "decline": None,
+        "doubling_gain": None,
         "fit": None,
-        "d_star_out_of_range": None,
+        "fit_unavailable": None,
         "target": None,
         "holdout": None,
         "holdout_unavailable": None,
@@ -283,24 +285,25 @@ def _estimate(config: dict[str, Any], runs: list[ScalingRun]) -> ScalingAnalysis
             f"mean accuracy at {decline['images']} images is {decline['drop_pp']}pp below the {decline['reference_images']}-image "
             f"scale (tolerance {decline['tolerance_pp']}pp); a curve that never decreases cannot be fitted",
             details={"decline": decline})
-    points = [(float(r.images), r.value) for r in runs]
-    fit = fit_power_law(points)
-    if fit is None:
-        raise ScalingUnavailable(
-            "unstable_fit", "accuracy does not follow a saturating power law with a ceiling at or below 100% "
-            "over the data scales")
-    fits, noise = _bootstrap(points, fit)
-    if not _enough(fits):
-        raise ScalingUnavailable("unstable_fit", f"{BOOTSTRAP_SAMPLES - len(fits)} of {BOOTSTRAP_SAMPLES} bootstrap refits failed")
-
     epsilon = config["epsilon"]
-    d_star = fit.d_star(epsilon)
-    samples = [f.d_star(epsilon) for f in fits]
-    smallest, largest = min(r.images for r in runs), details["max_observed_images"]
-    interval = percentile_interval(samples) if all(math.isfinite(v) for v in samples) else None
-    if interval is not None and not smallest <= interval["lower"] <= interval["upper"] <= config["max_extrapolation"] * largest:
-        interval = None
-    value, reason = d_star_value(d_star, smallest, largest, config["max_extrapolation"])
+    value, statement, gain = measured_d_star(runs, epsilon)
+    package, version = runs[0].evaluator or ("", "")
+    result = metric(
+        "data_sufficiency", "images", value, status="UNKNOWN" if value is None else "ESTIMATED", reason=statement,
+        provenance={
+            "source": config["source"],
+            "method": "measured_doubling_gain",
+            "evaluator": {"package": package, "version": version, "version_source": "USER_SPECIFIED"},
+            "conditions": {"metric_id": config["metric_id"], "epsilon": epsilon, "runs": len(runs)},
+        },
+    )
+    details.update({"doubling_gain": gain, "reason_code": "undetermined_d_star" if value is None else None})
+    points = [(float(r.images), r.value) for r in runs]
+    curve, unavailable = _curve(points)
+    if curve is None:
+        details.update({"fit_unavailable": unavailable, "holdout_unavailable": "the saturation curve was not fitted"})
+        return ScalingAnalysis(metric=result, details=details)
+    fit, fits, noise = curve
     holdout, holdout_reason = _holdout(runs, config["min_sizes"])
     details.update({
         "fit": {
@@ -308,26 +311,69 @@ def _estimate(config: dict[str, Any], runs: list[ScalingRun]) -> ScalingAnalysis
             "residual_rmse": round(math.sqrt(fit.sse / len(points)), 6),
             "a_inf_interval": rounded(percentile_interval([f.a_inf for f in fits])),
         },
-        "d_star_out_of_range": reason is not None,
         "target": _target(config, runs, fit),
         "holdout": holdout,
         "holdout_unavailable": holdout_reason,
     })
-    package, version = runs[0].evaluator or ("", "")
-    result = metric(
-        "data_sufficiency", "images", value, status="ESTIMATED", reason=reason,
-        provenance={
-            "source": config["source"],
-            "method": "power_law_fit",
-            "evaluator": {"package": package, "version": version, "version_source": "USER_SPECIFIED"},
-            "conditions": {"metric_id": config["metric_id"], "epsilon": epsilon, "runs": len(runs)},
-        },
-    )
-    if interval is not None:
-        result["uncertainty"] = {"kind": "bootstrap_interval", "level": INTERVAL_LEVEL,
-                                 "lower": round(interval["lower"]), "upper": round(interval["upper"])}
     return ScalingAnalysis(metric=result, details=details,
                            curve=ScalingFit(fit=fit, fits=fits, noise=noise, runs=runs, config=config))
+
+
+def _curve(points: list[tuple[float, float]]) -> tuple[tuple[PowerLaw, list[PowerLaw], list[float]] | None, str | None]:
+    """The fitted curve with its bootstrap refits and resampled residuals, or why it is not given."""
+    fit = fit_power_law(points)
+    if fit is None:
+        return None, ("unstable_fit: accuracy does not follow a saturating power law with a ceiling at or below 100% "
+                      "over the data scales")
+    fits, noise = _bootstrap(points, fit)
+    if not _enough(fits):
+        return None, f"unstable_fit: {BOOTSTRAP_SAMPLES - len(fits)} of {BOOTSTRAP_SAMPLES} bootstrap refits failed"
+    return (fit, fits, noise), None
+
+
+def _doubling_gain(runs: list[ScalingRun]) -> tuple[dict[str, Any] | None, str | None]:
+    """The measured gain per doubling from Dh, the largest scale at most half the largest scale Dmax, to Dmax, with
+    a t interval from the pooled spread of the runs at both scales; or why it cannot be measured."""
+    by_scale: dict[int, list[float]] = {}
+    for run in runs:
+        by_scale.setdefault(run.images, []).append(run.value)
+    largest = max(by_scale)
+    starts = [images for images in by_scale if images <= largest / 2]
+    if not starts:
+        return None, f"no observed scale is at most half the largest ({largest} images), so no doubling was measured"
+    start = max(starts)
+    low, high = by_scale[start], by_scale[largest]
+    if len(low) < 2 or len(high) < 2:
+        return None, (f"the gain over the largest doubling needs at least 2 runs at {start} and at {largest} images "
+                      f"(found {len(low)} and {len(high)})")
+    dof = len(low) + len(high) - 2
+    pooled = ((len(low) - 1) * statistics.variance(low) + (len(high) - 1) * statistics.variance(high)) / dof
+    error = math.sqrt(pooled * (1 / len(low) + 1 / len(high)))
+    doublings = math.log2(largest / start)
+    gain = (statistics.fmean(high) - statistics.fmean(low)) / doublings
+    half = t_quantile(1 - (1 - INTERVAL_LEVEL) / 2, dof) * error / doublings
+    return {"from_images": start, "to_images": largest, "runs": {"from": len(low), "to": len(high)},
+            "value_pp": round(100 * gain, 4),
+            "interval": {"level": INTERVAL_LEVEL, "lower": round(100 * (gain - half), 4),
+                         "upper": round(100 * (gain + half), 4)}}, None
+
+
+def measured_d_star(runs: list[ScalingRun], epsilon: float) -> tuple[Any, str, dict[str, Any] | None]:
+    """D* from the runs alone, without the fitted curve: above Dh when the whole interval of the gain per doubling
+    from Dh to Dmax exceeds epsilon, below Dmax when it lies below epsilon, otherwise undetermined (value None).
+    Returns the value, the statement or the reason it is undetermined, and the measured gain."""
+    gain, missing = _doubling_gain(runs)
+    if gain is None:
+        return None, f"undetermined_d_star: {missing}", None
+    start, end, interval = gain["from_images"], gain["to_images"], gain["interval"]
+    measured = (f"doubling from {start} to {end} images gained {gain['value_pp']:.2f}pp per doubling "
+                f"({interval['level']:.0%} interval {interval['lower']:.2f}–{interval['upper']:.2f}pp)")
+    if interval["lower"] > 100 * epsilon:
+        return {"greater_than": start}, (f"{measured}, more than epsilon {100 * epsilon:.2f}pp: D* is above {start} "
+                                         "images; the runs do not say how far"), gain
+    if interval["upper"] < 100 * epsilon:
+        return {"less_than": end}, f"{measured}, less than epsilon {100 * epsilon:.2f}pp: D* is below {end} images", gain
+    return None, f"undetermined_d_star: {measured}, an interval that contains epsilon {100 * epsilon:.2f}pp", gain
 
 
 def d_star_value(d_star: float, smallest: int, largest: int, max_extrapolation: float) -> tuple[Any, str | None]:

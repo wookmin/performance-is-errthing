@@ -149,8 +149,6 @@ def _format_value(value: Any, unit: str) -> str:
         return f"{value:.1f} fps"
     if unit == "images":
         if isinstance(value, dict):
-            if "at_least" in value:
-                return f"≥ {value['at_least']} images (unknown)"
             return f"> {value['greater_than']} images" if "greater_than" in value else f"< {value['less_than']} images"
         return f"{value} images"
     if unit == "state_by_check":
@@ -249,37 +247,46 @@ def _training_rows(metrics: list[dict[str, Any]]) -> list[str]:
     return [summary + (f" Note: {note}." if note else "")]
 
 
+def _d_star_row(scaling: dict[str, Any], sufficiency: dict[str, Any]) -> str:
+    head = f"D* (`{scaling['metric_id']}`, epsilon {pp(scaling['epsilon'])} per doubling): "
+    if sufficiency["status"] == "UNKNOWN":
+        return head + f"UNKNOWN ({sufficiency['reason']})"
+    return head + f"**{_format_value(sufficiency['value'], 'images')}**" + (
+        f" — {sufficiency['reason']}" if sufficiency.get("reason") else "")
+
+
 def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> list[str]:
     sufficiency = next(m for m in metrics if m["metric_id"] == "data_sufficiency")
     scales = f"{len(scaling['points'])} runs at {scaling['distinct_scales']} data scales"
-    if sufficiency["status"] == "UNKNOWN":
+    if scaling["reason_code"] not in (None, "undetermined_d_star"):
         return [f"D*: UNKNOWN ({sufficiency['reason']}). Input: {scales}.", *_blank_tail_rows(scaling),
                 *_early_peak_rows(scaling)]
-    fit, interval = scaling["fit"], sufficiency["uncertainty"]
-    rows = [
-        f"D* (`{scaling['metric_id']}`, epsilon {pp(scaling['epsilon'])} per doubling): "
-        f"**{_format_value(sufficiency['value'], 'images')}**"
-        + ("" if scaling["d_star_out_of_range"] or interval is None else
-           f", {interval['level']:.0%} bootstrap interval {interval['lower']}–{interval['upper']} images"),
-        (f"- Fit: A(D) = {fit['a_inf']:.4f} − {fit['a']:.4g}·D^−{fit['b']:.3f}, residual RMSE {pp(fit['residual_rmse'])}, "
-        f"{scales}, largest {scaling['max_observed_images']} images"),
-        (f"- Asymptote A∞ {fit['a_inf'] * 100:.1f}% ({fit['a_inf_interval']['lower'] * 100:.1f}–"
-        f"{fit['a_inf_interval']['upper'] * 100:.1f}%). D* is where doubling the data stops paying off, "
-        "not where a target accuracy is reached."),
-    ]
-    target = scaling["target"]
-    if target:
-        rows.append(f"- target {target['value'] * 100:.1f}%: the best observed run is "
-                    f"{'at or above' if target['observed_met'] else 'below'} it; the Saturation Bar section shows how it "
-                    "relates to the A∞ interval")
-    holdout = scaling["holdout"]
-    if holdout:
-        rows.append(f"- Holdout: fitted without {holdout['held_out_images']} images, predicted "
-                    f"{holdout['predicted'] * 100:.2f}% vs actual {holdout['actual'] * 100:.2f}% "
-                    f"({_signed(holdout['error_pp'], 2)}pp); coverage of the "
-                    f"{holdout['interval']['level']:.0%} prediction interval {holdout['coverage']:.0%}")
+    rows = [_d_star_row(scaling, sufficiency)]
+    fit = scaling["fit"]
+    if fit is None:
+        rows.append(f"- Fit: not available ({scaling.get('fit_unavailable')}); {scales}, largest "
+                    f"{scaling['max_observed_images']} images")
     else:
-        rows.append(f"- Holdout: not run ({scaling['holdout_unavailable']})")
+        rows += [
+            (f"- Fit: A(D) = {fit['a_inf']:.4f} − {fit['a']:.4g}·D^−{fit['b']:.3f}, residual RMSE "
+             f"{pp(fit['residual_rmse'])}, {scales}, largest {scaling['max_observed_images']} images"),
+            (f"- Asymptote A∞ {fit['a_inf'] * 100:.1f}% ({fit['a_inf_interval']['lower'] * 100:.1f}–"
+             f"{fit['a_inf_interval']['upper'] * 100:.1f}%). D* is where doubling the data stops paying off, "
+             "not where a target accuracy is reached; it is read from the runs, not from this curve."),
+        ]
+        target = scaling["target"]
+        if target:
+            rows.append(f"- target {target['value'] * 100:.1f}%: the best observed run is "
+                        f"{'at or above' if target['observed_met'] else 'below'} it; the Saturation Bar section shows "
+                        "how it relates to the A∞ interval")
+        holdout = scaling["holdout"]
+        if holdout:
+            rows.append(f"- Holdout: fitted without {holdout['held_out_images']} images, predicted "
+                        f"{holdout['predicted'] * 100:.2f}% vs actual {holdout['actual'] * 100:.2f}% "
+                        f"({_signed(holdout['error_pp'], 2)}pp); coverage of the "
+                        f"{holdout['interval']['level']:.0%} prediction interval {holdout['coverage']:.0%}")
+        else:
+            rows.append(f"- Holdout: not run ({scaling['holdout_unavailable']})")
     if scaling["unconverged_runs"]:
         rows.append(f"- **WARNING** {len(scaling['unconverged_runs'])} run(s) had not converged (best epoch is the last "
                     "epoch, or the metric still improved in the last convergence window); their "
@@ -492,12 +499,16 @@ def _percent_range(interval: dict[str, Any]) -> str:
 
 def _image_count(value: Any) -> str:
     if isinstance(value, dict):
-        if "greater_than" in value:
-            return f"> {value['greater_than']:,} (beyond the observed range)"
-        if "at_least" in value:
-            return f"≥ {value['at_least']:,} (unknown: the saturation point is beyond the observed range)"
-        return f"< {value['less_than']:,}"
+        return f"> {value['greater_than']:,} (beyond the observed range)"
     return f"{value:,}"
+
+
+def _d_star_text(value: Any) -> str:
+    if value is None:
+        return "undetermined by the runs (see Data Scaling)"
+    if isinstance(value, dict):
+        return f"> {value['greater_than']:,} images" if "greater_than" in value else f"< {value['less_than']:,} images"
+    return f"about {value:,} images"
 
 
 def _image_range(interval: dict[str, Any] | None) -> str:
@@ -507,12 +518,10 @@ def _image_range(interval: dict[str, Any] | None) -> str:
 
 
 DATA_STATUS = {
-    "below_saturation": "below the saturation size",
-    "within_interval": "inside the saturation size interval",
-    "unknown": ("not placed against the saturation size interval, whose bound lies outside the supported range "
-                "on the data's side"),
-    "at_or_above_saturation": ("at or above the saturation size: doubling the data is expected to gain less than "
-                               "epsilon, which does not mean accuracy has reached the saturation point"),
+    "below_saturation": "below D*",
+    "unknown": "not placed against D*, which the runs do not bound on the data's side",
+    "at_or_above_saturation": ("at or above D*: doubling the data is expected to gain less than epsilon, which does "
+                               "not mean accuracy has reached the saturation point"),
 }
 
 
@@ -552,9 +561,9 @@ def _saturation_rows(progress: dict[str, Any]) -> list[str]:
     if observed is None:
         rows += [f"- current measurement not shown: {bar['observed_unavailable']}",
                  f"- Accuracy: {saturation_text}",
-                 f"- Data: saturation point about {_image_count(point['images'])} images{_image_range(point['images_interval'])}"]
+                 f"- Data: D* {_d_star_text(point['images'])}"]
     else:
-        curve, gain, extra = bar["curve_at_observed"], bar["doubling_gain_pp"], bar["additional_images"]
+        curve, gain = bar["curve_at_observed"], bar["doubling_gain_pp"]
         curve_text = (f"curve at the same data size {_percent(curve['value'])} ({_percent_range(curve['interval'])})"
                       if curve else f"{OUT_OF_RANGE} at this data size")
         gain_text = (f"{_signed(gain['value'])}pp ({gain['interval']['lower']:.1f}–{gain['interval']['upper']:.1f}pp)"
@@ -562,10 +571,8 @@ def _saturation_rows(progress: dict[str, Any]) -> list[str]:
         rows += [
             (f"- Accuracy: current {_percent(observed['value'])} (`{observed['source']}`) · {curve_text} · "
              f"{saturation_text}, gap {_signed(bar['accuracy_gap_pp'])}pp"),
-            (f"- Data: current {observed['images']:,} images · saturation point about {_image_count(point['images'])} "
-             f"images{_image_range(point['images_interval'])}, {DATA_STATUS[bar['data_status']]} · doubling the data: "
-             f"{gain_text} · images to the saturation point: {_image_count(extra['value'])}"
-             f"{_image_range(extra['interval'])}"),
+            (f"- Data: current {observed['images']:,} images · D* {_d_star_text(point['images'])}, "
+             f"{DATA_STATUS[bar['data_status']]} · doubling the data on the curve: {gain_text}"),
         ]
         if bar["below_scaling_curve"]:
             rows.append("- **WARNING** the current measurement is below the curve's prediction interval at the same "

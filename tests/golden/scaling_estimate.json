@@ -29,10 +29,23 @@
   },
   "data_scaling": {
     "blank_tail_runs": [],
-    "d_star_out_of_range": false,
     "decline": null,
     "decline_tolerance": 0.005,
     "distinct_scales": 5,
+    "doubling_gain": {
+      "from_images": 80,
+      "interval": {
+        "level": 0.9,
+        "lower": 5.9047,
+        "upper": 6.5295
+      },
+      "runs": {
+        "from": 2,
+        "to": 2
+      },
+      "to_images": 200,
+      "value_pp": 6.2171
+    },
     "early_peak_runs": [],
     "epsilon": 0.05,
     "fit": {
@@ -40,12 +53,13 @@
       "a_inf": 0.600003,
       "a_inf_interval": {
         "level": 0.9,
-        "lower": 0.599997,
-        "upper": 0.600008
+        "lower": 0.58278,
+        "upper": 0.623476
       },
       "b": 0.499995,
-      "residual_rmse": 0.0
+      "residual_rmse": 0.001
     },
+    "fit_unavailable": null,
     "from_scratch_runs": [],
     "holdout": {
       "actual": 0.458579,
@@ -54,8 +68,8 @@
       "held_out_images": 200,
       "interval": {
         "level": 0.9,
-        "lower": 0.458578,
-        "upper": 0.458579
+        "lower": 0.455171,
+        "upper": 0.461692
       },
       "predicted": 0.458579
     },
@@ -71,7 +85,15 @@
         "last_epoch": 3,
         "results": "runs/n40_o0_s0/results.csv",
         "seed": 0,
-        "value": 0.283772
+        "value": 0.282772
+      },
+      {
+        "best_epoch": 2,
+        "images": 40,
+        "last_epoch": 3,
+        "results": "runs/n40_o0_s1/results.csv",
+        "seed": 1,
+        "value": 0.284772
       },
       {
         "best_epoch": 2,
@@ -79,7 +101,15 @@
         "last_epoch": 3,
         "results": "runs/n80_o0_s0/results.csv",
         "seed": 0,
-        "value": 0.376393
+        "value": 0.375393
+      },
+      {
+        "best_epoch": 2,
+        "images": 80,
+        "last_epoch": 3,
+        "results": "runs/n80_o0_s1/results.csv",
+        "seed": 1,
+        "value": 0.377393
       },
       {
         "best_epoch": 2,
@@ -87,7 +117,15 @@
         "last_epoch": 3,
         "results": "runs/n120_o0_s0/results.csv",
         "seed": 0,
-        "value": 0.417426
+        "value": 0.416426
+      },
+      {
+        "best_epoch": 2,
+        "images": 120,
+        "last_epoch": 3,
+        "results": "runs/n120_o0_s1/results.csv",
+        "seed": 1,
+        "value": 0.418426
       },
       {
         "best_epoch": 2,
@@ -95,7 +133,15 @@
         "last_epoch": 3,
         "results": "runs/n160_o0_s0/results.csv",
         "seed": 0,
-        "value": 0.441886
+        "value": 0.440886
+      },
+      {
+        "best_epoch": 2,
+        "images": 160,
+        "last_epoch": 3,
+        "results": "runs/n160_o0_s1/results.csv",
+        "seed": 1,
+        "value": 0.442886
       },
       {
         "best_epoch": 2,
@@ -103,7 +149,15 @@
         "last_epoch": 3,
         "results": "runs/n200_o0_s0/results.csv",
         "seed": 0,
-        "value": 0.458579
+        "value": 0.457579
+      },
+      {
+        "best_epoch": 2,
+        "images": 200,
+        "last_epoch": 3,
+        "results": "runs/n200_o0_s1/results.csv",
+        "seed": 1,
+        "value": 0.459579
       }
     ],
     "reason_code": null,
@@ -163,12 +217,12 @@
     "detected": {
       "detectron2": 0,
       "mmdetection": 0,
-      "ultralytics": 5
+      "ultralytics": 10
     },
     "label": "Ultralytics YOLO",
     "name": "ultralytics",
     "selected_by": "newest_modified",
-    "source": "runs/n200_o0_s0/results.csv",
+    "source": "runs/n200_o0_s1/results.csv",
     "task": "detect",
     "task_source": "args.yaml"
   },
@@ -203,7 +257,7 @@
           "version_source": "UNKNOWN"
         },
         "method": "best_epoch",
-        "source": "runs/n200_o0_s0/results.csv",
+        "source": "runs/n200_o0_s1/results.csv",
         "target": {
           "dataset": "scaling/data_200_0.yaml",
           "model": "yolo11n.pt",
@@ -211,12 +265,12 @@
         }
       },
       "raw_scale": "fraction",
-      "raw_value": 0.458579,
+      "raw_value": 0.459579,
       "reason": null,
       "status": "MEASURED",
       "uncertainty": null,
       "unit": "ratio",
-      "value": 0.458579
+      "value": 0.459579
     },
     {
       "baseline": null,
@@ -246,7 +300,7 @@
           "version_source": "UNKNOWN"
         },
         "method": "best_epoch",
-        "source": "runs/n200_o0_s0/results.csv",
+        "source": "runs/n200_o0_s1/results.csv",
         "target": {
           "dataset": "scaling/data_200_0.yaml",
           "model": "yolo11n.pt",
@@ -254,12 +308,12 @@
         }
       },
       "raw_scale": "fraction",
-      "raw_value": 0.658579,
+      "raw_value": 0.659579,
       "reason": null,
       "status": "MEASURED",
       "uncertainty": null,
       "unit": "ratio",
-      "value": 0.658579
+      "value": 0.659579
     },
     {
       "baseline": null,
@@ -288,7 +342,7 @@
       "baseline": null,
       "comparability": "N/A",
       "definition": {
-        "aggregation": "power_law_fit",
+        "aggregation": "measured_doubling_gain",
         "direction": null,
         "kind": "data",
         "origin": "standard",
@@ -302,28 +356,27 @@
         "conditions": {
           "epsilon": 0.05,
           "metric_id": "box_map50_95",
-          "runs": 5
+          "runs": 10
         },
         "evaluator": {
           "package": "ultralytics",
           "version": "8.4.226",
           "version_source": "USER_SPECIFIED"
         },
-        "method": "power_law_fit",
+        "method": "measured_doubling_gain",
         "source": "scaling_runs.yaml"
       },
       "raw_scale": null,
-      "raw_value": 137,
-      "reason": null,
-      "status": "ESTIMATED",
-      "uncertainty": {
-        "kind": "bootstrap_interval",
-        "level": 0.9,
-        "lower": 137,
-        "upper": 137
+      "raw_value": {
+        "greater_than": 80
       },
+      "reason": "doubling from 80 to 200 images gained 6.22pp per doubling (90% interval 5.90–6.53pp), more than epsilon 5.00pp: D* is above 80 images; the runs do not say how far",
+      "status": "ESTIMATED",
+      "uncertainty": null,
       "unit": "images",
-      "value": 137
+      "value": {
+        "greater_than": 80
+      }
     },
     {
       "baseline": null,
@@ -435,7 +488,7 @@
         "box_map50_95",
         "training_convergence"
       ],
-      "fact": "5 training runs were found; the most recently modified one was analyzed: runs/n200_o0_s0/results.csv.",
+      "fact": "10 training runs were found; the most recently modified one was analyzed: runs/n200_o0_s1/results.csv.",
       "id": "multiple_runs",
       "possible_causes": [
         "several experiments in the project; file modification times can change when the project is copied"
@@ -473,12 +526,11 @@
   "progress": {
     "saturation": {
       "accuracy_gap_pp": null,
-      "additional_images": null,
       "asymptote": {
         "interval": {
           "level": 0.9,
-          "lower": 0.599997,
-          "upper": 0.600008
+          "lower": 0.58278,
+          "upper": 0.623476
         },
         "value": 0.600003
       },
@@ -493,30 +545,29 @@
       "observed": null,
       "observed_unavailable": "no split hash is recorded for the analyzed run under training_runs in inspector.yaml; the analyzed run's evaluator version is unknown",
       "saturation": {
-        "images": 137,
-        "images_interval": {
-          "level": 0.9,
-          "lower": 137,
-          "upper": 137
+        "images": {
+          "greater_than": 80
         },
         "interval": {
           "level": 0.9,
-          "lower": 0.429288,
-          "upper": 0.429293
+          "lower": 0.422873,
+          "upper": 0.437844
         },
         "value": 0.429291
       },
       "target": {
         "asymptote_interval": {
           "level": 0.9,
-          "lower": 0.599997,
-          "upper": 0.600008
+          "lower": 0.58278,
+          "upper": 0.623476
         },
         "images_needed": {
           "interval": {
             "level": 0.9,
-            "lower": 1600,
-            "upper": 1600
+            "lower": 1178,
+            "upper": {
+              "greater_than": 2000
+            }
           },
           "value": 1600
         },
@@ -527,21 +578,21 @@
     "training": {
       "best": {
         "epoch": 2,
-        "value": 0.458579
+        "value": 0.459579
       },
       "best_is_last_epoch": false,
       "convergence": "UNKNOWN",
       "epochs_logged": 3,
-      "gain_pp": 9.1716,
+      "gain_pp": 9.1916,
       "last": {
         "epoch": 3,
-        "value": 0.457579
+        "value": 0.458579
       },
       "metric_id": "box_map50_95",
-      "source": "runs/n200_o0_s0/results.csv",
+      "source": "runs/n200_o0_s1/results.csv",
       "start": {
         "epoch": 1,
-        "value": 0.366863
+        "value": 0.367663
       }
     }
   },

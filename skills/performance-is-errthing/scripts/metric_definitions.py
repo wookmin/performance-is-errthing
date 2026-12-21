@@ -37,7 +37,7 @@ STANDARD_DEFINITIONS: dict[str, dict[str, Any]] = {
 REPORT_DEFINITIONS: dict[str, dict[str, Any]] = {
     **STANDARD_DEFINITIONS,
     "training_convergence": _definition("state", "state", None, "window", []),
-    "data_sufficiency": _definition("data", "images", None, "power_law_fit", []),
+    "data_sufficiency": _definition("data", "images", None, "measured_doubling_gain", []),
     "gpu_memory_used": _definition("resource", "GiB", None, "sum", []),
     "gpu_compute_activity": _definition("resource", "ratio", None, "mean", []),
     "runtime_compatibility": _definition("state", "state_by_check", None, "per_check", []),

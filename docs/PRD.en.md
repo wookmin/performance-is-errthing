@@ -248,7 +248,7 @@ A report may contain only the `metric_id`s below. The allowed unit, values, and 
 | Model Performance | `box_map50_95`, `box_map50` | ratio | MEASURED, BENCHMARK, UNKNOWN | Value, baseline, `gap_pp` | The column exists in `results.csv` | Log or column missing, file corrupted |
 | Per-class Recall | `box_recall_per_class` | ratio_by_class | MEASURED, UNKNOWN | Recall per class with the confidence threshold | Included in existing evaluation results | No evidence |
 | Training Convergence | `training_convergence` | state (`MET` / `NOT_MET`) | MEASURED, UNKNOWN | Met / Not met / Undetermined (`UNKNOWN`) | Epoch count ≥ `min_epochs` | Too few epochs, corrupted log |
-| Data Sufficiency | `data_sufficiency` | images | ESTIMATED, UNKNOWN | $D^*$ in training images with a bootstrap interval; `> N` / `< N` outside the observed range | Comparable multi-scale runs in `scaling_runs.yaml` ([8](#8-data-saturation-estimation-v02)) | Refusal conditions in [8.5](#85-refusal-conditions) (always `UNKNOWN` in v0.1) |
+| Data Sufficiency | `data_sufficiency` | images | ESTIMATED, UNKNOWN | $D^*$ as a bound `> N` / `< N` read from the measured doubling gain, `UNKNOWN` when undetermined ([8.7](#87-d-from-the-measured-doubling-gain)) | Comparable multi-scale runs in `scaling_runs.yaml` ([8](#8-data-saturation-estimation-v02)) | Refusal conditions in [8.5](#85-refusal-conditions) (always `UNKNOWN` in v0.1) |
 | Memory Utilization | `gpu_memory_used` | GiB | MEASURED, UNKNOWN | Used memory and timestamp; capacity is recorded in the device profile | GPU query available | Device inaccessible |
 | Compute Activity | `gpu_compute_activity` | ratio | MEASURED, UNKNOWN | `utilization.gpu`, sample count and interval | GPU query available | Device inaccessible |
 | Throughput | `throughput` | fps | MEASURED, BENCHMARK, UNKNOWN | Current fps, baseline fps, `gap_fps` | Throughput conditions in [6.3](#63-comparability-conditions) are met | Conditions mismatched or not stated |
@@ -345,6 +345,8 @@ The saturation size $D^*$ is the smallest size at which doubling the data yields
 
 $$A(2D) - A(D) \le \epsilon \quad\Longrightarrow\quad D^* = \left(\frac{a\,(1 - 2^{-b})}{\epsilon}\right)^{1/b}$$
 
+The $D^*$ the report shows is not this point estimate but is read from the measured doubling gain of [8.7](#87-d-from-the-measured-doubling-gain). The fitted $D^*$ and its interval vary widely with the seed, and intervals inside the range excluded what more seeds give (real-cases.md sections 15 and 16). The curve is used for $A_\infty$, the holdout, and the saturation bar's accuracy values.
+
 ### 8.2 Metric Binding
 
 - Every saturation curve, $\epsilon$, and $D^*$ MUST be bound to a single explicit `metric_id`.
@@ -418,20 +420,37 @@ runs:
 |---|---|
 | Number of data scales < `min_sizes` | `UNKNOWN` (`insufficient_scales`) |
 | A required training condition or a run's evaluator version is missing, or the evaluation set, protocol, metric, or evaluator version differs | `UNKNOWN` (`incomparable_runs`) |
-| No least-squares minimum with $a > 0$, $A_\infty \le 1$ (floating-point tolerance $10^{-9}$; accepted values are clamped to 1), and $b$ strictly inside $[0.01, 5]$, or more than 20% of bootstrap refits fail | `UNKNOWN` (`unstable_fit`) |
+| No least-squares minimum with $a > 0$, $A_\infty \le 1$ (floating-point tolerance $10^{-9}$; accepted values are clamped to 1), and $b$ strictly inside $[0.01, 5]$, or more than 20% of bootstrap refits fail | No curve (`fit_unavailable` starts with `unstable_fit`); $D^*$ is still judged by [8.7](#87-d-from-the-measured-doubling-gain) |
 | A listed `results.csv`, its `args.yaml`, or the dataset YAML is missing, outside the project, or lacks the metric | `UNKNOWN` (`unreadable_run`) |
-| $D^* >$ `max_extrapolation` × largest observed size (default 4) | Show `> N (beyond observed range)` instead of a value |
-| $D^* <$ smallest observed size | Show `< N` instead of a value (doubling the data already gains less than $\epsilon$ at the smallest observed size) |
+| The doubling-gain interval of [8.7](#87-d-from-the-measured-doubling-gain) contains $\epsilon$, either scale has fewer than 2 runs, or no scale is at most half the largest | Only $D^*$ is `UNKNOWN` (`undetermined_d_star`), with the measured gain and interval in the reason; the curve is still given |
 
 ### 8.6 Output
 
-`metric_id`, $\epsilon$, point estimate of $D^*$ with a bootstrap interval, largest observed data size, estimate of $A_\infty$ with an interval, and fit residuals. The report's `data_scaling` section holds these together with every fitted point.
+`metric_id`, $\epsilon$, the $D^*$ statement with the doubling gain behind it (`doubling_gain`), largest observed data size, estimate of $A_\infty$ with an interval, and fit residuals. The report's `data_scaling` section holds these together with every fitted point.
 
-- Intervals come from a residual bootstrap (400 resamples, fixed seed, residuals inflated by $\sqrt{n/(n-3)}$), reported as 90% percentile intervals. The output is deterministic.
+- The curve's intervals come from a residual bootstrap (400 resamples, fixed seed, residuals inflated by $\sqrt{n/(n-3)}$), reported as 90% percentile intervals. The output is deterministic.
 - With `min_sizes` + 1 or more scales, the largest scale is held out, predicted from the rest, and the error (pp) and the coverage of the 90% prediction interval are reported ([12.2](#122-v02)).
 - Runs whose best epoch is their last epoch, or whose [6.6](#66-training-convergence) convergence verdict (with the `convergence` parameters in `inspector.yaml`) is not met, are listed as possibly unconverged: a run can peak before its last epoch and still be rising over its last window ([12.6](#126-real-cases)). With too few epochs for the verdict, only the best-epoch test applies. Their accuracy may be underestimated, which can distort $D^*$ in either direction depending on which scales are unconverged.
 - Runs whose best epoch is within the first convergence `window`, although training went past it without reaching it again, are listed as `early_peak_runs`: their value may come from the starting weights rather than what their data teaches. An epoch within delta of the best after that window counts as reaching it again. Runs whose args.yaml shows no loaded weights are listed as `from_scratch_runs`, and their early high is explained by the schedule instead. When the reference scale of a decline (`data_scale_decline`) has such a run, that is its first possible cause (real-cases.md section 8).
 - When `target_value` is set, the report says whether the best observed run and $A_\infty$ reach it.
+
+### 8.7 D* from the Measured Doubling Gain
+
+Let $D_{max}$ be the largest observed scale and $D_h$ the largest observed scale at most $D_{max}/2$. With at least 2 runs at each ($n_h$, $n_m$), the gain per doubling is measured:
+
+$$g = \frac{\bar A(D_{max}) - \bar A(D_h)}{\log_2(D_{max}/D_h)}$$
+
+Its 90% interval multiplies the standard error from the pooled variance of both scales by $t_{0.95}(n_h + n_m - 2)$ and divides by the same $\log_2$.
+
+| Measured | $D^*$ |
+|---|---|
+| lower bound > $\epsilon$ | `> D_h` (`{"greater_than": D_h}`): doubling from $D_h$ still gains more than $\epsilon$; how far above is not said |
+| upper bound < $\epsilon$ | `< D_max` (`{"less_than": D_max}`) |
+| otherwise | `UNKNOWN` (`undetermined_d_star`) |
+
+- This holds only if the gain per doubling shrinks as data grows (the shape the curve assumes). A gain from $D_h$ above $\epsilon$ gives $D^* > D_h$; a mean gain below $\epsilon$ means the last doubling gained less too, so $D^* < D_{max}$. Nothing is said beyond $D_{max}$.
+- It does not depend on the fit, so it is given when the curve is `unstable_fit`. The refusals for comparability, `min_sizes`, and declines ([9.5](#95-decline-detection-v04)) still apply.
+- The rule was chosen on VOC seeds 0–19 and validated, with expectations fixed before training, on 50 african-wildlife runs (64–1,027 images, ten seeds): all 45 seed pairs gave the ten seeds' statement (`> 513`). Only the `> D_h` direction occurred, and gains near $\epsilon$ were not tested (real-cases.md section 16).
 
 ---
 
@@ -473,7 +492,7 @@ Drawn only when the saturation estimate in [8](#8-data-saturation-estimation-v02
 | Saturation performance | $A(D^*)$ with its interval: the expected performance where doubling the data adds no more than $\epsilon$, shown as a mark (`│`) on the bar. It is not the end of the bar |
 | Reference mark | The asymptote $A_\infty$ with its interval: the value reached only with unlimited data, shown as a mark (`┊`) |
 | Accuracy gap | $A(D^*) - \text{observed}$ (pp), shown with its sign; it MUST NOT be replaced by 0 or clipped |
-| Data-size status | $D_{now}$ compared with $D^*$ (with its interval) in images, shown separately from the accuracy gap |
+| Data-size status | $D_{now}$ compared in images with the $D^*$ statement of [8.7](#87-d-from-the-measured-doubling-gain): below the saturation size when it is `> D_h` and $D_{now} \le D_h$, at or above when it is `< D_max` and $D_{now} \ge D_{max}$, otherwise not placed. Shown separately from the accuracy gap |
 | Title | MUST include the primary metric, the model and input size, and the $\epsilon$ criterion, because the saturation point depends on $\epsilon$ |
 | Intervals | All intervals come from the bootstrap resamples in [8.6](#86-output) |
 
@@ -485,12 +504,11 @@ Drawn only when the saturation estimate in [8](#8-data-saturation-estimation-v02
 
 ### 9.4 Effect of More Data (v0.4)
 
-When the saturation estimate is `ESTIMATED`, the same curve gives the following, each with its bootstrap interval.
+When the curve is fitted, it gives the following, each with its bootstrap interval.
 
 | Item | Computation |
 |---|---|
 | Doubling effect | $A(2D_{now}) - A(D_{now})$ (pp) |
-| Additional data to reach saturation | $\max(0, D^* - D_{now})$ images |
 | Data needed for the target | If `target_value` is set and below the point estimate of $A_\infty$, $D_{target} = \left(\frac{a}{A_\infty - \text{target}}\right)^{1/b}$ images |
 
 When a target is set, the report classifies it against the interval of $A_\infty$ as follows. Reachability MUST NOT be asserted from the point estimate alone.
@@ -502,7 +520,7 @@ When a target is set, the report classifies it against the interval of $A_\infty
 | target > interval upper bound | The current fit does not predict reaching it by adding data (shown with the upper bound), noting that changing the setup, such as model or input size, changes the curve itself |
 
 - A value beyond `max_extrapolation` times the largest observed scale is shown as `> N (beyond the observed range)` ([8.5](#85-refusal-conditions)).
-- The bounds of the $D^*$ interval and the additional data needed follow the same rule. A bound outside the supported range (from the smallest observed scale to `max_extrapolation` times the largest) is shown as `> N` or `< N`, not a number, and the data status is "below" or "at or above" the saturation size only when the bounds establish it.
+- $D^*$ is shown only as the statement of [8.7](#87-d-from-the-measured-doubling-gain). The fitted $D^*$, its interval, and the additional data to reach it are not shown (real-cases.md sections 15 and 16).
 - When the current run's data size is outside the supported range, the curve value, its prediction interval, and the below-the-curve check are not given at that size. When doubling the data would leave the supported range, the doubling gain is not given either. The accuracy gap and the data status do not read the curve at that size and are still given.
 - When $D^*$ is below the smallest observed scale, the curve is not extrapolated below the data: the saturation-point value is the curve at the smallest observed scale. The bootstrap refits follow the same rule.
 
@@ -609,7 +627,7 @@ The two bases are ranked separately and MUST NOT be merged into one ranking.
 | Saturation-point performance | Every candidate has `scaling_runs`, every estimate is `ESTIMATED`, and all share the metric, $\epsilon$, evaluator version, `split_hash`, and box type (from the runs' task) | The $A(D^*)$ ranking with intervals. If a candidate's interval overlaps the best one's, the order is reported as not established |
 
 - A setting MAY state `seed_sd`, the standard deviation of its accuracy over runs that differ only in seed, in the scale of its accuracy record's `raw_value`, bounded like a baseline's ([6.3](#63-comparability-conditions)). Two single runs with standard deviations $s_a$ and $s_b$ differ with standard deviation $\sqrt{s_a^2 + s_b^2}$, so a setting whose difference from the best is within $2\sqrt{s_a^2 + s_b^2}$ (2√2·`seed_sd` when both are equal, about 95% of normal noise) is marked `within_seed_spread`, and `order_established` is `false`. When no setting is within it but one needed for the check states no `seed_sd`, `order_established` is `null`; otherwise `true`. The ranking and `best` are unchanged; on one VOC setup ten seeds varied by 0.73pp (real-cases.md section 13), so a measured difference of a few tenths of a point does not by itself pick a setup.
-- An estimate whose $D^*$ lies outside the supported range is `UNKNOWN` for the saturation-point ranking, because $A(D^*)$ there is an extrapolation.
+- An estimate whose fitted $D^*$ lies outside the supported range is `UNKNOWN` for the saturation-point ranking, because $A(D^*)$ there is an extrapolation.
 - If a basis's condition is not met, its ranking is `UNKNOWN` with the reason. Differences in the setup itself, such as input size, are what is being compared and are not part of the condition.
 - If several setups share the best value, all are shown as best.
 - The report MUST NOT use wording that covers setups that were not measured, such as "maximum performance for this environment" or "optimal setup".
@@ -936,7 +954,7 @@ To support a cause for `metric_relation`, an evaluation record may carry breakdo
 | Error predicting 5,011 images with it held out | +0.42pp | +0.35pp (predicted 52.71%, measured mean 52.36%) |
 | 90% prediction interval coverage | 1/1 | 2/2 |
 
-Limits: in 6 of the 10 runs the best epoch was the last, and by the convergence verdict ([6.6](#66-training-convergence)) none of the 10 had converged, so longer training could raise their accuracy (the report flags this). This is one dataset and one held-out scale; it does not establish accuracy in general. It is also one pair of seeds: the same setup with ten seeds on CUDA gives an estimate for 19 of 45 seed pairs, A∞ from 54.2% to 66.2% among them, and 64.6% (57.6–84.5%) with all ten, above this pair's interval; of the four one-seed holdouts that fitted on real runs, three missed. A corrected prediction interval, fixed before those runs, could not be checked on them and was not adopted (real-cases.md section 14). Ten more seeds put D* at 11,751 images against 65,713 for the first ten, and two-seed D* ranges from 2,416 to 43,247; showing D* only where its interval lies in the supported range was not adopted, because two-seed intervals inside the range exclude both values. On these five scales D* is not determined, and a D* shown without an interval should not be acted on (real-cases.md section 15).
+Limits: in 6 of the 10 runs the best epoch was the last, and by the convergence verdict ([6.6](#66-training-convergence)) none of the 10 had converged, so longer training could raise their accuracy (the report flags this). This is one dataset and one held-out scale; it does not establish accuracy in general. It is also one pair of seeds: the same setup with ten seeds on CUDA gives an estimate for 19 of 45 seed pairs, A∞ from 54.2% to 66.2% among them, and 64.6% (57.6–84.5%) with all ten, above this pair's interval; of the four one-seed holdouts that fitted on real runs, three missed. A corrected prediction interval, fixed before those runs, could not be checked on them and was not adopted (real-cases.md section 14). Ten more seeds put D* at 11,751 images against 65,713 for the first ten, and two-seed D* ranges from 2,416 to 43,247; showing D* only where its interval lies in the supported range was not adopted, because two-seed intervals inside the range exclude both values. On these five scales the fitted D* is not determined (real-cases.md section 15), so D* is read from the measured doubling gain instead ([8.7](#87-d-from-the-measured-doubling-gain)); this seed pair and the ten seeds all give D* > 2,004 (real-cases.md section 16).
 
 ### 12.3 v0.3
 
@@ -966,7 +984,8 @@ Limits: in 6 of the 10 runs the best epoch was the last, and by the convergence 
 |---|---|
 | Saturation bar | For runs generated from known $a$, $b$, and $A_\infty$, $A(D_{now})$, $A(D^*)$, and the accuracy gap match the analytic values within tolerance. The accuracy gap keeps its sign even when $D_{now} \ge D^*$ (for example $D^*$ = 5,000 images, $D_{now}$ = 6,000 images, $A(D^*)$ = 52%, observed 40% → +12.0pp). An observed value below the curve prediction's interval records `below_scaling_curve`. |
 | Current position | A run whose training-condition hash, `split_hash`, or evaluator version differs from the saturation runs gets no observed value, and the reason is recorded. |
-| Effect of more data | The doubling effect, the data needed to reach saturation, and the data needed for the target match the analytic values, and values beyond the observed range are shown as `> N`. |
+| Effect of more data | The doubling effect and the data needed for the target match the analytic values, and values beyond the observed range are shown as `> N`. |
+| Measured D* | With at least 2 runs at both scales, a doubling-gain interval above $\epsilon$ gives `> D_h`, below it `< D_max`; an interval containing $\epsilon$, or one run at a scale, gives `UNKNOWN` (`undetermined_d_star`); D* is judged when the curve is `unstable_fit`. |
 | Target wording | Targets below the lower bound, inside, and above the upper bound of the $A_\infty$ interval are each shown distinctly, and no wording asserts that a target cannot be reached. |
 | Decline detection | A fixture whose performance drops at a middle scale returns `UNKNOWN (non_monotonic_scaling)` and `data_scale_decline`. Variation within the tolerance is not a decline. |
 | Labels | The report contains no ratios, never calls saturation performance maximum performance, and never merges the data-size status and the accuracy gap into one value or a full bar. |
@@ -1001,12 +1020,13 @@ The diagnostic rules, the leakage and comparison checks, and the saturation esti
 | Train-split evaluations and class breakdowns | 102 records: 44 checkpoints of those runs and 7 of a VOC crop classifier (from scratch, 60 epochs), each on train and val | `train_val_gap` gives one result per checkpoint; the gap widens from 8–13pp at epoch 1 to 64–83pp at the last, and 19.4pp for the classifier. Confusion-matrix evidence explains the 74.6% top-1 vs 65.4% macro-F1 gap by class imbalance (support-weighted F1 74.1%) |
 | Leakage and comparison | A VOC subset with 5 val duplicates injected | `exact_duplicate` with 5 groups; after removal none, with `validation_split_changed`; a baseline from another evaluator version is `PARTIAL` |
 | Saturation | 10 VOC runs | Holdout error +0.35pp, inside the 90% interval (as in [12.2](#122-v02)) |
-| Saturation, yolo11s | 10 VOC runs | No estimate (`unstable_fit`): the smallest scale peaks at epoch 1, likely near the pretrained start (real-cases.md section 8) |
-| Saturation, yolov8n | 10 VOC runs | No estimate (`unstable_fit`): the gain per doubling does not shrink (real-cases.md section 8) |
+| Saturation, yolo11s | 10 VOC runs | No curve (`unstable_fit`): the smallest scale peaks at epoch 1, likely near the pretrained start. The measured D* is > 2,004 (real-cases.md sections 8 and 16) |
+| Saturation, yolov8n | 10 VOC runs | No curve (`unstable_fit`): the gain per doubling does not shrink. The measured D* is > 2,004 (real-cases.md sections 8 and 16) |
 | Saturation, ten seeds | 50 VOC runs on CUDA | An estimate for 3 of 10 single seeds and 19 of 45 pairs (A∞ 54.2–66.2%); 64.6% with all ten; a corrected interval was not adopted (real-cases.md section 14) |
 | D* across seeds | 50 more VOC runs on CUDA | D* 11,751 for seeds 10–19 against 65,713 for 0–9; two-seed D* 2,416–43,247; showing D* only inside the supported range was not adopted (real-cases.md section 15) |
+| D* from the measured doubling gain | 50 african-wildlife yolo11n runs (64–1,027 images, ten seeds, CUDA) | Ten seeds: 4.30pp per doubling (3.85–4.76), D* > 513; all 45 seed pairs say the same. The report that showed the fitted D* gave none for 22 pairs and, for 3, points below the ten-seed interval (2,943–4,059). Expectations fixed before training (real-cases.md section 16) |
 | Run-to-run noise | 10 seeds each of a VOC and a KITTI setup | Best mAP50-95 standard deviation 0.73pp (VOC, 1,002 images) and 0.36pp (KITTI); one seed repeated on the same device gives the same run; the VOC setup on CUDA gives 0.67pp and a mean 0.28pp higher, within the seed noise, and the same seed alike runs (correlation 0.76); a seed-to-seed gap is reported as `SAME_CONDITIONS`, so a baseline can state `seed_sd` (real-cases.md section 13) |
-| Saturation, KITTI | 10 yolo11n runs (1,197–5,985 images) | No estimate (`unstable_fit`): each doubling of the data adds as much as the last, so no ceiling fits; expectations fixed before training (real-cases.md section 12) |
+| Saturation, KITTI | 10 yolo11n runs (1,197–5,985 images) | No curve (`unstable_fit`): each doubling of the data adds as much as the last, so no ceiling fits; expectations fixed before training. The measured D* is > 2,394 (real-cases.md sections 12 and 16) |
 
 Changes that follow from the results: the saturation estimate lists a run as possibly unconverged when its best epoch is its last or when the [6.6](#66-training-convergence) verdict is not met (6 → 10 of the VOC runs). The first possible cause of `performance_degradation` is a temporary dip that later evaluations may recover from. An Ultralytics run that ends more than the convergence `delta` below its best epoch gets a `below_best_epoch` warning, and the training bar shows its last value. Before, only the best epoch's value was shown, so the drop did not appear. `train_val_gap` pairs a train record only with val records of the same model version and checkpoint. Before, it paired it with every val record, which gave 1,381 `not_applied` results on 74 records.
 

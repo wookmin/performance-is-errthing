@@ -14,7 +14,8 @@ REQUIRED_INPUTS = {
     "training_convergence": ["results.csv with at least max(min_epochs, window + 1) epochs of the primary metric"],
     "data_sufficiency": [
         ("scaling_runs.yaml listing training runs at min_sizes (default 4) or more data scales, trained under "
-        "identical conditions and evaluated on one fixed evaluation split")
+        "identical conditions and evaluated on one fixed evaluation split"),
+        "for D*: at least 2 runs (seeds) at the largest data scale and at a scale at most half of it",
     ],
     "gpu_memory_used": ["an NVIDIA GPU on the analysis host with nvidia-smi available"],
     "gpu_compute_activity": ["an NVIDIA GPU on the analysis host with nvidia-smi available"],

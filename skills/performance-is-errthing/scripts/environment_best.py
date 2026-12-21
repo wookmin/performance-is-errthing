@@ -10,7 +10,7 @@ from common import ConfigError, contained_file, pair_seed_limit
 from evaluations import EVALUATIONS_FILE, GAP_UNITS, check_seed_sd, seed_sd_in_unit
 from metric_definitions import HIGHER
 from saturation import saturation_point
-from scaling_fit import ScalingAnalysis
+from scaling_fit import ScalingAnalysis, d_star_value
 
 ScalingReader = Callable[[Path, str], ScalingAnalysis]
 SETUP_INDEPENDENT = {"device", "batch_size", "includes_pre_post"}
@@ -132,12 +132,17 @@ def _saturation(root: Path, path: str | None, read_scaling: ScalingReader) -> di
     if path is None:
         return None
     analysis = read_scaling(root, path)
-    if analysis.curve is None or isinstance(analysis.metric["value"], dict):
+    curve = analysis.curve
+    reason = (analysis.details or {}).get("fit_unavailable") or analysis.metric["reason"]
+    if curve is not None:
+        config, images = curve.config, [r.images for r in curve.runs]
+        _, reason = d_star_value(curve.fit.d_star(config["epsilon"]), min(images), max(images),
+                                 config["max_extrapolation"])
+    if curve is None or reason is not None:
         return {"source": path, "status": "UNKNOWN", "value": None, "interval": None, "epsilon": None,
-                "reason": analysis.metric["reason"], "key": None}
-    value, interval = saturation_point(analysis.curve)
-    run = analysis.curve.runs[0]
-    config = analysis.curve.config
+                "reason": reason, "key": None}
+    value, interval = saturation_point(curve)
+    run = curve.runs[0]
     return {"source": path, "status": "ESTIMATED", "value": round(value, 6), "interval": interval,
             "epsilon": config["epsilon"], "reason": None,
             "key": (config["metric_id"], config["epsilon"], run.evaluator, run.split_hash, run.box_type)}

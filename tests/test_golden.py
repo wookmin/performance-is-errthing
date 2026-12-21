@@ -31,7 +31,7 @@ from profile_hardware import (
     WINDOWS_RELEASE,
 )
 from run_inspection import inspect_project
-from test_analyze_scaling import ScalingProject, _full
+from test_analyze_scaling import ScalingProject, _full, _repeated
 
 GOLDEN_DIR = Path(__file__).parent / "golden"
 UPDATE = os.environ.get("UPDATE_GOLDEN") == "1"
@@ -197,7 +197,7 @@ def test_analysis_host_does_not_change_project_results(tmp_path: Path) -> None:
 
 
 def _scaling_estimate(project: ScalingProject) -> None:
-    _full(project).write_config(target_value=0.55, epsilon=0.05, max_extrapolation=10)
+    _repeated(project).write_config(target_value=0.55, epsilon=0.05, max_extrapolation=10)
 
 
 def _scaling_too_few_scales(project: ScalingProject) -> None:

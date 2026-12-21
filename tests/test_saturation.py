@@ -17,15 +17,19 @@ from test_analyze_scaling import A_COEF, A_INF, B_EXP, EVALUATOR, SIZES, SPLIT_H
 
 NOW = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
 EPSILON = 0.05
-D_STAR = (A_COEF * (1 - 2 ** -B_EXP) / EPSILON) ** (1 / B_EXP)
 A_AT_D_STAR = A_INF - EPSILON / (1 - 2 ** -B_EXP)
 
 
 def _project(tmp_path: Path, *, analyzed_size: int = 120, analyzed_value: float = 0.30, args: dict | None = None,
-             record_split: bool = True, evaluator_version: str = EVALUATOR["version"], **options) -> ScalingProject:
+             record_split: bool = True, evaluator_version: str = EVALUATOR["version"], repeats: bool = False,
+             **options) -> ScalingProject:
     project = ScalingProject(tmp_path / "project")
     for size in SIZES:
-        project.add_run(size)
+        if repeats:
+            project.add_run(size, seed=0, value=power_law(size) - 0.001)
+            project.add_run(size, seed=1, value=power_law(size) + 0.001)
+        else:
+            project.add_run(size)
     analyzed = project.add_run(analyzed_size, seed=7, value=analyzed_value, tag="_analyzed", args=args)
     project.entries.pop()
     newest = (project.root / analyzed).stat().st_mtime + 60
@@ -59,11 +63,11 @@ class TestSaturationBar:
         assert saturation["observed"] == {"source": "runs/n120_o0_s7_analyzed/results.csv", "images": 120,
                                           "value": pytest.approx(0.30)}
         assert saturation["curve_at_observed"]["value"] == pytest.approx(power_law(120), abs=1e-4)
-        assert saturation["saturation"]["images"] == round(D_STAR)
+        assert saturation["saturation"]["images"] is None
         assert saturation["saturation"]["value"] == pytest.approx(A_AT_D_STAR, abs=1e-4)
         assert saturation["asymptote"]["value"] == pytest.approx(A_INF, abs=1e-4)
         assert saturation["accuracy_gap_pp"] == pytest.approx(100 * (A_AT_D_STAR - 0.30), abs=1e-2)
-        assert saturation["data_status"] == "below_saturation"
+        assert saturation["data_status"] == "unknown"
 
     def test_saturation_point_is_below_the_asymptote_by_the_closed_form(self, tmp_path: Path) -> None:
         saturation = _saturation(_project(tmp_path))
@@ -71,10 +75,8 @@ class TestSaturationBar:
         assert difference == pytest.approx(EPSILON / (1 - 2 ** -B_EXP), abs=1e-4)
         assert difference > 0
 
-    def test_gap_keeps_its_sign_beyond_the_saturation_size(self, tmp_path: Path) -> None:
+    def test_gap_keeps_its_sign_at_the_largest_scale(self, tmp_path: Path) -> None:
         saturation = _saturation(_project(tmp_path, analyzed_size=200))
-        assert saturation["observed"]["images"] > saturation["saturation"]["images"]
-        assert saturation["data_status"] == "at_or_above_saturation"
         assert saturation["accuracy_gap_pp"] == pytest.approx(100 * (A_AT_D_STAR - 0.30), abs=1e-2)
         assert saturation["accuracy_gap_pp"] > 0
 
@@ -106,7 +108,7 @@ class TestObservedConditions:
         saturation = _saturation(_project(tmp_path, **overrides))
         assert saturation["observed"] is None
         assert fragment in saturation["observed_unavailable"]
-        for field in ("curve_at_observed", "accuracy_gap_pp", "data_status", "doubling_gain_pp", "additional_images"):
+        for field in ("curve_at_observed", "accuracy_gap_pp", "data_status", "doubling_gain_pp"):
             assert saturation[field] is None, field
         assert saturation["below_scaling_curve"] is False
         assert saturation["saturation"]["value"] == pytest.approx(A_AT_D_STAR, abs=1e-4)
@@ -120,21 +122,6 @@ class TestDataEffects:
     def test_doubling_gain_matches_the_closed_form(self, tmp_path: Path) -> None:
         gain = _saturation(_project(tmp_path))["doubling_gain_pp"]
         assert gain["value"] == pytest.approx(100 * (power_law(240) - power_law(120)), abs=1e-2)
-
-    def test_additional_images_to_the_saturation_point(self, tmp_path: Path) -> None:
-        assert _saturation(_project(tmp_path))["additional_images"]["value"] == round(D_STAR - 120)
-
-    def test_no_additional_images_beyond_the_saturation_point(self, tmp_path: Path) -> None:
-        assert _saturation(_project(tmp_path, analyzed_size=200))["additional_images"]["value"] == 0
-
-    def test_saturation_point_outside_the_observed_range_is_a_bound(self, tmp_path: Path) -> None:
-        project = _project(tmp_path)
-        project.write_config(epsilon=0.01)
-        saturation = _saturation(project)
-        assert saturation["saturation"]["images"] == {"greater_than": 800}
-        assert saturation["saturation"]["images_interval"]["upper"] == {"greater_than": 800}
-        assert saturation["additional_images"]["value"] == {"greater_than": 800 - 120}
-        assert saturation["additional_images"]["interval"]["upper"] == {"greater_than": 800 - 120}
 
     def test_target_below_the_asymptote_interval_gives_the_data_needed(self, tmp_path: Path) -> None:
         target = _saturation(_project(tmp_path, target_value=0.45))["target"]
@@ -207,7 +194,8 @@ class TestRendering:
         assert "box_map50_95" in section and "yolo11n.pt" in section and "320" in section
         assert "+12.9pp" in section and "+5.3pp" in section
         assert "Accuracy:" in section and "Data:" in section
-        assert "below the saturation size" in section
+        assert "D* undetermined by the runs" in section and "not placed against D*" in section
+        assert "images to the saturation point" not in section
         assert "A∞ (reference)" in section
 
     @pytest.mark.parametrize("target", [0.45, 0.6, 0.65])
@@ -232,12 +220,6 @@ def test_previous_report_versions_still_validate() -> None:
         assert schema_errors("report.schema.json", report) == [], path.name
 
 
-def _image_numbers(value: object) -> list[int]:
-    if isinstance(value, dict):
-        return [n for k, v in value.items() if k not in ("greater_than", "less_than", "level") for n in _image_numbers(v)]
-    return [value] if isinstance(value, int) and not isinstance(value, bool) else []
-
-
 class TestSupportedRange:
     @staticmethod
     def _curve(fit: PowerLaw) -> ScalingFit:
@@ -253,29 +235,21 @@ class TestSupportedRange:
         assert value == pytest.approx(fit.predict(SIZES[0]))
         assert 0 <= interval["lower"] <= interval["upper"] <= 1
 
-    @pytest.mark.parametrize("epsilon", [0.001, 0.01, 0.05, 0.3])
-    def test_image_counts_never_leave_the_supported_range(self, tmp_path: Path, epsilon: float) -> None:
-        project = _project(tmp_path)
+    @pytest.mark.parametrize("epsilon, d_star", [(0.001, {"greater_than": 80}), (0.05, {"greater_than": 80}),
+                                                 (0.062, None), (0.3, {"less_than": 200})])
+    def test_d_star_in_the_bar_is_the_measured_statement(self, tmp_path: Path, epsilon: float, d_star: object) -> None:
+        project = _project(tmp_path, repeats=True, analyzed_size=200)
         project.write_config(epsilon=epsilon)
-        report = _report(project)
-        saturation = report["progress"]["saturation"]
-        sufficiency = next(m for m in report["metrics"] if m["metric_id"] == "data_sufficiency")
-        for side in ("lower", "upper"):
-            if sufficiency.get("uncertainty"):
-                assert SIZES[0] <= sufficiency["uncertainty"][side] <= 800
-        point = saturation["saturation"]
-        for count in _image_numbers(point["images"]) + _image_numbers(point["images_interval"]):
-            assert SIZES[0] <= count <= 800
-        for count in _image_numbers(saturation["additional_images"]):
-            assert 0 <= count <= 800 - 120
-
-    def test_observed_at_or_beyond_a_lower_bound_is_at_or_above_saturation(self, tmp_path: Path) -> None:
-        project = _project(tmp_path)
-        project.write_config(epsilon=0.3)
         saturation = _saturation(project)
-        assert saturation["saturation"]["images"] == {"less_than": SIZES[0]}
-        assert saturation["data_status"] == "at_or_above_saturation"
-        assert saturation["additional_images"]["value"] == 0
+        assert saturation["saturation"]["images"] == d_star
+        assert "images_interval" not in saturation["saturation"] and "additional_images" not in saturation
+        assert saturation["data_status"] == ("at_or_above_saturation" if d_star == {"less_than": 200} else "unknown")
+
+    def test_data_at_most_the_start_of_a_gaining_doubling_is_below_saturation(self, tmp_path: Path) -> None:
+        report = _report(_project(tmp_path, repeats=True, analyzed_size=60))
+        assert report["progress"]["saturation"]["data_status"] == "below_saturation"
+        section = render_markdown(report).split("## Saturation Bar", 1)[1].split("\n## ", 1)[0]
+        assert "D* > 80 images, below D*" in section
 
 
 class TestObservedRange:
@@ -297,33 +271,14 @@ class TestObservedRange:
         assert "outside the curve's supported range" in markdown
 
 
-class TestRemainingBounds:
-    @pytest.mark.parametrize("bound, images, expected", [
-        ({"greater_than": 800}, 120, {"greater_than": 680}),
-        ({"greater_than": 800}, 800, {"greater_than": 0}),
-        ({"greater_than": 800}, 900, {"at_least": 0}),
-        ({"less_than": 50}, 120, 0),
-        ({"less_than": 500}, 120, {"less_than": 380}),
-        (500, 120, 380),
-        (100, 120, 0),
-    ])
-    def test_remaining_images_keep_a_true_bound(self, bound: object, images: int, expected: object) -> None:
-        from saturation import _remaining
-        assert _remaining(bound, images) == expected
-
-
-@pytest.mark.parametrize("images, lower, upper, status", [
-    (500, 100, 1000, "within_interval"),
-    (50, 100, 1000, "below_saturation"),
-    (2000, 100, 1000, "at_or_above_saturation"),
-    (500, {"less_than": 200}, 1000, "within_interval"),
-    (150, {"less_than": 200}, 1000, "unknown"),
-    (500, 100, {"greater_than": 400}, "unknown"),
-    (300, 100, {"greater_than": 400}, "within_interval"),
-    (5000, {"greater_than": 4000}, {"greater_than": 4000}, "unknown"),
-    (3000, {"greater_than": 4000}, {"greater_than": 4000}, "below_saturation"),
-    (50, {"less_than": 100}, {"less_than": 100}, "unknown"),
-    (150, {"less_than": 100}, {"less_than": 100}, "at_or_above_saturation"),
+@pytest.mark.parametrize("images, d_star, status", [
+    (60, {"greater_than": 80}, "below_saturation"),
+    (80, {"greater_than": 80}, "below_saturation"),
+    (120, {"greater_than": 80}, "unknown"),
+    (200, {"less_than": 200}, "at_or_above_saturation"),
+    (120, {"less_than": 200}, "unknown"),
+    (120, None, "unknown"),
 ])
-def test_data_status_is_unknown_when_a_bound_does_not_place_the_data(images: int, lower, upper, status: str) -> None:
-    assert _data_status(images, {"level": 0.9, "lower": lower, "upper": upper}) == status
+def test_data_status_is_placed_only_where_the_measured_d_star_reaches_the_data(images: int, d_star: object,
+                                                                               status: str) -> None:
+    assert _data_status(images, d_star) == status
