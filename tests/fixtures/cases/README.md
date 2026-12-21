@@ -36,6 +36,10 @@ The `results.csv` of the ten runs measured for PRD §12.2: PASCAL VOC2007 trainv
 
 `p{40,60,80,100}_s{0..9}.csv`: `results.csv` of yolo11n pretrained on the 2,004 to 5,011-image VOC subsets of `voc/` and `val_1000`, with the same arguments, seeds 0 to 9, on an NVIDIA RTX 5060 Ti (CUDA); the 1,002-image runs are `noise/voc_p20_cuda_s{0..9}.csv`. A sha256 over the images and labels matched the Mac's before training. Made on 2026-12-19 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 14. Only the logs are kept; no images.
 
+## VOC scaling with seeds 10–19 on CUDA (`dstar/`)
+
+`p{20,40,60,80,100}_s{10..19}.csv`: `results.csv` of yolo11n pretrained on the five VOC subsets of `voc/` and `val_1000`, with the same arguments, seeds 10 to 19, on an NVIDIA RTX 5060 Ti (CUDA). A sha256 over the images and labels matched the Mac's before training. Made on 2026-12-20 and 21 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 15. Only the logs are kept; no images.
+
 ## KITTI scaling (`kitti/`)
 
 `p{20,40,60,80,100}_s{0,1}.csv`: `results.csv` of yolo11n pretrained on nested subsets of the Ultralytics KITTI train split (`kitti.zip`, Ultralytics assets v0.0.0): 20 / 40 / 60 / 80 / 100% of 5,985 images shuffled with seed 0 (1,197 to 5,985), validated on all 1,496 val images, imgsz 640, batch 16, 30 epochs, seeds 0 and 1. Made on 2026-12-17 with Ultralytics 8.4.226 on Linux with an NVIDIA RTX 5060 Ti, for `docs/validation/real-cases.md` section 12. Only the logs are kept; no images.

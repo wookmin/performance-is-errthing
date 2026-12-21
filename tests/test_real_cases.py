@@ -14,7 +14,7 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import pytest
 from analyze_scaling import DEFAULTS as SCALING_DEFAULTS
@@ -47,7 +47,15 @@ from real_cases import (
 from regression_evidence import error_cause as _error_cause
 from regression_evidence import normal_p as _normal_p
 from run_inspection import inspect_project
-from scaling_fit import ScalingRun, ScalingUnavailable, _base_details, _estimate, _holdout, peaked_early
+from scaling_fit import (
+    ScalingRun,
+    ScalingUnavailable,
+    _base_details,
+    _estimate,
+    _holdout,
+    peaked_early,
+    percentile_interval,
+)
 
 NOW = datetime(2026, 12, 8, tzinfo=timezone.utc)
 TOLERANCE = 0.005
@@ -672,6 +680,41 @@ class TestPredictionIntervalCalibration:
         given = [seed for seed in self.SEEDS
                  if _scaling("calib", (seed,), VOC_SCALE_IMAGES, _calib_file).get("reason_code") is None]
         assert len(given) == 3
+
+
+def _d_star(folder: str, seeds: tuple[int, ...], file: RunFile | None = None) -> tuple[Any, float, float, float]:
+    """The D* the report shows, the fitted D*, and the 90% bootstrap interval of D* (capped at 10^9) before the report
+    checks it against the supported range (docs/validation/real-cases.md, section 15)."""
+    config = {**SCALING_DEFAULTS, "metric_id": "box_map50_95", "source": "scaling_runs.yaml"}
+    analysis = _estimate(config, _scaling_runs(folder, seeds, VOC_SCALE_IMAGES, file))
+    assert analysis.curve is not None
+    epsilon = config["epsilon"]
+    interval = percentile_interval([min(f.d_star(epsilon), 1e9) for f in analysis.curve.fits])
+    return analysis.metric["value"], analysis.curve.fit.d_star(epsilon), interval["lower"], interval["upper"]
+
+
+class TestDStarAcrossSeeds:
+    """yolo11n on the five VOC scales with seeds 10-19 on CUDA, trained to validate showing D* only where its
+    interval lies in the supported range, a rule fixed before training and not adopted (section 15)."""
+
+    SUPPORTED = (1002, 4 * 5011)
+
+    def test_two_sets_of_ten_seeds_disagree_on_d_star(self) -> None:
+        shown_a, point_a, low_a, high_a = _d_star("calib", tuple(range(10)), _calib_file)
+        shown_b, point_b, low_b, high_b = _d_star("dstar", tuple(range(10, 20)))
+        assert (shown_a, round(point_a), round(low_a)) == ({"greater_than": 20044}, 65713, 10494)
+        assert (shown_b, round(point_b), round(low_b), round(high_b)) == (11751, 11751, 5588, 124618)
+        assert low_a <= point_b <= high_a and low_b <= point_a <= high_b
+        assert high_b > self.SUPPORTED[1]  # the report shows 11,751 without its interval
+
+    @pytest.mark.parametrize(("seeds", "point", "low", "high"), [((17, 18), 2416, 1930, 3486),
+                                                                 ((18, 19), 3338, 2301, 6069)])
+    def test_an_interval_inside_the_range_can_exclude_both_references(self, seeds: tuple[int, int], point: int,
+                                                                      low: int, high: int) -> None:
+        shown, fitted, lower, upper = _d_star("dstar", seeds)
+        assert (shown, round(fitted), round(lower), round(upper)) == (point, point, low, high)
+        assert self.SUPPORTED[0] <= lower and upper <= self.SUPPORTED[1]
+        assert upper < 11751  # below both ten-seed points, 11,751 and 65,713
 
 
 class TestSaturationOnASecondDataset:
