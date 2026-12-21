@@ -801,6 +801,70 @@ class TestMeasuredDStar:
         assert (pairs.count({"greater_than": 2004}), pairs.count(None), len(pairs)) == (118, 72, 190)
 
 
+def _gain_of(result: tuple[Any, str, dict | None]) -> tuple[float, float, float]:
+    gain = result[2]
+    assert gain is not None
+    return gain["value_pp"], gain["interval"]["lower"], gain["interval"]["upper"]
+
+
+class TestDStarBelowTheData:
+    """The "< Dmax" side of the measured D*, on african-wildlife with only the Detect head trained (freeze=23), seeds
+    10-19, with epsilon values fixed from a pilot before training (docs/validation/real-cases.md, section 17)."""
+
+    SEEDS = tuple(range(10, 20))
+    STATEMENT_SCALES = (64, 128, 256, 513)
+
+    def _runs(self, seeds: tuple[int, ...], scales: tuple[int, ...]) -> list[ScalingRun]:
+        return [run for run in _scaling_runs("wildlife_f23", seeds, WILDLIFE_SCALE_IMAGES,
+                                             lambda scale, seed: f"wildlife_f23/n{scale}_s{seed}")
+                if run.images in scales]
+
+    def _statements(self, epsilon: float) -> list[Any]:
+        return [measured_d_star(self._runs(pair, self.STATEMENT_SCALES), epsilon)[0]
+                for pair in itertools.combinations(self.SEEDS, 2)]
+
+    @pytest.mark.parametrize(("freeze", "means", "gain"), [
+        (10, [61.24, 64.72, 68.9, 73.09, 76.34], 4.18), (22, [64.77, 70.41, 72.46, 74.52, 75.95], 2.06),
+        (23, [65.92, 69.5, 71.14, 72.93, 74.52], 1.79)])
+    def test_the_pilot_gained_too_much_for_the_default_epsilon(self, freeze: int, means: list[float],
+                                                               gain: float) -> None:
+        runs = _scaling_runs("wildlife_pilot", (0, 1), WILDLIFE_SCALE_IMAGES,
+                             lambda scale, seed: f"wildlife_pilot/f{freeze}_n{scale}_s{seed}")
+        mean = {s: 100 * statistics.fmean(r.value for r in runs if r.images == s) for s in WILDLIFE_SCALE_IMAGES}
+        assert [round(v, 2) for v in mean.values()] == means
+        assert round((mean[513] - mean[256]) / math.log2(513 / 256), 2) == gain > 0.5
+
+    def test_the_mean_and_seed_spread_at_each_scale(self) -> None:
+        by_scale: dict[int, list[float]] = {}
+        for run in self._runs(self.SEEDS, tuple(WILDLIFE_SCALE_IMAGES)):
+            by_scale.setdefault(run.images, []).append(100 * run.value)
+        assert [round(statistics.fmean(v), 2) for v in by_scale.values()] == [66.53, 69.26, 71.53, 72.91, 74.51]
+        assert [round(statistics.stdev(v), 2) for v in by_scale.values()] == [1.13, 0.78, 0.52, 0.47, 0.53]
+
+    @pytest.mark.parametrize(("epsilon", "below", "none"), [(0.03, 30, 15), (0.02, 14, 31)])
+    def test_d_star_below_513_holds_when_epsilon_is_above_the_gain(self, epsilon: float, below: int,
+                                                                   none: int) -> None:
+        ten = measured_d_star(self._runs(self.SEEDS, self.STATEMENT_SCALES), epsilon)
+        assert ten[0] == {"less_than": 513} and _gain_of(ten) == (1.3711, 0.9882, 1.754)
+        statements = self._statements(epsilon)
+        assert (statements.count({"less_than": 513}), statements.count(None)) == (below, none)
+        holdout = measured_d_star(self._runs(self.SEEDS, (513, 1027)), epsilon)
+        assert _gain_of(holdout) == (1.6037, 1.2164, 1.9911) and holdout[2]["interval"]["lower"] <= 100 * epsilon
+
+    def test_at_the_default_epsilon_one_pair_wrongly_says_below_513(self) -> None:
+        epsilon = SCALING_DEFAULTS["epsilon"]
+        assert measured_d_star(self._runs(self.SEEDS, self.STATEMENT_SCALES), epsilon)[0] is None
+        statements = self._statements(epsilon)
+        assert (statements.count({"greater_than": 256}), statements.count({"less_than": 513}),
+                statements.count(None)) == (4, 1, 40)
+        pair = measured_d_star(self._runs((11, 12), self.STATEMENT_SCALES), epsilon)
+        assert pair[0] == {"less_than": 513} and _gain_of(pair) == (0.4253, 0.3046, 0.546)
+        next_doubling = measured_d_star(self._runs((11, 12), (513, 1027)), epsilon)
+        assert next_doubling[0] == {"greater_than": 513} and _gain_of(next_doubling) == (1.9617, 1.4191, 2.5044)
+        ten_next = measured_d_star(self._runs(self.SEEDS, (513, 1027)), epsilon)
+        assert ten_next[0] == {"greater_than": 513}
+
+
 class TestSaturationOnASecondDataset:
     """yolo11n on nested KITTI subsets, with expectations fixed before training (docs/validation/real-cases.md,
     section 12)."""
