@@ -57,6 +57,7 @@ from scaling_fit import (
     peaked_early,
     percentile_interval,
 )
+from student_t import t_quantile
 
 NOW = datetime(2026, 12, 8, tzinfo=timezone.utc)
 TOLERANCE = 0.005
@@ -899,6 +900,56 @@ class TestPooledSpread:
 
         assert gain((256, 513)) == (1.2595, 1.0061, 1.5129)
         assert gain((513, 1027)) == (1.7546, 1.5128, 1.9964)
+
+
+class TestImageDraws:
+    """freeze=23 on african-wildlife, seeds 100-159, on the 256 and 513 images every earlier seed shared (fixed) and on
+    a new draw per seed (own), fixed before training (docs/validation/real-cases.md, section 19)."""
+
+    SEEDS = tuple(range(100, 160))
+
+    def _runs(self, draws: str) -> list[ScalingRun]:
+        """Both draws share the runs on all 1,027 images."""
+        return _scaling_runs("wildlife_draws", self.SEEDS, {256: 256, 513: 513, 1027: 1027},
+                             lambda scale, seed: f"wildlife_draws/{'full' if scale == 1027 else draws}_n{scale}_s{seed}")
+
+    def _values(self, draws: str, images: int) -> list[float]:
+        return [100 * run.value for run in self._runs(draws) if run.images == images]
+
+    def _growth(self, draws: str) -> list[float]:
+        """Per seed, the gain per doubling from 513 to 1,027 images less the one from 256 to 513."""
+        small, middle, full = (self._values(draws, images) for images in (256, 513, 1027))
+        return [(c - b) / math.log2(1027 / 513) - (b - a) / math.log2(513 / 256)
+                for a, b, c in zip(small, middle, full, strict=True)]
+
+    @staticmethod
+    def _mean_interval(values: list[float]) -> tuple[float, float, float]:
+        mean = statistics.fmean(values)
+        half = t_quantile(0.95, len(values) - 1) * statistics.stdev(values) / math.sqrt(len(values))
+        return round(mean, 2), round(mean - half, 2), round(mean + half, 2)
+
+    def test_the_gain_grows_on_the_shared_draw_and_not_over_new_draws(self) -> None:
+        fixed, own = self._growth("fixed"), self._growth("own")
+        assert self._mean_interval(fixed) == (0.48, 0.27, 0.70)
+        assert self._mean_interval(own) == (-0.26, -0.50, -0.01)
+        assert self._mean_interval([a - b for a, b in zip(fixed, own, strict=True)]) == (0.74, 0.43, 1.05)
+
+    @pytest.mark.parametrize(("images", "difference", "variance_ratio"), [(256, (0.81, 0.64, 0.99), 2.38),
+                                                                          (513, (0.04, -0.11, 0.18), 1.16)])
+    def test_the_shared_256_images_score_above_new_draws_and_the_513_do_not(
+            self, images: int, difference: tuple[float, float, float], variance_ratio: float) -> None:
+        fixed, own = self._values("fixed", images), self._values("own", images)
+        assert self._mean_interval([a - b for a, b in zip(fixed, own, strict=True)]) == difference
+        assert round(statistics.variance(own) / statistics.variance(fixed), 2) == variance_ratio
+
+    def test_sixty_seeds_on_one_draw_still_state_a_wrong_bound(self) -> None:
+        """At epsilon 1.5pp the shared draw says "< 513", and the next doubling gains more than 1.5pp."""
+        def statement(draws: str, scales: tuple[int, ...]) -> Any:
+            return measured_d_star([run for run in self._runs(draws) if run.images in scales], 0.015)[0]
+
+        assert statement("fixed", (256, 513)) == {"less_than": 513}
+        assert statement("fixed", (513, 1027)) == {"greater_than": 513}
+        assert statement("own", (256, 513)) == {"greater_than": 256}
 
 
 class TestSaturationOnASecondDataset:

@@ -46,11 +46,15 @@ The `results.csv` of the ten runs measured for PRD §12.2: PASCAL VOC2007 trainv
 
 ## African wildlife with frozen layers (`wildlife_pilot/`, `wildlife_f23/`)
 
-The subsets, val images, model and arguments of `wildlife/`, with `freeze` added, on the same GPU. `wildlife_pilot/f{10,22,23}_n{64,128,256,513,1027}_s{0,1}.csv`: freeze 10, 22 and 23, seeds 0 and 1, the pilot that chose the setting. `wildlife_f23/n{64,128,256,513,1027}_s{10..19}.csv`: freeze 23 (only the Detect head trains), seeds 10 to 19, the validation runs. A sha256 over the images and labels matched `wildlife/` before training. Made on 2026-12-21 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 17. Only the logs are kept; no images.
+The subsets, val images, model and arguments of `wildlife/`, with `freeze` added, on the same GPU. `wildlife_pilot/f{10,22,23}_n{64,128,256,513,1027}_s{0,1}.csv`: freeze 10, 22 and 23, seeds 0 and 1, the pilot that chose the setting. `wildlife_f23/n{64,128,256,513,1027}_s{10..19}.csv`: freeze 23 (only the Detect head trains), seeds 10 to 19, the validation runs. The lists matched those of `wildlife/` before training; image contents were not compared, because the check split the file names at their spaces (section 19). Made on 2026-12-21 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 17. Only the logs are kept; no images.
 
 ## African wildlife with frozen layers, pooled-spread validation (`wildlife_pooled/`)
 
-`f22_n{64,128,256,513,1027}_s{10..19}.csv` and `f23_n{64,128,256,513,1027}_s{20..29}.csv`: the setup of `wildlife_f23/` with freeze 22 on seeds 10 to 19 and freeze 23 on seeds 20 to 29, on the same GPU. A sha256 over the images and labels matched `wildlife/` before training. Made on 2026-12-22 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 18. Only the logs are kept; no images.
+`f22_n{64,128,256,513,1027}_s{10..19}.csv` and `f23_n{64,128,256,513,1027}_s{20..29}.csv`: the setup of `wildlife_f23/` with freeze 22 on seeds 10 to 19 and freeze 23 on seeds 20 to 29, on the same GPU. The lists matched those of `wildlife/` before training; image contents were not compared, because the check split the file names at their spaces (section 19). Made on 2026-12-22 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 18. Only the logs are kept; no images.
+
+## African wildlife with frozen layers, image draws (`wildlife_draws/`)
+
+The setup of `wildlife_f23/` (freeze 23, the same GPU) with seeds 100 to 159, five runs per seed: `fixed_n{256,513}_s{seed}.csv` on the 256 and 513 images of `wildlife/`; `own_n{256,513}_s{seed}.csv` on the first 256 and 513 of the 1,027 train images, sorted and shuffled with `random.Random(seed)`; `full_n1027_s{seed}.csv` on all 1,027. Every listed image and label matched the bytes of `african-wildlife.zip` before training. Made on 2026-12-22 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 19. Only the logs are kept; no images.
 
 ## KITTI scaling (`kitti/`)
 
