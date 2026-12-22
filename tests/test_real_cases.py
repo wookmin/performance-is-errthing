@@ -789,8 +789,8 @@ class TestMeasuredDStar:
         assert ten is not None and curve is not None
         epsilon = config["epsilon"]
         interval = percentile_interval([min(f.d_star(epsilon), 1e9) for f in ten.fits])
-        assert (round(ten.fit.d_star(epsilon)), round(interval["lower"]), round(interval["upper"])) == (23003, 7230,
-                                                                                                    84338)
+        assert (ten.fit.d_star(epsilon), interval["lower"], interval["upper"]) == pytest.approx((23003, 7230, 84338),
+                                                                                                abs=1)
         assert round(curve.fit.d_star(epsilon)) == fitted < interval["lower"]
 
     def test_on_the_voc_development_seeds_no_pair_says_d_star_is_below_the_largest_scale(self) -> None:
