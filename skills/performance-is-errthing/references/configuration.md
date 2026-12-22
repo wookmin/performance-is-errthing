@@ -90,7 +90,7 @@ runs:
 - Repeats at one scale must differ in seed or subset. Change both where you can: shuffle the train list once per repeat, train that repeat on its first N images at every scale, and give each list its own data YAML. Repeats that share their images measure the seed only, and a set of images that happens to score high or low then shifts every one of them. `fraction` always takes the same images, and at the full dataset only the seed can change.
 - If a larger scale's mean accuracy drops below a smaller scale's best mean by more than the tolerance, the curve is not fitted: the result is `UNKNOWN` (`non_monotonic_scaling`) with a `data_scale_decline` observation. The tolerance is `decline_tolerance`, or twice the spread between repeats if that is larger and every scale has repeats.
 - To show the current run on the saturation bar, record the analyzed run's split hash under `training_runs` in `inspector.yaml`, pin the same evaluator version, and train it with the same conditions as the scaling runs.
-- Give each run the best-epoch value enough epochs to plateau; runs whose best epoch is their last are flagged, and so are runs that peak within the first convergence window and never reach it again (`early_peak_runs`), whose value may come from the starting weights.
+- Choose the number of epochs by comparing the best values of two schedule lengths, not by the convergence verdict, which rarely reads as met at the end of a schedule; runs whose best epoch is their last, or that still rose in the last convergence window, are flagged, and so are runs that peak within the first convergence window and never reach it again (`early_peak_runs`), whose value may come from the starting weights.
 
 ## Choosing the run
 

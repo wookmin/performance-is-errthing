@@ -56,6 +56,10 @@ The subsets, val images, model and arguments of `wildlife/`, with `freeze` added
 
 The setup of `wildlife_f23/` (freeze 23, the same GPU) with seeds 100 to 159, five runs per seed: `fixed_n{256,513}_s{seed}.csv` on the 256 and 513 images of `wildlife/`; `own_n{256,513}_s{seed}.csv` on the first 256 and 513 of the 1,027 train images, sorted and shuffled with `random.Random(seed)`; `full_n1027_s{seed}.csv` on all 1,027. Every listed image and label matched the bytes of `african-wildlife.zip` before training. Made on 2026-12-22 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 19. Only the logs are kept; no images.
 
+## Schedule lengths on CUDA (`epochs/`)
+
+`{aw,voc}_e{30,60,120,240}_s{200..211}.csv`: `results.csv` of yolo11n pretrained, trained for 30, 60, 120 or 240 epochs with early stopping off (`patience=0`), imgsz 320, batch 16, workers 2, on an NVIDIA RTX 5060 Ti (CUDA), up to three runs at once. `aw`: the 1,027 train and 220 val images of `wildlife/`. `voc`: the 1,002-image split and `val_1000` of `voc/`. The image lists and the weights are those of the earlier runs, by sha256. Made on 2026-12-22 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 20. Only the logs are kept; no images.
+
 ## KITTI scaling (`kitti/`)
 
 `p{20,40,60,80,100}_s{0,1}.csv`: `results.csv` of yolo11n pretrained on nested subsets of the Ultralytics KITTI train split (`kitti.zip`, Ultralytics assets v0.0.0): 20 / 40 / 60 / 80 / 100% of 5,985 images shuffled with seed 0 (1,197 to 5,985), validated on all 1,496 val images, imgsz 640, batch 16, 30 epochs, seeds 0 and 1. Made on 2026-12-17 with Ultralytics 8.4.226 on Linux with an NVIDIA RTX 5060 Ti, for `docs/validation/real-cases.md` section 12. Only the logs are kept; no images.

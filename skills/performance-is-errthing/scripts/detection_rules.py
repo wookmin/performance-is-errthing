@@ -88,7 +88,11 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
     below_best = ("last_value" in conditions
                   and round(conditions["best_value"] - conditions["last_value"], 6) > conditions["delta"])
     if convergence["value"] == "NOT_MET":
-        causes = ["training stopped before the metric plateaued (too few epochs or early stopping)"]
+        causes = [
+            ("accuracy often rises as a schedule ends, whatever its length: the learning rate falls and Ultralytics "
+             "stops mosaic augmentation (close_mosaic)"),
+            "training stopped before the metric plateaued (too few epochs or early stopping)",
+        ]
         near = conditions.get("last_near_best_epoch", conditions["best_epoch"])
         if (below_best and conditions["max_improvement"] <= conditions["delta"]
                 and near <= conditions["last_epoch"] - conditions["window"]):
@@ -101,7 +105,8 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
             f"rose by {pp(conditions.get('window_rise', 0.0))} within the last {conditions['window']} epochs "
             f"(threshold {pp(conditions['delta'])}).",
             causes,
-            "continue training or increase epochs, then check whether the primary metric plateaus",
+            ("NOT_MET does not say that more epochs help: train the same setup with a longer schedule and compare the "
+             "best values"),
             ["training_convergence"],
         ))
     if below_best:
@@ -156,7 +161,7 @@ def _below_best_epoch(conditions: dict[str, Any], state: str) -> dict[str, Any]:
         causes.append(f"the training schedule (learning rate, warmup) lowered accuracy after epoch {near}"
                       + START_EXAMPLE.get(conditions.get("starts_from_weights"), ""))
     if state == "NOT_MET":
-        causes.append("the last epochs are a temporary dip that more training may recover from")
+        causes.append("the last epochs are a temporary dip or the recovery from one")
     if loss_min is not None and loss_min < last_epoch:
         causes.append("the model kept training past its best point and started to overfit")
     if near > conditions["window"]:

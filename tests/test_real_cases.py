@@ -902,6 +902,13 @@ class TestPooledSpread:
         assert gain((513, 1027)) == (1.7546, 1.5128, 1.9964)
 
 
+def _mean_interval(values: list[float]) -> tuple[float, float, float]:
+    """The mean and its 90% t interval."""
+    mean = statistics.fmean(values)
+    half = t_quantile(0.95, len(values) - 1) * statistics.stdev(values) / math.sqrt(len(values))
+    return round(mean, 2), round(mean - half, 2), round(mean + half, 2)
+
+
 class TestImageDraws:
     """freeze=23 on african-wildlife, seeds 100-159, on the 256 and 513 images every earlier seed shared (fixed) and on
     a new draw per seed (own), fixed before training (docs/validation/real-cases.md, section 19)."""
@@ -922,24 +929,18 @@ class TestImageDraws:
         return [(c - b) / math.log2(1027 / 513) - (b - a) / math.log2(513 / 256)
                 for a, b, c in zip(small, middle, full, strict=True)]
 
-    @staticmethod
-    def _mean_interval(values: list[float]) -> tuple[float, float, float]:
-        mean = statistics.fmean(values)
-        half = t_quantile(0.95, len(values) - 1) * statistics.stdev(values) / math.sqrt(len(values))
-        return round(mean, 2), round(mean - half, 2), round(mean + half, 2)
-
     def test_the_gain_grows_on_the_shared_draw_and_not_over_new_draws(self) -> None:
         fixed, own = self._growth("fixed"), self._growth("own")
-        assert self._mean_interval(fixed) == (0.48, 0.27, 0.70)
-        assert self._mean_interval(own) == (-0.26, -0.50, -0.01)
-        assert self._mean_interval([a - b for a, b in zip(fixed, own, strict=True)]) == (0.74, 0.43, 1.05)
+        assert _mean_interval(fixed) == (0.48, 0.27, 0.70)
+        assert _mean_interval(own) == (-0.26, -0.50, -0.01)
+        assert _mean_interval([a - b for a, b in zip(fixed, own, strict=True)]) == (0.74, 0.43, 1.05)
 
     @pytest.mark.parametrize(("images", "difference", "variance_ratio"), [(256, (0.81, 0.64, 0.99), 2.38),
                                                                           (513, (0.04, -0.11, 0.18), 1.16)])
     def test_the_shared_256_images_score_above_new_draws_and_the_513_do_not(
             self, images: int, difference: tuple[float, float, float], variance_ratio: float) -> None:
         fixed, own = self._values("fixed", images), self._values("own", images)
-        assert self._mean_interval([a - b for a, b in zip(fixed, own, strict=True)]) == difference
+        assert _mean_interval([a - b for a, b in zip(fixed, own, strict=True)]) == difference
         assert round(statistics.variance(own) / statistics.variance(fixed), 2) == variance_ratio
 
     def test_sixty_seeds_on_one_draw_still_state_a_wrong_bound(self) -> None:
@@ -1172,6 +1173,46 @@ class TestStallAndSlowImprovement:
         other = [later for verdict, later in met if not early_best_note(verdict["provenance"]["conditions"])]
         assert (len(noted), sum(later > self.DELTA for later in noted)) == (151, 49)
         assert (len(other), sum(later > self.DELTA for later in other)) == (72, 0)
+
+
+class TestLongerSchedules:
+    """yolo11n trained for 30, 60, 120 and 240 epochs on african-wildlife (aw) and 1,002 VOC images, seeds 200-211,
+    with criteria fixed before training (docs/validation/real-cases.md, section 20)."""
+
+    SEEDS = tuple(range(200, 212))
+
+    def _verdicts(self, data: str, epochs: int) -> list[dict]:
+        return [convergence_metric(read_results_csv(CASES / f"epochs/{data}_e{epochs}_s{seed}.csv"), "box_map50_95",
+                                   CONVERGENCE_DEFAULTS, "") for seed in self.SEEDS]
+
+    @pytest.mark.parametrize(("data", "epochs", "gain", "not_met"), [
+        ("aw", 30, (1.11, 0.71, 1.50), 12), ("aw", 60, (0.73, 0.42, 1.03), 12), ("aw", 120, (-0.02, -0.39, 0.35), 8),
+        ("voc", 30, (-2.24, -2.70, -1.77), 12), ("voc", 60, (-0.65, -1.06, -0.25), 12),
+        ("voc", 120, (-0.10, -0.35, 0.16), 12)])
+    def test_not_met_is_as_common_where_twice_the_epochs_gain_nothing(
+            self, data: str, epochs: int, gain: tuple[float, float, float], not_met: int) -> None:
+        def best(length: int, seed: int) -> float:
+            return _best_pp(CASES / f"epochs/{data}_e{length}_s{seed}.csv")
+
+        assert _mean_interval([best(2 * epochs, s) - best(epochs, s) for s in self.SEEDS]) == pytest.approx(gain, abs=0.011)
+        assert [m["value"] for m in self._verdicts(data, epochs)].count("NOT_MET") == not_met
+
+    @pytest.mark.parametrize(("data", "epochs", "new_best", "rise_only"), [
+        ("aw", 30, 12, 0), ("aw", 60, 9, 3), ("aw", 120, 0, 8), ("aw", 240, 0, 10),
+        ("voc", 30, 11, 1), ("voc", 60, 2, 10), ("voc", 120, 0, 12), ("voc", 240, 0, 12)])
+    def test_in_long_schedules_the_rise_within_the_window_alone_gives_not_met(self, data: str, epochs: int,
+                                                                              new_best: int, rise_only: int) -> None:
+        conditions = [m["provenance"]["conditions"] for m in self._verdicts(data, epochs) if m["value"] == "NOT_MET"]
+        improved = [c["max_improvement"] > c["delta"] for c in conditions]
+        assert (improved.count(True), improved.count(False)) == (new_best, rise_only)
+
+    def test_the_report_does_not_advise_more_epochs(self) -> None:
+        for epochs in (30, 240):
+            for convergence in self._verdicts("voc", epochs):
+                observations = {o["id"]: o for o in _training_observations({"training_convergence": convergence})}
+                text = json.dumps(observations)
+                assert "increase epochs" not in text and "more training may recover" not in text
+                assert "does not say that more epochs help" in observations["not_converged"]["verification"]
 
 
 class TestTaskRuns:

@@ -226,7 +226,15 @@ class TestObservations:
         assert "validation_split_changed" not in _observation_ids(_inspect(make_project()))
 
     def test_not_converged(self, make_project) -> None:
-        assert "not_converged" in _observation_ids(_inspect(make_project(map50_95=rising_curve())))
+        report = _inspect(make_project(map50_95=rising_curve()))
+        observation = next(o for o in report["observations"] if o["id"] == "not_converged")
+        assert observation["possible_causes"] == [
+            ("accuracy often rises as a schedule ends, whatever its length: the learning rate falls and Ultralytics "
+             "stops mosaic augmentation (close_mosaic)"),
+            "training stopped before the metric plateaued (too few epochs or early stopping)"]
+        assert observation["verification"] == (
+            "NOT_MET does not say that more epochs help: train the same setup with a longer schedule and compare the best "
+            "values")
 
     def test_run_ending_below_its_best_epoch_is_warned(self, make_project) -> None:
         report = _inspect(make_project(map50_95=[0.40, 0.30, 0.25] + [0.30] * 27))

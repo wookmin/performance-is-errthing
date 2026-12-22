@@ -354,7 +354,7 @@ def _progress_rows(progress: dict[str, Any]) -> list[str]:
         f"convergence: {training['convergence']}"),
     ]
     if training["best_is_last_epoch"]:
-        rows.append("- The best epoch is the last logged epoch; accuracy may still rise with more epochs.")
+        rows.append("- The best epoch is the last logged epoch; this alone does not say that more epochs would help.")
     return rows
 
 

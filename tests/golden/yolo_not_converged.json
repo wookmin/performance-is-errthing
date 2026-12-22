@@ -369,10 +369,11 @@
       "fact": "box_map50_95 improved on its previous best by 20.0pp and rose by 10.0pp within the last 10 epochs (threshold 0.2pp).",
       "id": "not_converged",
       "possible_causes": [
+        "accuracy often rises as a schedule ends, whatever its length: the learning rate falls and Ultralytics stops mosaic augmentation (close_mosaic)",
         "training stopped before the metric plateaued (too few epochs or early stopping)"
       ],
       "severity": "WARNING",
-      "verification": "continue training or increase epochs, then check whether the primary metric plateaus"
+      "verification": "NOT_MET does not say that more epochs help: train the same setup with a longer schedule and compare the best values"
     },
     {
       "evidence": [

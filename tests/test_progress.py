@@ -156,7 +156,7 @@ class TestBar:
 
     def test_markdown_notes_best_at_last_epoch(self, make_project) -> None:
         markdown = render_markdown(_inspect(make_project(map50_95=rising_curve())))
-        assert "best epoch is the last logged epoch" in markdown
+        assert "best epoch is the last logged epoch; this alone does not say that more epochs would help" in markdown
 
     def test_markdown_explains_missing_bar(self, make_project) -> None:
         markdown = render_markdown(_inspect(make_project(include_results=False)))
