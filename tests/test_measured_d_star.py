@@ -27,7 +27,7 @@ class TestTQuantile:
 
 class TestMeasuredDStar:
     def test_a_doubling_that_still_gains_more_than_epsilon_puts_d_star_above_its_start(self) -> None:
-        value, reason, gain = measured_d_star(_runs({256: [0.65, 0.66], 513: [0.70, 0.71], 1027: [0.75, 0.76]}), 0.01)
+        value, reason, gain = measured_d_star(_runs({513: [0.70, 0.71], 1027: [0.75, 0.76]}), 0.01)
         assert value == {"greater_than": 513}
         assert gain is not None
         assert (gain["from_images"], gain["to_images"], gain["runs"]) == (513, 1027, {"from": 2, "to": 2})
@@ -41,7 +41,7 @@ class TestMeasuredDStar:
     def test_a_doubling_that_gains_less_than_epsilon_puts_d_star_below_its_end(self) -> None:
         value, reason, _ = measured_d_star(_runs({500: [0.700, 0.701], 1000: [0.702, 0.703]}), 0.01)
         assert value == {"less_than": 1000}
-        assert reason is not None and "below 1000 images" in reason
+        assert reason is not None and "below 1000 images, if the gain per doubling does not grow again" in reason
 
     def test_an_interval_that_contains_epsilon_leaves_d_star_undetermined(self) -> None:
         value, reason, gain = measured_d_star(_runs({500: [0.70, 0.72], 1000: [0.71, 0.73]}), 0.01)
@@ -72,6 +72,23 @@ class TestMeasuredDStar:
         assert gain is not None
         assert gain["value_pp"] == pytest.approx(9.5, abs=1e-4)
         assert gain["interval"]["lower"] == pytest.approx(9.5 - half, abs=1e-4)
+
+    def test_the_spread_is_pooled_over_every_repeated_scale(self) -> None:
+        _, _, gain = measured_d_star(_runs({250: [0.60, 0.62, 0.64], 500: [0.70, 0.71], 1000: [0.80, 0.81]}), 0.01)
+        pooled = (2 * 0.0004 + 1 * 0.00005 + 1 * 0.00005) / 4
+        half = 100 * 2.131847 * math.sqrt(pooled * (1 / 2 + 1 / 2))
+        assert gain is not None and gain["runs"] == {"from": 2, "to": 2}
+        assert gain["interval"] == pytest.approx({"level": 0.9, "lower": 10 - half, "upper": 10 + half}, abs=1e-4)
+
+    def test_a_scale_with_one_run_adds_nothing_to_the_spread(self) -> None:
+        repeated = {500: [0.70, 0.71], 1000: [0.80, 0.81]}
+        assert measured_d_star(_runs({250: [0.60], **repeated}), 0.01) == measured_d_star(_runs(repeated), 0.01)
+
+    def test_a_spread_small_by_chance_at_the_two_scales_does_not_settle_d_star(self) -> None:
+        top = {256: [0.7201, 0.7206], 513: [0.7243, 0.7249]}
+        assert measured_d_star(_runs(top), 0.01)[0] == {"less_than": 513}
+        value, reason, _ = measured_d_star(_runs({64: [0.66, 0.68], 128: [0.69, 0.70], **top}), 0.01)
+        assert value is None and "contains epsilon" in reason
 
     def test_identical_repeats_give_a_point_interval(self) -> None:
         value, _, gain = measured_d_star(_runs({500: [0.70, 0.70], 1000: [0.75, 0.75]}), 0.01)

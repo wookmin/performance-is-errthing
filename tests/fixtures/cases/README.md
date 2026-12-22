@@ -48,6 +48,10 @@ The `results.csv` of the ten runs measured for PRD §12.2: PASCAL VOC2007 trainv
 
 The subsets, val images, model and arguments of `wildlife/`, with `freeze` added, on the same GPU. `wildlife_pilot/f{10,22,23}_n{64,128,256,513,1027}_s{0,1}.csv`: freeze 10, 22 and 23, seeds 0 and 1, the pilot that chose the setting. `wildlife_f23/n{64,128,256,513,1027}_s{10..19}.csv`: freeze 23 (only the Detect head trains), seeds 10 to 19, the validation runs. A sha256 over the images and labels matched `wildlife/` before training. Made on 2026-12-21 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 17. Only the logs are kept; no images.
 
+## African wildlife with frozen layers, pooled-spread validation (`wildlife_pooled/`)
+
+`f22_n{64,128,256,513,1027}_s{10..19}.csv` and `f23_n{64,128,256,513,1027}_s{20..29}.csv`: the setup of `wildlife_f23/` with freeze 22 on seeds 10 to 19 and freeze 23 on seeds 20 to 29, on the same GPU. A sha256 over the images and labels matched `wildlife/` before training. Made on 2026-12-22 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 18. Only the logs are kept; no images.
+
 ## KITTI scaling (`kitti/`)
 
 `p{20,40,60,80,100}_s{0,1}.csv`: `results.csv` of yolo11n pretrained on nested subsets of the Ultralytics KITTI train split (`kitti.zip`, Ultralytics assets v0.0.0): 20 / 40 / 60 / 80 / 100% of 5,985 images shuffled with seed 0 (1,197 to 5,985), validated on all 1,496 val images, imgsz 640, batch 16, 30 epochs, seeds 0 and 1. Made on 2026-12-17 with Ultralytics 8.4.226 on Linux with an NVIDIA RTX 5060 Ti, for `docs/validation/real-cases.md` section 12. Only the logs are kept; no images.

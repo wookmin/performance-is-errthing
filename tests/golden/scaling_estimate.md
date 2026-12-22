@@ -77,7 +77,7 @@ Convergence: UNKNOWN (only 3 epochs logged; 11 required)
 
 ## Data Saturation
 
-D* (`box_map50_95`, epsilon 5.0pp per doubling): **> 80 images** — doubling from 80 to 200 images gained 6.22pp per doubling (90% interval 5.90–6.53pp), more than epsilon 5.00pp: D* is above 80 images; the runs do not say how far
+D* (`box_map50_95`, epsilon 5.0pp per doubling): **> 80 images** — doubling from 80 to 200 images gained 6.22pp per doubling (90% interval 6.00–6.43pp), more than epsilon 5.00pp: D* is above 80 images; the runs do not say how far
 - Fit: A(D) = 0.6000 − 2·D^−0.500, residual RMSE 0.1pp, 10 runs at 5 data scales, largest 200 images
 - Asymptote A∞ 60.0% (58.3–62.3%). D* is where doubling the data stops paying off, not where a target accuracy is reached; it is read from the runs, not from this curve.
 - target 55.0%: the best observed run is below it; the Saturation Bar section shows how it relates to the A∞ interval

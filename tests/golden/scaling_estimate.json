@@ -36,8 +36,8 @@
       "from_images": 80,
       "interval": {
         "level": 0.9,
-        "lower": 5.9047,
-        "upper": 6.5295
+        "lower": 6.0016,
+        "upper": 6.4327
       },
       "runs": {
         "from": 2,
@@ -370,7 +370,7 @@
       "raw_value": {
         "greater_than": 80
       },
-      "reason": "doubling from 80 to 200 images gained 6.22pp per doubling (90% interval 5.90–6.53pp), more than epsilon 5.00pp: D* is above 80 images; the runs do not say how far",
+      "reason": "doubling from 80 to 200 images gained 6.22pp per doubling (90% interval 6.00–6.43pp), more than epsilon 5.00pp: D* is above 80 images; the runs do not say how far",
       "status": "ESTIMATED",
       "uncertainty": null,
       "unit": "images",

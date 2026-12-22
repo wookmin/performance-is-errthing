@@ -343,10 +343,13 @@ def _by_scale(runs: list[ScalingRun]) -> dict[int, list[float]]:
     return by_scale
 
 
-def _gain(start: int, end: int, low: list[float], high: list[float]) -> dict[str, Any]:
-    """The gain per doubling from start to end, with a t interval from the pooled spread of the runs at both, in pp."""
-    dof = len(low) + len(high) - 2
-    pooled = ((len(low) - 1) * statistics.variance(low) + (len(high) - 1) * statistics.variance(high)) / dof
+def _gain(start: int, end: int, by_scale: dict[int, list[float]], spread_scales: list[int]) -> dict[str, Any]:
+    """The gain per doubling from start to end, with a t interval from the spread of the runs pooled over
+    spread_scales, in pp."""
+    low, high = by_scale[start], by_scale[end]
+    repeats = [by_scale[images] for images in sorted(spread_scales)]
+    dof = sum(len(values) - 1 for values in repeats)
+    pooled = sum((len(values) - 1) * statistics.variance(values) for values in repeats) / dof
     error = math.sqrt(pooled * (1 / len(low) + 1 / len(high)))
     doublings = math.log2(end / start)
     gain = (statistics.fmean(high) - statistics.fmean(low)) / doublings
@@ -357,9 +360,14 @@ def _gain(start: int, end: int, low: list[float], high: list[float]) -> dict[str
                          "upper": round(100 * (gain + half), PP_DIGITS)}}
 
 
+def _repeated_scales(by_scale: dict[int, list[float]]) -> list[int]:
+    return sorted(images for images, values in by_scale.items() if len(values) >= 2)
+
+
 def _doubling_gain(by_scale: dict[int, list[float]]) -> tuple[dict[str, Any] | None, str | None]:
     """The measured gain per doubling from Dh, the largest scale at most half the largest scale Dmax, to Dmax; or why
-    it cannot be measured."""
+    it cannot be measured. The spread comes from every repeated scale, since two runs at each of the two can agree by
+    chance."""
     largest = max(by_scale)
     starts = [images for images in by_scale if images <= largest / 2]
     if not starts:
@@ -369,7 +377,7 @@ def _doubling_gain(by_scale: dict[int, list[float]]) -> tuple[dict[str, Any] | N
     if len(low) < 2 or len(high) < 2:
         return None, (f"the gain over the largest doubling needs at least 2 runs at {start} and at {largest} images "
                       f"(found {len(low)} and {len(high)})")
-    return _gain(start, largest, low, high), None
+    return _gain(start, largest, by_scale, _repeated_scales(by_scale)), None
 
 
 def _measured(gain: dict[str, Any]) -> str:
@@ -381,12 +389,11 @@ def _measured(gain: dict[str, Any]) -> str:
 def _contradiction(by_scale: dict[int, list[float]], epsilon_pp: float) -> str | None:
     """Two scale pairs whose gains, read with the assumption that the gain per doubling shrinks as data grows, put D*
     both above and below one size. A pair from a to b gaining more than epsilon per doubling puts D* above
-    min(a, b/2); gaining less puts it below max(a, b/2)."""
-    repeated = sorted(images for images, values in by_scale.items() if len(values) >= 2)
+    min(a, b/2); gaining less puts it below max(a, b/2). Each pair is read with the spread of its own two scales."""
     above: tuple[float, dict[str, Any]] | None = None
     below: tuple[float, dict[str, Any]] | None = None
-    for start, end in itertools.combinations(repeated, 2):
-        gain = _gain(start, end, by_scale[start], by_scale[end])
+    for start, end in itertools.combinations(_repeated_scales(by_scale), 2):
+        gain = _gain(start, end, by_scale, [start, end])
         if gain["interval"]["lower"] > epsilon_pp and (above is None or min(start, end / 2) > above[0]):
             above = (min(start, end / 2), gain)
         if gain["interval"]["upper"] < epsilon_pp and (below is None or max(start, end / 2) < below[0]):
@@ -416,7 +423,8 @@ def measured_d_star(runs: list[ScalingRun], epsilon: float) -> tuple[Any, str, d
     if interval["lower"] > epsilon_pp:
         return {"greater_than": start}, (f"{measured}, more than epsilon {epsilon_pp:.2f}pp: D* is above {start} "
                                          "images; the runs do not say how far"), gain
-    return {"less_than": end}, f"{measured}, less than epsilon {epsilon_pp:.2f}pp: D* is below {end} images", gain
+    return {"less_than": end}, (f"{measured}, less than epsilon {epsilon_pp:.2f}pp: D* is below {end} images, if the gain "
+                                "per doubling does not grow again with more data"), gain
 
 
 def d_star_value(d_star: float, smallest: int, largest: int, max_extrapolation: float) -> tuple[Any, str | None]:
