@@ -138,6 +138,12 @@ def _signed(value: float, digits: int = 1) -> str:
     return f"{sign}{abs(value):.{digits}f}"
 
 
+def _visible(value: float, digits: int) -> str:
+    """The size of a value with this many decimals, or 2 significant digits when those would show it as zero."""
+    text = f"{abs(value):.{digits}f}"
+    return f"{abs(value):.2g}" if value and not float(text) else text
+
+
 def _format_value(value: Any, unit: str) -> str:
     if value is None:
         return "—"
@@ -601,9 +607,11 @@ def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
         suffix = ("pp" if entry["difference_unit"] == "pp" else "" if entry["difference_unit"] == "unitless"
                   else f" {entry['difference_unit']}")
         digits = 1 if entry["difference_unit"] == "pp" else 4
-        note = "best" if entry["setting_id"] in ranking["best"] else f"{_signed(entry['difference'], digits)}{suffix}"
+        difference = entry["difference"]
+        note = ("best" if entry["setting_id"] in ranking["best"]
+                else f"{'−' if difference < 0 else '+'}{_visible(difference, digits)}{suffix}")
         if entry.get("within_seed_spread"):
-            note += f", within the seed spread of the best (±{entry['seed_limit']:.{max(digits, 2)}f}{suffix})"
+            note += f", within the seed spread of the best (±{_visible(entry['seed_limit'], max(digits, 2))}{suffix})"
         rows.append(f"{position}. `{entry['setting_id']}` {_measured(entry['value'], unit)} ({note})")
     if "order_established" not in ranking:
         return rows

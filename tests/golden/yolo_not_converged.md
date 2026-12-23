@@ -69,7 +69,7 @@ Convergence: **NOT_MET** — over the last 10 epochs: improvement on previous be
 
 ### [WARNING] not_converged
 - Observed: box_map50_95 improved on its previous best by 20.0pp and rose by 10.0pp within the last 10 epochs (threshold 0.2pp).
-- Possible causes: accuracy often rises as a schedule ends, whatever its length: the learning rate falls and Ultralytics stops mosaic augmentation (close_mosaic); training stopped before the metric plateaued (too few epochs or early stopping)
+- Possible causes: accuracy often rises as a schedule ends, whatever its length, possibly because the learning rate falls and Ultralytics stops mosaic augmentation (close_mosaic); training stopped before the metric plateaued (too few epochs or early stopping)
 - Verify by: NOT_MET does not say that more epochs help: train the same setup with a longer schedule and compare the best values
 
 ### [INFO] empty_labels

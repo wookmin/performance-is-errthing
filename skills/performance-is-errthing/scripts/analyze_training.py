@@ -235,7 +235,7 @@ def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]]) -> d
         "reason": "; ".join(issues) or None,
     }
     if same and "seed_sd" in baseline:
-        limit, within = seed_spread(result["value"] - baseline["value"], baseline["seed_sd"])
+        limit, within = seed_spread(result["value"], baseline["value"], baseline["seed_sd"])
         compared_result["seed_spread"] = {"sd_pp": round(100 * baseline["seed_sd"], 4),
                                           "limit_pp": round(100 * limit, 4), "within": within}
     return compared_result

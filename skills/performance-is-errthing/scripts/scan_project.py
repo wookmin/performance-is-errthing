@@ -7,6 +7,7 @@ project root, or enters hidden directories (except a project-local virtualenv's 
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -22,6 +23,7 @@ MAX_CANDIDATE_YAML_BYTES = 64_000
 ARGS_ALLOWLIST = (
     "task", "mode", "model", "data", "epochs", "batch", "imgsz", "device", "seed", "optimizer",
     "lr0", "lrf", "momentum", "weight_decay", "warmup_epochs", "patience", "pretrained", "amp",
+    "time", "mosaic", "close_mosaic",
 )
 PATH_ARGS = {"model", "data"}
 LOCKFILES = ("uv.lock", "poetry.lock")
@@ -322,6 +324,22 @@ def scan_project(root: Path, results_csv: Path | None = None, read_data_yaml: bo
         version_files=tuple(dict.fromkeys(p for p in (evaluator_file, torch_file) if p)),
         run_count=len(results),
     )
+
+
+def schedule_end_effects(args: dict[str, Any], last_epoch: int) -> list[str]:
+    """What can change late in an Ultralytics schedule that ran to last_epoch, by args.yaml: the learning rate falls
+    (lrf below 1) and mosaic augmentation stops (the last close_mosaic epochs). A setting args.yaml does not give
+    leaves its effect possible; a run that stopped before its last epoch has none, unless time sets its length."""
+    def number(name: str, default: float) -> float:
+        value = args.get(name)
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+
+    epochs = number("epochs", math.inf)
+    if args.get("time") is None and last_epoch < epochs < math.inf:
+        return []
+    closes = 0 < number("close_mosaic", 10) < epochs
+    return [name for name, possible in (("learning_rate", number("lrf", 0.01) < 1),
+                                        ("mosaic", number("mosaic", 1.0) > 0 and closes)) if possible]
 
 
 def starts_from_weights(args: dict[str, Any]) -> bool | None:

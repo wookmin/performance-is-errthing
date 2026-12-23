@@ -229,12 +229,29 @@ class TestObservations:
         report = _inspect(make_project(map50_95=rising_curve()))
         observation = next(o for o in report["observations"] if o["id"] == "not_converged")
         assert observation["possible_causes"] == [
-            ("accuracy often rises as a schedule ends, whatever its length: the learning rate falls and Ultralytics "
-             "stops mosaic augmentation (close_mosaic)"),
+            ("accuracy often rises as a schedule ends, whatever its length, possibly because the learning rate falls "
+             "and Ultralytics stops mosaic augmentation (close_mosaic)"),
             "training stopped before the metric plateaued (too few epochs or early stopping)"]
         assert observation["verification"] == (
             "NOT_MET does not say that more epochs help: train the same setup with a longer schedule and compare the best "
             "values")
+
+    @pytest.mark.parametrize(("args", "named", "absent"), [
+        ({"mosaic": 0.0, "close_mosaic": 0, "lrf": 1.0}, (), ("learning rate", "mosaic")),
+        ({"mosaic": 1.0, "close_mosaic": 0, "lrf": 0.01}, ("learning rate",), ("mosaic",)),
+        ({"mosaic": 1.0, "close_mosaic": 10, "lrf": 1.0}, ("mosaic",), ("learning rate",)),
+        ({"mosaic": 1.0, "close_mosaic": 10, "lrf": 0.01}, ("learning rate", "mosaic"), ()),
+        ({"mosaic": 1.0, "close_mosaic": 10, "lrf": 0.01, "epochs": 300}, (), ("learning rate", "mosaic")),
+    ], ids=["neither", "no_close_mosaic", "constant_lr", "both", "stopped_early"])
+    def test_a_schedule_effect_the_settings_rule_out_is_not_a_cause(self, make_project, args: dict, named: tuple,
+                                                                     absent: tuple) -> None:
+        root = make_project(map50_95=rising_curve())
+        path = root / "runs/detect/train/args.yaml"
+        path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), "epochs": len(rising_curve()), **args}))
+        observation = next(o for o in _inspect(root)["observations"] if o["id"] == "not_converged")
+        text = " ".join(observation["possible_causes"])
+        assert all(word in text for word in named) and not any(word in text for word in absent)
+        assert "too few epochs or early stopping" in text
 
     def test_run_ending_below_its_best_epoch_is_warned(self, make_project) -> None:
         report = _inspect(make_project(map50_95=[0.40, 0.30, 0.25] + [0.30] * 27))

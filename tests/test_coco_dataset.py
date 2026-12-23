@@ -235,6 +235,26 @@ class TestChecks:
             hashes.append(profile["val_split_hash"])
         assert hashes[0] != hashes[1]
 
+    def test_a_shared_name_is_told_apart_in_a_split_that_has_only_one_of_its_ids(self, tmp_path: Path) -> None:
+        splits = _default()
+        splits["train"]["categories"] = [{"id": 1, "name": "dog"}, {"id": 2, "name": "dog"}]
+        splits["val"]["categories"] = [{"id": 1, "name": "dog"}]
+        splits["val"]["annotations"] = splits["val"]["annotations"][:1]
+        profile = _report(_project(tmp_path, splits))["data_profile"]
+        checks = _checks({"data_profile": profile})
+        assert set(profile["class_counts"]) == {"dog (id 1)", "dog (id 2)"}
+        assert (checks["class_absent"]["count"], checks["class_absent"]["examples"]) == (1, ["dog (id 2): val"])
+        assert checks["category_mismatch"]["examples"] == ["val"]
+
+    def test_one_name_under_two_ids_in_different_splits_is_one_class(self, tmp_path: Path) -> None:
+        splits = deepcopy(_default())
+        splits["val"] = deepcopy(splits["val"])
+        for item in (*splits["val"]["categories"], *splits["val"]["annotations"]):
+            key = "id" if "name" in item else "category_id"
+            item[key] += 10
+        checks = _checks(_report(_project(tmp_path, splits)))
+        assert "category_mismatch" in checks and "class_absent" not in checks
+
     def test_a_name_that_looks_like_a_told_apart_name_stays_its_own_class(self, tmp_path: Path) -> None:
         profiles = []
         for category in (1, 3):

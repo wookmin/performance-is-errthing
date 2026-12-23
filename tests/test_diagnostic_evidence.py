@@ -804,6 +804,38 @@ class TestSumsOfUnknownPrecision:
         assert squared != 20 * self.VALUE ** 2
         assert self._above(self._item(squared)) is None
 
+    @pytest.mark.parametrize(("count", "value"), [(5000, 10_000), (20_000, 1000), (10_000, 1500)])
+    def test_equal_errors_added_up_in_float32_over_many_samples_show_no_gap(self, count: int, value: int) -> None:
+        total = squared = 0.0
+        for _ in range(count):
+            total, squared = self._float32(total + value), self._float32(squared + self._float32(value * value))
+        assert squared / (count * value ** 2) - 1 > 1e-5
+        item = {"count": count, "quantiles": dict.fromkeys(["p50", "p90", "p99", "max"], value), "sum_abs_error": total,
+                "sum_squared_error": squared}
+        found = relation({"evidence": {"abs_error": item}}, value, value, 0.01)
+        assert found is not None and found.above is None and found.gap[0] == pytest.approx(0, abs=1e-9)
+        declared = relation({"evidence": {"abs_error": {**item, "sum_precision": "float64"}}}, value, value, 0.01)
+        assert declared is not None and declared.above is True
+
+    def test_the_cause_shows_what_float32_sums_leave_open(self) -> None:
+        total = squared = 0.0
+        for error in [1.0] * 19 + [5000.0]:
+            total, squared = self._float32(total + error), self._float32(squared + self._float32(error * error))
+        item = {"count": 20, "quantiles": {"p50": 1, "p90": 1, "p99": 4050.19, "max": 5000}, "sum_abs_error": total,
+                "sum_squared_error": squared, "largest": [{"sample": "a", "abs_error": 5000}]}
+        _, cause, status, _ = _error_cause({"abs_error": item}, 1118.03, 250.95)
+        assert status == "supported" and cause is not None and "without them RMSE − MAE is 0–" in cause
+        exact = {**item, "sum_squared_error": 25_000_019, "sum_precision": "float64"}
+        declared = _error_cause({"abs_error": exact}, 1118.03, 250.95)[1]
+        assert declared is not None and "without them RMSE − MAE is 0–0.000" in declared
+
+    def test_a_held_verdict_asks_for_the_precision_of_the_sums(self, tmp_path: Path) -> None:
+        item = {"count": 5000, "quantiles": dict.fromkeys(["p50", "p90", "p99", "max"], 10_000),
+                "sum_abs_error": 50_000_000.0, "sum_squared_error": 500_028_440_576.0}
+        result = _one(_report(tmp_path, [_regression({"abs_error": item}, rmse=10_000, mae=10_000)],
+                              [{"metric_id": "mae", "relation_gap": 0.01}]), "metric_relation")
+        assert result["status"] == "not_applied" and "sum_precision: float64" in result["needs"]
+
     def test_exact_sums_and_every_error_still_decide(self) -> None:
         assert self._above(self._item(20 * self.VALUE ** 2, listed=20)) is False
 

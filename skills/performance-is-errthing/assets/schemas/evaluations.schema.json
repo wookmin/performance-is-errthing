@@ -292,12 +292,13 @@
           "type": "object",
           "description": "Absolute errors of the evaluation, in the target's unit.",
           "required": ["count", "quantiles"],
-          "dependentRequired": {"sum_abs_error": ["sum_squared_error"], "sum_squared_error": ["sum_abs_error"]},
+          "dependentRequired": {"sum_abs_error": ["sum_squared_error"], "sum_squared_error": ["sum_abs_error"], "sum_precision": ["sum_abs_error"]},
           "additionalProperties": false,
           "properties": {
             "count": {"type": "integer", "minimum": 1},
             "sum_abs_error": {"type": "number", "minimum": 0, "description": "The sum of the absolute errors, accurate to floating-point error; with sum_squared_error, the cause is judged on these as well as the rounded RMSE and MAE."},
             "sum_squared_error": {"type": "number", "minimum": 0, "description": "The sum of the squared errors, accurate to floating-point error."},
+            "sum_precision": {"enum": ["float32", "float64"], "description": "The precision both sums were added up in. Without it, or with float32, each sum may be off by the error of adding count values one by one in float32, which grows with count; state float64 only when the squares and the running sums were float64."},
             "quantiles": {
               "type": "object",
               "required": ["p50", "p90", "p99", "max"],

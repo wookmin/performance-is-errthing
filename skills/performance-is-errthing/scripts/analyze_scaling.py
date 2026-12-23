@@ -3,6 +3,7 @@ args.yaml, counts its training images, and checks that the runs are comparable b
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ from analyze_training import (
     is_converged,
     read_results_csv,
 )
-from common import ConfigError, contained_file, load_yaml, schema_errors, sha256_file, sha256_lines, unknown
+from common import ConfigError, contained_file, load_yaml, schema_errors, sha256_lines, unknown
 from scaling_fit import (
     ScalingAnalysis,
     ScalingRun,
@@ -84,7 +85,6 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
     try:
         rows = read_results_csv(csv_path)
         args = load_yaml(args_path)
-        digest = sha256_file(csv_path)
     except (ValueError, OSError) as error:
         raise ScalingUnavailable("unreadable_run", f"{results}: {error}") from error
     if range_error := accuracy_range_error(rows):
@@ -112,7 +112,12 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
                       early_peak=peaked_early(_epoch(rows, _last_near_best(scored, value, convergence["delta"])),
                                               _epoch(rows, scored[-1][1]), convergence["window"]),
                       from_scratch=starts_from_weights(args) is False, logged_epoch=_epoch(rows, len(rows) - 1),
-                      box_type=box_type_of(task_of_args(args), rows), digest=digest)
+                      box_type=box_type_of(task_of_args(args), rows), digest=_rows_digest(rows))
+
+
+def _rows_digest(rows: list[dict[str, float | None]]) -> str:
+    """What results.csv records, without the wall-clock time, which a copy or a re-run can change."""
+    return sha256_lines(json.dumps(sorted((k, v) for k, v in row.items() if k != "time")) for row in rows)
 
 
 def _last_near_best(scored: list[tuple[float, int]], best: float, delta: float) -> int:
@@ -134,13 +139,25 @@ def count_train_images(root: Path, args: dict[str, Any], results: str) -> tuple[
         split = train_split(root, data_yaml)
     except DatasetRefused as refusal:
         raise ScalingUnavailable("unreadable_run", f"{results}: {refusal}") from refusal
-    fraction = args.get("fraction", 1.0)
-    fraction = float(fraction) if isinstance(fraction, (int, float)) and 0 < fraction <= 1 else 1.0
-    images = round(len(split.images) * fraction)
-    if images < 1:
+    if not split.images:
         raise ScalingUnavailable("unreadable_run", f"the train split of {results} has no images")
+    images = _images_used(args.get("fraction"), len(split.images), results)
     listed = sorted(p.relative_to(root.resolve()).as_posix() for p in split.images)
-    return images, sha256_lines([*listed, f"fraction={fraction}"])
+    return images, sha256_lines(listed[:images])
+
+
+def _images_used(fraction: Any, available: int, results: str) -> int:
+    """How many images of the sorted train split Ultralytics trains on: fraction is a ratio, a count above 1, or a
+    [train, val, test] list of these, and 1 means all."""
+    train = fraction[0] if isinstance(fraction, list) and fraction else fraction
+    if train is None:
+        return available
+    if isinstance(train, int) and not isinstance(train, bool) and train > 1:
+        return min(train, available)
+    if isinstance(train, bool) or not isinstance(train, (int, float)) or not 0 < train <= 1:
+        raise ScalingUnavailable("unreadable_run", f"the fraction in args.yaml for {results} is not a ratio above 0 and "
+                                 "up to 1, a count above 1, or a list that starts with one")
+    return max(1, round(available * train))
 
 
 def _unrecognized(fields: set[Any]) -> str:
@@ -182,8 +199,8 @@ def _check_comparable(runs: list[ScalingRun]) -> None:
                 "incomparable_runs", f"{seen[key]} and {run.results} use the same training subset and seed")
         if copy in copies:
             raise ScalingUnavailable(
-                "incomparable_runs", f"{copies[copy]} and {run.results} have identical results.csv files at one data "
-                "scale, so they are one run, not two repeats")
+                "incomparable_runs", f"{copies[copy]} and {run.results} have identical results.csv values (time aside) "
+                "at one data scale, so they are one run, not two repeats")
         seen[key], copies[copy] = run.results, run.results
 
 

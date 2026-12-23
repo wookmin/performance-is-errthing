@@ -192,6 +192,20 @@ class TestStillImproving:
         assert result["status"] == "observed" and "epoch 11" in result["fact"]
         assert _observation(report, "still_improving")["severity"] == "INFO"
 
+    @pytest.mark.parametrize(("low", "high", "delta"), [(0.500, 0.502, 0.002), (0.400, 0.410, 0.01)])
+    def test_an_improvement_of_exactly_delta_is_not_above_it(self, tmp_path: Path, low: float, high: float,
+                                                             delta: float) -> None:
+        convergence = [{"metric_id": "top1_accuracy", "convergence": {"window": 10, "unit": "epoch", "delta": delta}}]
+        report = _report(tmp_path, _series([low] * 10 + [high] * 10, every=1), convergence)
+        assert _one(report, "still_improving")["status"] == "not_observed"
+
+    def test_the_advice_depends_on_whether_the_schedule_had_finished(self, tmp_path: Path) -> None:
+        report = _report(tmp_path, _series([0.5 + 0.01 * i for i in range(20)], every=1),
+                         [{"metric_id": "top1_accuracy", "convergence": {"window": 10, "unit": "epoch", "delta": 0.002}}])
+        advice = _observation(report, "still_improving")["verification"]
+        assert "if training stopped before its schedule ended" in advice
+        assert "a longer schedule and compare the best values" in advice
+
     def test_rise_below_the_earlier_best_is_still_improving(self, tmp_path: Path) -> None:
         values = [0.90, 0.80, 0.80, 0.80, 0.80, 0.80, 0.81, 0.82, 0.83, 0.84]
         report = _report(tmp_path, _series(values, every=2), CONVERGENCE)

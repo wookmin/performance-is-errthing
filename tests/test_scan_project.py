@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 from common import ConfigError, relpath
-from scan_project import resolve_package_version, scan_project
+from scan_project import resolve_package_version, scan_project, schedule_end_effects
 
 
 def test_finds_data_yaml_and_latest_run(make_project) -> None:
@@ -116,6 +116,21 @@ class TestPackageVersion:
     def test_missing_everywhere_is_unknown(self, make_project) -> None:
         root = make_project(lockfile=None)
         assert resolve_package_version(root, "ultralytics")["version_source"] == "UNKNOWN"
+
+
+class TestScheduleEndEffects:
+    @pytest.mark.parametrize(("args", "expected"), [
+        ({}, ["learning_rate", "mosaic"]),
+        ({"epochs": 100}, ["learning_rate", "mosaic"]),
+        ({"epochs": 101}, []),
+        ({"epochs": 300, "time": 1.5}, ["learning_rate", "mosaic"]),
+        ({"epochs": 100, "close_mosaic": 100}, ["learning_rate"]),
+        ({"epochs": 100, "mosaic": 0.0}, ["learning_rate"]),
+        ({"epochs": 100, "lrf": 1.0}, ["mosaic"]),
+        ({"epochs": "many", "lrf": True}, ["learning_rate", "mosaic"]),
+    ])
+    def test_only_what_args_allow_after_100_epochs(self, args: dict, expected: list[str]) -> None:
+        assert schedule_end_effects(args, 100) == expected
 
 
 class TestRelpath:

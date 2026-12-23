@@ -76,6 +76,12 @@ def _leakage_observations(findings: list[dict[str, Any]], split_changed: bool) -
     return observations
 
 
+SCHEDULE_EFFECTS = {
+    "learning_rate": "the learning rate falls",
+    "mosaic": "Ultralytics stops mosaic augmentation (close_mosaic)",
+}
+
+
 def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     convergence = metrics.get("training_convergence")
     if not convergence:
@@ -88,11 +94,11 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
     below_best = ("last_value" in conditions
                   and round(conditions["best_value"] - conditions["last_value"], 6) > conditions["delta"])
     if convergence["value"] == "NOT_MET":
-        causes = [
-            ("accuracy often rises as a schedule ends, whatever its length: the learning rate falls and Ultralytics "
-             "stops mosaic augmentation (close_mosaic)"),
-            "training stopped before the metric plateaued (too few epochs or early stopping)",
-        ]
+        causes = ["training stopped before the metric plateaued (too few epochs or early stopping)"]
+        effects = [SCHEDULE_EFFECTS[name] for name in conditions.get("schedule_end_effects", SCHEDULE_EFFECTS)]
+        if effects:
+            causes.insert(0, "accuracy often rises as a schedule ends, whatever its length, possibly because "
+                          + " and ".join(effects))
         near = conditions.get("last_near_best_epoch", conditions["best_epoch"])
         if (below_best and conditions["max_improvement"] <= conditions["delta"]
                 and near <= conditions["last_epoch"] - conditions["window"]):

@@ -246,6 +246,14 @@ class TestSeedSpreadInRanking:
         ranking = _environment(_write(tmp_path, records, settings))["rankings"]["measured_accuracy"]
         assert ranking["best"] == ["a", "b"]
 
+    @pytest.mark.parametrize("factor", [1, 1e3, 1e12])
+    def test_the_unit_does_not_change_the_order(self, tmp_path: Path, factor: float) -> None:
+        ranking = self._ranking(tmp_path, {"a": 1e-11 * factor, "b": 4e-11 * factor}, {"a": 0, "b": 0}, "rmse")
+        assert ranking["best"] == ["a"] and ranking["order_established"] is True
+        second = ranking["ranked"][1]
+        assert second["difference"] == pytest.approx(3e-11 * factor, rel=1e-9) and second["within_seed_spread"] is False
+        assert "`b` " in (text := render_markdown(_report(tmp_path))) and "(+0.0000)" not in text
+
     def test_a_difference_beyond_the_seed_spread_establishes_the_order(self, tmp_path: Path) -> None:
         ranking = self._ranking(tmp_path, {"a": 0.46, "b": 0.40}, {"a": 0.0073, "b": 0.0073})
         assert ranking["order_established"] is True and ranking["ranked"][1]["within_seed_spread"] is False
@@ -390,6 +398,40 @@ class TestSaturationRanking:
             path.write_text("\n".join(row + (",val/angle_loss" if i == 0 else ",0.2") for i, row in enumerate(rows)) + "\n")
         ranking = _environment(root)["rankings"]["saturation_point"]
         assert "ranked" not in ranking and "box type" in ranking["reason"]
+
+    @pytest.mark.parametrize("conflicting_first", [False, True])
+    def test_one_run_of_unknown_box_type_stops_the_ranking_in_any_order(self, tmp_path: Path,
+                                                                         conflicting_first: bool) -> None:
+        root = self._project(tmp_path)
+        path = root / "experiments" / "b.yaml"
+        config = yaml.safe_load(path.read_text())
+        log = root / config["runs"][-1]["results"]
+        rows = log.read_text().splitlines()
+        log.write_text("\n".join(row + (",val/angle_loss" if i == 0 else ",0.2") for i, row in enumerate(rows)) + "\n")
+        if conflicting_first:
+            path.write_text(yaml.safe_dump({**config, "runs": config["runs"][::-1]}))
+        ranking = _environment(root)["rankings"]["saturation_point"]
+        assert "ranked" not in ranking and "box type" in ranking["reason"]
+
+    def test_estimates_whose_runs_all_have_an_unknown_box_type_are_not_ranked(self, tmp_path: Path) -> None:
+        root = self._project(tmp_path)
+        for log in root.glob("runs/*/results.csv"):
+            rows = log.read_text().splitlines()
+            log.write_text("\n".join(row + (",val/angle_loss" if i == 0 else ",0.2") for i, row in enumerate(rows)) + "\n")
+        ranking = _environment(root)["rankings"]["saturation_point"]
+        assert "ranked" not in ranking and "box type" in ranking["reason"]
+
+    def test_runs_of_another_box_type_than_the_accuracy_record_are_not_ranked(self, tmp_path: Path) -> None:
+        root = self._project(tmp_path)
+        path = root / "evaluations.json"
+        content = json.loads(path.read_text())
+        for record in content["evaluations"]:
+            if record["evaluation_id"] in ("a", "b"):
+                record.setdefault("conditions", {})["box_type"] = "oriented"
+        path.write_text(json.dumps(content))
+        rankings = _environment(root)["rankings"]
+        assert "ranked" in rankings["measured_accuracy"]
+        assert "ranked" not in rankings["saturation_point"] and "box type" in rankings["saturation_point"]["reason"]
 
     def test_estimate_outside_the_supported_range_is_not_ranked(self, tmp_path: Path) -> None:
         root = self._project(tmp_path)

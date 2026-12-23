@@ -34,6 +34,13 @@ def exact_decimal(value: float) -> Fraction:
 def exceeds(first: float, second: float, threshold: float) -> bool:
     """Whether first − second is above threshold, computed on the decimals as written, so 0.1 − 0.01 equals 0.09."""
     return exact_decimal(first) - exact_decimal(second) > exact_decimal(threshold)
+
+
+def exact_difference(first: float, second: float) -> float:
+    """first − second computed on the decimals as written, so 0.46 − 0.45 is 0.01 in any unit."""
+    return float(exact_decimal(first) - exact_decimal(second))
+
+
 JSONSCHEMA_HINT = "performance-is-errthing requires jsonschema>=4.18: pip install -r scripts/requirements.txt"
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
@@ -305,25 +312,20 @@ def _describe_error(error: Any) -> str:
 
 
 SEED_SPREAD_FACTOR = 2 * 2 ** 0.5
-COMPARE_DIGITS = 10
 
 
-def comparable(value: float) -> float:
-    """A value rounded past floating-point noise, so 0.46 − 0.45 and 0.41 − 0.40 compare alike and 40.3% read as a
-    fraction equals 0.403."""
-    return round(value, COMPARE_DIGITS)
+def within(first: float, second: float, limit: float) -> bool:
+    """Whether two values differ by at most limit, computed on the decimals as written, so a change of unit does not
+    change the answer."""
+    return abs(exact_decimal(first) - exact_decimal(second)) <= exact_decimal(limit)
 
 
-def within(difference: float, limit: float) -> bool:
-    return comparable(abs(difference)) <= comparable(limit)
-
-
-def seed_spread(difference: float, sd: float) -> tuple[float, bool]:
+def seed_spread(first: float, second: float, sd: float) -> tuple[float, bool]:
     """The difference two single runs of one setup can show from the seed alone, when one run varies between seeds
     with standard deviation sd (their difference varies with √2·sd; twice that holds about 95% of normal noise), and
-    whether a difference lies within it."""
+    whether two values lie within it of each other."""
     limit = SEED_SPREAD_FACTOR * sd
-    return limit, within(difference, limit)
+    return limit, within(first, second, limit)
 
 
 def pair_seed_limit(sd_a: float, sd_b: float) -> float:

@@ -240,6 +240,14 @@ class TestSeedSpread:
         comparison = self._comparison(tmp_path, raw_value=89.7, raw_scale="percent", seed_sd=0.7)
         assert comparison["seed_spread"] == {"sd": 0.7, "limit": 1.9799, "within": True}
 
+    @pytest.mark.parametrize("factor", [1, 1e-6, 1e-11])
+    def test_the_unit_of_a_regression_metric_does_not_change_the_comparison(self, tmp_path: Path, factor: float) -> None:
+        record = _record(task="regression", conditions={}, metrics=[{"metric_id": "rmse", "raw_value": 4 * factor}])
+        comparison = self._comparison(tmp_path, record, metric_id="rmse", raw_value=1 * factor, conditions={}, seed_sd=factor)
+        assert comparison["gap"] == pytest.approx(3 * factor, rel=1e-9) and comparison["change"] == "worsened"
+        assert comparison["seed_spread"]["within"] is False
+        assert comparison["seed_spread"]["limit"] == pytest.approx(2 * 2 ** 0.5 * factor, rel=1e-9)
+
     def test_without_seed_sd_or_a_gap_there_is_no_seed_spread(self, tmp_path: Path) -> None:
         assert "seed_spread" not in self._comparison(tmp_path / "a")
         partial = self._comparison(tmp_path / "b", seed_sd=0.007, conditions={})

@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, load_json, schema_errors, seed_spread
+from common import ConfigError, contained_file, exact_difference, load_json, schema_errors, seed_spread
 from metric_definitions import HIGHER, NON_NEGATIVE_METRICS, STANDARD_DEFINITIONS
 
 EVALUATIONS_FILE = "evaluations.json"
@@ -169,7 +169,7 @@ def _split_issues(current: str | None, baseline: str | None) -> tuple[list[str],
 
 
 def _change(gap: float, direction: str) -> str:
-    if abs(gap) < 1e-12:
+    if gap == 0:
         return "unchanged"
     return "improved" if (gap > 0) == (direction == HIGHER) else "worsened"
 
@@ -191,14 +191,14 @@ def compare(
         return {**result, "comparability": "NOT_COMPARABLE"}
     if unknown:
         return {**result, "comparability": "PARTIAL"}
-    difference = value - baseline["value"]
+    difference = exact_difference(value, baseline["value"])
     ratio = definition["unit"] == "ratio"
-    gap = round(100 * difference, 4) if ratio else round(difference, 6)
+    gap = round(100 * difference, 4) if ratio else difference
     result = {**result, "comparability": "SAME_CONDITIONS", "gap": gap, "gap_unit": GAP_UNITS[definition["unit"]],
               "change": _change(difference, definition["direction"])}
     if baseline.get("seed_sd") is not None:
-        limit, within = seed_spread(difference, baseline["seed_sd"])
-        shown = (lambda v: round(100 * v, 4)) if ratio else (lambda v: round(v, 6))
+        limit, within = seed_spread(value, baseline["value"], baseline["seed_sd"])
+        shown = (lambda v: round(100 * v, 4)) if ratio else float
         result["seed_spread"] = {"sd": shown(baseline["seed_sd"]), "limit": shown(limit), "within": within}
     return result
 

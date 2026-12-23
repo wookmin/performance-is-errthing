@@ -6,14 +6,13 @@ convergence defaults.
 
 from __future__ import annotations
 
-import statistics
 from collections.abc import Iterable
 from typing import Any
 
-from common import ConfigError, exceeds, observation
+from common import ConfigError, exact_decimal, exceeds, observation
 from diagnostic_evidence import EVIDENCE_NEEDS, check_evidence, explain, guidance
 from metric_definitions import HIGHER
-from regression_evidence import relation
+from regression_evidence import relation, sums_need
 
 EVALUATIONS_FILE = "evaluations.json"
 RELATIONS = {
@@ -158,8 +157,9 @@ def _still_improving(metric_id: str, points: list, unit: str, definition: dict[s
                        needs=f"a convergence window in {unit} for {metric_id}")
     last_step = points[-1][0]
     start = last_step - declared["window"]
-    inside = [v for step, v, _ in points if step > start]
-    before = [v for step, v, _ in points if step <= start]
+    sign, delta, ratio_unit = _sign(definition), declared["delta"], definition["unit"]
+    inside = [sign * exact_decimal(v) for step, v, _ in points if step > start]
+    before = [sign * exact_decimal(v) for step, v, _ in points if step <= start]
     if len(inside) < 2:
         return _result(rule, metric_id, ids, "not_applied",
                        reason=(f"the last window of {declared['window']} {unit}s holds {len(inside)} evaluation; "
@@ -168,14 +168,13 @@ def _still_improving(metric_id: str, points: list, unit: str, definition: dict[s
     if not before:
         return _result(rule, metric_id, ids, "not_applied", reason="no evaluation lies before the window",
                        needs="evaluations before the last convergence window")
-    sign, delta, ratio_unit = _sign(definition), declared["delta"], definition["unit"]
-    improvement = max(sign * v for v in inside) - max(sign * v for v in before)
+    improvement = max(inside) - max(before)
     half = len(inside) // 2
-    rise = sign * (statistics.fmean(inside[-half:]) - statistics.fmean(inside[:half]))
+    rise = (sum(inside[-half:]) - sum(inside[:half])) / half
     fact = (f"over {unit} {start + 1}–{last_step} ({len(inside)} evaluations), the best {metric_id} improved on the "
-            f"earlier best by {_amount(improvement, ratio_unit)} and the later half improved on the earlier half by "
-            f"{_amount(rise, ratio_unit)} (delta {_amount(delta, ratio_unit)})")
-    status = "observed" if improvement > delta or rise > delta else "not_observed"
+            f"earlier best by {_amount(float(improvement), ratio_unit)} and the later half improved on the earlier half by "
+            f"{_amount(float(rise), ratio_unit)} (delta {_amount(delta, ratio_unit)})")
+    status = "observed" if max(improvement, rise) > exact_decimal(delta) else "not_observed"
     return _result(rule, metric_id, ids, status, fact=fact)
 
 
@@ -374,7 +373,7 @@ def _relation_rules(records: list[dict[str, Any]], values: dict, definitions: di
                     "metric_relation", second, [eid], "not_applied",
                     reason=(f"{fact}: the error sums leave {label} on both sides of relation_gap, and the recorded "
                             "values are coarser, so whether the gap is above it cannot be told"),
-                    needs="sum_abs_error and sum_squared_error accumulated in float64, or every error"))
+                    needs=sums_need(record["evidence"]["abs_error"])))
                 continue
             if from_errors:
                 observed = bool(from_errors.above)
@@ -394,7 +393,9 @@ OBSERVATIONS = {
        "the same split, and compare their training curves")),
     "still_improving": ("INFO", [
         "training stopped while the metric was still improving by more than the declared delta",
-    ], "continue training from the last checkpoint and check whether the metric keeps improving"),
+        "accuracy often rises as a learning-rate schedule ends, whatever its length",
+    ], ("if training stopped before its schedule ended, continue it from the last checkpoint; if the schedule had "
+       "finished, train the same setup with a longer schedule and compare the best values")),
     "train_val_gap": ("WARNING", [
         "the model fits the training split more closely than it generalizes",
         "the train and val splits differ in distribution",

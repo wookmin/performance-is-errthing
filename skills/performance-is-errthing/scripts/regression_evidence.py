@@ -41,6 +41,7 @@ ROOT_SLACK = Fraction(1, 10 ** 38)
 FLOAT64_RELATIVE = Fraction(1, 10 ** 9)
 FLOAT32_RELATIVE = Fraction(1, 10 ** 5)
 FLOAT32_UNIT = 2 ** 24
+DECLARE_FLOAT64 = "sum_precision: float64 under abs_error, if the sums were added up in float64"
 Interval = tuple[Fraction, Fraction]
 Bound = tuple[Fraction, Fraction | None]
 
@@ -61,6 +62,20 @@ def _width(value: float, relative: Fraction) -> Fraction:
     """How far a nonzero recorded value may be from the quantity it reports: half a unit in its last significant
     digit or its floating-point error, whichever is larger."""
     return max(_half_unit(value), _float_error(value, relative))
+
+
+def _wider(bound: Bound, share: Fraction) -> Bound:
+    """The range of the total behind a running sum in bound, when adding it up lost or gained at most this share of the
+    total; open above when all of it may be lost."""
+    low, high = bound
+    return low / (1 + share), None if high is None or share >= 1 else high / (1 - share)
+
+
+def _float32_share(count: int) -> Fraction:
+    """The largest share of a sum of count nonnegative values, each first rounded or squared, that adding them one by
+    one in float32 can lose or add: nu / (1 − nu), u = 2⁻²⁴; 1 when nothing is guaranteed."""
+    lost = Fraction(count + 2, FLOAT32_UNIT)
+    return lost / (1 - lost) if lost < Fraction(1, 2) else Fraction(1)
 
 
 def _bounds(values: dict[str, float], factor: Fraction, relative: Fraction = FLOAT32_RELATIVE) -> dict[str, Bound]:
@@ -612,10 +627,12 @@ def _shift(item: dict[str, Any], rmse: float, mae: float) -> int:
     return decimal.Decimal(f"{largest:.12g}").adjusted() if largest else 0
 
 
-def _gather(item: dict[str, Any], rmse: float, mae: float, relative: Fraction) -> Evidence | None:
+def _gather(item: dict[str, Any], rmse: float, mae: float, relative: Fraction,
+            share: Fraction | None = None) -> Evidence | None:
     """The evidence with every range resolved, or None when the sources do not agree. The totals are what every
-    source allows: the RMSE and MAE, the sums when given, and the listed errors when they are all of them. A range left
-    open by a zero is closed by what the others allow: every error is at most max, and max at most S."""
+    source allows: the RMSE and MAE, the sums when given, and the listed errors when they are all of them. share is how
+    much of a total the sums, and the RMSE and MAE that may come from them, can have lost or gained; None without sums
+    or with sums stated to be float64. A range left open by a zero is closed by what the others allow: every error is at most max, and max at most S."""
     count = int(item["count"])
     shift = _shift(item, rmse, mae)
     factor = Fraction(10) ** -shift
@@ -623,15 +640,17 @@ def _gather(item: dict[str, Any], rmse: float, mae: float, relative: Fraction) -
     quantiles = _bounds(item["quantiles"], factor, relative)
     metrics = _bounds({"rmse": rmse, "mae": mae}, factor, relative)
     (mae_lo, mae_hi), (rmse_lo, rmse_hi) = metrics["mae"], metrics["rmse"]
-    s_sources: list[Bound] = [(count * mae_lo, None if mae_hi is None else count * mae_hi)]
-    q_sources: list[Bound] = [(count * rmse_lo ** 2, None if rmse_hi is None else count * rmse_hi ** 2)]
+    s_metric: Bound = (count * mae_lo, None if mae_hi is None else count * mae_hi)
+    q_metric: Bound = (count * rmse_lo ** 2, None if rmse_hi is None else count * rmse_hi ** 2)
+    if share is not None:
+        s_metric, q_metric = _wider(s_metric, share), _wider(q_metric, share)
+    s_sources, q_sources = [s_metric], [q_metric]
     sums = "sum_abs_error" in item
     if sums:
         for sources, name, power in ((s_sources, "sum_abs_error", 1), (q_sources, "sum_squared_error", 2)):
-            value = item[name]
-            exact = exact_decimal(value)
-            width = _float_error(value, relative)
-            sources.append((max(exact - width, Fraction(0)) * factor ** power, (exact + width) * factor ** power))
+            exact, width = exact_decimal(item[name]), _float_error(item[name], relative)
+            found = (max(exact - width, Fraction(0)) * factor ** power, (exact + width) * factor ** power)
+            sources.append(found if share is None else _wider(found, share))
     point = len(listed) == count
     if point:
         s_sources.append((sum(listed, Fraction(0)),) * 2)
@@ -669,12 +688,12 @@ def _unbounded(item: dict[str, Any], rmse: float, mae: float) -> bool:
     return not (rmse or mae or any(item["quantiles"].values()) or "sum_abs_error" in item or item.get("largest"))
 
 
-def _checked(item: dict[str, Any], rmse: float, mae: float, relative: Fraction) -> Checked:
+def _checked(item: dict[str, Any], rmse: float, mae: float, relative: Fraction, share: Fraction | None) -> Checked:
     count = int(item["count"])
     largest = sorted(item.get("largest", []), key=lambda e: -e["abs_error"])
     if _unbounded(item, rmse, mae):
         return Checked(count, largest, None, None, "unbounded")
-    found = _gather(item, rmse, mae, relative)
+    found = _gather(item, rmse, mae, relative, share)
     if found is None or region(count, [], found.low, found.high, found.totals, found.point) is None:
         return Checked(count, largest, found, None, "mismatch")
     fitting = region(count, found.listed, found.low, found.high, found.totals, found.point)
@@ -684,9 +703,15 @@ def _checked(item: dict[str, Any], rmse: float, mae: float, relative: Fraction) 
 def check(item: dict[str, Any], rmse: float, mae: float) -> Checked:
     """The evidence read with float64 error (10⁻⁹ of each value), or, only when it cannot all hold at that precision,
     with float32 error (10⁻⁵). Which applies follows from the evidence as a whole, never from whether one number
-    happens to fit a float32, so a change of units by a power of ten does not change it."""
-    first = _checked(item, rmse, mae, FLOAT64_RELATIVE)
-    return first if first.problem in (None, "unbounded") else _checked(item, rmse, mae, FLOAT32_RELATIVE)
+    happens to fit a float32, so a change of units by a power of ten does not change it. Unless the sums are stated to
+    be float64, they may have been added up one by one in float32, whose error grows with the number of samples."""
+    share = _float32_share(int(item["count"])) if _sums_may_be_float32(item) else None
+    first = _checked(item, rmse, mae, FLOAT64_RELATIVE, share)
+    return first if first.problem in (None, "unbounded") else _checked(item, rmse, mae, FLOAT32_RELATIVE, share)
+
+
+def _sums_may_be_float32(item: dict[str, Any]) -> bool:
+    return "sum_abs_error" in item and item.get("sum_precision") != "float64"
 
 
 def _real(value: float, power: int) -> float:
@@ -720,19 +745,9 @@ def _relation(checked: Checked, threshold: float) -> Relation | None:
 
 def relation(record: dict[str, Any], rmse: float, mae: float, threshold: float) -> Relation | None:
     """RMSE − MAE against relation_gap from the sums or every listed error, when given and in agreement with the
-    record; None otherwise. Sums that fit a float64 reading may still have been added up in float32, with an error of
-    up to count × 2⁻²⁴ of each value (at most 10⁻⁵): when that could change whether the gap is above relation_gap, the
-    float32 reading is given and the verdict held."""
+    record; None otherwise. The verdict is held when the totals the sums allow (check) lie on both sides."""
     item = record.get("evidence", {}).get("abs_error")
-    if not item:
-        return None
-    checked = check(item, rmse, mae)
-    found = _relation(checked, threshold)
-    if found is None or found.above is None or checked.evidence is None or checked.evidence.point:
-        return found
-    float32 = min(Fraction(int(item["count"]), FLOAT32_UNIT), FLOAT32_RELATIVE)
-    wide = _relation(_checked(item, rmse, mae, float32), threshold)
-    return wide if wide is not None and wide.above != found.above else found
+    return _relation(check(item, rmse, mae), threshold) if item else None
 
 
 def _short(value: float) -> str:
@@ -769,7 +784,12 @@ def _list_need(count: int, listed: int) -> str | None:
     return f"more of the largest absolute errors under abs_error (up to {min(count, MAX_LISTED)})"
 
 
-def _sums_need(count: int) -> str:
+def sums_need(item: dict[str, Any]) -> str:
+    """What would settle a verdict that the totals leave open."""
+    count = int(item["count"])
+    if "sum_abs_error" in item:
+        need = DECLARE_FLOAT64 if _sums_may_be_float32(item) else "sums with more digits"
+        return need + (", or every error" if count <= MAX_LISTED else "")
     return ("sum_abs_error and sum_squared_error (the sums of the absolute and squared errors) under abs_error"
             + (", or every error" if count <= MAX_LISTED else ""))
 
@@ -790,10 +810,10 @@ def _variance(checked: Checked, rmse: float, mae: float) -> str:
     return f"{_span(low, high, _shifted(power))} is their variance"
 
 
-def _held(text: str, count: Count, checked: Checked, gaps: int) -> Verdict:
+def _held(text: str, count: Count, checked: Checked, gaps: int, item: dict[str, Any]) -> Verdict:
     if count.unknown:
         return text + ("; the number of largest errors that first halves the gap could not be settled from these "
-                       "totals"), None, "insufficient_evidence", _sums_need(checked.samples)
+                       "totals"), None, "insufficient_evidence", sums_need(item)
     if count.easiest is None:
         need = _list_need(checked.samples, len(checked.largest))
         held = "" if need else f"; a record lists at most {MAX_LISTED} errors, so this record cannot settle it"
@@ -803,7 +823,7 @@ def _held(text: str, count: Count, checked: Checked, gaps: int) -> Verdict:
     return text + (f"; with the totals known only to their rounding or floating-point error, the number of largest "
                    f"errors that first halves the gap could be anywhere from {count.easiest} to {upper}, so it cannot "
                    "be told"), None, \
-        "insufficient_evidence", _sums_need(checked.samples)
+        "insufficient_evidence", sums_need(item)
 
 
 def error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> Verdict:
@@ -818,7 +838,7 @@ def error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> Verdict:
         return text + MISMATCH, None, "inconsistent_evidence", INCONSISTENT_NEED
     if checked.problem == "unbounded":
         return (text + "; every recorded value is 0 and nothing bounds the errors, so no cause is given", None,
-                "insufficient_evidence", _sums_need(count))
+                "insufficient_evidence", sums_need(item))
     if not largest:
         return (text + "; without the largest errors, how much of the gap they cause cannot be told", None, None,
                 None)
@@ -837,7 +857,7 @@ def error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> Verdict:
         f"{k}: {_span(*rest, show)}" for k, rest in enumerate(rests, start=1))
     found = halving_count(region_)
     if found.unknown or found.easiest is None or found.easiest != found.hardest:
-        return _held(text, found, checked, limit)
+        return _held(text, found, checked, limit, item)
     k = found.easiest
     p_value = normal_p(count, k)
     hits = round(p_value * (NORMAL_DRAWS + 1)) - 1

@@ -141,6 +141,18 @@ class TestShrinkingGains:
         runs = self._runs({k: v for k, v in self.REVIEW.items() if k in (40, 80, 200)}) + [_run(160, 0, 0.509)]
         assert measured_d_star(runs, 0.01)[0] == {"greater_than": 80}
 
+    @pytest.mark.parametrize(("means", "spreads", "start"), [
+        ({25: 0.500, 50: 0.501, 100: 0.502, 200: 0.520}, (0.0001, 0.0001, 0.0001, 0.005), 100),
+        ({40: 0.470, 80: 0.500, 160: 0.504, 200: 0.524}, (0.00005, 0.00005, 0.00005, 0.006), 80)])
+    def test_the_statement_itself_takes_part(self, means: dict[int, float], spreads: tuple[float, ...],
+                                             start: int) -> None:
+        """The largest doubling lies above epsilon with the pooled spread but not with that of its own two scales, so
+        only the statement contradicts the smaller scales."""
+        runs = _runs({images: [mean - spread, mean + spread] for (images, mean), spread in zip(means.items(), spreads)})
+        value, reason, gain = measured_d_star(runs, 0.01)
+        assert gain is not None and gain["from_images"] == start and gain["interval"]["lower"] > 1
+        assert value is None and f"doubling from {start} to 200 images" in reason and "do not shrink" in reason
+
 
 class TestEpsilonBoundary:
     @pytest.mark.parametrize(("means", "epsilon"), [((0.500, 0.509), 0.009), ((0.500, 0.535), 0.035),
