@@ -381,10 +381,9 @@ def evaluation_split_issue(args: dict[str, Any], version: str | None) -> str | N
     return None
 
 
-def trained_input_sizes(args: dict[str, Any]) -> set[int]:
-    """The input sizes that describe an Ultralytics run: the imgsz in args.yaml, which is written before training takes
-    the largest of a list and raises it to a multiple of 32, and the size after that."""
-    imgsz = args.get("imgsz")
+def trained_input_sizes(imgsz: Any) -> set[int]:
+    """The input sizes an Ultralytics imgsz stands for: the value itself, the largest of a list, and the multiple of 32
+    that training and validation raise it to. args.yaml is written before that, so it keeps the value asked for."""
     sizes = imgsz if isinstance(imgsz, list) else [imgsz]
     if not sizes or not all(isinstance(s, (int, float)) and not isinstance(s, bool) and s > 0 for s in sizes):
         return set()

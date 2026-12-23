@@ -10,7 +10,14 @@ from pathlib import Path
 from typing import Any
 
 from common import exact_decimal, exceeds, metric, relpath, seed_spread, unknown
-from scan_project import ProjectScan, TrainingRun, evaluation_split_issue, run_task, validated_split
+from scan_project import (
+    ProjectScan,
+    TrainingRun,
+    evaluation_split_issue,
+    run_task,
+    trained_input_sizes,
+    validated_split,
+)
 
 ACCURACY_COLUMNS = {
     "box_map50_95": "metrics/mAP50-95(B)",
@@ -131,8 +138,8 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], e
         target["split_hash"] = split_hash
         target["split_hash_source"] = "USER_SPECIFIED"
     conditions: dict[str, Any] = {"epoch": epoch}
-    if isinstance(args.get("imgsz"), int):
-        conditions["imgsz"] = args["imgsz"]
+    if sizes := trained_input_sizes(args.get("imgsz")):
+        conditions["imgsz"] = min(sizes)
     box_type = _box_type(run, rows)
     if box_type:
         conditions["box_type"] = box_type
@@ -164,7 +171,7 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any]) -> tuple[str,
     imgsz = provenance["conditions"].get("imgsz")
     if imgsz is None:
         partial.append("project imgsz is unknown")
-    elif imgsz != evaluation["imgsz"]:
+    elif trained_input_sizes(imgsz).isdisjoint(trained_input_sizes(evaluation["imgsz"])):
         mismatched.append(f"imgsz differs ({imgsz} vs {evaluation['imgsz']})")
 
     box_type, baseline_box = provenance["conditions"].get("box_type"), evaluation.get("box_type", "axis_aligned")

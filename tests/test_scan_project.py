@@ -172,7 +172,7 @@ class TestTrainedInputSizes:
         (320, {320}), (500, {500, 512}), ([320, 320], {320}), ([256, 500], {500, 512}), (320.0, {320}),
         (None, set()), (True, set()), ("large", set()), ([], set()), ([320, "a"], set())])
     def test_the_declared_size_and_the_multiple_of_32_it_is_raised_to(self, imgsz: object, expected: set[int]) -> None:
-        assert trained_input_sizes({"imgsz": imgsz}) == expected
+        assert trained_input_sizes(imgsz) == expected
 
 
 class TestRelpath:

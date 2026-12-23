@@ -118,6 +118,23 @@ class TestBaselineComparison:
         assert metric["gap_pp"] is None
         assert "evaluator" in metric["reason"]
 
+    @pytest.mark.parametrize(("imgsz", "baseline", "recorded"), [
+        (620, 640, 620), (640, 620, 640), (620, 610, 620), ([640, 640], 640, 640), ([480, 620], 640, 620)])
+    def test_sizes_that_training_turns_into_the_same_one_are_compared(self, make_project, imgsz: object, baseline: int,
+                                                                      recorded: int) -> None:
+        """Ultralytics takes the largest of a list and raises it to a multiple of 32; args.yaml keeps what was asked."""
+        metric = _accuracy(_with_args(make_project(), imgsz=imgsz), baselines=[_baseline(imgsz=baseline)])["box_map50_95"]
+        assert (metric["comparability"], metric["gap_pp"]) == ("SAME_CONDITIONS", pytest.approx(-3.2))
+        assert metric["provenance"]["conditions"]["imgsz"] == recorded
+
+    @pytest.mark.parametrize(("imgsz", "comparability"), [(608, "NOT_COMPARABLE"), (641, "NOT_COMPARABLE"),
+                                                          ("large", "PARTIAL"), (True, "PARTIAL")])
+    def test_a_size_trained_as_another_or_unreadable_is_not_compared(self, make_project, imgsz: object,
+                                                                     comparability: str) -> None:
+        metric = _accuracy(_with_args(make_project(), imgsz=imgsz), baselines=[_baseline()])["box_map50_95"]
+        assert (metric["comparability"], metric["gap_pp"]) == (comparability, None)
+        assert "imgsz" in metric["reason"]
+
     def test_different_imgsz_is_not_comparable(self, make_project) -> None:
         metric = _accuracy(make_project(), baselines=[_baseline(imgsz=320)])["box_map50_95"]
         assert metric["comparability"] == "NOT_COMPARABLE"

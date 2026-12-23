@@ -123,7 +123,7 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
                                               _epoch(rows, scored[-1][1]), convergence["window"]),
                       from_scratch=starts_from_weights(args) is False, logged_epoch=_epoch(rows, len(rows) - 1),
                       box_type=box_type_of(task_of_args(args), rows), digest=_rows_digest(rows),
-                      input_sizes=frozenset(trained_input_sizes(args)))
+                      input_sizes=frozenset(trained_input_sizes(args.get("imgsz"))))
 
 
 def _rows_digest(rows: list[dict[str, float | None]]) -> str:

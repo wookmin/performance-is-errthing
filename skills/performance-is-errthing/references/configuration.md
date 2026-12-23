@@ -29,7 +29,7 @@ baselines:
     source: runs/detect/baseline/results.csv
     evaluation:
       evaluator: { package: ultralytics, version: 8.3.40 }   # exact version; ranges are rejected
-      imgsz: 640
+      imgsz: 640           # compared after raising both sizes to a multiple of 32, as Ultralytics does
       split_hash: "sha256:…" # data_profile.val_split_hash from the report of the baseline's evaluation set
       box_type: axis_aligned # or oriented for an obb baseline; absent means axis_aligned
     seed_sd: 0.0073          # optional: standard deviation of this metric over runs of the baseline's setup that
