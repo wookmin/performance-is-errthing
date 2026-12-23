@@ -27,7 +27,13 @@ from scaling_fit import (
     canonical,
     peaked_early,
 )
-from scan_project import evaluation_split_issue, starts_from_weights, task_of_args, task_refusal
+from scan_project import (
+    evaluation_split_issue,
+    starts_from_weights,
+    task_of_args,
+    task_refusal,
+    trained_input_sizes,
+)
 
 SCALING_FILE = "scaling_runs.yaml"
 DEFAULTS = {"epsilon": 0.01, "min_sizes": 4, "max_extrapolation": 4, "decline_tolerance": 0.005}
@@ -93,7 +99,9 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
         raise ScalingUnavailable("unreadable_run", f"args.yaml for {results} has no data entry")
     if refusal := task_refusal(task_of_args(args)):
         raise ScalingUnavailable("unreadable_run", f"{results}: {refusal}, so it has no box metrics for a saturation curve")
-    if issue := evaluation_split_issue(args):
+    evaluator = entry.get("evaluator")
+    version = evaluator["version"] if evaluator and evaluator["package"] == "ultralytics" else None
+    if issue := evaluation_split_issue(args, version):
         raise ScalingUnavailable("incomparable_runs", f"{results}: {issue}, so its split_hash does not say which images "
                                  "were evaluated")
     scored = [(value, index) for index, row in enumerate(rows) if (value := row.get(column)) is not None]
@@ -105,7 +113,6 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
         raise ScalingUnavailable("unreadable_run", f"the seed in args.yaml for {results} is not an integer or string")
     images, subset = count_train_images(root, args, results)
     conditions = {k: v for k, v in args.items() if k not in IDENTITY_FIELDS | OUTPUT_FIELDS}
-    evaluator = entry.get("evaluator")
     return ScalingRun(results=results, images=images, subset=subset, seed=seed, value=value,
                       best_epoch=_epoch(rows, best), last_epoch=_epoch(rows, scored[-1][1]),
                       split_hash=entry["split_hash"],
@@ -115,7 +122,8 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
                       early_peak=peaked_early(_epoch(rows, _last_near_best(scored, value, convergence["delta"])),
                                               _epoch(rows, scored[-1][1]), convergence["window"]),
                       from_scratch=starts_from_weights(args) is False, logged_epoch=_epoch(rows, len(rows) - 1),
-                      box_type=box_type_of(task_of_args(args), rows), digest=_rows_digest(rows))
+                      box_type=box_type_of(task_of_args(args), rows), digest=_rows_digest(rows),
+                      input_sizes=frozenset(trained_input_sizes(args)))
 
 
 def _rows_digest(rows: list[dict[str, float | None]]) -> str:

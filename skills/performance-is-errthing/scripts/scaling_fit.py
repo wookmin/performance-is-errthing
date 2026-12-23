@@ -71,6 +71,7 @@ class ScalingRun:
     logged_epoch: int | None = None
     box_type: str | None = None
     digest: str | None = None
+    input_sizes: frozenset[int] = frozenset()
 
 
 def peaked_early(last_near_best_epoch: int, last_epoch: int, window: int) -> bool:

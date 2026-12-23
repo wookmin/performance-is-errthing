@@ -120,7 +120,8 @@ def _box_type(run: TrainingRun, rows: list[Row]) -> str | None:
 def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], epoch: int,
                          split_hash: str | None) -> dict[str, Any]:
     args = run.args
-    split = validated_split(args)
+    version = scan.evaluator["version"]
+    split = validated_split(args, version)
     target: dict[str, Any] = {"split": split} if split else {}
     if "model" in args:
         target["model"] = str(args["model"])
@@ -135,7 +136,7 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], e
     box_type = _box_type(run, rows)
     if box_type:
         conditions["box_type"] = box_type
-    if issue := evaluation_split_issue(args):
+    if issue := evaluation_split_issue(args, version):
         conditions["evaluation_split_issue"] = issue
     return {
         "source": relpath(run.results_csv, scan.root),

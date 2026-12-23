@@ -97,6 +97,11 @@ class TestDegradation:
         result = _one(report, "performance_degradation")
         assert result["status"] == "observed" and "0.2" in result["fact"]
 
+    def test_a_last_value_equal_to_an_earlier_best_is_zero_worse(self, tmp_path: Path) -> None:
+        records = _series([3, 4, 3], "rmse", task="regression", conditions={})
+        report = _report(tmp_path, records, [{"metric_id": "rmse", "degradation_tolerance": 0.1}])
+        assert ", 0 unitless worse than the best" in _one(report, "performance_degradation")["fact"]
+
     def test_improving_lower_is_better_series_is_not_observed(self, tmp_path: Path) -> None:
         records = _series([2.0, 1.7, 1.5], "rmse", task="regression", conditions={})
         report = _report(tmp_path, records, [{"metric_id": "rmse", "degradation_tolerance": 0.1}])
@@ -275,6 +280,12 @@ class TestTrainValGap:
         assert result["status"] == "observed" and result["evaluation_ids"] == ["train", "val"]
         assert "11.0pp" in result["fact"]
         assert _observation(report, "train_val_gap")["severity"] == "WARNING"
+
+    def test_equal_lower_is_better_values_are_zero_apart(self, tmp_path: Path) -> None:
+        records = [_rec(split, {"rmse": 3}, 30, split=split, checkpoint=CHECKPOINT, task="regression", conditions={})
+                   for split in ("train", "val")]
+        report = _report(tmp_path, records, [{"metric_id": "rmse", "train_val_gap": 0.1}])
+        assert "train is better by 0 unitless" in _one(report, "train_val_gap")["fact"]
 
     def test_gap_within_the_threshold_is_not_observed(self, tmp_path: Path) -> None:
         report = _report(tmp_path, self._pair(), [{"metric_id": "top1_accuracy", "train_val_gap": 0.2}])

@@ -165,12 +165,25 @@ class TestUnavailable:
         for size, mean in {40: 0.2909, 80: 0.3833, 120: 0.4092, 160: 0.4451, 200: 0.448}.items():
             for seed, step in enumerate((-0.0003, 0.0003)):
                 project.add_run(size, seed, value=mean + step)
-        project.write_config(epsilon=EPSILON)
+        project.write_config(epsilon=EPSILON, target_value=0.6)
         report = _report(project)
         saturation = report["progress"]["saturation"]
         assert set(saturation) == {"reason", "required_inputs"} and "do not shrink" in saturation["reason"]
         assert report["data_scaling"]["fit"] is not None
-        assert "Saturation bar not drawn" in render_markdown(report)
+        markdown = render_markdown(report)
+        assert "Saturation bar not drawn" in markdown
+        assert "- target 60.0%: the best observed run is below it\n" in markdown
+
+    def test_contradicting_gains_ask_for_repeats_with_new_images_not_for_what_is_there(self, tmp_path: Path) -> None:
+        project = ScalingProject(tmp_path / "project")
+        for size, mean in {40: 0.2909, 80: 0.3833, 120: 0.4092, 160: 0.4451, 200: 0.448}.items():
+            for seed, step in enumerate((-0.0003, 0.0003)):
+                project.add_run(size, seed, value=mean + step)
+        project.write_config(epsilon=EPSILON)
+        report = _report(project)
+        uncomputed = next(u for u in report["uncomputed"] if u["metric_id"] == "data_sufficiency")
+        for needs in (report["progress"]["saturation"]["required_inputs"], uncomputed["required_inputs"]):
+            assert len(needs) == 1 and "its own draw of the images" in needs[0]
 
     def test_project_without_scaling_runs(self, make_project) -> None:
         report = inspect_project(make_project(), runner=FakeRunner({}), reader=lambda _: None, now=lambda: NOW,

@@ -149,10 +149,23 @@ class TestBaselineComparison:
     @pytest.mark.parametrize(("split", "shown"), [("test", "test"), ("train", "train"), ("minival", None)])
     def test_a_run_validated_on_another_split_is_labelled_and_partial(self, make_project, split: str,
                                                                       shown: str | None) -> None:
-        metric = _accuracy(_with_args(make_project(), split=split), baselines=[_baseline()])["box_map50_95"]
+        root = _with_version(_with_args(make_project(), split=split), "8.4.226")
+        baseline = _baseline(evaluator={"package": "ultralytics", "version": "8.4.226"})
+        metric = _accuracy(root, baselines=[baseline])["box_map50_95"]
         assert metric["provenance"]["target"].get("split") == shown
         assert (metric["comparability"], metric["gap_pp"]) == ("PARTIAL", None)
-        assert "a split other than val" in metric["reason"]
+        assert "the run was validated on a split other than val" in metric["reason"]
+
+    def test_a_version_that_trained_without_split_was_validated_on_val(self, make_project) -> None:
+        metric = _accuracy(_with_args(make_project(), split="test"), baselines=[_baseline()])["box_map50_95"]
+        assert metric["provenance"]["target"]["split"] == "val"
+        assert (metric["comparability"], metric["gap_pp"]) == ("SAME_CONDITIONS", pytest.approx(-3.2))
+
+    def test_split_is_not_settled_for_an_unknown_version(self, make_project) -> None:
+        root = _with_args(make_project(lockfile=None), split="test")
+        metric = _accuracy(root, baselines=[_baseline()])["box_map50_95"]
+        assert "split" not in metric["provenance"]["target"]
+        assert "may have been validated on a split other than val" in metric["reason"]
 
     def test_unknown_project_evaluator_is_partial(self, make_project) -> None:
         metric = _accuracy(make_project(lockfile=None), baselines=[_baseline()])["box_map50_95"]
@@ -175,6 +188,12 @@ def _with_task(root: Path, task: str | None) -> Path:
 def _with_args(root: Path, **values: object) -> Path:
     args_yaml = root / "runs" / "detect" / "train" / "args.yaml"
     args_yaml.write_text(yaml.safe_dump({**yaml.safe_load(args_yaml.read_text()), **values}))
+    return root
+
+
+def _with_version(root: Path, version: str) -> Path:
+    lock = root / "uv.lock"
+    lock.write_text(lock.read_text().replace("8.3.40", version))
     return root
 
 

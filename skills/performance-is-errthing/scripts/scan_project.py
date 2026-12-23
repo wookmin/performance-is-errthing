@@ -27,6 +27,9 @@ ARGS_ALLOWLIST = (
 )
 PATH_ARGS = {"model", "data"}
 LOCKFILES = ("uv.lock", "poetry.lock")
+SPLIT_USED_IN_TRAINING_SINCE = (8, 4, 159)
+MOSAIC_RECOVERY_EPOCHS = 10
+MAX_STRIDE = 32
 VENV_DIRS = (".venv", "venv", "env")
 
 
@@ -328,9 +331,10 @@ def scan_project(root: Path, results_csv: Path | None = None, read_data_yaml: bo
 
 def schedule_end_effects(args: dict[str, Any], last_epoch: int, window: int) -> list[str]:
     """What can change in the last window epochs of an Ultralytics schedule that ran to last_epoch, by args.yaml: the
-    learning rate falls (lrf below 1) and mosaic augmentation stops (for the last close_mosaic epochs, so within the
-    window only when they are at most window). A setting args.yaml does not give leaves its effect possible; a run that
-    stopped before its last epoch has none, unless time (0 is off) sets its length."""
+    learning rate falls (lrf below 1) and mosaic augmentation stops (for the last close_mosaic epochs). Accuracy drops
+    when mosaic stops and was still recovering 10 epochs later in recorded runs, so a window that starts within those
+    epochs can hold the recovery. A setting args.yaml does not give leaves its effect possible; a run that stopped
+    before its last epoch has none, unless time (0 is off) sets its length."""
     def number(name: str, default: float) -> float:
         value = args.get(name)
         return value if isinstance(value, (int, float)) and not isinstance(value, bool) else default
@@ -339,29 +343,53 @@ def schedule_end_effects(args: dict[str, Any], last_epoch: int, window: int) -> 
     if not args.get("time") and last_epoch < epochs < math.inf:
         return []
     close_mosaic = number("close_mosaic", 10)
-    closes = 0 < close_mosaic < epochs and close_mosaic <= window
+    closes = 0 < close_mosaic < epochs and close_mosaic - window < MOSAIC_RECOVERY_EPOCHS
     return [name for name, possible in (("learning_rate", number("lrf", 0.01) < 1),
                                         ("mosaic", number("mosaic", 1.0) > 0 and closes)) if possible]
 
 
-def validated_split(args: dict[str, Any]) -> str | None:
-    """The split an Ultralytics run was validated on (split in args.yaml, val unless set); None for any other name."""
+def _trains_with_split(version: str | None) -> bool | None:
+    """Whether training in this Ultralytics version validates on the split args.yaml names (since 8.4.159) rather than
+    always on val; None when the version does not tell."""
+    numbers = re.match(r"(\d+)\.(\d+)\.(\d+)", version or "")
+    return tuple(int(n) for n in numbers.groups()) >= SPLIT_USED_IN_TRAINING_SINCE if numbers else None
+
+
+def validated_split(args: dict[str, Any], version: str | None) -> str | None:
+    """The split a run of this Ultralytics version was validated on; None when it is not known or has another name."""
     split = args.get("split") or "val"
-    return split if split in ("train", "val", "test") else None
+    used = _trains_with_split(version)
+    if split == "val" or used is False:
+        return "val"
+    return split if used and split in ("train", "test") else None
 
 
-def evaluation_split_issue(args: dict[str, Any]) -> str | None:
+def evaluation_split_issue(args: dict[str, Any], version: str | None) -> str | None:
     """Why the split hash recorded for an Ultralytics run, that of its whole val split, may not describe the images it
     was validated on: it used another split, or its val entry of a [train, val, test] fraction is not 1. A single
     fraction applies to train only, and a missing entry means all. A count is taken as part of the split, whatever the
     split's size."""
-    if validated_split(args) != "val":
-        return "the run was validated on a split other than val (split in args.yaml)"
+    if validated_split(args, version) != "val":
+        if _trains_with_split(version):
+            return "the run was validated on a split other than val (split in args.yaml)"
+        return ("the run may have been validated on a split other than val (split in args.yaml, which training uses since "
+                "Ultralytics 8.4.159; the run's version is unknown)")
     fraction = args.get("fraction")
     entry = fraction[1] if isinstance(fraction, list) and len(fraction) > 1 else None
     if entry is not None and entry != 1:
         return "the run may have been validated on part of its evaluation split (fraction in args.yaml)"
     return None
+
+
+def trained_input_sizes(args: dict[str, Any]) -> set[int]:
+    """The input sizes that describe an Ultralytics run: the imgsz in args.yaml, which is written before training takes
+    the largest of a list and raises it to a multiple of 32, and the size after that."""
+    imgsz = args.get("imgsz")
+    sizes = imgsz if isinstance(imgsz, list) else [imgsz]
+    if not sizes or not all(isinstance(s, (int, float)) and not isinstance(s, bool) and s > 0 for s in sizes):
+        return set()
+    size = int(max(sizes))
+    return {size, math.ceil(size / MAX_STRIDE) * MAX_STRIDE}
 
 
 def starts_from_weights(args: dict[str, Any]) -> bool | None:

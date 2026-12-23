@@ -51,6 +51,11 @@ def _train_better(definition: dict[str, Any], train: float, val: float, gap: flo
     return exceeds(train, val, gap) if _sign(definition) > 0 else exceeds(val, train, gap)
 
 
+def _better_by(definition: dict[str, Any], first: float, second: float) -> float:
+    """How much better first is than second, in the metric's direction."""
+    return exact_difference(first, second) if _sign(definition) > 0 else exact_difference(second, first)
+
+
 def _amount(value: float, unit: str) -> str:
     return pp(value) if unit == "ratio" else f"{value:g} {unit}".rstrip()
 
@@ -137,7 +142,7 @@ def _degradation(metric_id: str, points: list, unit: str, definition: dict[str, 
     sign = _sign(definition)
     best_step, best, _ = max(points, key=lambda p: (sign * p[1], -p[0]))
     last_step, last, _ = points[-1]
-    drop = sign * exact_difference(best, last)
+    drop = _better_by(definition, best, last)
     ratio_unit = definition["unit"]
     compared = ("the best of the series" if best_step == last_step else
                 f"{_amount(drop, ratio_unit)} worse than the best {_value(best, ratio_unit)} at {unit} {best_step}")
@@ -321,7 +326,7 @@ def _train_val_rules(records: list[dict[str, Any]], values: dict, definitions: d
             for val in clean:
                 val_value = values[(val["evaluation_id"], metric_id)]
                 unit = definitions[metric_id]["unit"]
-                difference = _sign(definitions[metric_id]) * exact_difference(train_value, val_value)
+                difference = _better_by(definitions[metric_id], train_value, val_value)
                 fact = (f"{metric_id} is {_value(train_value, unit)} on train and {_value(val_value, unit)} on "
                         f"val for the same checkpoint; train is better by {_amount(difference, unit)} "
                         f"(threshold {_amount(gap, unit)})")

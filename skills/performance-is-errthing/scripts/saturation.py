@@ -101,13 +101,27 @@ def saturation_point(curve: ScalingFit) -> tuple[float, dict[str, float]]:
     return at_saturation(curve.fit), rounded(percentile_interval([at_saturation(f) for f in curve.fits]))
 
 
+CONTRADICTION_INPUTS = [
+    ("more repeats at the scales compared here, each with a new seed and, below the full data, its own draw of the "
+     "images: repeats that share one set of images can make the gain seem to grow"),
+]
+
+
+def data_sufficiency_inputs(scaling: ScalingAnalysis) -> list[str] | None:
+    """What would settle a D* left open because repeated scales contradict each other; None for any other reason."""
+    contradicted = scaling.contradiction is not None and scaling.contradiction in (scaling.metric["reason"] or "")
+    return list(CONTRADICTION_INPUTS) if contradicted else None
+
+
 def saturation_progress(scaling: ScalingAnalysis, observed: dict[str, Any] | None, observed_reason: str | None,
                         required_inputs: list[str]) -> dict[str, Any]:
     """The report's progress.saturation section: the saturation bar's values, or the experiments it needs.
     observed is the analyzed run's {source, images, value}, given only when an adapter found it comparable."""
     curve = scaling.curve
-    if curve is None or scaling.contradiction is not None:
-        reason = scaling.contradiction or (scaling.details or {}).get("fit_unavailable") or scaling.metric["reason"]
+    if scaling.contradiction is not None:
+        return {"reason": scaling.contradiction, "required_inputs": list(CONTRADICTION_INPUTS)}
+    if curve is None:
+        reason = (scaling.details or {}).get("fit_unavailable") or scaling.metric["reason"]
         return {"reason": reason, "required_inputs": list(required_inputs)}
     fit, fits, config = curve.fit, curve.fits, curve.config
     epsilon = config["epsilon"]

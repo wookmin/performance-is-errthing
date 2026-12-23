@@ -256,7 +256,7 @@ def _d_star_row(scaling: dict[str, Any], sufficiency: dict[str, Any]) -> str:
         f" — {sufficiency['reason']}" if sufficiency.get("reason") else "")
 
 
-def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> list[str]:
+def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any], bar_drawn: bool) -> list[str]:
     sufficiency = next(m for m in metrics if m["metric_id"] == "data_sufficiency")
     scales = f"{len(scaling['points'])} runs at {scaling['distinct_scales']} data scales"
     if scaling["reason_code"] not in (None, "undetermined_d_star"):
@@ -278,8 +278,8 @@ def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> lis
         target = scaling["target"]
         if target:
             rows.append(f"- target {target['value'] * 100:.1f}%: the best observed run is "
-                        f"{'at or above' if target['observed_met'] else 'below'} it; the Saturation Bar section shows "
-                        "how it relates to the A∞ interval")
+                        f"{'at or above' if target['observed_met'] else 'below'} it"
+                        + ("; the Saturation Bar section shows how it relates to the A∞ interval" if bar_drawn else ""))
         holdout = scaling["holdout"]
         if holdout:
             rows.append(f"- Holdout: fitted without {holdout['held_out_images']} images, predicted "
@@ -540,6 +540,11 @@ def _target_row(target: dict[str, Any]) -> str:
             "by adding data alone with the current fit. Changing the model or input size changes the curve itself.")
 
 
+def _bar_drawn(report: dict[str, Any]) -> bool:
+    bar = report.get("progress", {}).get("saturation")
+    return bar is not None and "reason" not in bar
+
+
 def _saturation_rows(progress: dict[str, Any]) -> list[str]:
     bar = progress.get("saturation")
     if bar is None:
@@ -710,7 +715,7 @@ def render_markdown(report: dict[str, Any]) -> str:
           if "environment_best" in report else []),
         "## Data Profile", "", *_data_rows(report.get("data_profile"), report.get("leakage_findings", []), report.get("data_profile_unavailable")), "",
         "## Training", "", *_training_rows(report["metrics"]), "",
-        *(["## Data Saturation", "", *_scaling_rows(report["metrics"], report["data_scaling"]), ""]
+        *(["## Data Saturation", "", *_scaling_rows(report["metrics"], report["data_scaling"], _bar_drawn(report)), ""]
           if report.get("data_scaling") else []),
         "## Observations", "", *_observation_rows(report["observations"]),
         "## Not Computed", "",

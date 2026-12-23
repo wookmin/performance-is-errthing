@@ -31,7 +31,7 @@ from framework_logs import COMMAND_LINE, FRAMEWORK_LABELS, ULTRALYTICS, Selectio
 from generate_report import build_report, render_markdown, saturation_observations, scaling_observations
 from metric_definitions import REPORT_DEFINITIONS, metric_config
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
-from saturation import saturation_progress
+from saturation import data_sufficiency_inputs, saturation_progress
 from scan_project import load_config, task_inputs
 from ultralytics_adapter import SATURATION_INPUTS, inspect_ultralytics, read_scaling_runs
 
@@ -89,6 +89,8 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
     yolo = inspect_ultralytics(root, selection.path, coco)
     dataset = yolo.dataset
     inputs = task_inputs(yolo.task)
+    task_needs = {key: [inputs[0]] for key in BOX_METRICS} if inputs else {}
+    data_needs = data_sufficiency_inputs(yolo.scaling)
     return AdapterOutput(
         root=yolo.root,
         framework={**_framework(selection, yolo.runs["selected"]), **yolo.framework},
@@ -105,8 +107,7 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
         findings=_with_run_link(dataset.findings, coco is None and yolo.data_linked),
         data_scaling=yolo.scaling.details,
         records=[],
-        required_inputs=({**REQUIRED_INPUTS, **{key: [inputs[0]] for key in BOX_METRICS}} if inputs
-                         else REQUIRED_INPUTS),
+        required_inputs={**REQUIRED_INPUTS, **task_needs, **({"data_sufficiency": data_needs} if data_needs else {})},
         run_observations=scaling_observations(yolo.scaling.details),
         profile_of_run=coco is None and yolo.data_linked,
         recorded_split=yolo.recorded_split,

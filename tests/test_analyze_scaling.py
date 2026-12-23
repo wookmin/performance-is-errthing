@@ -374,6 +374,14 @@ class TestRefusals:
         project.add_run(SIZES[-1], args={"split": "test"})
         self._assert_unknown(project.analyze(), "incomparable_runs", "a split other than val")
 
+    def test_split_is_ignored_for_a_version_that_trained_without_it(self, scaling_project) -> None:
+        project = scaling_project()
+        for size in SIZES:
+            for seed in (0, 1):
+                project.add_run(size, seed, value=power_law(size) + 0.001 * seed, args={"split": "test"},
+                                evaluator={"package": "ultralytics", "version": "8.3.40"})
+        assert project.analyze().metric["status"] == "ESTIMATED"
+
     @pytest.mark.parametrize("fraction", [True, 0, -0.5, 1.5, "half", []])
     def test_a_fraction_that_cannot_be_read_is_refused(self, scaling_project, fraction: Any) -> None:
         project = _full(scaling_project())

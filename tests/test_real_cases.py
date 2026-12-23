@@ -1181,9 +1181,9 @@ class TestLongerSchedules:
 
     SEEDS = tuple(range(200, 212))
 
-    def _verdicts(self, data: str, epochs: int) -> list[dict]:
+    def _verdicts(self, data: str, epochs: int, **params: int) -> list[dict]:
         return [convergence_metric(read_results_csv(CASES / f"epochs/{data}_e{epochs}_s{seed}.csv"), "box_map50_95",
-                                   CONVERGENCE_DEFAULTS, "") for seed in self.SEEDS]
+                                   {**CONVERGENCE_DEFAULTS, **params}, "") for seed in self.SEEDS]
 
     @pytest.mark.parametrize(("data", "epochs", "gain", "not_met"), [
         ("aw", 30, (1.11, 0.71, 1.50), 12), ("aw", 60, (0.73, 0.42, 1.03), 12), ("aw", 120, (-0.02, -0.39, 0.35), 8),
@@ -1205,6 +1205,15 @@ class TestLongerSchedules:
         conditions = [m["provenance"]["conditions"] for m in self._verdicts(data, epochs) if m["value"] == "NOT_MET"]
         improved = [c["max_improvement"] > c["delta"] for c in conditions]
         assert (improved.count(True), improved.count(False)) == (new_best, rise_only)
+
+    @pytest.mark.parametrize(("data", "epochs", "not_met", "rise_only"), [
+        ("aw", 60, 9, 1), ("aw", 120, 6, 6), ("aw", 240, 4, 4),
+        ("voc", 60, 9, 7), ("voc", 120, 8, 8), ("voc", 240, 4, 4)])
+    def test_a_window_that_starts_after_mosaic_stopped_still_holds_the_recovery(self, data: str, epochs: int,
+                                                                                not_met: int, rise_only: int) -> None:
+        conditions = [m["provenance"]["conditions"] for m in self._verdicts(data, epochs, window=5)
+                      if m["value"] == "NOT_MET"]
+        assert (len(conditions), sum(c["max_improvement"] <= c["delta"] for c in conditions)) == (not_met, rise_only)
 
     def test_the_report_does_not_advise_more_epochs(self) -> None:
         for epochs in (30, 240):

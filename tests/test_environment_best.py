@@ -457,6 +457,15 @@ class TestSaturationRanking:
         assert "ranked" in rankings["measured_accuracy"]
         assert "ranked" not in rankings["saturation_point"] and "input size" in rankings["saturation_point"]["reason"]
 
+    @pytest.mark.parametrize("imgsz", [[320, 320], [256, 320], 310])
+    def test_an_input_size_that_training_turned_into_the_records_is_ranked(self, tmp_path: Path, imgsz: object) -> None:
+        """args.yaml keeps the size as it was asked for: training takes the largest of a list and raises it to a
+        multiple of 32."""
+        root = self._project(tmp_path)
+        for args in root.glob("runs/*_b/args.yaml"):
+            args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "imgsz": imgsz}))
+        assert _environment(root)["rankings"]["saturation_point"]["best"] == ["a"]
+
     def test_accuracy_records_on_another_split_do_not_stop_the_ranking(self, tmp_path: Path) -> None:
         """The estimates share one split with each other, which is what their ranking compares."""
         root = self._project(tmp_path)
