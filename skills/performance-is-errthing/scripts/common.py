@@ -334,9 +334,15 @@ def pair_seed_limit(sd_a: float, sd_b: float) -> float:
     return 2 * math.hypot(sd_a, sd_b)
 
 
+def decimals(value: float, digits: int) -> str:
+    """A value with this many decimals, or 2 significant digits when those would show it as zero."""
+    text = f"{value:.{digits}f}"
+    return f"{value:.2g}" if value and not float(text) else text
+
+
 def pp(value: float) -> str:
     """A [0, 1] difference in percentage points."""
-    return f"{value * 100:.1f}pp"
+    return f"{decimals(100 * value, 1)}pp"
 
 
 def observation(id_: str, severity: str, fact: str, causes: list[str], verification: str,

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 import yaml
@@ -359,13 +359,19 @@ class TestLinkedSetup:
 
 
 class TestSaturationRanking:
-    def _project(self, tmp_path: Path, shift: float = 0.1) -> Path:
+    GROWING_GAINS: ClassVar[dict[int, float]] = {40: 0.2909, 80: 0.3833, 120: 0.4092, 160: 0.4451, 200: 0.448}
+
+    def _project(self, tmp_path: Path, shift: float = 0.1, means: dict[int, float] | None = None) -> Path:
         project = ScalingProject(tmp_path / "project")
         files = {}
         for name, offset, delta in (("a", 0, 0.0), ("b", 1, -shift)):
             project.entries = []
             for size in SIZES:
-                project.add_run(size, offset=offset, value=power_law(size) + delta, tag=f"_{name}")
+                if means is None:
+                    project.add_run(size, offset=offset, value=power_law(size) + delta, tag=f"_{name}")
+                    continue
+                for seed, step in enumerate((-0.0003, 0.0003)):
+                    project.add_run(size, seed, offset=offset, value=means[size] + delta + step, tag=f"_{name}")
             files[name] = f"experiments/{name}.yaml"
             (project.root / "experiments").mkdir(exist_ok=True)
             (project.root / files[name]).write_text(yaml.safe_dump({
@@ -441,6 +447,32 @@ class TestSaturationRanking:
         saturation = _setting_out(environment, "b")["saturation"]
         assert saturation["status"] == "UNKNOWN" and saturation["value"] is None
         assert "D*" in saturation["reason"]
+        assert "UNKNOWN" in environment["rankings"]["saturation_point"]["reason"]
+
+    def test_runs_at_another_input_size_than_the_accuracy_record_are_not_ranked(self, tmp_path: Path) -> None:
+        root = self._project(tmp_path)
+        for args in root.glob("runs/*_b/args.yaml"):
+            args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "imgsz": 1280}))
+        rankings = _environment(root)["rankings"]
+        assert "ranked" in rankings["measured_accuracy"]
+        assert "ranked" not in rankings["saturation_point"] and "input size" in rankings["saturation_point"]["reason"]
+
+    def test_accuracy_records_on_another_split_do_not_stop_the_ranking(self, tmp_path: Path) -> None:
+        """The estimates share one split with each other, which is what their ranking compares."""
+        root = self._project(tmp_path)
+        path = root / EVALUATIONS_FILE
+        content = json.loads(path.read_text())
+        for record in content["evaluations"]:
+            record["dataset"]["split_hash"] = OTHER_HASH
+        path.write_text(json.dumps(content))
+        assert _environment(root)["rankings"]["saturation_point"]["best"] == ["a"]
+
+    def test_a_setup_whose_gains_do_not_shrink_is_not_ranked(self, tmp_path: Path) -> None:
+        """The curve gives A(D*) only if the gain per doubling shrinks, which these repeated scales contradict."""
+        environment = _environment(self._project(tmp_path, means=self.GROWING_GAINS))
+        saturation = _setting_out(environment, "a")["saturation"]
+        assert saturation["status"] == "UNKNOWN" and saturation["value"] is None
+        assert "do not shrink" in saturation["reason"]
         assert "UNKNOWN" in environment["rankings"]["saturation_point"]["reason"]
 
     def test_rankings_stay_separate(self, tmp_path: Path) -> None:

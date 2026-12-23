@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from common import early_best_note, observation, pp
+from common import early_best_note, exceeds, observation, pp
 
 IMBALANCE_RATIO = 10
 
@@ -92,7 +92,7 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
     conditions = convergence["provenance"]["conditions"]
     observations = []
     below_best = ("last_value" in conditions
-                  and round(conditions["best_value"] - conditions["last_value"], 6) > conditions["delta"])
+                  and exceeds(conditions["best_value"], conditions["last_value"], conditions["delta"]))
     if convergence["value"] == "NOT_MET":
         causes = ["training stopped before the metric plateaued (too few epochs or early stopping)"]
         effects = [SCHEDULE_EFFECTS[name] for name in conditions.get("schedule_end_effects", SCHEDULE_EFFECTS)]

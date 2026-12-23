@@ -160,7 +160,8 @@ def _training_unavailable(reason: str, task: str | None = None) -> dict[str, Any
     return {"reason": reason, "required_inputs": [inputs[0]] if inputs else list(TRAINING_PROGRESS_INPUTS)}
 
 
-def _with_schedule(convergence: dict[str, Any], args: dict[str, Any], epochs_logged: int) -> dict[str, Any]:
+def _with_schedule(convergence: dict[str, Any], args: dict[str, Any], epochs_logged: int,
+                   window: int) -> dict[str, Any]:
     """Record whether training started from loaded weights and what could change as its schedule ended, which decide
     how an early best epoch and a late rise are explained."""
     provenance = convergence.get("provenance")
@@ -168,7 +169,7 @@ def _with_schedule(convergence: dict[str, Any], args: dict[str, Any], epochs_log
         return convergence
     last_epoch = max(provenance["conditions"].get("last_epoch", 0), epochs_logged)
     conditions = {**provenance["conditions"], "starts_from_weights": starts_from_weights(args),
-                  "schedule_end_effects": schedule_end_effects(args, last_epoch)}
+                  "schedule_end_effects": schedule_end_effects(args, last_epoch, window)}
     return {**convergence, "provenance": {**provenance, "conditions": conditions}}
 
 
@@ -195,7 +196,8 @@ def _training(scan: ProjectScan, primary: str) -> tuple[list[dict[str, Any]], di
 
     params = {**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})}
     source = relpath(scan.run.results_csv, scan.root)
-    convergence = _with_schedule(convergence_metric(rows, primary, params, source), scan.run.args, len(rows))
+    convergence = _with_schedule(convergence_metric(rows, primary, params, source), scan.run.args, len(rows),
+                                 params["window"])
     metrics = [
         *accuracy_metrics(scan, rows, primary, recorded_split_hash(scan), scan.config.get("baselines", [])),
         convergence,

@@ -23,7 +23,7 @@ MAX_CANDIDATE_YAML_BYTES = 64_000
 ARGS_ALLOWLIST = (
     "task", "mode", "model", "data", "epochs", "batch", "imgsz", "device", "seed", "optimizer",
     "lr0", "lrf", "momentum", "weight_decay", "warmup_epochs", "patience", "pretrained", "amp",
-    "time", "mosaic", "close_mosaic",
+    "time", "mosaic", "close_mosaic", "fraction", "split",
 )
 PATH_ARGS = {"model", "data"}
 LOCKFILES = ("uv.lock", "poetry.lock")
@@ -326,20 +326,42 @@ def scan_project(root: Path, results_csv: Path | None = None, read_data_yaml: bo
     )
 
 
-def schedule_end_effects(args: dict[str, Any], last_epoch: int) -> list[str]:
-    """What can change late in an Ultralytics schedule that ran to last_epoch, by args.yaml: the learning rate falls
-    (lrf below 1) and mosaic augmentation stops (the last close_mosaic epochs). A setting args.yaml does not give
-    leaves its effect possible; a run that stopped before its last epoch has none, unless time sets its length."""
+def schedule_end_effects(args: dict[str, Any], last_epoch: int, window: int) -> list[str]:
+    """What can change in the last window epochs of an Ultralytics schedule that ran to last_epoch, by args.yaml: the
+    learning rate falls (lrf below 1) and mosaic augmentation stops (for the last close_mosaic epochs, so within the
+    window only when they are at most window). A setting args.yaml does not give leaves its effect possible; a run that
+    stopped before its last epoch has none, unless time (0 is off) sets its length."""
     def number(name: str, default: float) -> float:
         value = args.get(name)
         return value if isinstance(value, (int, float)) and not isinstance(value, bool) else default
 
     epochs = number("epochs", math.inf)
-    if args.get("time") is None and last_epoch < epochs < math.inf:
+    if not args.get("time") and last_epoch < epochs < math.inf:
         return []
-    closes = 0 < number("close_mosaic", 10) < epochs
+    close_mosaic = number("close_mosaic", 10)
+    closes = 0 < close_mosaic < epochs and close_mosaic <= window
     return [name for name, possible in (("learning_rate", number("lrf", 0.01) < 1),
                                         ("mosaic", number("mosaic", 1.0) > 0 and closes)) if possible]
+
+
+def validated_split(args: dict[str, Any]) -> str | None:
+    """The split an Ultralytics run was validated on (split in args.yaml, val unless set); None for any other name."""
+    split = args.get("split") or "val"
+    return split if split in ("train", "val", "test") else None
+
+
+def evaluation_split_issue(args: dict[str, Any]) -> str | None:
+    """Why the split hash recorded for an Ultralytics run, that of its whole val split, may not describe the images it
+    was validated on: it used another split, or its val entry of a [train, val, test] fraction is not 1. A single
+    fraction applies to train only, and a missing entry means all. A count is taken as part of the split, whatever the
+    split's size."""
+    if validated_split(args) != "val":
+        return "the run was validated on a split other than val (split in args.yaml)"
+    fraction = args.get("fraction")
+    entry = fraction[1] if isinstance(fraction, list) and len(fraction) > 1 else None
+    if entry is not None and entry != 1:
+        return "the run may have been validated on part of its evaluation split (fraction in args.yaml)"
+    return None
 
 
 def starts_from_weights(args: dict[str, Any]) -> bool | None:

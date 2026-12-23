@@ -133,21 +133,21 @@ def _saturation(root: Path, path: str | None, read_scaling: ScalingReader) -> di
         return None
     analysis = read_scaling(root, path)
     curve = analysis.curve
-    reason = (analysis.details or {}).get("fit_unavailable") or analysis.metric["reason"]
-    if curve is not None:
+    reason = analysis.contradiction or (analysis.details or {}).get("fit_unavailable") or analysis.metric["reason"]
+    if curve is not None and analysis.contradiction is None:
         config, images = curve.config, [r.images for r in curve.runs]
         _, reason = d_star_value(curve.fit.d_star(config["epsilon"]), min(images), max(images),
                                  config["max_extrapolation"])
     if curve is None or reason is not None:
         return {"source": path, "status": "UNKNOWN", "value": None, "interval": None, "epsilon": None,
-                "reason": reason, "key": None, "box_type": None}
+                "reason": reason, "key": None, "box_type": None, "input_size": None}
     value, interval = saturation_point(curve)
     run = curve.runs[0]
     box_types = {r.box_type for r in curve.runs}
     return {"source": path, "status": "ESTIMATED", "value": round(value, 6), "interval": interval,
             "epsilon": config["epsilon"], "reason": None,
             "key": (config["metric_id"], config["epsilon"], run.evaluator, run.split_hash),
-            "box_type": box_types.pop() if len(box_types) == 1 else None}
+            "box_type": box_types.pop() if len(box_types) == 1 else None, "input_size": run.conditions.get("imgsz")}
 
 
 def _setting(root: Path, setting: dict[str, Any], deployment: dict[str, Any], raw: dict[str, Any],
@@ -264,6 +264,10 @@ def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any]) -> 
         return {"reason": f"the saturation estimate is UNKNOWN for {len(unknown)} eligible setting(s)"}
     if len({s["saturation"]["key"] for s in eligible}) > 1:
         return {"reason": "the saturation estimates differ in metric, epsilon, evaluator version, or split_hash"}
+    if any(s["saturation"]["input_size"] != raw[s["accuracy"]["evaluation_id"]].get("conditions", {}).get("input_size")
+           for s in eligible):
+        return {"reason": ("the runs behind a saturation estimate were trained at another input size than the setting's "
+                           "accuracy record declares (conditions.input_size), so they may be another setup's")}
     if any(s["saturation"]["box_type"] is None for s in eligible):
         return {"reason": "the box type of the runs behind a saturation estimate is unknown or differs between them"}
     if any(s["saturation"]["box_type"] != _box_type(raw[s["accuracy"]["evaluation_id"]]) for s in eligible):
@@ -296,7 +300,8 @@ def analyze_environment(root: Path, loaded: tuple[dict[str, Any], dict[str, Any]
         "saturation_point": _saturation_ranking(eligible, raw),
     }
     public = [{**s, "saturation": s["saturation"] and {k: v for k, v in s["saturation"].items()
-                                                       if k not in ("key", "box_type")}} for s in settings]
+                                                       if k not in ("key", "box_type", "input_size")}}
+              for s in settings]
     return {
         "device": deployment["device"],
         "accuracy_metric": deployment["accuracy_metric"],

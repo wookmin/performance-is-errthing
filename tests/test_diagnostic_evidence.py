@@ -12,7 +12,7 @@ import statistics
 import struct
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from common import ConfigError
@@ -698,6 +698,10 @@ class TestRegressionExactness:
         evidence = {"abs_error": {"count": 20, "quantiles": {"p50": 0.0, "p90": 0.0, "p99": 0.0, "max": 0.0}}}
         assert _error_cause(evidence, 0.0, 0.0)[2] != "inconsistent_evidence"
 
+    def test_errors_of_any_size_are_shown(self) -> None:
+        text = _error_cause(_abs_error([4e-7, 2e-7], [4e-7]), 3.16e-7, 3e-7)[0]
+        assert "max 4e-07" in text and "largest: s0 4e-07" in text
+
     def test_a_metric_rounded_to_zero_is_not_taken_as_exact(self) -> None:
         errors = [0.5] * 4 + [0.0]
         evidence = _abs_error(errors, errors[:4])
@@ -838,6 +842,37 @@ class TestSumsOfUnknownPrecision:
 
     def test_exact_sums_and_every_error_still_decide(self) -> None:
         assert self._above(self._item(20 * self.VALUE ** 2, listed=20)) is False
+
+
+class TestEvidenceThatDisagreesWithTheRecord:
+    """The RMSE of 5,000 equal errors of 10,000, added up one by one in float32, is 0.28 above their MAE. Float64 sums
+    or a list of every error show that the gap is 0, and the recorded value alone must not decide against them."""
+
+    FLOAT32_RMSE = math.sqrt(500_028_440_576 / 5000)
+    SUMS: ClassVar[dict[str, Any]] = {
+        "count": 5000, "quantiles": dict.fromkeys(["p50", "p90", "p99", "max"], 10_000), "sum_abs_error": 5e7,
+        "sum_squared_error": 5e11, "sum_precision": "float64"}
+
+    def _status(self, tmp_path: Path, item: dict[str, Any], gap: float, rmse: float = FLOAT32_RMSE,
+                mae: float = 10_000) -> dict:
+        return _one(_report(tmp_path, [_regression({"abs_error": item}, rmse=rmse, mae=mae)],
+                            [{"metric_id": "mae", "relation_gap": gap}]), "metric_relation")
+
+    def test_sums_that_give_another_answer_hold_the_verdict(self, tmp_path: Path) -> None:
+        result = self._status(tmp_path, self.SUMS, 0.01)
+        assert result["status"] == "not_applied" and result["cause"] is None
+        assert "do not agree with the recorded values" in result["reason"]
+        assert "taken from the same evaluation" in result["needs"] and "float64" in result["needs"]
+
+    def test_every_error_listed_that_gives_another_answer_holds_the_verdict(self, tmp_path: Path) -> None:
+        item = {"count": 3, "quantiles": dict.fromkeys(["p50", "p90", "p99", "max"], 10_000),
+                "largest": [{"sample": str(i), "abs_error": 10_000} for i in range(3)]}
+        result = self._status(tmp_path, item, 0.01)
+        assert result["status"] == "not_applied" and "do not agree with the recorded values" in result["reason"]
+
+    def test_sums_that_give_the_same_answer_leave_the_verdict(self, tmp_path: Path) -> None:
+        result = self._status(tmp_path, self.SUMS, 0.5)
+        assert result["status"] == "not_observed" and result["cause_status"] == "inconsistent_evidence"
 
 
 def test_a_variance_range_never_goes_below_zero(tmp_path: Path) -> None:

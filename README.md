@@ -203,18 +203,18 @@ A Detectron2 or MMDetection project lists only the accuracy, convergence, and GP
 
 ### Data saturation
 
-Given training runs at several data scales, the skill fits $A(D) = A_\infty - aD^{-b}$ and reports $D^*$ with a 90% bootstrap interval, the asymptote $A_\infty$, and a holdout prediction of the largest scale. On PASCAL VOC2007 (5 scales × 2 seeds, YOLO11n), the holdout prediction was within **0.35pp** of the measured accuracy. See the [requirements document](docs/PRD.en.md#122-v02) for the full validation.
+Given training runs at several data scales, the skill reads $D^*$, the scale above which doubling the data gains less than `epsilon`, as a bound (`> N` or `< N` images) from the measured gain per doubling and its 90% interval. It also fits $A(D) = A_\infty - aD^{-b}$ for the asymptote $A_\infty$ and a holdout prediction of the largest scale. On PASCAL VOC2007 (5 scales × 2 seeds, YOLO11n), the holdout prediction was within **0.35pp** of the measured accuracy. See the [requirements document](docs/PRD.en.md#122-v02) for the full validation.
 
 The Saturation Bar places the current run on the same curve. It shows accuracy and data size as separate lines, never as one percentage:
 
 ```text
 0% ████████████░░░░░│░░░░░░┊░░░░░░░░░░░░░░░ 100%
 █ current measurement · │ saturation point · ┊ A∞ (reference)
-- Accuracy: current 30.0% · curve at the same data size 41.7% · saturation point 42.9%, gap +12.9pp
-- Data: current 120 images · saturation point about 137 images, below the saturation size · doubling the data: +5.3pp
+- Accuracy: current 30.0% · curve at the same data size 37.6% (37.4–37.9%) · saturation point 42.9% (42.3–43.8%), gap +12.9pp
+- Data: current 80 images · D* > 80 images, below D* · doubling the data on the curve: +6.5pp (6.4–6.7pp)
 ```
 
-The saturation point is where doubling the data gains less than `epsilon`. It is not a maximum. If accuracy falls at a larger scale, the curve is not fitted and the decline is reported instead.
+The saturation point is where doubling the data gains less than `epsilon`. It is not a maximum. If accuracy falls at a larger scale, the curve is not fitted and the decline is reported instead. If the gains of repeated scales contradict each other, the bar is not drawn.
 
 ### Evaluation records
 

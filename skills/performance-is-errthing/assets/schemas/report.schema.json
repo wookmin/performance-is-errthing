@@ -1205,7 +1205,7 @@
         },
         "d_star_out_of_range": { "description": "Reports before D* was read from the runs: whether the fitted D* fell outside the supported range.", "type": ["boolean", "null"] },
         "doubling_gain": {
-          "description": "The measured gain per doubling from from_images, the largest scale at most half the largest, to to_images, the largest scale, with a t interval from the spread of the runs pooled over every scale with at least 2 runs (PRD §8; older reports pooled the two scales only). D* is read from it, not from the fitted curve.",
+          "description": "The measured gain per doubling from from_images, the largest scale at most half the largest, to to_images, the largest scale, with the wider of two t intervals: from the spread of the runs pooled over every scale with at least 2 runs, and from that of the two scales alone (PRD §8; older reports used only one of them). D* is read from it, not from the fitted curve.",
           "oneOf": [
             { "type": "null" },
             {

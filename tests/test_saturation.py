@@ -103,6 +103,7 @@ class TestObservedConditions:
         ({"record_split": False}, "split hash"),
         ({"evaluator_version": "8.3.0"}, "evaluator"),
         ({"args": {"imgsz": 640}}, "imgsz"),
+        ({"args": {"fraction": [1.0, 0.1]}}, "part of its evaluation split"),
     ])
     def test_mismatched_run_shows_no_observed_value(self, tmp_path: Path, overrides: dict, fragment: str) -> None:
         saturation = _saturation(_project(tmp_path, **overrides))
@@ -158,6 +159,18 @@ class TestUnavailable:
         assert "insufficient_scales" in saturation["reason"]
         assert any("data scales" in item for item in saturation["required_inputs"])
         assert any("repeat" in item for item in saturation["required_inputs"])
+
+    def test_gains_that_do_not_shrink_leave_the_bar_undrawn(self, tmp_path: Path) -> None:
+        project = ScalingProject(tmp_path / "project")
+        for size, mean in {40: 0.2909, 80: 0.3833, 120: 0.4092, 160: 0.4451, 200: 0.448}.items():
+            for seed, step in enumerate((-0.0003, 0.0003)):
+                project.add_run(size, seed, value=mean + step)
+        project.write_config(epsilon=EPSILON)
+        report = _report(project)
+        saturation = report["progress"]["saturation"]
+        assert set(saturation) == {"reason", "required_inputs"} and "do not shrink" in saturation["reason"]
+        assert report["data_scaling"]["fit"] is not None
+        assert "Saturation bar not drawn" in render_markdown(report)
 
     def test_project_without_scaling_runs(self, make_project) -> None:
         report = inspect_project(make_project(), runner=FakeRunner({}), reader=lambda _: None, now=lambda: NOW,

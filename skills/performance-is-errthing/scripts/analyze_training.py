@@ -5,11 +5,12 @@ from __future__ import annotations
 import csv
 import math
 import statistics
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from common import metric, relpath, seed_spread, unknown
-from scan_project import ProjectScan, TrainingRun, run_task
+from common import exact_decimal, exceeds, metric, relpath, seed_spread, unknown
+from scan_project import ProjectScan, TrainingRun, evaluation_split_issue, run_task, validated_split
 
 ACCURACY_COLUMNS = {
     "box_map50_95": "metrics/mAP50-95(B)",
@@ -119,7 +120,8 @@ def _box_type(run: TrainingRun, rows: list[Row]) -> str | None:
 def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], epoch: int,
                          split_hash: str | None) -> dict[str, Any]:
     args = run.args
-    target: dict[str, Any] = {"split": "val"}
+    split = validated_split(args)
+    target: dict[str, Any] = {"split": split} if split else {}
     if "model" in args:
         target["model"] = str(args["model"])
     if scan.data_linked and scan.data_yaml is not None:
@@ -133,6 +135,8 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], e
     box_type = _box_type(run, rows)
     if box_type:
         conditions["box_type"] = box_type
+    if issue := evaluation_split_issue(args):
+        conditions["evaluation_split_issue"] = issue
     return {
         "source": relpath(run.results_csv, scan.root),
         "evaluator": scan.evaluator,
@@ -178,6 +182,9 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any]) -> tuple[str,
         partial.append("the baseline has no evaluation split hash")
     elif project_hash != baseline_hash:
         mismatched.append("evaluation split differs")
+
+    if issue := provenance["conditions"].get("evaluation_split_issue"):
+        partial.append(f"{issue}, so its split hash does not say which images were evaluated")
 
     if mismatched:
         return "NOT_COMPARABLE", mismatched + partial
@@ -280,10 +287,10 @@ def _slope(values: list[float]) -> float:
     return numerator / denominator
 
 
-def _window_rise(tail: list[float]) -> float:
+def _window_rise(tail: list[Fraction]) -> Fraction:
     """Mean of the window's later half minus the mean of its earlier half (middle value skipped if odd)."""
     half = len(tail) // 2
-    return sum(tail[-half:]) / half - sum(tail[:half]) / half
+    return (sum(tail[-half:], Fraction(0)) - sum(tail[:half], Fraction(0))) / half
 
 
 def _losses(rows: list[Row], split: str) -> list[float] | None:
@@ -357,14 +364,14 @@ def is_converged(rows: list[Row], primary: str, params: dict[str, Any] = CONVERG
     return None if result["status"] != "MEASURED" else result["value"] == "MET"
 
 
-def _rounded(value: float) -> float:
-    """Differences are compared with thresholds at 6 places, so a change of exactly delta is not above it."""
-    return round(value, 6)
+def _shown(value: Fraction) -> float:
+    """A nonnegative change to 6 significant digits, 0 for a fall."""
+    return float(f"{float(max(value, Fraction(0))):.6g}")
 
 
 def _last_near_best(values: list[float], best: int, delta: float) -> int:
     """The last index whose value is within delta of the best: later epochs that reach the best again count."""
-    return max(i for i, v in enumerate(values) if _rounded(values[best] - v) <= delta)
+    return max(i for i, v in enumerate(values) if not exceeds(values[best], v, delta))
 
 
 def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], source: str) -> dict[str, Any]:
@@ -385,17 +392,17 @@ def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], so
         return result
 
     tail = values[-window:]
-    previous_best = max(values[:-window])
-    improvement = _rounded(max(tail) - previous_best)
-    rise = _rounded(_window_rise(tail))
+    exact_tail = [exact_decimal(v) for v in tail]
+    improvement = max(exact_tail) - exact_decimal(max(values[:-window]))
+    rise = _window_rise(exact_tail)
     overfitting, overfitting_evidence = _overfitting(rows, values, best)
     near = _last_near_best(values, best, delta)
     conditions = {
         "metric_id": primary,
         "window": window,
         "delta": delta,
-        "max_improvement": max(improvement, 0.0),
-        "window_rise": max(rise, 0.0),
+        "max_improvement": _shown(improvement),
+        "window_rise": _shown(rise),
         "slope_per_epoch": round(_slope(tail), 6),
         "overfitting_suspected": overfitting,
         "overfitting_evidence": overfitting_evidence,
@@ -406,7 +413,7 @@ def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], so
         "last_epoch": _epoch(rows[-1], len(rows) - 1),
         "last_value": values[-1],
     }
-    state = "MET" if improvement <= delta and rise <= delta else "NOT_MET"
+    state = "MET" if max(improvement, rise) <= exact_decimal(delta) else "NOT_MET"
     return metric(
         "training_convergence",
         "state",

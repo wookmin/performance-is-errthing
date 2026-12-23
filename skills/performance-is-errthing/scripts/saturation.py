@@ -106,8 +106,8 @@ def saturation_progress(scaling: ScalingAnalysis, observed: dict[str, Any] | Non
     """The report's progress.saturation section: the saturation bar's values, or the experiments it needs.
     observed is the analyzed run's {source, images, value}, given only when an adapter found it comparable."""
     curve = scaling.curve
-    if curve is None:
-        reason = (scaling.details or {}).get("fit_unavailable") or scaling.metric["reason"]
+    if curve is None or scaling.contradiction is not None:
+        reason = scaling.contradiction or (scaling.details or {}).get("fit_unavailable") or scaling.metric["reason"]
         return {"reason": reason, "required_inputs": list(required_inputs)}
     fit, fits, config = curve.fit, curve.fits, curve.config
     epsilon = config["epsilon"]

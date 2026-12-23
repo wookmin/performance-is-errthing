@@ -133,6 +133,27 @@ class TestBaselineComparison:
         metric = _accuracy(make_project(), baselines=[baseline])["box_map50_95"]
         assert metric["comparability"] == "PARTIAL"
 
+    @pytest.mark.parametrize("fraction", [[1.0, 0.1], [0.5, 50], [1.0, 0.1, 1.0]])
+    def test_a_run_validated_on_part_of_its_split_is_partial(self, make_project, fraction: list) -> None:
+        metric = _accuracy(_with_args(make_project(), fraction=fraction), baselines=[_baseline()])["box_map50_95"]
+        assert (metric["comparability"], metric["gap_pp"]) == ("PARTIAL", None)
+        assert "part of its evaluation split" in metric["reason"]
+
+    @pytest.mark.parametrize("args", [
+        {"fraction": 0.5}, {"fraction": 50}, {"fraction": [0.5]}, {"fraction": [0.5, 1.0]}, {"fraction": [0.5, 1, 0.0]},
+        {"split": "val"}])
+    def test_a_fraction_that_keeps_every_validation_image_is_compared(self, make_project, args: dict) -> None:
+        metric = _accuracy(_with_args(make_project(), **args), baselines=[_baseline()])["box_map50_95"]
+        assert metric["comparability"] == "SAME_CONDITIONS"
+
+    @pytest.mark.parametrize(("split", "shown"), [("test", "test"), ("train", "train"), ("minival", None)])
+    def test_a_run_validated_on_another_split_is_labelled_and_partial(self, make_project, split: str,
+                                                                      shown: str | None) -> None:
+        metric = _accuracy(_with_args(make_project(), split=split), baselines=[_baseline()])["box_map50_95"]
+        assert metric["provenance"]["target"].get("split") == shown
+        assert (metric["comparability"], metric["gap_pp"]) == ("PARTIAL", None)
+        assert "a split other than val" in metric["reason"]
+
     def test_unknown_project_evaluator_is_partial(self, make_project) -> None:
         metric = _accuracy(make_project(lockfile=None), baselines=[_baseline()])["box_map50_95"]
         assert metric["comparability"] == "PARTIAL"
@@ -148,6 +169,12 @@ def _with_task(root: Path, task: str | None) -> Path:
     args_yaml = root / "runs" / "detect" / "train" / "args.yaml"
     args = {k: v for k, v in yaml.safe_load(args_yaml.read_text()).items() if k != "task"}
     args_yaml.write_text(yaml.safe_dump({**args, "task": task} if task else args))
+    return root
+
+
+def _with_args(root: Path, **values: object) -> Path:
+    args_yaml = root / "runs" / "detect" / "train" / "args.yaml"
+    args_yaml.write_text(yaml.safe_dump({**yaml.safe_load(args_yaml.read_text()), **values}))
     return root
 
 
@@ -256,6 +283,23 @@ class TestConvergence:
         metric = convergence_metric(self._rows(values), "box_map50_95", self.PARAMS, "runs/results.csv")
         assert metric["value"] == "MET"
         assert metric["provenance"]["conditions"]["max_improvement"] == pytest.approx(0.0)
+
+    def test_a_rise_just_above_delta_is_above_it(self) -> None:
+        """0.20004pp over a window of 50, which 6 decimal places would round to delta."""
+        values = [0.5] * 20 + [0.49] * 25 + [0.492] * 24 + [0.49201]
+        metric = convergence_metric(self._rows(values), "box_map50_95", {**self.PARAMS, "window": 50}, "r.csv")
+        assert metric["value"] == "NOT_MET"
+        assert metric["provenance"]["conditions"]["window_rise"] == 0.0020004
+
+    @pytest.mark.parametrize(("low", "high"), [(0.500, 0.502), (0.448, 0.450), (0.1, 0.102)])
+    def test_a_change_of_exactly_delta_is_not_above_it(self, low: float, high: float) -> None:
+        metric = convergence_metric(self._rows([low] * 15 + [high] * 5), "box_map50_95", self.PARAMS, "r.csv")
+        assert metric["value"] == "MET"
+
+    def test_a_later_value_just_outside_delta_is_not_near_the_best(self) -> None:
+        values = [0.1] * 10 + [0.5] + [0.4] * 9 + [0.4979996] + [0.4] * 5
+        metric = convergence_metric(self._rows(values), "box_map50_95", self.PARAMS, "r.csv")
+        assert metric["provenance"]["conditions"]["last_near_best_epoch"] == 11
 
     def test_rising_curve_is_not_met(self) -> None:
         metric = convergence_metric(self._rows(rising_curve()), "box_map50_95", self.PARAMS, "runs/results.csv")

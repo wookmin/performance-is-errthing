@@ -124,13 +124,16 @@ class TestScheduleEndEffects:
         ({"epochs": 100}, ["learning_rate", "mosaic"]),
         ({"epochs": 101}, []),
         ({"epochs": 300, "time": 1.5}, ["learning_rate", "mosaic"]),
+        ({"epochs": 300, "time": 0}, []),
         ({"epochs": 100, "close_mosaic": 100}, ["learning_rate"]),
+        ({"epochs": 100, "close_mosaic": 60}, ["learning_rate"]),
+        ({"epochs": 100, "close_mosaic": 20}, ["learning_rate", "mosaic"]),
         ({"epochs": 100, "mosaic": 0.0}, ["learning_rate"]),
         ({"epochs": 100, "lrf": 1.0}, ["mosaic"]),
         ({"epochs": "many", "lrf": True}, ["learning_rate", "mosaic"]),
     ])
     def test_only_what_args_allow_after_100_epochs(self, args: dict, expected: list[str]) -> None:
-        assert schedule_end_effects(args, 100) == expected
+        assert schedule_end_effects(args, 100, 20) == expected
 
 
 class TestRelpath:

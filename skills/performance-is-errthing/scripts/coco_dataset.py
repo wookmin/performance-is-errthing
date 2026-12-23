@@ -229,17 +229,26 @@ def _read_split(root: Path, split: str, entry: dict[str, str], issues: _Issues) 
                       frozenset((c["id"], c["name"]) for c in categories), names, entries)
 
 
-def _split_checks(splits: list[_SplitData], issues: _Issues) -> None:
+def _absent_classes(train: _SplitData, split: _SplitData) -> set[int]:
+    """The train category ids with instances whose class has none in split. Ids that share a name are told apart only
+    by what these two splits repeat: a name repeated in a third split says nothing about them."""
+    own, names = _class_names([train.names, split.names])
+    counts = replace(split, names=names).class_counts
+    return {identifier for identifier, count in train.instances.items() if count and not counts.get(own[identifier])}
+
+
+def _split_checks(splits: list[_SplitData], labels: list[dict[int, str]], issues: _Issues) -> None:
+    """splits carry their own category names; labels are the names the report shows for them."""
     reference = splits[0].categories
     for split in splits[1:]:
         if split.categories != reference:
             issues.add("category_mismatch", split.name)
-    train = next((s for s in splits if s.name == "train"), None)
+    train, shown = next(((s, names) for s, names in zip(splits, labels) if s.name == "train"), (None, {}))
     if train is None:
         return
-    for name, count in train.class_counts.items():
-        missing = [split.name for split in splits
-                   if split.name != "train" and split.annotated and count and not split.class_counts.get(name)]
+    absent = {split.name: _absent_classes(train, split) for split in splits if split is not train and split.annotated}
+    for identifier, name in shown.items():
+        missing = [split for split, identifiers in absent.items() if identifier in identifiers]
         if missing:
             issues.add("class_absent", f"{name}: {', '.join(missing)}")
 
@@ -275,8 +284,9 @@ def analyze_coco(root: Path, config: dict[str, dict[str, str]], session_pattern:
         splits = [_read_split(root, name, config[name], issues) for name in SPLITS if name in config]
     except DatasetRefused as refusal:
         return DatasetAnalysis(profile=None, reason=str(refusal))
-    splits = [replace(s, names=names) for s, names in zip(splits, _class_names([s.names for s in splits]))]
-    _split_checks(splits, issues)
+    labels = _class_names([s.names for s in splits])
+    _split_checks(splits, labels, issues)
+    splits = [replace(s, names=names) for s, names in zip(splits, labels)]
     cache: dict[Path, str] = {}
     images = [Split(s.name, s.images_dir, tuple(sorted(set(s.files.values())))) for s in splits]
     val = next((s for s in splits if s.name == "val"), None)

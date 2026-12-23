@@ -345,7 +345,7 @@ class TestRefusals:
                 line + (",time" if i == 0 else f",{i * second}") for i, line in enumerate(lines)).encode() + b"\n")
         self._assert_unknown(project.analyze(), "incomparable_runs", "identical results.csv")
 
-    @pytest.mark.parametrize("fraction", [0.999, 1, 200, 5000, [1.0, 0.5]])
+    @pytest.mark.parametrize("fraction", [0.999, 1, 200, 5000, [1.0, 1.0]])
     def test_fractions_that_use_every_image_are_one_subset(self, scaling_project, fraction: Any) -> None:
         project = _full(scaling_project())
         project.add_run(200, seed=0, value=power_law(200) + 0.001, args={"fraction": fraction}, tag="_again")
@@ -363,6 +363,16 @@ class TestRefusals:
         project = scaling_project()
         project.add_run(200, args={"fraction": fraction})
         assert project.analyze().details["points"][0]["images"] == images
+
+    def test_a_run_validated_on_part_of_val_is_refused(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:-1])
+        project.add_run(SIZES[-1], args={"fraction": [1.0, 0.1]})
+        self._assert_unknown(project.analyze(), "incomparable_runs", "part of its evaluation split")
+
+    def test_a_run_validated_on_another_split_is_refused(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:-1])
+        project.add_run(SIZES[-1], args={"split": "test"})
+        self._assert_unknown(project.analyze(), "incomparable_runs", "a split other than val")
 
     @pytest.mark.parametrize("fraction", [True, 0, -0.5, 1.5, "half", []])
     def test_a_fraction_that_cannot_be_read_is_refused(self, scaling_project, fraction: Any) -> None:

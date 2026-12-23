@@ -218,6 +218,19 @@ class TestStillImproving:
                          [{"metric_id": "rmse", "convergence": {"window": 10, "unit": "epoch", "delta": 0.01}}])
         assert _one(report, "still_improving")["status"] == "observed"
 
+    def test_the_fact_shows_values_of_any_size(self, tmp_path: Path) -> None:
+        values = [5e-6, 4e-6, 3e-6, 2.5e-6, 2e-6, 1.5e-6]
+        report = _report(tmp_path, _series(values, "rmse", every=1, task="regression", conditions={}),
+                         [{"metric_id": "rmse", "convergence": {"window": 3, "unit": "epoch", "delta": 1e-7}}])
+        fact = _one(report, "still_improving")["fact"]
+        assert "earlier best by 1.5e-06 " in fact and "earlier half by 1e-06 " in fact and "(delta 1e-07 " in fact
+
+    def test_a_small_ratio_threshold_is_not_shown_as_zero(self, tmp_path: Path) -> None:
+        report = _report(tmp_path, _series([0.5] * 10 + [0.5001] * 10, every=1),
+                         [{"metric_id": "top1_accuracy", "convergence": {"window": 10, "unit": "epoch", "delta": 0.0002}}])
+        fact = _one(report, "still_improving")["fact"]
+        assert "earlier best by 0.01pp" in fact and "(delta 0.02pp)" in fact
+
     def test_step_unit_must_match_the_declaration(self, tmp_path: Path) -> None:
         report = _report(tmp_path, _series([0.5, 0.6, 0.7, 0.8], unit="iteration"), CONVERGENCE)
         result = _one(report, "still_improving")
@@ -382,6 +395,11 @@ class TestMetricRelation:
         record = _rec("a", {"rmse": 3.2, "mae": 1.1}, task="regression", conditions={})
         result = _one(_report(tmp_path, [record], [{"metric_id": "mae", "relation_gap": 1.0}]), "metric_relation")
         assert result["status"] == "observed" and "2.1" in result["fact"]
+
+    def test_a_difference_is_shown_without_float_noise(self, tmp_path: Path) -> None:
+        record = _rec("a", {"rmse": 0.3, "mae": 0.1}, task="regression", conditions={})
+        fact = _one(_report(tmp_path, [record], [{"metric_id": "mae", "relation_gap": 1e-7}]), "metric_relation")["fact"]
+        assert "RMSE − MAE = 0.2 " in fact and "(relation_gap 1e-07 " in fact
 
     def test_relation_gap_on_a_metric_without_a_pair_is_refused(self, tmp_path: Path) -> None:
         with pytest.raises(ConfigError, match="relation_gap"):

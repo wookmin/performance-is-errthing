@@ -617,34 +617,46 @@ class Evidence(NamedTuple):
     sums: bool
 
 
-def _shift(item: dict[str, Any], rmse: float, mae: float) -> int:
+Recorded = tuple[float, float]
+
+
+def _shift(item: dict[str, Any], recorded: Recorded | None) -> int:
     """The power of ten of the largest value, so that the shifted values stay near 1 and nothing overflows."""
     count = int(item["count"])
-    sizes = [rmse, mae, *item["quantiles"].values(), *(e["abs_error"] for e in item.get("largest", []))]
+    sizes = [*(recorded or ()), *item["quantiles"].values(), *(e["abs_error"] for e in item.get("largest", []))]
     if item.get("sum_abs_error"):
         sizes.append(item["sum_abs_error"] / count)
     largest = max((abs(v) for v in sizes if v), default=0.0)
     return decimal.Decimal(f"{largest:.12g}").adjusted() if largest else 0
 
 
-def _gather(item: dict[str, Any], rmse: float, mae: float, relative: Fraction,
+def _metric_totals(recorded: Recorded, count: int, factor: Fraction, relative: Fraction,
+                   share: Fraction | None) -> tuple[Bound, Bound]:
+    """What the recorded RMSE and MAE allow the totals to be."""
+    metrics = _bounds(dict(zip(("rmse", "mae"), recorded)), factor, relative)
+    (mae_lo, mae_hi), (rmse_lo, rmse_hi) = metrics["mae"], metrics["rmse"]
+    absolute: Bound = (count * mae_lo, None if mae_hi is None else count * mae_hi)
+    squared: Bound = (count * rmse_lo ** 2, None if rmse_hi is None else count * rmse_hi ** 2)
+    return (absolute, squared) if share is None else (_wider(absolute, share), _wider(squared, share))
+
+
+def _gather(item: dict[str, Any], recorded: Recorded | None, relative: Fraction,
             share: Fraction | None = None) -> Evidence | None:
     """The evidence with every range resolved, or None when the sources do not agree. The totals are what every
-    source allows: the RMSE and MAE, the sums when given, and the listed errors when they are all of them. share is how
+    source allows: the recorded RMSE and MAE (left out when recorded is None, which needs the sums or every error),
+    the sums when given, and the listed errors when they are all of them. share is how
     much of a total the sums, and the RMSE and MAE that may come from them, can have lost or gained; None without sums
     or with sums stated to be float64. A range left open by a zero is closed by what the others allow: every error is at most max, and max at most S."""
     count = int(item["count"])
-    shift = _shift(item, rmse, mae)
+    shift = _shift(item, recorded)
     factor = Fraction(10) ** -shift
     listed = sorted((exact_decimal(e["abs_error"]) * factor for e in item.get("largest", [])), reverse=True)
     quantiles = _bounds(item["quantiles"], factor, relative)
-    metrics = _bounds({"rmse": rmse, "mae": mae}, factor, relative)
-    (mae_lo, mae_hi), (rmse_lo, rmse_hi) = metrics["mae"], metrics["rmse"]
-    s_metric: Bound = (count * mae_lo, None if mae_hi is None else count * mae_hi)
-    q_metric: Bound = (count * rmse_lo ** 2, None if rmse_hi is None else count * rmse_hi ** 2)
-    if share is not None:
-        s_metric, q_metric = _wider(s_metric, share), _wider(q_metric, share)
-    s_sources, q_sources = [s_metric], [q_metric]
+    s_sources: list[Bound] = []
+    q_sources: list[Bound] = []
+    if recorded is not None:
+        s_metric, q_metric = _metric_totals(recorded, count, factor, relative, share)
+        s_sources, q_sources = [s_metric], [q_metric]
     sums = "sum_abs_error" in item
     if sums:
         for sources, name, power in ((s_sources, "sum_abs_error", 1), (q_sources, "sum_squared_error", 2)):
@@ -683,31 +695,32 @@ class Checked(NamedTuple):
     problem: str | None
 
 
-def _unbounded(item: dict[str, Any], rmse: float, mae: float) -> bool:
+def _unbounded(item: dict[str, Any], recorded: Recorded | None) -> bool:
     """Every recorded value is 0 and no sum or listed error bounds the errors, which may all be 0 or rounded to it."""
-    return not (rmse or mae or any(item["quantiles"].values()) or "sum_abs_error" in item or item.get("largest"))
+    return not (any(recorded or ()) or any(item["quantiles"].values()) or "sum_abs_error" in item
+                or item.get("largest"))
 
 
-def _checked(item: dict[str, Any], rmse: float, mae: float, relative: Fraction, share: Fraction | None) -> Checked:
+def _checked(item: dict[str, Any], recorded: Recorded | None, relative: Fraction, share: Fraction | None) -> Checked:
     count = int(item["count"])
     largest = sorted(item.get("largest", []), key=lambda e: -e["abs_error"])
-    if _unbounded(item, rmse, mae):
+    if _unbounded(item, recorded):
         return Checked(count, largest, None, None, "unbounded")
-    found = _gather(item, rmse, mae, relative, share)
+    found = _gather(item, recorded, relative, share)
     if found is None or region(count, [], found.low, found.high, found.totals, found.point) is None:
         return Checked(count, largest, found, None, "mismatch")
     fitting = region(count, found.listed, found.low, found.high, found.totals, found.point)
     return Checked(count, largest, found, fitting, None if fitting else "listed")
 
 
-def check(item: dict[str, Any], rmse: float, mae: float) -> Checked:
+def check(item: dict[str, Any], recorded: Recorded | None) -> Checked:
     """The evidence read with float64 error (10⁻⁹ of each value), or, only when it cannot all hold at that precision,
     with float32 error (10⁻⁵). Which applies follows from the evidence as a whole, never from whether one number
     happens to fit a float32, so a change of units by a power of ten does not change it. Unless the sums are stated to
     be float64, they may have been added up one by one in float32, whose error grows with the number of samples."""
     share = _float32_share(int(item["count"])) if _sums_may_be_float32(item) else None
-    first = _checked(item, rmse, mae, FLOAT64_RELATIVE, share)
-    return first if first.problem in (None, "unbounded") else _checked(item, rmse, mae, FLOAT32_RELATIVE, share)
+    first = _checked(item, recorded, FLOAT64_RELATIVE, share)
+    return first if first.problem in (None, "unbounded") else _checked(item, recorded, FLOAT32_RELATIVE, share)
 
 
 def _sums_may_be_float32(item: dict[str, Any]) -> bool:
@@ -719,12 +732,14 @@ def _real(value: float, power: int) -> float:
 
 
 class Relation(NamedTuple):
-    """RMSE, MAE and RMSE − MAE as the sums or every listed error give them (lowest, highest), and whether the gap is
-    above the threshold at every total (True), at none (False), or at some only (None)."""
+    """RMSE, MAE and RMSE − MAE as the sums or every listed error give them (lowest, highest), whether the gap is
+    above the threshold at every total (True), at none (False), or at some only (None), and whether they agree with
+    the recorded RMSE and MAE. When they do not, they are read without them."""
     rmse: tuple[float, float]
     mae: tuple[float, float]
     gap: tuple[float, float]
     above: bool | None
+    agrees: bool = True
 
 
 def _relation(checked: Checked, threshold: float) -> Relation | None:
@@ -744,10 +759,16 @@ def _relation(checked: Checked, threshold: float) -> Relation | None:
 
 
 def relation(record: dict[str, Any], rmse: float, mae: float, threshold: float) -> Relation | None:
-    """RMSE − MAE against relation_gap from the sums or every listed error, when given and in agreement with the
-    record; None otherwise. The verdict is held when the totals the sums allow (check) lie on both sides."""
+    """RMSE − MAE against relation_gap from the sums or every listed error; None without them, or when no errors can
+    have them. The verdict is held when the totals the sums allow (check) lie on both sides."""
     item = record.get("evidence", {}).get("abs_error")
-    return _relation(check(item, rmse, mae), threshold) if item else None
+    if not item or not ("sum_abs_error" in item or len(item.get("largest", [])) == item["count"]):
+        return None
+    found = _relation(check(item, (rmse, mae)), threshold)
+    if found is not None:
+        return found
+    alone = _relation(check(item, None), threshold)
+    return alone and alone._replace(agrees=False)
 
 
 def _short(value: float) -> str:
@@ -755,7 +776,7 @@ def _short(value: float) -> str:
 
 
 def _num(value: float) -> str:
-    return f"{round(value, 6):g}"
+    return f"{value:g}"
 
 
 def _pct(value: float) -> str:
@@ -830,7 +851,7 @@ def error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> Verdict:
     """The evidence text, the cause, the cause_status, and what input would settle a held verdict."""
     item = evidence["abs_error"]
     q = item["quantiles"]
-    checked = check(item, rmse, mae)
+    checked = check(item, (rmse, mae))
     count, largest = checked.samples, checked.largest
     text = (f"absolute errors over {count} samples: p50 {_num(q['p50'])}, p90 {_num(q['p90'])}, p99 {_num(q['p99'])}, "
             f"max {_num(q['max'])}; RMSE² − MAE² = {_variance(checked, rmse, mae)}")

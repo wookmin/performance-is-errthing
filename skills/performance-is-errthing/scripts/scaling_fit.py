@@ -93,6 +93,7 @@ class ScalingAnalysis:
     metric: dict[str, Any]
     details: dict[str, Any] | None
     curve: ScalingFit | None = None
+    contradiction: str | None = None  # why the measured gains do not shrink, which reading A(D*) on the curve assumes
 
 
 def _fit_fixed_b(points: Sequence[tuple[float, float]], b: float) -> PowerLaw | None:
@@ -303,11 +304,12 @@ def _estimate(config: dict[str, Any], runs: list[ScalingRun]) -> ScalingAnalysis
         },
     )
     details.update({"doubling_gain": gain, "reason_code": "undetermined_d_star" if value is None else None})
+    contradiction = _contradiction(_by_scale(runs), round(100 * epsilon, PP_DIGITS))
     points = [(float(r.images), r.value) for r in runs]
     curve, unavailable = _curve(points)
     if curve is None:
         details.update({"fit_unavailable": unavailable, "holdout_unavailable": "the saturation curve was not fitted"})
-        return ScalingAnalysis(metric=result, details=details)
+        return ScalingAnalysis(metric=result, details=details, contradiction=contradiction)
     fit, fits, noise = curve
     holdout, holdout_reason = _holdout(runs, config["min_sizes"])
     details.update({
@@ -320,7 +322,7 @@ def _estimate(config: dict[str, Any], runs: list[ScalingRun]) -> ScalingAnalysis
         "holdout": holdout,
         "holdout_unavailable": holdout_reason,
     })
-    return ScalingAnalysis(metric=result, details=details,
+    return ScalingAnalysis(metric=result, details=details, contradiction=contradiction,
                            curve=ScalingFit(fit=fit, fits=fits, noise=noise, runs=runs, config=config))
 
 
@@ -366,8 +368,8 @@ def _repeated_scales(by_scale: dict[int, list[float]]) -> list[int]:
 
 def _doubling_gain(by_scale: dict[int, list[float]]) -> tuple[dict[str, Any] | None, str | None]:
     """The measured gain per doubling from Dh, the largest scale at most half the largest scale Dmax, to Dmax; or why
-    it cannot be measured. The spread comes from every repeated scale, since two runs at each of the two can agree by
-    chance."""
+    it cannot be measured. The interval is the wider of two: with the spread of every repeated scale, since two runs at
+    each of the two can agree by chance, and with that of the two alone, since the other scales can vary less."""
     largest = max(by_scale)
     starts = [images for images in by_scale if images <= largest / 2]
     if not starts:
@@ -377,7 +379,8 @@ def _doubling_gain(by_scale: dict[int, list[float]]) -> tuple[dict[str, Any] | N
     if len(low) < 2 or len(high) < 2:
         return None, (f"the gain over the largest doubling needs at least 2 runs at {start} and at {largest} images "
                       f"(found {len(low)} and {len(high)})")
-    return _gain(start, largest, by_scale, _repeated_scales(by_scale)), None
+    gains = [_gain(start, largest, by_scale, scales) for scales in (_repeated_scales(by_scale), [start, largest])]
+    return max(gains, key=lambda gain: gain["interval"]["upper"] - gain["interval"]["lower"]), None
 
 
 def _measured(gain: dict[str, Any]) -> str:
@@ -386,17 +389,16 @@ def _measured(gain: dict[str, Any]) -> str:
             f"doubling ({interval['level']:.0%} interval {interval['lower']:.2f}–{interval['upper']:.2f}pp)")
 
 
-def _contradiction(by_scale: dict[int, list[float]], epsilon_pp: float, stated: dict[str, Any]) -> str | None:
+def _contradiction(by_scale: dict[int, list[float]], epsilon_pp: float) -> str | None:
     """Two scale pairs whose gains, read with the assumption that the gain per doubling shrinks as data grows, put D*
     both above and below one size. A pair from a to b gaining more than epsilon per doubling puts D* above
-    min(a, b/2); gaining less puts it below max(a, b/2). Each pair is read with the spread of its own two scales, and
-    the stated gain, whose spread is pooled, also takes part as it is stated."""
+    min(a, b/2); gaining less puts it below max(a, b/2). Each pair is read twice: with the spread of its own two
+    scales, and with the spread pooled over every repeated scale."""
     above: tuple[float, dict[str, Any]] | None = None
     below: tuple[float, dict[str, Any]] | None = None
-    pairs = [_gain(start, end, by_scale, [start, end])
-             for start, end in itertools.combinations(_repeated_scales(by_scale), 2)]
-    for gain in (stated, *pairs):
-        start, end = gain["from_images"], gain["to_images"]
+    repeated = _repeated_scales(by_scale)
+    for (start, end), pooled in itertools.product(itertools.combinations(repeated, 2), (True, False)):
+        gain = _gain(start, end, by_scale, repeated if pooled else [start, end])
         if gain["interval"]["lower"] > epsilon_pp and (above is None or min(start, end / 2) > above[0]):
             above = (min(start, end / 2), gain)
         if gain["interval"]["upper"] < epsilon_pp and (below is None or max(start, end / 2) < below[0]):
@@ -420,7 +422,7 @@ def measured_d_star(runs: list[ScalingRun], epsilon: float) -> tuple[Any, str, d
     start, end, interval, measured = gain["from_images"], gain["to_images"], gain["interval"], _measured(gain)
     if interval["lower"] <= epsilon_pp <= interval["upper"]:
         return None, f"undetermined_d_star: {measured}, an interval that contains epsilon {epsilon_pp:.2f}pp", gain
-    conflict = _contradiction(by_scale, epsilon_pp, gain)
+    conflict = _contradiction(by_scale, epsilon_pp)
     if conflict is not None:
         return None, f"undetermined_d_star: {conflict}", gain
     if interval["lower"] > epsilon_pp:

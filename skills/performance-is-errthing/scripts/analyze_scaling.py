@@ -17,7 +17,7 @@ from analyze_training import (
     is_converged,
     read_results_csv,
 )
-from common import ConfigError, contained_file, load_yaml, schema_errors, sha256_lines, unknown
+from common import ConfigError, contained_file, exceeds, load_yaml, schema_errors, sha256_lines, unknown
 from scaling_fit import (
     ScalingAnalysis,
     ScalingRun,
@@ -27,7 +27,7 @@ from scaling_fit import (
     canonical,
     peaked_early,
 )
-from scan_project import starts_from_weights, task_of_args, task_refusal
+from scan_project import evaluation_split_issue, starts_from_weights, task_of_args, task_refusal
 
 SCALING_FILE = "scaling_runs.yaml"
 DEFAULTS = {"epsilon": 0.01, "min_sizes": 4, "max_extrapolation": 4, "decline_tolerance": 0.005}
@@ -93,6 +93,9 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
         raise ScalingUnavailable("unreadable_run", f"args.yaml for {results} has no data entry")
     if refusal := task_refusal(task_of_args(args)):
         raise ScalingUnavailable("unreadable_run", f"{results}: {refusal}, so it has no box metrics for a saturation curve")
+    if issue := evaluation_split_issue(args):
+        raise ScalingUnavailable("incomparable_runs", f"{results}: {issue}, so its split_hash does not say which images "
+                                 "were evaluated")
     scored = [(value, index) for index, row in enumerate(rows) if (value := row.get(column)) is not None]
     if not scored:
         raise ScalingUnavailable("unreadable_run", f"{results} has no {column} values")
@@ -121,8 +124,8 @@ def _rows_digest(rows: list[dict[str, float | None]]) -> str:
 
 
 def _last_near_best(scored: list[tuple[float, int]], best: float, delta: float) -> int:
-    """The last row index whose value is within delta of the best (rounded to 6 places)."""
-    return max(index for v, index in scored if round(best - v, 6) <= delta)
+    """The last row index whose value is within delta of the best."""
+    return max(index for v, index in scored if not exceeds(best, v, delta))
 
 
 def _epoch(rows: list[dict[str, float | None]], index: int) -> int:

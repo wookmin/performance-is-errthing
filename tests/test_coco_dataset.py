@@ -246,6 +246,15 @@ class TestChecks:
         assert (checks["class_absent"]["count"], checks["class_absent"]["examples"]) == (1, ["dog (id 2): val"])
         assert checks["category_mismatch"]["examples"] == ["val"]
 
+    def test_a_name_repeated_only_in_test_does_not_change_what_val_holds(self, tmp_path: Path) -> None:
+        splits = _default()
+        train = [{"id": 1, "name": "person"}, {"id": 2, "name": "cup"}]
+        splits["train"]["categories"] = train
+        splits["val"]["categories"] = [{"id": 7, "name": "person"}, train[1]]
+        splits["val"]["annotations"][0]["category_id"] = 7
+        splits["test"] = {"images": [_image(1, "t.jpg")], "categories": [*train, {"id": 3, "name": "person"}]}
+        assert "class_absent" not in _checks(_report(_project(tmp_path, splits)))
+
     def test_one_name_under_two_ids_in_different_splits_is_one_class(self, tmp_path: Path) -> None:
         splits = deepcopy(_default())
         splits["val"] = deepcopy(splits["val"])
