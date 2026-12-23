@@ -1215,6 +1215,68 @@ class TestLongerSchedules:
                 assert "does not say that more epochs help" in observations["not_converged"]["verification"]
 
 
+class TestScheduleLengthAndDStar:
+    """yolo11n for 30 and 60 epochs at several data scales of african-wildlife (aw) and VOC, with a new image draw per
+    seed and criteria fixed before training (docs/validation/real-cases.md, section 21)."""
+
+    SETS: ClassVar[dict[str, tuple[tuple[int, ...], tuple[int, ...]]]] = {
+        "aw": ((256, 513, 1027), tuple(range(300, 348))), "voc": ((1002, 2004), tuple(range(300, 324)))}
+
+    def _runs(self, data: str, epochs: int) -> list[ScalingRun]:
+        sizes, seeds = self.SETS[data]
+        return _scaling_runs("length", seeds, {n: n for n in sizes},
+                             lambda n, seed: f"length/{data}_n{n}_e{epochs}_s{seed}")
+
+    def _values(self, data: str, images: int, epochs: int) -> list[float]:
+        return [100 * run.value for run in self._runs(data, epochs) if run.images == images]
+
+    def _gains(self, data: str, start: int, end: int, epochs: int) -> list[float]:
+        return [(b - a) / math.log2(end / start) for a, b in zip(
+            self._values(data, start, epochs), self._values(data, end, epochs), strict=True)]
+
+    @pytest.mark.parametrize(("data", "images", "change", "spread"), [
+        ("aw", 256, (1.02, 0.72, 1.32), (1.04, 1.03)), ("aw", 513, (0.99, 0.73, 1.24), (1.14, 0.92)),
+        ("aw", 1027, (0.85, 0.66, 1.03), (0.59, 0.58)), ("voc", 1002, (-1.77, -2.14, -1.40), (0.71, 1.21)),
+        ("voc", 2004, (-1.60, -1.86, -1.34), (0.50, 0.75))])
+    def test_twice_the_epochs_move_every_scale_alike(self, data: str, images: int, change: tuple[float, float, float],
+                                                     spread: tuple[float, float]) -> None:
+        short, long = (self._values(data, images, epochs) for epochs in (30, 60))
+        assert _mean_interval([b - a for a, b in zip(short, long, strict=True)]) == pytest.approx(change, abs=0.011)
+        assert (statistics.stdev(short), statistics.stdev(long)) == pytest.approx(spread, abs=0.0051)
+
+    @pytest.mark.parametrize(("data", "start", "end", "gains", "change"), [
+        ("aw", 256, 513, (4.24, 4.20), (-0.04, -0.47, 0.39)), ("aw", 513, 1027, (3.64, 3.50), (-0.14, -0.44, 0.16)),
+        ("voc", 1002, 2004, (2.55, 2.72), (0.18, -0.17, 0.52))])
+    def test_the_gain_per_doubling_changes_little_on_one_set_and_is_open_on_the_other(
+            self, data: str, start: int, end: int, gains: tuple[float, float], change: tuple[float, float, float]) -> None:
+        short, long = (self._gains(data, start, end, epochs) for epochs in (30, 60))
+        assert (statistics.fmean(short), statistics.fmean(long)) == pytest.approx(gains, abs=0.0051)
+        interval = _mean_interval([b - a for a, b in zip(short, long, strict=True)])
+        assert interval == pytest.approx(change, abs=0.011)
+        assert (-0.5 < interval[1] and interval[2] < 0.5) == (data == "aw")
+
+    def test_both_lengths_state_the_same_bound_at_the_default_epsilon(self) -> None:
+        for data, bound in (("aw", 513), ("voc", 1002)):
+            for epochs in (30, 60):
+                assert measured_d_star(self._runs(data, epochs), SCALING_DEFAULTS["epsilon"])[0] == {"greater_than": bound}
+
+    def test_short_run_statements_fit_the_longer_schedule_as_well_as_their_own(self) -> None:
+        """Separate seed pairs and triples at 30 epochs, against the gain of all seeds at 30 and at 60 epochs."""
+        total, wrong = 0, {30: 0, 60: 0}
+        for data, (sizes, seeds) in self.SETS.items():
+            runs = self._runs(data, 30)
+            truth = {e: _mean_interval(self._gains(data, sizes[-2], sizes[-1], e)) for e in (30, 60)}
+            groups = [seeds[i:i + size] for size in (2, 3) for i in range(0, len(seeds), size)]
+            for epsilon, group in itertools.product([0.25 * k for k in range(1, 21)], groups):
+                value = measured_d_star([run for run in runs if run.seed in group], epsilon / 100)[0]
+                if value is None:
+                    continue
+                total += 1
+                for epochs, (_, lower, upper) in truth.items():
+                    wrong[epochs] += lower > epsilon if "less_than" in value else upper < epsilon
+        assert (total, wrong) == (490, {30: 8, 60: 7})
+
+
 class TestTaskRuns:
     """Section 11: the results.csv of an Ultralytics 8.4 segment, pose and obb run, read with their own columns."""
 

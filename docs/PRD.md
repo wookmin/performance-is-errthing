@@ -1042,6 +1042,7 @@ bootstrap이 실험을 나열한 순서와 무관하게 뽑도록 바뀐 뒤(202
 | 이미지 묶음과 향상의 커짐 | african-wildlife yolo11n 300회(`freeze=23`, seed 100–159) | 향상의 커짐은 공유한 묶음에서 +0.48pp(0.27–0.70), seed마다 새로 뽑으면 −0.26pp(−0.50–−0.01), 차이 0.74pp(0.43–1.05). 묶음이 원인이므로 이미지도 바꾸는 반복을 권장한다. 학습 전에 기준을 고정했다(real-cases.md 19절) |
 | run 간 노이즈 | VOC와 KITTI 설정마다 seed 10개 | best mAP50-95 표준편차 0.73pp(VOC, 1,002장)와 0.36pp(KITTI). 같은 장치에서 같은 seed를 반복하면 같은 run이 나온다. VOC 설정을 CUDA에서 돌리면 0.67pp이고 평균은 0.28pp 높아 seed 노이즈 안이며, 같은 seed는 비슷한 run을 낸다(상관 0.76). seed 간 차이는 `SAME_CONDITIONS`로 보고되므로 기준값에 `seed_sd`를 적을 수 있다(real-cases.md 13절) |
 | 수렴 판정과 더 긴 학습 | yolo11n 96회(african-wildlife 1,027장과 VOC 1,002장, 30·60·120·240 epoch, seed 12개) | epoch를 두 배로 늘려도 1pp 넘게 오르지 않은 네 구간에서 48개 중 44개가 미충족. VOC 30→60 epoch는 12개 모두 미충족인데 2.24pp(1.77–2.70) 떨어졌다. 확실히 1pp 넘게 오른 구간이 없어 충족 판정은 시험하지 못했다. 학습 전에 기준을 고정했다(real-cases.md 20절) |
+| 학습 길이와 D* | yolo11n 384회(african-wildlife 256–1,027장, seed 48개. VOC 1,002·2,004장, seed 24개. 30·60 epoch, seed마다 이미지를 새로 추출) | 판단 불가. 두 배당 향상의 변화는 african-wildlife −0.14pp(−0.44–0.16)로 미리 정한 ±0.5pp 안이고, VOC는 +0.18pp(−0.17–0.52)로 조금 벗어난다. 기본 $\epsilon$에서 진술은 두 길이에서 같다. 학습 전에 기준을 고정했다(real-cases.md 21절) |
 | 포화, KITTI | yolo11n 10회(1,197–5,985장) | 곡선 없음(`unstable_fit`): 데이터가 두 배가 될 때마다 앞 구간만큼 올라 상한이 있는 곡선이 맞지 않는다. 학습 전에 기대를 고정했다. 측정한 D*는 > 2,394장(real-cases.md 12, 16절) |
 
 결과에 따라 바꾼 규칙과 그 이유는 [real-cases.md](validation/real-cases.md)의 "Changes made from these results"에, 확인하지 못한 것은 "What this does not show"에 기록한다. 이 문서에는 지금의 요구사항만 두며, 새 실험으로 규칙을 바꾸면 해당 절의 요구사항과 사례 기록을 함께 고친다(MUST).
