@@ -1286,6 +1286,66 @@ class TestScheduleLengthAndDStar:
         assert (total, wrong) == (490, {30: 8, 60: 7})
 
 
+class TestBelowTheDataAtTheDefaultEpsilon:
+    """freeze=23 on VOC2007 and VOC2012, a new image draw per seed, with the 10,022-image runs held out and criteria fixed
+    before training (docs/validation/real-cases.md, section 22)."""
+
+    SEEDS: ClassVar[tuple[int, ...]] = tuple(range(510, 534))
+    STATED: ClassVar[tuple[int, ...]] = (1252, 2505, 5011)
+    EPSILON: ClassVar[float] = SCALING_DEFAULTS["epsilon"]
+
+    @staticmethod
+    def _file(images: int, seed: int) -> str:
+        return f"plateau/n{images}_s{seed}"
+
+    def _runs(self, sizes: tuple[int, ...]) -> list[ScalingRun]:
+        return _scaling_runs("plateau", self.SEEDS, {n: n for n in sizes}, self._file)
+
+    @staticmethod
+    def _gains(prefix: str, start: int, end: int, seeds: tuple[int, ...]) -> list[float]:
+        low, high = ([_best_pp(CASES / f"plateau/{prefix}n{n}_s{seed}.csv") for seed in seeds] for n in (start, end))
+        return [(b - a) / math.log2(end / start) for a, b in zip(low, high, strict=True)]
+
+    @pytest.mark.parametrize(("freeze", "gains"), [(10, (2.27, 1.51)), (22, (1.30, 1.22)), (23, (1.11, 0.54))])
+    def test_no_pilot_setting_met_the_limit(self, freeze: int, gains: tuple[float, float]) -> None:
+        measured = [statistics.fmean(self._gains(f"pilot_f{freeze}_", start, end, (400, 401, 402)))
+                    for start, end in ((1252, 2505), (2505, 5011))]
+        assert measured == pytest.approx(gains, abs=0.0051)
+        assert max(measured) > 1
+
+    def test_the_gate_passed_narrowly(self) -> None:
+        assert statistics.fmean(self._gains("gate_", 2505, 5011, (500, 501, 502))) == pytest.approx(0.785, abs=0.0005)
+
+    def test_the_statement_holds_on_the_held_out_doubling(self) -> None:
+        assert measured_d_star(self._runs(self.STATED), self.EPSILON)[0] == {"less_than": 5011}
+        assert [_mean_interval(self._gains("", start, end, self.SEEDS))
+                for start, end in ((1252, 2505), (2505, 5011), (5011, 10022))] == [
+            (0.91, 0.81, 1.01), (0.72, 0.6, 0.84), (0.53, 0.46, 0.6)]
+
+    def test_few_repeats_mostly_say_nothing_and_are_not_contradicted(self) -> None:
+        runs = self._runs(self.STATED)
+        same = _mean_interval(self._gains("", 2505, 5011, self.SEEDS))
+        held_out = _mean_interval(self._gains("", 5011, 10022, self.SEEDS))
+        counts: dict[float, Counter[str]] = {}
+        for epsilon in [0.25 * k for k in range(1, 13)]:
+            counts[epsilon] = Counter()
+            for group in (self.SEEDS[i:i + size] for size in (2, 3, 4) for i in range(0, len(self.SEEDS), size)):
+                value = measured_d_star([run for run in runs if run.seed in group], epsilon / 100)[0]
+                side = next(iter(value)) if value else "none"
+                counts[epsilon][side] += 1
+                counts[epsilon]["wrong"] += (side == "less_than" and held_out[1] > epsilon) or (
+                    side == "greater_than" and same[2] < epsilon)
+        assert +counts[1.0] == {"less_than": 4, "none": 22}
+        total = sum(counts.values(), Counter())
+        assert (total["less_than"], total["greater_than"], total["wrong"]) == (192, 18, 0)
+
+    def test_the_report_needs_a_fourth_scale(self) -> None:
+        """The validation read the rule itself: on its three scales the report gives no D* by default."""
+        reasons = [_scaling("plateau", self.SEEDS, {n: n for n in sizes}, self._file)["reason_code"]
+                   for sizes in (self.STATED, (*self.STATED, 10022))]
+        assert reasons == ["insufficient_scales", None]
+
+
 class TestTaskRuns:
     """Section 11: the results.csv of an Ultralytics 8.4 segment, pose and obb run, read with their own columns."""
 
