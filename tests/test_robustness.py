@@ -11,13 +11,15 @@ from typing import ClassVar
 import pytest
 import yaml
 from analyze_dataset import analyze_dataset
+from analyze_scaling import analyze_scaling
 from analyze_training import convergence_metric, read_results_csv
 from common import ConfigError, contained_file, load_yaml, schema_errors
 from conftest import SECRET_VALUE, FakeRunner
+from evaluations import load_evaluations
 from generate_report import render_markdown
 from profile_hardware import training_device
 from run_inspection import inspect_project, main
-from scan_project import resolve_package_version, scan_project
+from scan_project import load_config, resolve_package_version, scan_project
 
 NOW = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
 
@@ -98,6 +100,41 @@ class TestMalformedConfig:
         root = make_project(inspector_config={"version": 1, "leakage": {"session_pattern": pattern}})
         with pytest.raises(ConfigError, match="session_pattern"):
             scan_project(root)
+
+
+class TestConfigurationWithoutPermission:
+    """A configuration file the user wrote is never taken for a missing one because it cannot be read."""
+
+    FILES = pytest.mark.parametrize(("name", "load"), [
+        ("inspector.yaml", load_config), ("evaluations.json", load_evaluations), ("scaling_runs.yaml", analyze_scaling),
+    ])
+
+    @FILES
+    def test_a_file_whose_status_is_denied_is_refused(self, tmp_path: Path, deny, name: str, load) -> None:
+        (tmp_path / name).write_text("{}")
+        deny(tmp_path, 0o600)
+        with pytest.raises(ConfigError, match=f"{name} could not be read"):
+            load(tmp_path)
+
+    @FILES
+    def test_a_file_whose_content_is_denied_is_refused(self, tmp_path: Path, deny, name: str, load) -> None:
+        (tmp_path / name).write_text("{}")
+        deny(tmp_path / name)
+        with pytest.raises(ConfigError, match=f"{name} could not be read"):
+            load(tmp_path)
+
+    def test_the_command_prints_the_reason_instead_of_a_traceback(self, make_project, deny, capsys) -> None:
+        root = make_project(inspector_config={"version": 1})
+        deny(root, 0o600)
+        assert main(["--project", str(root), "--gpu-samples", "1"]) == 2
+        captured = capsys.readouterr()
+        assert captured.err.startswith("error: inspector.yaml") and captured.out == ""
+
+    def test_a_project_that_cannot_be_reached_is_named(self, make_project, deny, capsys) -> None:
+        root = make_project()
+        deny(root.parent, 0o600)
+        assert main(["--project", str(root), "--gpu-samples", "1"]) == 2
+        assert capsys.readouterr().err == f"error: {root} could not be read\n"
 
 
 class TestMalformedProjectFiles:

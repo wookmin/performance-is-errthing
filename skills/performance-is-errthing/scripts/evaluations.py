@@ -9,7 +9,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, exact_difference, load_json, schema_errors, seed_spread
+from common import (
+    ConfigError,
+    configuration_file,
+    contained_file,
+    exact_difference,
+    load_json,
+    schema_errors,
+    seed_spread,
+)
 from metric_definitions import HIGHER, NON_NEGATIVE_METRICS, STANDARD_DEFINITIONS
 
 EVALUATIONS_FILE = "evaluations.json"
@@ -26,11 +34,9 @@ DIAGNOSTICS_INPUT = "the inputs a diagnostic rule needs (see diagnostics in eval
 
 
 def _load(root: Path) -> dict[str, Any] | None:
-    path = root / EVALUATIONS_FILE
-    if not path.exists() and not path.is_symlink():
+    path = configuration_file(root, EVALUATIONS_FILE)
+    if path is None:
         return None
-    if not contained_file(path, root):
-        raise ConfigError(f"{EVALUATIONS_FILE} resolves outside the project or to a protected file; it was not read")
     try:
         content = load_json(path)
     except ValueError as error:

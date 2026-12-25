@@ -26,7 +26,7 @@ from analyze_dataset import (
     duplicate_finding,
     session_finding,
 )
-from common import contained_file, is_within, sha256_file, sha256_lines
+from common import contained_file, is_within, sha256_file, sha256_lines, status_denied
 
 MAX_ANNOTATION_BYTES = 512 * 1024 * 1024
 BOUNDS_TOLERANCE = 1.0
@@ -93,6 +93,8 @@ def _load(root: Path, split: str, entry: dict[str, str]) -> tuple[dict[str, Any]
         raise DatasetRefused(f"the {split} annotation file is missing, outside the project, or a protected file")
     if not is_within(images, root):
         raise DatasetRefused(f"the {split} image directory is not inside the project")
+    if status_denied(images):
+        raise DatasetRefused(f"the {split} image directory could not be read")
     if not images.is_dir():
         raise DatasetRefused(f"the {split} image directory does not exist")
     try:

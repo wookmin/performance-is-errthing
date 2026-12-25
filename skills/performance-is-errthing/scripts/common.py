@@ -182,6 +182,41 @@ def contained_file(path: Path, root: Path) -> bool:
         return False
 
 
+def status_denied(path: Path) -> bool:
+    """True if there is no permission to see what is at the path, which must not be taken for nothing being there."""
+    try:
+        path.stat()
+    except PermissionError:
+        return True
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def is_readable(path: Path) -> bool:
+    """True if the file can be opened."""
+    try:
+        with path.open("rb"):
+            return True
+    except OSError:
+        return False
+
+
+def configuration_file(root: Path, relative: str) -> Path | None:
+    """The path of a configuration file of the project, or None if there is none. Raises ConfigError when it cannot be
+    read, so that a file the user wrote is never taken for a missing one."""
+    path = root / relative
+    try:
+        path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as error:
+        raise ConfigError(f"{relative} could not be read") from error
+    if not contained_file(path, root):
+        raise ConfigError(f"{relative} resolves outside the project or to a protected file; it was not read")
+    return path
+
+
 def read_text(path: Path) -> str:
     """Read UTF-8 text (BOM stripped, undecodable bytes replaced). Raises ValueError on I/O errors."""
     try:
@@ -220,8 +255,9 @@ def load_json(path: Path) -> Any:
         raise ValueError(f"{path.name} could not be read") from error
     if size > MAX_YAML_BYTES:
         raise ValueError(f"{path.name} is larger than {MAX_YAML_BYTES} bytes")
+    text = read_text(path)
     try:
-        content = json.loads(read_text(path), parse_constant=_reject_constant)
+        content = json.loads(text, parse_constant=_reject_constant)
     except (ValueError, RecursionError) as error:
         raise ValueError(f"{path.name} is not valid JSON") from error
     _check_structure(path.name, content)

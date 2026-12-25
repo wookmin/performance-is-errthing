@@ -212,7 +212,7 @@ python3 scripts/record_evaluation.py --project . \
 
 | Evidence | Option | What is recorded |
 |---|---|---|
-| Evaluation set | `--split-path` (repeat for images, annotations, and so on) | `split_hash`: every file's bytes and its path as reached (symbolic links are not resolved, so a linked image keeps its class directory), relative to the deepest directory holding every given path, so `batch_01/images` and `batch_02/images` stay apart. Moving the whole set does not change it, and a file reached through two given paths counts once; renaming, adding, removing, or editing a file does. The set may be outside the project. |
+| Evaluation set | `--split-path` (repeat for images, annotations, and so on) | `split_hash`: every file's bytes and its path as reached (symbolic links are not resolved, so a linked image keeps its class directory), relative to the deepest directory holding every given path, so `batch_01/images` and `batch_02/images` stay apart. Moving the whole set does not change it, and a file reached through two given paths counts once; renaming, adding, removing, or editing a file does. A set with a part that cannot be read is refused. The set may be outside the project. |
 | | `--data-yaml` (YOLO) | `split_hash` of `--split`, computed exactly as the report's `data_profile.val_split_hash`. |
 | Evaluator version | `--evaluator PACKAGE==VERSION`, or `--evaluator PACKAGE` | The exact version given, else the version installed in the Python running the script, else a pinned version in the project's lockfile. The source is printed as a note. |
 | Checkpoint | `--checkpoint` | Its file name and `sha256`. |

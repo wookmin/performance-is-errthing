@@ -238,6 +238,33 @@ class TestRefusals:
         code, _, err = _run(capsys, tmp_path, *base, *args)
         assert code == 2 and fragment in err
 
+    @pytest.mark.parametrize("closed, mode, flag", [
+        *[("files", 0o600, flag) for flag in ("--checkpoint", "--evidence", "--source", "--split-path")],
+        *[("files/a.json", 0, flag) for flag in ("--checkpoint", "--evidence", "--split-path")],
+    ])
+    def test_a_file_without_permission_exits_2(self, tmp_path: Path, capsys: pytest.CaptureFixture, deny,
+                                               closed: str, mode: int, flag: str) -> None:
+        path = tmp_path / "files" / "a.json"
+        path.parent.mkdir()
+        path.write_text("{}")
+        deny(tmp_path / closed, mode)
+        code, _, err = _run(capsys, tmp_path, *BASE, flag, str(path))
+        assert code == 2 and err.startswith(f"error: {flag}") and "could not be read" in err
+
+    @pytest.mark.parametrize("closed, mode", [("a", 0), ("a", 0o600), ("a/1.jpg", 0)])
+    def test_a_split_with_an_unreadable_part_has_no_hash(self, tmp_path: Path, capsys: pytest.CaptureFixture, deny,
+                                                         closed: str, mode: int) -> None:
+        split = _split(tmp_path)
+        deny(split / closed, mode)
+        code, _, err = _run(capsys, tmp_path, *BASE, "--split-path", str(split))
+        assert code == 2 and err.startswith("error: --split-path") and "could not be read" in err
+
+    def test_a_project_that_cannot_be_reached_exits_2(self, tmp_path: Path, capsys: pytest.CaptureFixture, deny) -> None:
+        (tmp_path / "closed" / "project").mkdir(parents=True)
+        deny(tmp_path / "closed", 0o600)
+        code, _, err = _run(capsys, tmp_path / "closed" / "project", *BASE)
+        assert (code, err) == (2, "error: --project could not be read\n")
+
     def test_errors_never_echo_values(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         code, _, err = _run(capsys, tmp_path, *BASE, "--condition", f"input_size{SECRET_VALUE}")
         assert code == 2 and SECRET_VALUE not in err

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, is_within, metric, observation, relpath, unknown
+from common import ConfigError, contained_file, is_within, metric, observation, relpath, status_denied, unknown
 from scan_project import find_package_version, walk_project
 
 ULTRALYTICS, DETECTRON2, MMDETECTION = "ultralytics", "detectron2", "mmdetection"
@@ -91,9 +91,13 @@ def _framework_of(path: Path) -> str | None:
 def _chosen_file(root: Path, run: str, label: str) -> Path:
     """The run file the user named, or its single run file if a directory was named. Raises ConfigError."""
     path = Path(run) if Path(run).is_absolute() else root / run
+    if status_denied(path):
+        raise ConfigError(f"{label} could not be read")
     if path.is_dir():
         if not is_within(path, root):
             raise ConfigError(f"{label} is not inside the project")
+        if any(status_denied(path / name) for name in RUN_FILES):
+            raise ConfigError(f"{label} is a directory whose files could not be read")
         present = [path / name for name in RUN_FILES if (path / name).is_file()]
         if any(not contained_file(f, root) for f in present):
             raise ConfigError(f"{label} holds a run file that is not inside the project, or is a protected file")

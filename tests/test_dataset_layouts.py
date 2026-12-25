@@ -239,6 +239,60 @@ class TestFilesThatCannotBeRead:
         assert profile is not None and "unreadable_images" not in profile["splits"]["train"]
 
 
+class TestFilesWithoutPermission:
+    """A file that may not be read is counted as unreadable, never as missing, and does not stop the report."""
+
+    def _val(self, root: Path) -> tuple[dict, str | None]:
+        result = analyze_dataset(root, root / "data.yaml")
+        assert result.profile is not None
+        return result.profile["splits"]["val"], result.val_split_hash
+
+    def test_an_image_is_counted_apart(self, tmp_path: Path, deny) -> None:
+        _write(_standard(tmp_path))
+        deny(tmp_path / "images/val/im50.jpg")
+        assert self._val(tmp_path) == ({"images": 3, "labels": 3, "empty_labels": 0, "malformed_labels": 0,
+                                        "unreadable_images": 1}, None)
+        with pytest.raises(DatasetRefused, match="1 file"):
+            split_hash(tmp_path, tmp_path / "data.yaml", "val")
+
+    def test_a_train_image_makes_the_data_scale_unknown(self, tmp_path: Path, deny) -> None:
+        _write(_standard(tmp_path))
+        deny(tmp_path / "images/train/im0.jpg")
+        with pytest.raises(ScalingUnavailable, match="1 train image"):
+            count_train_images(tmp_path, {"data": "data.yaml"}, "results.csv")
+
+    @pytest.mark.parametrize("mode", [0, 0o600])
+    def test_labels_in_a_closed_directory_are_not_missing_labels(self, tmp_path: Path, deny, mode: int) -> None:
+        _write(_standard(tmp_path))
+        deny(tmp_path / "labels/val", mode)
+        assert self._val(tmp_path) == ({"images": 4, "labels": 0, "empty_labels": 0, "malformed_labels": 0,
+                                        "unreadable_labels": 4}, None)
+
+    def test_directories_in_a_closed_directory_are_counted(self, tmp_path: Path, deny) -> None:
+        _fill(tmp_path / "images/train", tmp_path / "labels/train", range(6))
+        _fill(tmp_path / "images/val/a", tmp_path / "labels/val/a", range(50, 54))
+        _write(tmp_path)
+        deny(tmp_path / "images/val", 0o600)
+        profile, digest = self._val(tmp_path)
+        assert profile["unreadable_images"] == 1 and digest is None
+
+    @pytest.mark.parametrize("train", ["images/train", "../images/train"])
+    def test_a_split_that_cannot_be_reached_is_the_reason(self, tmp_path: Path, deny, train: str) -> None:
+        _standard(tmp_path)
+        (tmp_path / "config").mkdir()
+        data_yaml = tmp_path / ("config/data.yaml" if train.startswith("..") else "data.yaml")
+        data_yaml.write_text(STANDARD.replace("images/train", train))
+        deny(tmp_path / "images", 0o600)
+        assert analyze_dataset(tmp_path, data_yaml).reason == "train split path in data.yaml could not be read"
+
+    def test_an_image_list_is_the_reason(self, tmp_path: Path, deny) -> None:
+        _standard(tmp_path)
+        (tmp_path / "train.txt").write_text("./images/train/im0.jpg\n")
+        _write(tmp_path, STANDARD.replace("images/train", "train.txt"))
+        deny(tmp_path / "train.txt")
+        assert analyze_dataset(tmp_path, tmp_path / "data.yaml").reason == "train split path in data.yaml could not be read"
+
+
 class TestDataScale:
     ARGS: ClassVar[dict[str, object]] = {"data": "data.yaml"}
 

@@ -1324,7 +1324,7 @@
         "unreadable_images": {
           "type": "integer",
           "minimum": 1,
-          "description": "Images, or linked directories, of the split that are missing, outside the project, or protected. They are left out of every other count. Absent when there are none."
+          "description": "Images and directories of the split that are missing, outside the project, protected, or without read permission. They are left out of every other count. Absent when there are none."
         },
         "unreadable_labels": {
           "type": "integer",

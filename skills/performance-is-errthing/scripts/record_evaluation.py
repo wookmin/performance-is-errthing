@@ -29,6 +29,7 @@ from common import (
     schema_errors,
     sha256_file,
     sha256_lines,
+    status_denied,
 )
 from diagnostic_evidence import check_evidence
 from evaluations import EVALUATIONS_FILE, normalize
@@ -40,19 +41,41 @@ SCALES = ("fraction", "percent")
 REFERENCE = "recorded by record_evaluation.py"
 
 
+def _require_access(path: Path, flag: str) -> None:
+    if status_denied(path):
+        raise ConfigError(f"{flag} could not be read")
+
+
+def _sha256(path: Path, flag: str) -> str:
+    try:
+        return sha256_file(path)
+    except OSError as error:
+        raise ConfigError(f"{flag} could not be read") from error
+
+
+def _unlisted(error: OSError) -> None:
+    raise ConfigError(f"--split-path: {Path(error.filename).name} could not be read") from error
+
+
+def _is_file(path: Path) -> bool:
+    _require_access(path, f"--split-path: {path.name}")
+    return path.is_file()
+
+
 def _files(path: Path) -> list[Path]:
     """Files under path, following linked directories; a directory already visited, such as a link back to a
-    parent, is not entered again."""
-    if path.is_file():
+    parent, is not entered again. Raises ConfigError when a part of it cannot be read, since a hash without it would
+    describe another set."""
+    if _is_file(path):
         return [path]
     files, visited = [], set()
-    for directory, subdirectories, names in os.walk(path, followlinks=True):
+    for directory, subdirectories, names in os.walk(path, onerror=_unlisted, followlinks=True):
         real = os.path.realpath(directory)
         if real in visited:
             subdirectories.clear()
             continue
         visited.add(real)
-        files += [Path(directory) / name for name in names if (Path(directory) / name).is_file()]
+        files += [Path(directory) / name for name in names if _is_file(Path(directory) / name)]
     return sorted(files)
 
 
@@ -64,7 +87,7 @@ def directory_split_hash(paths: list[Path]) -> str:
     given = [Path(os.path.abspath(p)) for p in paths]
     base = Path(os.path.commonpath([p.parent for p in given]))
     files = {f.relative_to(base).as_posix(): f for p in given for f in _files(p)}
-    return sha256_lines(sorted(f"{name}\t{sha256_file(f)}" for name, f in files.items()))
+    return sha256_lines(sorted(f"{name}\t{_sha256(f, f'--split-path: {f.name}')}" for name, f in files.items()))
 
 
 def _metric(text: str, index: int, notes: list[str]) -> dict[str, Any]:
@@ -157,6 +180,7 @@ def _split_hash(args: argparse.Namespace, root: Path, notes: list[str]) -> str |
                      "that need it will not apply")
         return None
     for index, path in enumerate(args.split_path, start=1):
+        _require_access(path, f"--split-path #{index}")
         if not path.exists():
             raise ConfigError(f"--split-path #{index} is not a file or directory")
         if not _files(path):
@@ -167,14 +191,16 @@ def _split_hash(args: argparse.Namespace, root: Path, notes: list[str]) -> str |
 def _checkpoint(path: Path | None) -> dict[str, Any] | None:
     if path is None:
         return None
+    _require_access(path, "--checkpoint")
     if not path.is_file():
         raise ConfigError("--checkpoint is not a file")
-    return {"name": path.name, "sha256": f"sha256:{sha256_file(path)}"}
+    return {"name": path.name, "sha256": f"sha256:{_sha256(path, '--checkpoint')}"}
 
 
 def _source(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     if args.source is None:
         return {"kind": "USER_DECLARED", "reference": args.method or REFERENCE}
+    _require_access(args.source, "--source")
     if not contained_file(args.source, root):
         raise ConfigError("--source must be a file inside the project")
     return {"kind": "FILE", "path": relpath(args.source, root)} | ({"method": args.method} if args.method else {})
@@ -184,6 +210,7 @@ def _evidence(path: Path | None, notes: list[str]) -> dict[str, Any]:
     if path is None:
         notes.append("no --evidence was given, so metric_relation can report a gap but not its cause")
         return {}
+    _require_access(path, "--evidence")
     if not path.is_file():
         raise ConfigError("--evidence is not a file")
     try:
@@ -260,6 +287,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    if status_denied(args.project):
+        print("error: --project could not be read", file=sys.stderr)
+        return 2
     if not args.project.is_dir():
         print("error: --project is not a directory", file=sys.stderr)
         return 2

@@ -14,7 +14,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, is_exact_version, load_yaml, read_text, schema_errors
+from common import (
+    ConfigError,
+    configuration_file,
+    contained_file,
+    is_exact_version,
+    load_yaml,
+    read_text,
+    schema_errors,
+)
 
 PRUNED_DIRS = {"node_modules", "__pycache__", "venv", "env", "site-packages", "images", "labels", "weights"}
 MAX_DEPTH = 6
@@ -190,11 +198,9 @@ def _choose_data_yaml(run: TrainingRun | None, yaml_files: list[Path]) -> tuple[
 
 
 def load_config(root: Path) -> tuple[dict[str, Any], Path | None]:
-    path = root / "inspector.yaml"
-    if not path.exists() and not path.is_symlink():
+    path = configuration_file(root, "inspector.yaml")
+    if path is None:
         return {"version": 1}, None
-    if not contained_file(path, root):
-        raise ConfigError("inspector.yaml resolves outside the project or to a protected file; it was not read")
     try:
         config = load_yaml(path)
     except ValueError as error:

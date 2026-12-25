@@ -237,8 +237,9 @@ def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
             "unreadable_files", "WARNING",
             (f"{unread['images']} image(s) and {unread['labels']} label file(s) of the dataset cannot be read here, so "
              "the counts, class distribution and leakage checks leave them out, and their split has no hash."),
-            ["files moved or deleted after training", "links or list entries that point outside the project"],
-            "restore the files or copy them into the project, then re-run", ["data_profile"],
+            ["files moved or deleted after training", "links or list entries that point outside the project",
+             "files or directories this account may not read"],
+            "restore the files, copy them into the project or allow reading them, then re-run", ["data_profile"],
         ))
     if malformed:
         observations.append(observation(

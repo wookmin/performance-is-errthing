@@ -140,6 +140,15 @@ class TestRefusals:
         with pytest.raises(ConfigError, match=fragment):
             _report(root)
 
+    @pytest.mark.parametrize("run", ["runs/detect/train", "runs/detect/train/results.csv"])
+    @pytest.mark.parametrize("closed", ["runs/detect", "runs/detect/train"])
+    def test_a_choice_that_cannot_be_reached_is_refused(self, make_project, deny, run: str, closed: str) -> None:
+        root = make_project()
+        _config(root, run)
+        deny(root / closed, 0o600)
+        with pytest.raises(ConfigError, match="could not be read"):
+            _report(root)
+
     def test_directory_with_two_run_files_is_ambiguous(self, make_project) -> None:
         root = make_project()
         shutil.copy(FIXTURES / "detectron2" / D2_LOG, root / "runs/detect/train/metrics.json")
