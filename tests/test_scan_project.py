@@ -153,7 +153,8 @@ class TestValidatedSplit:
     @pytest.mark.parametrize(("version", "split", "expected"), [
         ("8.4.158", "test", "val"), ("8.3.40", "train", "val"), ("8.3.40", "minival", "val"),
         ("8.4.159", "test", "test"), ("8.5.0", "train", "train"), ("8.4.226", "minival", None),
-        ("8.4.226", None, "val"), (None, "val", "val"), (None, "test", None), ("main", "test", None)])
+        ("8.4.226", None, "val"), (None, "val", "val"), (None, "test", None), ("main", "test", None),
+        ("8.4." + "9" * 5000, "test", None)])
     def test_training_reads_split_since_8_4_159(self, version: str | None, split: str | None,
                                                 expected: str | None) -> None:
         assert validated_split({"split": split}, version) == expected

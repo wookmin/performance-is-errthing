@@ -447,6 +447,11 @@ class TestRefusals:
         project.add_run(200, evaluator={"package": "ultralytics", "version": "8.3.40"})
         self._assert_unknown(project.analyze(), "incomparable_runs", "evaluator")
 
+    def test_a_version_too_long_to_be_one_does_not_tell_the_split(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        project.add_run(200, args={"split": "test"}, evaluator={"package": "ultralytics", "version": "8.4." + "9" * 5000})
+        self._assert_unknown(project.analyze(), "incomparable_runs", "the run's version is unknown")
+
     def test_evaluator_version_range_is_rejected_by_schema(self, scaling_project) -> None:
         project = _full(scaling_project(), SIZES[:4])
         project.add_run(200, evaluator={"package": "ultralytics", "version": ">=8.3"})

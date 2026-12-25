@@ -477,6 +477,11 @@ class TestRuntimeCompatibility:
         assert metric["value"]["ultralytics_supported_range"] == "UNSUPPORTED"
         assert metric["value"]["torch_meets_ultralytics_minimum"] == "UNVERIFIED"
 
+    def test_a_version_too_long_to_be_one_is_unknown(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        (root / "requirements.txt").write_text(f"ultralytics==8.4.{'9' * 5000}\n")
+        assert runtime_compatibility_metric(scan_project(root))["status"] == "UNKNOWN"
+
 
 class TestThroughput:
     MEASUREMENT: ClassVar[dict] = {

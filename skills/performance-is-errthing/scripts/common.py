@@ -47,7 +47,8 @@ SKILL_DIR = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = SKILL_DIR / "assets" / "schemas"
 
 EXACT_VERSION_RE = re.compile(
-    r"^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?(\+[A-Za-z0-9]+(\.[A-Za-z0-9]+)*)?$"
+    r"^[0-9]{1,18}\.[0-9]{1,18}\.[0-9]{1,18}(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?"
+    r"(\+[A-Za-z0-9]+(\.[A-Za-z0-9]+)*)?$"
 )
 MAX_YAML_NODES = 1_000_000
 MAX_YAML_DEPTH = 100

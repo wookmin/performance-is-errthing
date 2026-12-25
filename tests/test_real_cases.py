@@ -52,6 +52,7 @@ from scaling_fit import (
     ScalingRun,
     ScalingUnavailable,
     _base_details,
+    _contradiction,
     _doubling_gain,
     _estimate,
     _holdout,
@@ -59,6 +60,7 @@ from scaling_fit import (
     peaked_early,
     percentile_interval,
 )
+from scaling_fit import _gain as _gain_between
 from student_t import t_quantile
 
 NOW = datetime(2026, 12, 8, tzinfo=timezone.utc)
@@ -1375,11 +1377,14 @@ class TestWiderIntervalOnNewRuns:
         """Best accuracy by scale and seed."""
         return {n: {run.seed: run.value for run in wider_runs if run.images == n} for n in (*self.STATED, 10022)}
 
+    def _gains(self, values: dict[int, dict[int, float]], start: int, end: int) -> list[float]:
+        """Each seed's gain per doubling, in pp."""
+        return [100 * (values[end][s] - values[start][s]) / math.log2(end / start) for s in self.SEEDS]
+
     def test_the_mean_seed_spread_and_gain_at_each_scale(self, values: dict[int, dict[int, float]]) -> None:
         assert [(round(100 * statistics.fmean(v.values()), 2), round(100 * statistics.stdev(v.values()), 2))
                 for v in values.values()] == [(44.57, 0.83), (47.2, 0.68), (49.77, 0.59), (52.68, 0.53), (55.67, 0.47)]
-        assert [_mean_interval([100 * (values[b][s] - values[a][s]) / math.log2(b / a) for s in self.SEEDS])
-                for a, b in itertools.pairwise(values)] == [
+        assert [_mean_interval(self._gains(values, start, end)) for start, end in itertools.pairwise(values)] == [
             (2.63, 2.4, 2.86), (2.57, 2.37, 2.78), (2.91, 2.76, 3.06), (2.98, 2.8, 3.16)]
 
     @pytest.mark.parametrize(("size", "groups", "missed"), [(2, 1128, 28), (3, 17296, 409)])
@@ -1390,6 +1395,28 @@ class TestWiderIntervalOnNewRuns:
                      for group in itertools.combinations(self.SEEDS, size)]
         assert len(intervals) == groups
         assert sum(not i["lower"] <= gain <= i["upper"] for i in intervals) == missed < groups / 10
+
+    @pytest.mark.parametrize(("size", "wider", "two_scale"), [(2, 18, 59), (3, 136, 468)])
+    def test_the_statements_that_the_interval_of_all_seeds_contradicts(
+            self, values: dict[int, dict[int, float]], size: int, wider: int, two_scale: int) -> None:
+        """Counted as in section 18, at epsilon 0.25 to 5pp."""
+        _, lower, upper = _mean_interval(self._gains(values, 2505, 5011))
+        _, held_out, _ = _mean_interval(self._gains(values, 5011, 10022))
+        wrong: Counter[str] = Counter()
+        for group in itertools.combinations(self.SEEDS, size):
+            by_scale = {n: [values[n][s] for s in group] for n in self.STATED}
+            two_scales = _gain_between(2505, 5011, by_scale, [2505, 5011])
+            for rule, gain in (("wider", _doubling_gain(by_scale)[0]), ("two-scale", two_scales)):
+                read = gain["interval"]
+                wrong[rule] += sum((read["upper"] < epsilon < max(lower, held_out) or upper < epsilon < read["lower"])
+                                   and _contradiction(by_scale, epsilon) is None
+                                   for epsilon in [0.25 * k for k in range(1, 21)])
+        assert wrong == {"wider": wider, "two-scale": two_scale}
+
+    def test_the_gain_grew_although_each_seed_had_its_own_images(self, values: dict[int, dict[int, float]]) -> None:
+        growth = [late - early for early, late in zip(self._gains(values, 626, 2505), self._gains(values, 2505, 10022), strict=True)]
+        assert _mean_interval(growth) == (0.35, 0.18, 0.51)
+        assert sum(change > 0 for change in growth) == 33
 
     def test_two_seeds_at_the_default_epsilon_say_above_2505_or_nothing(self, wider_runs: list[ScalingRun]) -> None:
         by_seed = {s: [run for run in wider_runs if run.seed == s and run.images in self.STATED] for s in self.SEEDS}
@@ -1402,9 +1429,17 @@ class TestWiderIntervalOnNewRuns:
     @pytest.mark.parametrize(("size", "above", "nothing"), [(2, 13, 11), (3, 16, 0)])
     def test_the_report_of_separate_groups(self, wider_runs: list[ScalingRun], size: int, above: int, nothing: int) -> None:
         config = {**SCALING_DEFAULTS, "metric_id": "box_map50_95", "source": "scaling_runs.yaml"}
-        said = [_estimate(config, [run for run in wider_runs if run.seed in self.SEEDS[i:i + size] and run.images in self.STATED]
-                          ).metric["value"] for i in range(0, len(self.SEEDS), size)]
+        reports = [_estimate(config, [run for run in wider_runs if run.seed in self.SEEDS[i:i + size] and run.images in self.STATED])
+                   for i in range(0, len(self.SEEDS), size)]
+        said = [report.metric["value"] for report in reports]
         assert (said.count({"greater_than": 2505}), said.count(None)) == (above, nothing)
+        assert all(report.curve is None for report in reports)
+
+    @pytest.mark.parametrize("sizes", [(626, 1252, 2505, 5011), (626, 1252, 2505, 5011, 10022)])
+    def test_no_saturation_curve_fits_all_seeds(self, wider_runs: list[ScalingRun], sizes: tuple[int, ...]) -> None:
+        config = {**SCALING_DEFAULTS, "metric_id": "box_map50_95", "source": "scaling_runs.yaml"}
+        details = _estimate(config, [run for run in wider_runs if run.images in sizes]).details
+        assert details is not None and details["fit_unavailable"].startswith("unstable_fit")
 
     def test_the_runs_that_never_beat_their_first_epoch_are_flagged(self, wider_runs: list[ScalingRun]) -> None:
         first = {(run.images, run.seed) for run in wider_runs if run.best_epoch == 1}

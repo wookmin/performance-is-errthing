@@ -351,7 +351,7 @@ def schedule_end_effects(args: dict[str, Any], last_epoch: int, window: int) -> 
 def _trains_with_split(version: str | None) -> bool | None:
     """Whether training in this Ultralytics version validates on the split args.yaml names (since 8.4.159) rather than
     always on val; None when the version does not tell."""
-    numbers = re.match(r"(\d+)\.(\d+)\.(\d+)", version or "")
+    numbers = re.match(r"(\d+)\.(\d+)\.(\d+)", version or "") if is_exact_version(version) else None
     return tuple(int(n) for n in numbers.groups()) >= SPLIT_USED_IN_TRAINING_SINCE if numbers else None
 
 
