@@ -36,6 +36,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- CI validates the plugin and marketplace manifests and SKILL.md's frontmatter with `claude plugin validate . --strict` and a pinned Claude Code version.
 - Real cases (section 22): 96 yolo11n runs with `freeze=23` on VOC2007 and VOC2012, criteria fixed before training, to test the `< Dmax` statement at the default `epsilon`. It holds in this setup: 24 seeds up to 5,011 images say `< 5,011`, and the held-out doubling to 10,022 gains 0.53pp (0.46 to 0.60). Most groups of two to four seeds say nothing. The rule was read on three scales, one fewer than the report needs by default. How D* is computed is unchanged.
 - Real cases (section 23): 240 yolo11n runs of ordinary training on VOC2007 and VOC2012, criteria fixed before training, to validate the wider interval behind D*. It misses the gain of all 48 seeds in 2.5% of groups of two seeds and 2.4% of groups of three, below the 10% allowed. It makes 84.6% and 91.4% as many statements as the two-scale interval; against the limit of 85% the cost is undetermined for two seeds and acceptable for three. How D* is computed is unchanged.
 - Real cases (section 20): 96 yolo11n runs of 30, 60, 120 and 240 epochs on african-wildlife and VOC, criteria fixed before training, to test whether the convergence verdict says that a longer schedule helps. It does not; on VOC all 12 runs of 30 epochs are `NOT_MET` and 60 epochs score 2.24pp lower. Whether `MET` rules out a gain could not be tested.
