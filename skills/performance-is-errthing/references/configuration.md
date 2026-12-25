@@ -42,7 +42,7 @@ training_runs:
   - results: runs/detect/train/results.csv
     split_hash: "sha256:…"   # data_profile.val_split_hash from a report generated right after training
 
-# Current throughput measured outside this tool, and the baseline to compare with.
+# Current throughput measured outside this tool, and the baseline to compare with. Only the first measurement is reported.
 throughput_measurements:
   - { device: RPi 5 + Hailo-8L, fps: 25.5, imgsz: 640, precision: INT8, batch: 1, includes_pre_post: true, source: benchmarks/hailo.csv }
 throughput_baselines:

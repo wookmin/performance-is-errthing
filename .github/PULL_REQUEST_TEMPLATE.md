@@ -5,7 +5,7 @@
 ## Testing
 
 - [ ] `pytest --cov` passes with coverage at or above 80%
-- [ ] `ruff check skills tests` and `mypy skills/performance-is-errthing/scripts --ignore-missing-imports` pass
+- [ ] `ruff check skills tests scripts` and `mypy skills/performance-is-errthing/scripts --ignore-missing-imports` pass
 - [ ] New behavior started with a failing test
 
 ## Type of change

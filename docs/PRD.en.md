@@ -6,7 +6,7 @@
 |---|---|
 | Document version | 0.4.0 |
 | Target release | v0.13 and the unreleased changes after it |
-| Last updated | 2026-12-24 |
+| Last updated | 2026-12-25 |
 | Status | Draft |
 
 ## Contents
@@ -99,20 +99,24 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 | v0.6 | Separate the YOLO analysis into an Ultralytics adapter and unify metric definitions into `metrics` (stage 3 in [10.9](#109-implementation-stages), breaking) |
 | v0.7 | Detectron2 and MMDetection 3.x training-log adapters and framework detection ([10.11](#1011-supported-frameworks-v07), the first stage-5 integration) |
 | v0.8 | Diagnostic rules for evaluation records: degradation, convergence, train/val gap, and metric-relation observations ([10.12](#1012-diagnostic-rules-for-evaluation-records-v08), the first stage-6 scope) |
+| v0.9 | Every evaluation of a Detectron2 or MMDetection log as a record, `record_evaluation.py`, and naming the run to analyze with `run` in `inspector.yaml` or `--run` ([10.11](#1011-supported-frameworks-v07)) |
 | v0.10 | COCO data checks: image-annotation links, class distribution, invalid boxes, and duplicates across splits ([10.13](#1013-coco-data-checks-v010)). Per-class F1, confusion matrices, AP by IoU, and error distributions as diagnostic evidence for the causes of metric relations ([10.14](#1014-diagnostic-evidence-v010)) |
-| Future | MMDetection 2.x logs, classification data checks ([10.9](#109-implementation-stages)), pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
+| v0.12 | The `below_best_epoch` warning for runs that end below their best, and the last epoch on the training bar ([9.2](#92-training-bar)) |
+| v0.13 | The `overfitting_suspected` rule that compares the epochs around the best with the last ones ([6.6](#66-training-convergence)) |
+| Unreleased | $D^*$ as a bound read from the measured doubling gain ([8.7](#87-d-from-the-measured-doubling-gain)), box metrics of Ultralytics segment, pose, and OBB runs, and `seed_sd` for baselines and deployment settings |
+| Future | MMDetection 2.x logs, classification data checks ([10.9](#109-implementation-stages)), mask and keypoint metrics, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
 
 The v0.1 report MUST be complete without the research database or saturation estimation.
 
 ### 3.2 Supported Environment
 
-| Item | v0.2 support (same as v0.1; v0.3 execution environments in [9.7](#97-execution-environments)) |
+| Item | Support |
 |---|---|
-| Task | Object Detection |
-| Framework | `ultralytics` 8.x (YOLOv8, YOLO11) |
-| Data format | YOLO format (`data.yaml` + `labels/*.txt`) |
-| Operating system | Linux |
-| Hardware queries | CPU, NVIDIA GPU |
+| Task | Object detection, and the box metrics of Ultralytics segment, pose, and OBB runs. Any detection, classification, or regression model through `evaluations.json` ([10](#10-general-evaluation-contract-from-v03)) |
+| Framework | `ultralytics` 8.x (YOLOv8, YOLO11): full analysis. Detectron2 and MMDetection 3.x: training logs ([10.11](#1011-supported-frameworks-v07)) |
+| Data format | YOLO format (`data.yaml` + `labels/*.txt`). COCO annotation JSON named in `inspector.yaml` ([10.13](#1013-coco-data-checks-v010)) |
+| Operating system | Linux, macOS, Windows ([9.7](#97-execution-environments)) |
+| Hardware queries | CPU and RAM; NVIDIA GPU on Linux and Windows |
 
 `ultralytics` 8.x defines the supported range only. Metric comparisons use the exact evaluator version (see [6.4](#64-evaluator-version)).
 
@@ -132,7 +136,7 @@ The v0.1 report MUST be complete without the research database or saturation est
 | Lock files and package metadata | Evaluator version (see [6.4](#64-evaluator-version)) |
 | `inspector.yaml` (optional) | User configuration: primary metric, device assignments, accuracy baselines, throughput measurements and baselines, convergence and leakage-check parameters ([schema](../skills/performance-is-errthing/assets/schemas/inspector-config.schema.json)) |
 
-For model weight files (`.pt`, `.onnx`, etc.), only existence and size are recorded. They MUST NOT be loaded.
+Model weight files (`.pt`, `.onnx`, etc.) MUST NOT be loaded. The report does not read them; `record_evaluation.py` records the name and sha256 of the checkpoint it is given.
 
 ### 4.2 System Queries
 
@@ -140,9 +144,9 @@ The Skill MUST use only the commands and paths in the following allowlist.
 
 | Command / path | Purpose |
 |---|---|
-| `nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv` | GPU specifications |
-| `nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv` | GPU activity and memory usage |
-| `lscpu`, `/proc/cpuinfo`, `/proc/meminfo`, `/etc/os-release` | CPU, RAM, OS |
+| `nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,noheader,nounits` | GPU specifications |
+| `nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader,nounits` | GPU activity and memory usage |
+| `lscpu`, `/proc/meminfo`, `/etc/os-release` | CPU, RAM, OS |
 | `nvcc --version` | CUDA toolkit version |
 | `sysctl -n machdep.cpu.brand_string`, `sysctl -n hw.memsize`, `sysctl -n hw.ncpu`, `sysctl -n hw.physicalcpu` | CPU (including the Apple chip name), RAM, and thread and core counts on macOS (v0.3) |
 | Operating system queries: macOS version, Windows version, Windows processor name (`ProcessorNameString` under the registry key `HARDWARE\DESCRIPTION\System\CentralProcessor\0`), Windows total memory (`GlobalMemoryStatusEx`), CPU thread count | Read with the Python standard library, without a shell or external command (v0.3) |
@@ -194,11 +198,11 @@ The Skill MUST:
 |---|---|---|
 | `box_map50_95` | mAP averaged over IoU thresholds 0.50–0.95 (step 0.05) | **Primary** |
 | `box_map50` | mAP at IoU threshold 0.50 | Secondary |
-| `box_recall_per_class` | Per-class recall at the deployed confidence threshold | Shown only when evidence exists |
+| `box_recall_per_class` | Per-class recall at the deployed confidence threshold | Reserved in the schema; not reported yet |
 
 `box_map50_95` reflects both detection and box localization, which makes it a suitable general-purpose default. `box_map50` offers a view under a more lenient localization requirement. It is not simply a "was the object detected" metric: it still requires a matching class and IoU ≥ 0.50, and it summarizes precision–recall performance.
 
-When missed objects are the main concern, per-class recall at the deployed confidence threshold is the appropriate measure. Through v0.2, the tool reports this value only when existing evaluation results include it, and does not compute it.
+When missed objects are the main concern, per-class recall at the deployed confidence threshold is the appropriate measure. The tool does not report this value yet; `box_recall_per_class` is reserved for it in the schema.
 
 ### 6.2 Accuracy Metric Rules
 
@@ -248,13 +252,13 @@ A report may contain only the `metric_id`s below. The allowed unit, values, and 
 | Metric | `metric_id` | Unit | Allowed statuses | Presentation | Computed when | `UNKNOWN` when |
 |---|---|---|---|---|---|---|
 | Model Performance | `box_map50_95`, `box_map50` | ratio | MEASURED, BENCHMARK, UNKNOWN | Value, baseline, `gap_pp` | The column exists in `results.csv` | Log or column missing, file corrupted |
-| Per-class Recall | `box_recall_per_class` | ratio_by_class | MEASURED, UNKNOWN | Recall per class with the confidence threshold | Included in existing evaluation results | No evidence |
+| Per-class Recall | `box_recall_per_class` | ratio_by_class | MEASURED, UNKNOWN | Recall per class with the confidence threshold | Not implemented yet | — |
 | Training Convergence | `training_convergence` | state (`MET` / `NOT_MET`) | MEASURED, UNKNOWN | Met / Not met / Undetermined (`UNKNOWN`) | Epoch count ≥ `min_epochs` | Too few epochs, corrupted log |
 | Data Sufficiency | `data_sufficiency` | images | ESTIMATED, UNKNOWN | $D^*$ as a bound `> N` / `< N` read from the measured doubling gain, `UNKNOWN` when undetermined ([8.7](#87-d-from-the-measured-doubling-gain)) | Comparable multi-scale runs in `scaling_runs.yaml` ([8](#8-data-saturation-estimation-v02)) | Refusal conditions in [8.5](#85-refusal-conditions) (always `UNKNOWN` in v0.1) |
 | Memory Utilization | `gpu_memory_used` | GiB | MEASURED, UNKNOWN | Used memory and timestamp; capacity is recorded in the device profile | GPU query available | Device inaccessible |
 | Compute Activity | `gpu_compute_activity` | ratio | MEASURED, UNKNOWN | `utilization.gpu`, sample count and interval | GPU query available | Device inaccessible |
 | Throughput | `throughput` | fps | MEASURED, BENCHMARK, UNKNOWN | Current fps, baseline fps, `gap_fps` | Throughput conditions in [6.3](#63-comparability-conditions) are met | Conditions mismatched or not stated |
-| Runtime Compatibility | `runtime_compatibility` | state_by_check | MEASURED, UNKNOWN | `SUPPORTED` / `UNSUPPORTED` / `UNVERIFIED` per check | Declared versions cross-checked | Operator-level compatibility is always `UNVERIFIED` through v0.2 |
+| Runtime Compatibility | `runtime_compatibility` | state_by_check | MEASURED, UNKNOWN | `SUPPORTED` / `UNSUPPORTED` / `UNVERIFIED` per check | Declared versions cross-checked | Operator-level compatibility is always `UNVERIFIED` |
 
 The data profile (counts per split, class distribution, label errors) is not a metric; it is recorded in the report's `data_profile` section. Cross-split duplicates are recorded in `leakage_findings` ([6.7](#67-data-leakage-checks)).
 
@@ -287,7 +291,7 @@ Convergence is evaluated on the primary metric. Parameters can be changed in `in
 |---|---|---|
 | Exact duplicates | Compare image byte hashes across splits | `ERROR` |
 | Suspected session overlap | Filename-pattern heuristic (e.g. the same capture-session prefix appears in both train and val). With the default pattern, at least two distinct sessions are required to avoid matching a shared prefix; a user-specified `session_pattern` reports any overlap | `WARNING` |
-| Near duplicates | Perceptual hashing | v0.2 |
+| Near duplicates | Perceptual hashing | Not implemented yet |
 
 ---
 
@@ -785,7 +789,7 @@ The criteria for stages 2 and 4, delivered in v0.3, are in [12.3](#123-v03). The
 | Category | Criterion |
 |---|---|
 | Regression | After stage 3, metric values, statuses, comparability, and reasons for the v0.2 golden fixtures still match v0.2. Only the schema version and the fields added in [10.4](#104-metric-definitions-and-units) differ. |
-| Separation | A test confirms that the shared engine modules (`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`) contain no `ultralytics`, `results.csv`, or `box_map` strings and import no adapter or task-rule module. Metric definitions and task defaults live in `metric_definitions`, detection observations in `detection_rules`, YOLO run interpretation in `ultralytics_adapter`, `scan_project`, `analyze_training`, and `analyze_scaling`, Detectron2 and MMDetection log reading and framework detection in `framework_logs`, diagnostic rules for evaluation records in `evaluation_rules`, and diagnostic evidence in `diagnostic_evidence`. |
+| Separation | A test confirms that the shared engine modules (`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`) contain no `ultralytics`, `results.csv`, or `box_map` strings and import no adapter or task-rule module other than `metric_definitions`. Metric definitions and task defaults live in `metric_definitions`, detection observations in `detection_rules`, YOLO run and dataset interpretation in `ultralytics_adapter`, `scan_project`, `analyze_training`, `analyze_scaling`, and `analyze_dataset`, COCO dataset checks in `coco_dataset`, Detectron2 and MMDetection log reading and framework detection in `framework_logs`, diagnostic rules for evaluation records in `evaluation_rules`, and diagnostic evidence in `diagnostic_evidence` and `regression_evidence`. |
 | Saturation scope | A saturation estimate requested for an unvalidated metric such as `rmse` returns `UNKNOWN` with a reason. |
 | Coverage | Test coverage of 80% or more |
 
@@ -926,13 +930,17 @@ To support a cause for `metric_relation`, an evaluation record may carry breakdo
 ### 11.2 Structure
 
 1. **System Profile** — specifications and sources for each device role
-2. **Metrics Table** — value, status, comparability, source
-3. **Evaluation Records** — each `evaluations.json` record's values, sources, support levels, and baseline comparisons (v0.3, [10.7](#107-evaluationsjson-input-and-the-execution-boundary))
-4. **Training Progress** — the first-epoch-to-best-epoch bar, and the inputs needed for any bar not drawn (v0.3, [9.2](#92-training-bar)), plus the saturation bar and the effect of more data (v0.4, [9.3](#93-saturation-bar-v04), [9.4](#94-effect-of-more-data-v04))
-5. **Data Profile** — split composition, class distribution, leakage check results
-6. **Training Summary** — training curves and convergence judgment
-7. **Bottleneck Analysis** — written in the order: observed facts → possible causes → verification experiments → expected effect (only when evidence exists)
-8. **Uncomputed Items** — `UNKNOWN` items and the inputs required to compute them
+2. **Metrics** — value, status, comparability, source
+3. **Evaluations** — each `evaluations.json` record's values, sources, support levels, and baseline comparisons (v0.3, [10.7](#107-evaluationsjson-input-and-the-execution-boundary))
+4. **Training Progress** — the first-epoch-to-best-epoch bar, or the inputs needed to draw it (v0.3, [9.2](#92-training-bar))
+5. **Saturation Bar** — the saturation bar and the effect of more data, or the inputs needed to draw it (v0.4, [9.3](#93-saturation-bar-v04), [9.4](#94-effect-of-more-data-v04))
+6. **Environment Best** — the setups checked against the deployment device's constraints, and the rankings (v0.5, [9.9](#99-best-result-for-this-environment-v05))
+7. **Data Profile** — split composition, class distribution, leakage check results
+8. **Training** — convergence judgment
+9. **Data Saturation** — $D^*$, the fitted curve, and the holdout, only with `scaling_runs.yaml` ([8.6](#86-output))
+10. **Observations** — written in the order: observed facts → possible causes → how to verify. No expected effect is given
+11. **Not Computed** — `UNKNOWN` items and the inputs required to compute them
+12. **Notes** — the notes required by [6.5](#65-metric-summary)
 
 ---
 

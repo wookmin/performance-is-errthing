@@ -1,6 +1,6 @@
 # Diagnostic rules on real cases
 
-Validation of the diagnostic rules, the leakage and comparison checks, and the saturation estimate on real training runs (PRD §12.6). Run on 2026-12-08, with sections 4–7 and the runs they add on 2026-12-09 and 2026-12-10, section 8 on 2026-12-10, section 12 on 2026-12-17, the LVIS files of section 6 and section 13 on 2026-12-18, against the code at this commit. `tests/test_real_cases.py` keeps the results below from changing unnoticed, and `python3 tests/real_cases.py` prints the two tables in "Checked against later evaluations".
+Validation of the diagnostic rules, the leakage and comparison checks, and the saturation estimate on real training runs (PRD §12.6). Run from 2026-12-08 to 2026-12-25; the [fixtures README](../../tests/fixtures/cases/README.md) dates most groups of runs. `tests/test_real_cases.py` keeps the results below from changing unnoticed, and `python3 tests/real_cases.py` prints the two tables in "Checked against later evaluations".
 
 ## Cases
 

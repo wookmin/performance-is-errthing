@@ -6,7 +6,7 @@
 |---|---|
 | 문서 버전 | 0.4.0 |
 | 대상 릴리스 | v0.13과 그 뒤의 미배포 변경 |
-| 최종 수정 | 2026-12-24 |
+| 최종 수정 | 2026-12-25 |
 | 상태 | Draft |
 
 ## 목차
@@ -99,20 +99,24 @@ performance-is-errthing은 Claude Code Skill 형태의 읽기 전용 진단 도�
 | v0.6 | 기존 YOLO 분석을 Ultralytics 어댑터로 분리하고 `metrics`에 지표 정의를 통합 ([10.9](#109-구현-단계)의 3단계, breaking) |
 | v0.7 | Detectron2·MMDetection 3.x 학습 로그 어댑터와 프레임워크 감지 ([10.11](#1011-지원-프레임워크-v07), 5단계의 첫 연동) |
 | v0.8 | 평가 기록 진단 규칙: 성능 저하, 수렴, train/val 격차, 지표 관계 관찰 ([10.12](#1012-평가-기록-진단-규칙-v08), 6단계의 첫 범위) |
+| v0.9 | Detectron2·MMDetection 로그의 모든 평가를 평가 기록으로 추가, `record_evaluation.py`, `inspector.yaml`의 `run`과 `--run`으로 분석할 실행 지정 ([10.11](#1011-지원-프레임워크-v07)) |
 | v0.10 | COCO 데이터 검사: 이미지·주석 연결, 클래스 분포, 잘못된 상자, split 간 중복 ([10.13](#1013-coco-데이터-검사-v010)). 클래스별 F1·혼동행렬·IoU별 AP·오차 분포를 진단 근거로 받아 지표 관계의 원인 제시 ([10.14](#1014-진단-근거-v010)) |
-| 향후 | MMDetection 2.x 로그, 분류 데이터 검사 ([10.9](#109-구현-단계)), 자세 추정(Pose), Raspberry Pi·Hailo 등 엣지 장치별 검증, 연구 근거 데이터베이스 확장 |
+| v0.12 | 최고점보다 낮게 끝난 실행을 알리는 `below_best_epoch` 경고, 학습 막대의 마지막 epoch 표시 ([9.2](#92-학습-막대)) |
+| v0.13 | 최고점 주변 epoch와 마지막 epoch를 비교하는 `overfitting_suspected` 규칙 ([6.6](#66-학습-수렴-판정)) |
+| 미배포 | 측정한 두 배 향상으로 읽은 $D^*$의 경계 ([8.7](#87-측정한-두-배-향상으로-읽는-d)), Ultralytics segment·pose·OBB 실행의 박스 지표, 기준값과 배포 설정의 `seed_sd` |
+| 향후 | MMDetection 2.x 로그, 분류 데이터 검사 ([10.9](#109-구현-단계)), 마스크·키포인트 지표, Raspberry Pi·Hailo 등 엣지 장치별 검증, 연구 근거 데이터베이스 확장 |
 
 v0.1 리포트는 연구 데이터베이스와 포화 규모 추정 없이 완결되어야 한다(MUST).
 
 ### 3.2 지원 환경
 
-| 항목 | v0.2 지원 (v0.1과 동일, v0.3의 실행 환경은 [9.7](#97-실행-환경)) |
+| 항목 | 지원 |
 |---|---|
-| 작업 유형 | Object Detection |
-| 프레임워크 | `ultralytics` 8.x (YOLOv8, YOLO11) |
-| 데이터 형식 | YOLO 형식 (`data.yaml` + `labels/*.txt`) |
-| 운영체제 | Linux |
-| 하드웨어 조회 | CPU, NVIDIA GPU |
+| 작업 유형 | 객체 탐지, Ultralytics segment·pose·OBB 실행의 박스 지표. 탐지·분류·회귀 모델은 `evaluations.json`으로 지원 ([10](#10-범용-평가-계약-v03부터)) |
+| 프레임워크 | `ultralytics` 8.x (YOLOv8, YOLO11): 전체 분석. Detectron2, MMDetection 3.x: 학습 로그 ([10.11](#1011-지원-프레임워크-v07)) |
+| 데이터 형식 | YOLO 형식 (`data.yaml` + `labels/*.txt`). `inspector.yaml`에 지정한 COCO 주석 JSON ([10.13](#1013-coco-데이터-검사-v010)) |
+| 운영체제 | Linux, macOS, Windows ([9.7](#97-실행-환경)) |
+| 하드웨어 조회 | CPU와 RAM, Linux와 Windows의 NVIDIA GPU |
 
 `ultralytics` 8.x는 지원 범위를 나타낼 뿐이며, 지표 비교에는 정확한 평가기 버전을 사용한다([6.4](#64-평가기-버전) 참조).
 
@@ -132,7 +136,7 @@ v0.1 리포트는 연구 데이터베이스와 포화 규모 추정 없이 완�
 | 잠금 파일 및 패키지 메타데이터 | 평가기 버전 ([6.4](#64-평가기-버전) 참조) |
 | `inspector.yaml` (선택) | 사용자 설정: 기본 지표, 장치 지정, 정확도 기준값, 처리속도 측정값과 기준값, 수렴·누수 점검 매개변수 ([스키마](../skills/performance-is-errthing/assets/schemas/inspector-config.schema.json)) |
 
-모델 가중치 파일(`.pt`, `.onnx` 등)은 존재 여부와 크기만 기록하며, 로딩해서는 안 된다(MUST NOT).
+모델 가중치 파일(`.pt`, `.onnx` 등)은 로딩해서는 안 된다(MUST NOT). 리포트는 이 파일을 읽지 않으며, `record_evaluation.py`는 지정한 체크포인트의 이름과 sha256만 기록한다.
 
 ### 4.2 시스템 조회
 
@@ -140,9 +144,9 @@ Skill은 다음 허용 목록에 포함된 명령과 경로만 사용해야 한�
 
 | 명령 / 경로 | 용도 |
 |---|---|
-| `nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv` | GPU 사양 |
-| `nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv` | GPU 활동률 및 메모리 사용량 |
-| `lscpu`, `/proc/cpuinfo`, `/proc/meminfo`, `/etc/os-release` | CPU, RAM, OS |
+| `nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,noheader,nounits` | GPU 사양 |
+| `nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader,nounits` | GPU 활동률 및 메모리 사용량 |
+| `lscpu`, `/proc/meminfo`, `/etc/os-release` | CPU, RAM, OS |
 | `nvcc --version` | CUDA 툴킷 버전 |
 | `sysctl -n machdep.cpu.brand_string`, `sysctl -n hw.memsize`, `sysctl -n hw.ncpu`, `sysctl -n hw.physicalcpu` | macOS의 CPU(Apple 칩 이름 포함), RAM, 스레드·코어 수 (v0.3) |
 | 운영체제 조회: macOS 버전, Windows 버전, Windows 프로세서 이름(레지스트리 `HARDWARE\DESCRIPTION\System\CentralProcessor\0`의 `ProcessorNameString`), Windows 전체 메모리(`GlobalMemoryStatusEx`), CPU 스레드 수 | 셸이나 외부 명령 없이 Python 표준 라이브러리로 읽는다 (v0.3) |
@@ -194,11 +198,11 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 |---|---|---|
 | `box_map50_95` | IoU 임계값 0.50–0.95(0.05 간격)에서의 mAP 평균 | **기본 지표** |
 | `box_map50` | IoU 임계값 0.50에서의 mAP | 보조 지표 |
-| `box_recall_per_class` | 배포 신뢰도 임계값에서의 클래스별 재현율 | 근거가 있을 때만 표시 |
+| `box_recall_per_class` | 배포 신뢰도 임계값에서의 클래스별 재현율 | 스키마에만 예약되어 있고 아직 리포트에 나오지 않음 |
 
 `box_map50_95`는 탐지 성공과 박스 위치 정확도를 함께 반영하므로 범용 기본값으로 사용한다. `box_map50`은 위치 요구 조건이 완화된 관점을 제공하나, 클래스 일치와 IoU ≥ 0.50을 여전히 요구하며 정밀도–재현율 성능을 요약한다는 점에서 단순한 "탐지 여부" 지표가 아니다.
 
-누락된 객체가 주요 관심사인 경우, 배포 신뢰도 임계값에서의 클래스별 재현율을 확인하는 것이 적합하다. v0.2까지는 기존 평가 결과에 해당 값이 포함된 경우에만 이를 표시하며, 직접 계산하지 않는다.
+누락된 객체가 주요 관심사인 경우, 배포 신뢰도 임계값에서의 클래스별 재현율을 확인하는 것이 적합하다. 이 값은 아직 리포트에 나오지 않으며, 스키마에 `box_recall_per_class`로 예약되어 있다.
 
 ### 6.2 정확도 지표 규칙
 
@@ -248,13 +252,13 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 | 지표 | `metric_id` | 단위 | 허용 상태 | 표시 방식 | 계산 조건 | `UNKNOWN` 조건 |
 |---|---|---|---|---|---|---|
 | Model Performance | `box_map50_95`, `box_map50` | ratio | MEASURED, BENCHMARK, UNKNOWN | 값, 기준값, `gap_pp` | `results.csv`에 해당 열 존재 | 로그 또는 열 누락, 파일 손상 |
-| Per-class Recall | `box_recall_per_class` | ratio_by_class | MEASURED, UNKNOWN | 클래스별 재현율과 신뢰도 임계값 | 기존 평가 결과에 포함 | 근거 없음 |
+| Per-class Recall | `box_recall_per_class` | ratio_by_class | MEASURED, UNKNOWN | 클래스별 재현율과 신뢰도 임계값 | 아직 구현하지 않음 | — |
 | Training Convergence | `training_convergence` | state (`MET` / `NOT_MET`) | MEASURED, UNKNOWN | 충족 / 미충족 / 판단 불가(`UNKNOWN`) | epoch 수 ≥ `min_epochs` | epoch 부족, 로그 손상 |
 | Data Sufficiency | `data_sufficiency` | images | ESTIMATED, UNKNOWN | 측정한 두 배 향상으로 읽은 $D^*$의 경계 `> N` / `< N`, 정해지지 않으면 `UNKNOWN` ([8.7](#87-측정한-두-배-향상으로-읽는-d)) | `scaling_runs.yaml`의 비교 가능한 다중 규모 실험 ([8](#8-데이터-포화-규모-추정-v02)) | [8.5](#85-거절-조건)의 거절 조건 (v0.1에서는 항상 `UNKNOWN`) |
 | Memory Utilization | `gpu_memory_used` | GiB | MEASURED, UNKNOWN | 사용량과 측정 시각. 용량은 장치 정보에 기록 | GPU 조회 가능 | 장치 접근 불가 |
 | Compute Activity | `gpu_compute_activity` | ratio | MEASURED, UNKNOWN | `utilization.gpu`, 샘플 횟수 및 간격 | GPU 조회 가능 | 장치 접근 불가 |
 | Throughput | `throughput` | fps | MEASURED, BENCHMARK, UNKNOWN | 현재 fps, 기준 fps, `gap_fps` | [6.3](#63-비교-가능-조건)의 처리속도 조건 충족 | 조건 불일치 또는 미기재 |
-| Runtime Compatibility | `runtime_compatibility` | state_by_check | MEASURED, UNKNOWN | 확인 항목별 `SUPPORTED` / `UNSUPPORTED` / `UNVERIFIED` | 선언된 버전 간 대조 | 연산자 수준 호환성은 v0.2까지 항상 `UNVERIFIED` |
+| Runtime Compatibility | `runtime_compatibility` | state_by_check | MEASURED, UNKNOWN | 확인 항목별 `SUPPORTED` / `UNSUPPORTED` / `UNVERIFIED` | 선언된 버전 간 대조 | 연산자 수준 호환성은 항상 `UNVERIFIED` |
 
 데이터 프로파일(split별 개수, 클래스 분포, 라벨 오류)은 지표가 아니며 리포트의 `data_profile` 섹션에 기록한다. split 간 중복은 `leakage_findings`에 기록한다([6.7](#67-데이터-누수-점검)).
 
@@ -287,7 +291,7 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 |---|---|---|
 | 완전 중복 | split 간 이미지 바이트 해시 비교 | `ERROR` |
 | 세션 중복 의심 | 파일명 패턴 기반 휴리스틱 (예: 같은 촬영 세션 접두사가 train과 val에 모두 존재). 기본 패턴은 공통 접두사 오탐을 막기 위해 서로 다른 세션이 2개 이상일 때만 판정하고, 사용자가 지정한 `session_pattern`은 겹침이 하나라도 있으면 보고한다 | `WARNING` |
-| 근접 중복 | perceptual hash | v0.2 |
+| 근접 중복 | perceptual hash | 아직 구현하지 않음 |
 
 ---
 
@@ -785,7 +789,7 @@ v0.3에서 구현하는 2·4단계의 기준은 [12.3](#123-v03)에 있다. 이�
 | 범주 | 기준 |
 |---|---|
 | 회귀 | 3단계 후에도 v0.2 골든 fixture의 지표 값, 상태, 비교 가능성, 사유가 v0.2와 같다. 달라지는 것은 스키마 버전과 [10.4](#104-지표-정의와-단위)에서 추가된 필드뿐이다. |
-| 분리 | 공통 엔진 모듈(`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`)에 `ultralytics`, `results.csv`, `box_map` 문자열이 없고 어댑터·태스크 규칙 모듈을 import하지 않음을 테스트로 확인한다. 지표 정의와 태스크 기본 지표는 `metric_definitions`, 탐지 관찰 규칙은 `detection_rules`, YOLO 실행 해석은 `ultralytics_adapter`·`scan_project`·`analyze_training`·`analyze_scaling`, Detectron2·MMDetection 로그 해석과 프레임워크 감지는 `framework_logs`, 평가 기록 진단 규칙은 `evaluation_rules`, 진단 근거 해석은 `diagnostic_evidence`가 맡는다. |
+| 분리 | 공통 엔진 모듈(`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`)에 `ultralytics`, `results.csv`, `box_map` 문자열이 없고 `metric_definitions` 외의 어댑터·태스크 규칙 모듈을 import하지 않음을 테스트로 확인한다. 지표 정의와 태스크 기본 지표는 `metric_definitions`, 탐지 관찰 규칙은 `detection_rules`, YOLO 실행과 데이터셋 해석은 `ultralytics_adapter`·`scan_project`·`analyze_training`·`analyze_scaling`·`analyze_dataset`, COCO 데이터셋 검사는 `coco_dataset`, Detectron2·MMDetection 로그 해석과 프레임워크 감지는 `framework_logs`, 평가 기록 진단 규칙은 `evaluation_rules`, 진단 근거 해석은 `diagnostic_evidence`와 `regression_evidence`가 맡는다. |
 | 포화 추정 범위 | `rmse` 등 검증되지 않은 지표로 포화 추정을 요청하면 `UNKNOWN`과 사유를 반환한다. |
 | 커버리지 | 테스트 커버리지 80% 이상 |
 
@@ -926,13 +930,17 @@ coco:
 ### 11.2 구성
 
 1. **System Profile** — 장치 역할별 사양과 출처
-2. **지표 표** — 값, 상태, 비교 가능성, 출처
-3. **평가 기록** — `evaluations.json`의 평가 기록별 값, 출처, 지원 수준, 기준값 비교 (v0.3, [10.7](#107-입력-evaluationsjson과-실행-경계))
-4. **학습 진척 막대** — 첫 epoch → 최고 epoch 막대와 그리지 못한 막대의 필요 입력 (v0.3, [9.2](#92-학습-막대)), 포화 막대와 데이터 추가 효과 (v0.4, [9.3](#93-포화-막대-v04)·[9.4](#94-데이터-추가-효과-v04))
-5. **데이터 프로파일** — split 구성, 클래스 분포, 누수 점검 결과
-6. **학습 요약** — 학습 곡선과 수렴 판정
-7. **병목 분석** — 관측 사실 → 가능한 원인 → 확인 실험 → 예상 효과(근거가 있는 경우에만) 순서로 기술
-8. **미계산 항목** — `UNKNOWN` 항목과 계산에 필요한 입력
+2. **지표(Metrics)** — 값, 상태, 비교 가능성, 출처
+3. **평가 기록(Evaluations)** — `evaluations.json`의 평가 기록별 값, 출처, 지원 수준, 기준값 비교 (v0.3, [10.7](#107-입력-evaluationsjson과-실행-경계))
+4. **학습 진척 막대(Training Progress)** — 첫 epoch → 최고 epoch 막대, 그리지 못하면 필요한 입력 (v0.3, [9.2](#92-학습-막대))
+5. **포화 막대(Saturation Bar)** — 포화 막대와 데이터 추가 효과, 그리지 못하면 필요한 입력 (v0.4, [9.3](#93-포화-막대-v04)·[9.4](#94-데이터-추가-효과-v04))
+6. **환경 최선(Environment Best)** — 배포 장치 제약에 비춰 본 설정과 순위 (v0.5, [9.9](#99-환경-최선-v05))
+7. **데이터 프로파일(Data Profile)** — split 구성, 클래스 분포, 누수 점검 결과
+8. **학습(Training)** — 수렴 판정
+9. **데이터 포화(Data Saturation)** — $D^*$, 적합한 곡선, holdout. `scaling_runs.yaml`이 있을 때만 표시 ([8.6](#86-출력))
+10. **관찰(Observations)** — 관측 사실 → 가능한 원인 → 확인 방법 순서로 기술하며, 예상 효과는 쓰지 않음
+11. **미계산 항목(Not Computed)** — `UNKNOWN` 항목과 계산에 필요한 입력
+12. **참고(Notes)** — [6.5](#65-전체-지표)에서 요구하는 문구
 
 ---
 

@@ -9,12 +9,15 @@ skills/performance-is-errthing/ The skill (Agent Skills format)
 ├── SKILL.md                    Entry point and instructions for Claude
 ├── scripts/                    Python collection and computation (run_inspection.py is the entry point)
 ├── references/                 Documentation Claude loads on demand
-└── assets/schemas/             JSON Schemas for the report, devices, and inspector.yaml
+├── examples/                   Sample projects the skill can inspect as they are
+└── assets/schemas/             JSON Schemas for the report, devices, inspector.yaml, evaluations.json, and scaling_runs.yaml
 tests/                          pytest suite; fixtures are generated per test in conftest.py
 tests/golden/                   Golden JSON and Markdown reports that lock current behavior
 docs/                           Product requirements (EN/KO)
 docs/releases/<version>/        Reviewed release notes, published as the GitHub Release body
+docs/validation/                Validation records on real runs and installs, and the review guide
 scripts/release.sh              Version bump, changelog dating, release commit and tag
+scripts/check_install.py        Runs a skill on its bundled examples and checks each report
 VERSION                         The current version
 ```
 
@@ -24,12 +27,14 @@ The skill directory must stay self-contained: it is copied as-is when installed 
 
 | Layer | Modules | Rule |
 |---|---|---|
-| Common engine | `common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report` | No framework names (`ultralytics`, `results.csv`, `box_map`) and no imports of adapter or rule modules. `tests/test_adapter_separation.py` enforces this. |
-| Task rules | `metric_definitions`, `detection_rules`, `evaluation_rules` | Fixed metric definitions, each task's default metrics, detection observations, and diagnostic rules for evaluation records |
+| Common engine | `common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report` | No framework names (`ultralytics`, `results.csv`, `box_map`) and no imports of adapter or rule modules, other than the definitions in `metric_definitions`. `tests/test_adapter_separation.py` enforces this. |
+| Statistics | `student_t` | Student t quantiles for `scaling_fit`, with the standard library only |
+| Task rules | `metric_definitions`, `detection_rules`, `evaluation_rules`, `diagnostic_evidence`, `regression_evidence` | Fixed metric definitions, each task's default metrics, detection observations, diagnostic rules for evaluation records, and the causes their evidence supports |
 | Ultralytics adapter | `ultralytics_adapter`, `scan_project`, `analyze_training`, `analyze_scaling`, `analyze_dataset` | Reads YOLO runs, datasets, and scaling runs, and hands the engine plain values |
 | Detectron2 and MMDetection adapter | `framework_logs` | Detects the framework from the newest run file and reads the last COCO evaluation from `metrics.json` or `vis_data/scalars.json` |
+| COCO datasets | `coco_dataset` | Profiles and checks the COCO annotation files named under `coco` in `inspector.yaml`, for any framework |
 | Hardware | `profile_hardware` | Allowlisted system queries |
-| Entry point | `run_inspection` | Picks the adapter for the detected framework and wires it, the rules, and the engine together |
+| Entry points | `run_inspection`, `record_evaluation` | `run_inspection` picks the adapter for the detected framework and wires it, the rules, and the engine together. `record_evaluation` prints one `evaluations.json` record with its hashes |
 
 A new framework gets its own adapter module; the engine should not need changes.
 
@@ -50,7 +55,7 @@ pytest --cov
 ```
 
 ```bash
-ruff check skills tests
+ruff check skills tests scripts
 ```
 
 ```bash
