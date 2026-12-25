@@ -38,6 +38,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Behavior evals in `evals/` for `claude plugin eval`: eight cases that check whether Claude uses the skill when it should and relays `UNKNOWN`, `NOT_COMPARABLE`, `NOT_MET`, D* bounds, `unreadable_files`, and `log_cut_off` without the mistakes the interpretation guide warns about. They call a model, so they are run by hand (CONTRIBUTING.md, Behavior evals); `tests/test_evals.py` checks the cases themselves without one.
 - CI validates the plugin and marketplace manifests and SKILL.md's frontmatter with `claude plugin validate . --strict` and a pinned Claude Code version.
 - Real cases (section 22): 96 yolo11n runs with `freeze=23` on VOC2007 and VOC2012, criteria fixed before training, to test the `< Dmax` statement at the default `epsilon`. It holds in this setup: 24 seeds up to 5,011 images say `< 5,011`, and the held-out doubling to 10,022 gains 0.53pp (0.46 to 0.60). Most groups of two to four seeds say nothing. The rule was read on three scales, one fewer than the report needs by default. How D* is computed is unchanged.
 - `seed_sd_runs` beside `seed_sd`, for baselines and deployment settings: how many runs it was estimated from (2 to 1000). The seed limit then takes the t quantile for that number in place of 2, never less than 2; of two ranked setups the smaller number counts. Without it the limit is unchanged. `seed_spread` gains `sd_runs`, and the measured ranking `unstated_seed_sd_runs`.

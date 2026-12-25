@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: leak-check
+context:
+  scaffold_script: project.sh

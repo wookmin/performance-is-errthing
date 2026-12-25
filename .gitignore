@@ -12,3 +12,4 @@ build/
 .env.*
 .DS_Store
 inspector_report.json
+evals/results/
