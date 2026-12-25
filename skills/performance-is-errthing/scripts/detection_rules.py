@@ -229,8 +229,17 @@ def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
     observations = []
     splits = profile["splits"]
     malformed = sum(s["malformed_labels"] for s in splits.values())
-    missing = sum(s["images"] - s["labels"] for s in splits.values())
+    unread = {kind: sum(s.get(f"unreadable_{kind}", 0) for s in splits.values()) for kind in ("images", "labels")}
+    missing = sum(s["images"] - s["labels"] for s in splits.values()) - unread["labels"]
     empty = sum(s["empty_labels"] for s in splits.values())
+    if any(unread.values()):
+        observations.append(observation(
+            "unreadable_files", "WARNING",
+            (f"{unread['images']} image(s) and {unread['labels']} label file(s) of the dataset cannot be read here, so "
+             "the counts, class distribution and leakage checks leave them out, and their split has no hash."),
+            ["files moved or deleted after training", "links or list entries that point outside the project"],
+            "restore the files or copy them into the project, then re-run", ["data_profile"],
+        ))
     if malformed:
         observations.append(observation(
             "malformed_labels", "WARNING", f"{malformed} label file(s) contain invalid lines.",

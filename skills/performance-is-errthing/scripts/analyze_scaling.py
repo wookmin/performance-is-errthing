@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from analyze_dataset import DatasetRefused, train_split
+from analyze_dataset import UNREADABLE, DatasetRefused, train_split
 from analyze_training import (
     ACCURACY_COLUMNS,
     CONVERGENCE_DEFAULTS,
@@ -150,11 +150,14 @@ def count_train_images(root: Path, args: dict[str, Any], results: str) -> tuple[
         split = train_split(root, data_yaml)
     except DatasetRefused as refusal:
         raise ScalingUnavailable("unreadable_run", f"{results}: {refusal}") from refusal
+    if split.unreadable:
+        raise ScalingUnavailable("unreadable_run", f"{split.unreadable} train image(s) of {results} cannot be read "
+                                 f"({UNREADABLE}), so its data scale is unknown")
     if not split.images:
         raise ScalingUnavailable("unreadable_run", f"the train split of {results} has no images")
-    images = _images_used(args.get("fraction"), len(split.images), results)
-    listed = sorted(p.relative_to(root.resolve()).as_posix() for p in split.images)
-    return images, sha256_lines(listed[:images])
+    used = split.images[:_images_used(args.get("fraction"), len(split.images), results)]
+    files = sorted({p.resolve().relative_to(root.resolve()).as_posix() for p in used})
+    return len(files), sha256_lines(files)
 
 
 def _images_used(fraction: Any, available: int, results: str) -> int:

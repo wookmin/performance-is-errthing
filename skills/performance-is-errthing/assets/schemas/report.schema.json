@@ -1320,7 +1320,17 @@
         "images": { "type": "integer", "minimum": 0 },
         "labels": { "type": "integer", "minimum": 0 },
         "empty_labels": { "type": "integer", "minimum": 0 },
-        "malformed_labels": { "type": "integer", "minimum": 0 }
+        "malformed_labels": { "type": "integer", "minimum": 0 },
+        "unreadable_images": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Images, or linked directories, of the split that are missing, outside the project, or protected. They are left out of every other count. Absent when there are none."
+        },
+        "unreadable_labels": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Label files that exist but are outside the project, protected, or unreadable. Absent when there are none."
+        }
       }
     },
     "observation": {

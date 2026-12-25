@@ -6,21 +6,30 @@ Every path is resolved and must stay inside the project root; anything outside i
 from __future__ import annotations
 
 import math
+import os
 import re
+from array import array
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from common import contained_file, is_within, load_yaml, read_text, relpath, sha256_file, sha256_lines
+from common import contained_file, is_sensitive, is_within, load_yaml, read_text, relpath, sha256_file, sha256_lines
 
-IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp", ".dng", ".mpo"}
+# Every format an Ultralytics release from 8.2 on reads; some releases skip avif, heic, heif, jp2 or pfm.
+IMAGE_SUFFIXES = {".avif", ".bmp", ".dng", ".heic", ".heif", ".jp2", ".jpeg", ".jpg", ".mpo", ".pfm", ".png", ".tif",
+                  ".tiff", ".webp"}
 SPLITS = ("train", "val", "test")
 DEFAULT_SESSION_PATTERN = r"^(.+?)[_-]\d+$"
 MAX_EXAMPLES = 10
 MAX_IMAGES = 1_000_000
+MAX_DIRECTORIES = 100_000
+MAX_CLASSES = 100_000
 POLYGON_MIN_FIELDS = 6  # Ultralytics reads a label line with more fields than this as a polygon (segment, obb)
+
+
+UNREADABLE = "missing, outside the project, or protected"
 
 
 class DatasetRefused(Exception):
@@ -37,12 +46,45 @@ class DatasetAnalysis:
 
 @dataclass(frozen=True)
 class Split:
+    """A split's images by the path they are reached at, since a linked image has its label beside the link.
+    unreadable counts the images, and linked directories, that are missing, outside the project, or protected."""
+
     name: str
     base: Path
     images: tuple[Path, ...]
+    unreadable: int = 0
 
 
-def _class_names(names: Any) -> list[str] | None:
+def distinct_class_names(splits: list[dict[int, str]]) -> list[dict[int, str]]:
+    """Each split's category ids with their class names. A name that several ids share within one split is told apart
+    by id in every split, so their instances are neither counted nor hashed as one class; the id is added again while
+    a name so made matches another category's name. One name under different ids in different splits is one class."""
+    shared = {name for names in splits for name, n in Counter(names.values()).items() if n > 1}
+    single = {name for names in splits for name in names.values()} - shared
+
+    def class_name(identifier: int, name: str) -> str:
+        if name not in shared:
+            return name
+        label = f"{name} (id {identifier})"
+        while label in single:
+            label += f" (id {identifier})"
+        return label
+    return [{identifier: class_name(identifier, name) for identifier, name in names.items()} for names in splits]
+
+
+def _numbered_classes(count: Any) -> list[str] | None:
+    """The names Ultralytics gives the classes of a dataset that declares only their number (nc)."""
+    try:
+        number = float(count) if isinstance(count, (int, float, str)) and not isinstance(count, bool) else 0.0
+    except (ValueError, OverflowError):
+        return None
+    return [f"class_{i}" for i in range(int(number))] if number.is_integer() and 0 < number <= MAX_CLASSES else None
+
+
+def _class_names(content: dict[str, Any]) -> list[str] | None:
+    names = content.get("names")
+    if names is None:
+        return _numbered_classes(content.get("nc"))
     if isinstance(names, list) and names:
         return [str(n) for n in names]
     if isinstance(names, dict) and names:
@@ -62,15 +104,40 @@ def _dataset_base(root: Path, data_yaml: Path, content: dict[str, Any]) -> Path:
     return base.resolve()
 
 
-def _is_image(path: Path, root: Path) -> bool:
-    return path.suffix.lower() in IMAGE_SUFFIXES and contained_file(path, root)
+def _is_image(path: Path) -> bool:
+    return path.suffix.lower() in IMAGE_SUFFIXES
 
 
-def _images_in(directory: Path, root: Path) -> list[Path]:
-    return [p for p in directory.rglob("*") if _is_image(p, root)]
+def _images_in(directory: Path, root: Path) -> tuple[list[Path], int]:
+    """The image paths below directory, as Ultralytics finds them: hidden names are skipped and linked directories are
+    followed, except one that leads back to a directory it is in. Also counts the directories that cannot be listed;
+    one outside the project or protected never is."""
+    images: list[Path] = []
+    unlisted = walked = 0
+    stack: list[tuple[Path, frozenset[Path]]] = [(directory, frozenset())]
+    while stack:
+        current, above = stack.pop()
+        real = current.resolve()
+        if real in above:
+            continue
+        walked += 1
+        if walked > MAX_DIRECTORIES or len(images) > MAX_IMAGES:
+            raise DatasetRefused(f"{directory.name} holds more than {MAX_DIRECTORIES} directories or {MAX_IMAGES} images")
+        try:
+            names = os.listdir(current) if real == root or not is_sensitive(real, root) else None
+        except OSError:
+            names = None
+        if names is None:
+            unlisted += 1
+            continue
+        paths = [current / name for name in names if not name.startswith(".")]
+        directories = {path for path in paths if os.path.isdir(path)}
+        stack.extend((path, above | {real}) for path in directories)
+        images += [path for path in paths if path not in directories and _is_image(path)]
+    return images, unlisted
 
 
-def _images_from_list(list_file: Path, base: Path, root: Path) -> list[Path]:
+def _images_from_list(list_file: Path, base: Path) -> list[Path]:
     images = []
     for line in read_text(list_file).splitlines():
         entry = line.strip()
@@ -81,30 +148,52 @@ def _images_from_list(list_file: Path, base: Path, root: Path) -> list[Path]:
             path = list_file.parent / entry[2:]
         elif not path.is_absolute():
             path = base / path
-        if _is_image(path, root):
+        if _is_image(path):
             images.append(path)
     return images
 
 
+def _split_path(base: Path, entry: Any) -> Path:
+    """The path of a split. Ultralytics drops a leading ../ when nothing exists there, as in Roboflow's exports."""
+    path = base / str(entry)
+    if isinstance(entry, str) and entry.startswith("../") and not os.path.exists(path):
+        return base / entry[3:]
+    return path
+
+
+def _unique_images(images: list[Path]) -> tuple[Path, ...]:
+    """The paths in order, one for each image and label file: a file listed twice is one image, while two links to
+    one file with a label each are two."""
+    unique = {(os.path.realpath(path), os.path.realpath(_label_path(path))): path
+              for path in sorted(images, key=str, reverse=True)}
+    return tuple(sorted(unique.values(), key=str))
+
+
 def _resolve_split(root: Path, base: Path, name: str, entry: Any, source: str) -> Split:
     images: list[Path] = []
-    for item in entry if isinstance(entry, list) else [entry]:
-        path = Path(str(item))
-        path = path if path.is_absolute() else base / path
+    unreadable = 0
+    paths = [base / str(item) for item in entry] if isinstance(entry, list) else [_split_path(base, entry)]
+    for path in paths:
         if not is_within(path, root):
             raise DatasetRefused(f"{name} split path in {source} is outside the project root")
+        path = path.resolve()
         if path.is_dir():
-            images += _images_in(path, root)
+            found, unlisted = _images_in(path, root)
+            images += found
+            unreadable += unlisted
         elif path.suffix == ".txt" and contained_file(path, root):
-            images += _images_from_list(path, base, root)
+            images += _images_from_list(path, base)
+        elif _is_image(path) and contained_file(path, root):
+            images.append(path)
         elif path.is_file():
-            raise DatasetRefused(f"{name} split path in {source} is not a readable image list inside the project")
+            raise DatasetRefused(f"{name} split path in {source} is not a readable image or image list inside the project")
         else:
             raise DatasetRefused(f"{name} split path in {source} does not exist")
         if len(images) > MAX_IMAGES:
             raise DatasetRefused(f"{name} split has more than {MAX_IMAGES} images")
-    unique = sorted({p.resolve() for p in images})
-    return Split(name=name, base=base, images=tuple(unique))
+    readable = [path for path in images if contained_file(path, root)]
+    unreadable += len(set(images) - set(readable))
+    return Split(name=name, base=base, images=_unique_images(readable), unreadable=unreadable)
 
 
 def _label_path(image: Path) -> Path:
@@ -140,8 +229,8 @@ def _checked_values(values: list[float], field_count: int, keypoints: tuple[int,
     return values if len(values) == 4 else None
 
 
-def _parse_label_line(line: str, class_count: int, keypoints: tuple[int, int] | None) -> int | None:
-    """The class of a valid label line, or None."""
+def _parse_label_line(line: str, class_count: int, keypoints: tuple[int, int] | None) -> tuple[int, bytes] | None:
+    """The class of a valid label line and its values as the float32 numbers Ultralytics compares lines by, or None."""
     fields = line.split()
     if len(fields) < 5:
         return None
@@ -155,25 +244,36 @@ def _parse_label_line(line: str, class_count: int, keypoints: tuple[int, int] | 
     checked = _checked_values(values, len(fields), keypoints)
     if checked is None or any(not 0.0 <= c <= 1.0 for c in checked):
         return None
-    return int(class_value)
+    return int(class_value), array("f", values).tobytes()
+
+
+class _UnreadableLabel(Exception):
+    """An image's label file exists but is outside the project, protected, or cannot be read."""
 
 
 def _read_label(image: Path, root: Path) -> str | None:
+    """The text of an image's label file, or None if it has none. Raises _UnreadableLabel."""
     label = _label_path(image)
-    if not contained_file(label, root):
+    if not os.path.isfile(label):
         return None
+    if not contained_file(label, root):
+        raise _UnreadableLabel
     try:
         return read_text(label)
-    except ValueError:
-        return None
+    except ValueError as error:
+        raise _UnreadableLabel from error
 
 
 def _profile_split(
     split: Split, root: Path, names: list[str], counts: Counter, keypoints: tuple[int, int] | None
 ) -> dict[str, int]:
-    labels = empty = malformed = 0
+    labels = empty = malformed = unreadable = 0
     for image in split.images:
-        text = _read_label(image, root)
+        try:
+            text = _read_label(image, root)
+        except _UnreadableLabel:
+            unreadable += 1
+            continue
         if text is None:
             continue
         labels += 1
@@ -182,12 +282,14 @@ def _profile_split(
             empty += 1
             continue
         parsed = [_parse_label_line(ln, len(names), keypoints) for ln in lines]
-        valid = [cls for cls in parsed if cls is not None]
+        valid = [label for label in parsed if label is not None]
         if len(valid) != len(parsed):
             malformed += 1
             continue
-        counts.update(names[cls] for cls in valid)
-    return {"images": len(split.images), "labels": labels, "empty_labels": empty, "malformed_labels": malformed}
+        counts.update(names[cls] for cls, _ in set(valid))
+    left_out = {"unreadable_images": split.unreadable, "unreadable_labels": unreadable}
+    return {"images": len(split.images), "labels": labels, "empty_labels": empty, "malformed_labels": malformed,
+            **{name: count for name, count in left_out.items() if count}}
 
 
 def _display(split: Split, image: Path) -> str:
@@ -246,13 +348,23 @@ def session_finding(splits: list[Split], pattern: str, explicit: bool) -> dict[s
 
 
 def _split_hash(split: Split, root: Path, cache: dict[Path, str]) -> str:
-    """Digest of the evaluation set: relative path, image bytes, and label text of every image."""
+    """Digest of the evaluation set: relative path, image bytes, and label text of every image. Raises DatasetRefused
+    when a file cannot be read, since the hash would not say which images and labels were evaluated."""
     entries = []
+    unreadable = split.unreadable
     for image in split.images:
-        rel = image.relative_to(split.base).as_posix() if image.is_relative_to(split.base) else image.name
-        label = _read_label(image, root)
+        try:
+            label = _read_label(image, root)
+        except _UnreadableLabel:
+            unreadable += 1
+            continue
+        file = image.resolve()
+        rel = file.relative_to(split.base).as_posix() if file.is_relative_to(split.base) else file.name
         label_digest = sha256_lines([label]) if label is not None else "-"
         entries.append(f"{rel}\t{_hash(image, cache)}\t{label_digest}")
+    if unreadable:
+        raise DatasetRefused(f"{unreadable} file(s) of the {split.name} split cannot be read ({UNREADABLE}), so it has no "
+                             "split hash")
     return sha256_lines(sorted(entries))
 
 
@@ -275,9 +387,12 @@ def _load_splits(root: Path, data_yaml: Path) -> tuple[list[str], list[Split], t
         raise DatasetRefused(str(error)) from error
     if not isinstance(content, dict):
         raise DatasetRefused(f"{data_yaml.name} is not a mapping")
-    names = _class_names(content.get("names"))
+    if "val" not in content and "validation" in content:
+        content = {**content, "val": content["validation"]}
+    names = _class_names(content)
     if names is None:
-        raise DatasetRefused(f"{data_yaml.name} has no usable class names ('names')")
+        raise DatasetRefused(f"{data_yaml.name} has no usable class names ('names', or their number 'nc')")
+    names = list(distinct_class_names([dict(enumerate(names))])[0].values())
     base = _dataset_base(root, data_yaml, content)
     splits = [
         _resolve_split(root, base, name, content[name], data_yaml.name)
@@ -327,5 +442,8 @@ def analyze_dataset(root: Path, data_yaml: Path, session_pattern: str | None = N
         ) if f
     ]
     val = next((s for s in splits if s.name == "val"), None)
-    val_hash = _split_hash(val, root, cache) if val else None
+    try:
+        val_hash = _split_hash(val, root, cache) if val else None
+    except DatasetRefused:
+        val_hash = None
     return DatasetAnalysis(profile={**profile, "val_split_hash": val_hash}, findings=findings, val_split_hash=val_hash)

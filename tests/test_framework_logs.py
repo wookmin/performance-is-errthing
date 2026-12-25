@@ -48,6 +48,31 @@ def _rewrite_last_line(path: Path, line: str) -> None:
     path.write_text("\n".join([*lines[:-1], line]) + "\n")
 
 
+class TestLogCutOffInItsLastLine:
+    """Training that is killed while it writes leaves a last line that is not complete."""
+
+    @pytest.mark.parametrize(("framework", "log"), [("detectron2", D2_LOG), ("mmdetection", MM_LOG)])
+    def test_the_evaluations_before_it_are_read(self, tmp_path: Path, framework: str, log: str) -> None:
+        root = _project(tmp_path, framework)
+        whole = _metrics(_report(root))["box_map50_95"]
+        text = (root / log).read_text().rstrip("\n")
+        (root / log).write_text(f"{text}\n{text.splitlines()[-1][:-20]}")
+        report = _report(root)
+        cut = _metrics(report)["box_map50_95"]
+        assert (cut["value"], cut["provenance"]) == (whole["value"], whole["provenance"])
+        noted = next(o for o in report["observations"] if o["id"] == "log_cut_off")
+        assert f"line {len(text.splitlines()) + 1} of {log}" in noted["fact"]
+
+    def test_a_whole_log_has_no_such_note(self, tmp_path: Path) -> None:
+        assert "log_cut_off" not in {o["id"] for o in _report(_project(tmp_path, "detectron2"))["observations"]}
+
+    def test_a_broken_line_that_was_ended_is_still_refused(self, tmp_path: Path) -> None:
+        root = _project(tmp_path, "detectron2")
+        with (root / D2_LOG).open("a") as handle:
+            handle.write('{"iteration": 9, "bbox/AP": 3\n')
+        assert "is not valid JSON" in _metrics(_report(root))["box_map50_95"]["reason"]
+
+
 class TestDetectron2:
     def test_final_evaluation_matches_the_hand_checked_values(self, tmp_path: Path) -> None:
         metrics = _metrics(_report(_project(tmp_path, "detectron2")))

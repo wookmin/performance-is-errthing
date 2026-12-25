@@ -178,6 +178,8 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 - 프로젝트 루트 밖으로 해석되는 경로(절대 경로, `..`, 심볼릭 링크 포함)는 읽지 않는다. 데이터셋 경로가 루트 밖이면 데이터 프로파일을 `UNKNOWN`으로 처리하고, 사유와 필요한 입력을 `data_profile_unavailable`에 기록한다.
 - 숨김 파일(예: `.env`), 프로젝트의 숨김 디렉터리 아래 파일(예: `.aws/`, `.kube/`, `.ssh/`), 일반적인 자격증명 파일(개인 키, `credentials.json` 등)로 해석되는 파일은 프로젝트 내부 심볼릭 링크를 거치더라도 읽지 않으며, 이미지 목록 파일도 마찬가지다. 예외는 프로젝트 `.venv/` 아래 패키지 `METADATA`뿐이다. 검증 오류 메시지는 위반한 규칙만 설명하며 입력값을 출력하지 않는다.
 - 이미지 목록 파일에서 `./`로 시작하는 항목은 목록 파일의 디렉터리를 기준으로, 그 밖의 상대 경로는 데이터셋 루트를 기준으로 해석한다.
+- YOLO 데이터셋은 Ultralytics가 학습할 때 읽는 대로 읽는다(MUST). 심볼릭 링크인 이미지의 라벨은 링크 쪽 경로에서 찾고, split 아래 링크된 디렉터리도 따라가며, 숨김 이름은 건너뛴다. `val`이 없으면 `validation` 키를 val로 읽고, 없는 경로의 앞에 붙은 `../`는 떼며(Roboflow 내보내기), `names` 없이 `nc`만 있으면 `class_0`부터 이름을 붙이고, 같은 라벨 줄은 한 번만 센다. 이름이 같은 클래스는 `이름 (id N)`으로 구분한다. 다른 점은 세 가지다. 상대 경로인 `path`와 `./` 없는 목록 항목은 작업 디렉터리가 아니라 데이터셋 YAML과 데이터셋 루트를 기준으로 읽는다. [0, 1]을 1% 이내로 벗어난 라벨 값은 형식 오류로 센다. avif, heic, heif, jp2, pfm 이미지는 이를 건너뛰는 Ultralytics 버전의 실행에서도 센다.
+- 데이터셋이 가리키지만 읽을 수 없는 파일(없거나, 프로젝트 밖이거나, 보호된 파일)을 말없이 빼지 않는다(MUST). split별 개수를 `unreadable_images`, `unreadable_labels`에 적고 `unreadable_files` 경고를 내며, 그 split의 해시는 `null`이다. 평가한 이미지와 라벨을 가리키지 못하기 때문이다.
 - JSON 리포트는 프로젝트 밖의 경로에만 저장할 수 있다.
 - 허용 목록의 명령은 `PATH`에서 찾은 절대경로로 실행한다. 상대 경로 `PATH` 항목, 그리고 분석 대상 프로젝트나 현재 디렉터리 안에 있거나 그곳을 거쳐 찾은 실행파일은 사용하지 않는다.
 - 실행 경계는 스크립트 내부의 허용 목록으로 강제한다. `SKILL.md`의 `allowed-tools`는 사전 승인 설정이며 도구 사용을 제한하는 경계가 아니다.
@@ -409,7 +411,7 @@ runs:
   # … 규모마다 반복
 ```
 
-- 각 실험의 학습 데이터량 $D$는 파일에 적지 않는다. 도구가 실험의 `args.yaml` `data`가 가리키는 데이터셋 YAML에서 train 이미지 수를 직접 세고 `fraction`을 Ultralytics와 같게 적용한다. 값은 (0, 1]의 비율(1은 전체), 1보다 큰 개수, 또는 이들의 `[train, val, test]` 목록이며, 정렬한 목록의 앞에서부터 쓴다. 그 밖의 값이면 `unreadable_run`이다. 목록에서 val의 값이 1이 아니면 그 실행은 평가 세트의 일부로만 검증됐을 수 있어 `split_hash`가 평가한 이미지를 가리키지 못하므로 `incomparable_runs`다. 개수로 적은 값은 split 크기와 대조하지 않고 일부로 본다. val이 아닌 split으로 검증한 실행도 같은 이유로 `incomparable_runs`다. 학습이 args.yaml의 `split`을 쓰는 것은 Ultralytics 8.4.159부터이므로 `evaluator`에 적은 버전으로 판단하고, 그 전 버전의 실행은 `split`과 관계없이 val로 검증한 것으로 본다. 따라서 규모별 data YAML과 부분집합 목록 파일은 프로젝트 안에 있어야 한다.
+- 각 실험의 학습 데이터량 $D$는 파일에 적지 않는다. 도구가 실험의 `args.yaml` `data`가 가리키는 데이터셋 YAML에서 train 이미지 수를 직접 세고 `fraction`을 Ultralytics와 같게 적용한다. 값은 (0, 1]의 비율(1은 전체), 1보다 큰 개수, 또는 이들의 `[train, val, test]` 목록이며, 정렬한 목록의 앞에서부터 쓴다. 그 밖의 값이면 `unreadable_run`이다. 목록에서 val의 값이 1이 아니면 그 실행은 평가 세트의 일부로만 검증됐을 수 있어 `split_hash`가 평가한 이미지를 가리키지 못하므로 `incomparable_runs`다. 개수로 적은 값은 split 크기와 대조하지 않고 일부로 본다. val이 아닌 split으로 검증한 실행도 같은 이유로 `incomparable_runs`다. 학습이 args.yaml의 `split`을 쓰는 것은 Ultralytics 8.4.159부터이므로 `evaluator`에 적은 버전으로 판단하고, 그 전 버전의 실행은 `split`과 관계없이 val로 검증한 것으로 본다. 따라서 규모별 data YAML과 부분집합 목록 파일은 프로젝트 안에 있어야 한다. train 이미지 중 읽을 수 없는 것이 하나라도 있으면 $D$를 알 수 없으므로 `unreadable_run`이다.
 - 각 실험의 성능은 `results.csv`에서 `metric_id`의 최고 epoch 값을 사용한다.
 - `split_hash`는 학습 시점의 평가 세트 근거이며, 모든 실험에서 같아야 한다.
 - `evaluator`는 그 실험의 검증 지표를 만든 패키지와 정확한 버전이다. `args.yaml`에는 기록되지 않으므로 직접 적는다. 하나라도 없거나 서로 다르면 `incomparable_runs`다.
@@ -422,7 +424,7 @@ runs:
 | 데이터 규모 수 < `min_sizes` | `UNKNOWN` (`insufficient_scales`) |
 | 필수 학습 조건 또는 실험별 평가기 버전 누락, 평가 세트·프로토콜·지표·평가기 버전 불일치 | `UNKNOWN` (`incomparable_runs`) |
 | $a > 0$, $A_\infty \le 1$(부동소수점 허용 오차 $10^{-9}$, 허용 시 1로 정규화)이고 $b$가 $[0.01, 5]$ 내부에 있는 최소제곱 해가 없거나, bootstrap 재적합의 20% 초과가 실패 | 곡선을 내지 않는다(`fit_unavailable`이 `unstable_fit`으로 시작). $D^*$는 [8.7](#87-측정한-두-배-향상으로-읽는-d)로 그대로 판정한다 |
-| 나열된 `results.csv`, 그 `args.yaml`, 데이터셋 YAML이 없거나 프로젝트 밖에 있거나 지표 열이 없음 | `UNKNOWN` (`unreadable_run`) |
+| 나열된 `results.csv`, 그 `args.yaml`, 데이터셋 YAML이 없거나 프로젝트 밖에 있거나 지표 열이 없음, 또는 train 이미지 일부를 읽을 수 없음 | `UNKNOWN` (`unreadable_run`) |
 | [8.7](#87-측정한-두-배-향상으로-읽는-d)의 두 배 향상 구간이 $\epsilon$을 포함하거나, 두 규모 중 하나에 실행이 2회 미만이거나, 최대 규모의 절반 이하인 규모가 없음 | $D^*$만 `UNKNOWN` (`undetermined_d_star`). 측정한 향상과 구간을 사유에 담고, 곡선은 그대로 낸다 |
 | 반복한 규모 쌍들의 향상이 서로 엇갈려 향상이 줄어든다는 가정과 맞지 않음([8.7](#87-측정한-두-배-향상으로-읽는-d)) | $D^*$는 `UNKNOWN` (`undetermined_d_star`). 같은 가정에 기대는 포화 막대([9.3](#93-포화-막대-v04))와 포화 지점 순위([9.9.3](#993-순위))도 내지 않고 엇갈린 두 쌍을 사유로 적는다. 적합한 곡선의 값은 `data_scaling`에 남긴다 |
 
@@ -798,7 +800,7 @@ v0.3에서 구현하는 2·4단계의 기준은 [12.3](#123-v03)에 있다. 이�
 
 - **프레임워크 선택.** `--run` 또는 `inspector.yaml`의 `run`(프로젝트 상대 경로의 실행 파일이나 그 파일을 담은 디렉터리)으로 분석할 실행을 지정할 수 있고, 명령줄이 우선한다. 파일을 옮기거나 지우지 않는다. 지정한 경로가 없거나, 프로젝트 밖이거나, 보호 파일이거나, 실행 파일이 아니거나, 디렉터리에 실행 파일이 둘 이상이거나, 디렉터리 안의 실행 파일 이름이 프로젝트 밖이나 보호 파일을 가리키면(내용을 읽기 전에 확인) 거절하며(종료 코드 2) 가장 최근 실행으로 대신하지 않는다(MUST NOT). 지정하지 않으면 프로젝트에서 찾은 실행 파일(`results.csv`, `metrics.json`, `vis_data/scalars.json`) 중 가장 최근에 수정된 파일의 프레임워크를 분석한다. 선택 방식은 리포트의 `framework.selected_by`(0.9.0부터)에 남기고, 여러 실행 중 최근 수정 시각으로 고른 경우에만 그 사실을 관찰로 알린다. 다른 프레임워크의 파일 수는 리포트의 `framework.detected`에 남기며 분석하지 않는다. 아무것도 없으면 `framework.name`은 `null`이고(0.11.0부터, 이전에는 Ultralytics로 표시) Ultralytics 기준으로 필요한 입력을 안내한다. Ultralytics 실행의 task는 `args.yaml`에서 읽어 `framework.task`에 남긴다. box 지표는 detect, segment, pose, obb 실행에서 읽고, segment·pose·obb는 그 값이 실행의 어떤 지표인지 `framework.task_note`에 밝히며 mask와 keypoint 지표는 읽지 않는다. 다른 task(classify, semantic, depth, 또는 Ultralytics가 정의하지 않은 task)의 실행은 box 지표, 수렴, 학습 막대, 데이터 프로파일을 내지 않고 task를 사유로 든다. Ultralytics가 정의하지 않은 task 이름은 리포트에 옮기지 않는다.
 - **표시 지표.** 선택한 프레임워크의 지표와 GPU 지표만 보인다. Detectron2·MMDetection 프로젝트에는 `data_sufficiency`, `throughput`, `runtime_compatibility`를 나열하지 않는다.
-- **값.** 마지막 평가 줄의 값을 쓰고, 원본 값과 척도를 함께 보존한다([10.4](#104-지표-정의와-단위)). 원본 척도로 [0, 1] 밖이거나(MMDetection의 −1 포함) 유한한 수가 아니면 `UNKNOWN`과 사유를 낸다. 로그의 평가 줄은 모두 평가 기록으로 `evaluations` 섹션에 추가되어 진단 규칙([10.12](#1012-평가-기록-진단-규칙-v08))이 시점 계열로 읽고, `evaluations.json`의 기준값과도 비교할 수 있다. 마지막 평가는 `{framework}-final`, 그 이전 평가는 `{framework}-line-<줄 번호>`이며 이 `evaluation_id`들은 예약되어 사용자가 쓸 수 없다. 평가 줄이 500개를 넘으면 마지막 500개만 기록하고 기록의 `source.method`에 그 사실을 남긴다. Markdown은 이전 평가를 한 표로 줄여 보인다.
+- **값.** 마지막 평가 줄의 값을 쓰고, 원본 값과 척도를 함께 보존한다([10.4](#104-지표-정의와-단위)). 로그가 줄 중간에서 끝나면 그 줄만 건너뛰고 `log_cut_off` 경고를 낸다. 그 밖에 JSON이 아닌 줄이 있으면 로그 전체를 거절한다. 원본 척도로 [0, 1] 밖이거나(MMDetection의 −1 포함) 유한한 수가 아니면 `UNKNOWN`과 사유를 낸다. 로그의 평가 줄은 모두 평가 기록으로 `evaluations` 섹션에 추가되어 진단 규칙([10.12](#1012-평가-기록-진단-규칙-v08))이 시점 계열로 읽고, `evaluations.json`의 기준값과도 비교할 수 있다. 마지막 평가는 `{framework}-final`, 그 이전 평가는 `{framework}-line-<줄 번호>`이며 이 `evaluation_id`들은 예약되어 사용자가 쓸 수 없다. 평가 줄이 500개를 넘으면 마지막 500개만 기록하고 기록의 `source.method`에 그 사실을 남긴다. Markdown은 이전 평가를 한 표로 줄여 보인다.
 - **평가 시점.** MMEngine은 검증 결과의 `step`을 러너 설정에 따라 epoch 또는 iteration으로 기록하지만, 그 설정은 로그에 남지 않는다. 따라서 `step`을 epoch로 간주하지 않고 평가 순번으로 기록한다([10.5](#105-평가-시점)). 같은 이유로 epoch 기준인 학습 수렴 판정과 학습 막대는 두 프레임워크 모두 `UNKNOWN`과 사유를 낸다.
 - **데이터.** 데이터 프로파일과 누수 점검은 `inspector.yaml`의 `coco`에 COCO 파일을 적었을 때만 낸다([10.13](#1013-coco-데이터-검사-v010)). 없으면 `UNKNOWN`과 사유를 낸다. 평가 기록의 `dataset.id`는 로그에 없으므로 `unrecorded`이고 `split_hash`는 `null`이다.
 - **지원하지 않는 형식.** MMDetection 2.x의 `<timestamp>.log.json`, Detectron2의 TensorBoard 이벤트 파일, COCO 결과 JSON은 읽지 않는다.
@@ -1031,6 +1033,7 @@ coco:
 | 정체·학습 끝 하락 | VOC 200장으로 100 epoch 학습한 4회(최고 epoch 1~3) | 정체 구간 320개 시점 중 200개를 수렴으로 판정하고 120개는 epoch 간 잡음 때문에 계속 개선으로 판정했다(전체 639개 중 509개 정답). 4회 모두 최고값보다 6.4~29.0%p 낮게 끝난다 |
 | train 평가·클래스별 근거 | 위 4회의 체크포인트 44개와 VOC crop 분류기(사전학습 없이 60 epoch) 7개를 train·val에서 평가한 기록 102개 | `train_val_gap`은 체크포인트마다 하나씩 판정되며, 간격이 epoch 1의 8~13%p에서 마지막 64~83%p로 커진다. 분류기는 마지막에 19.4%p. 혼동행렬 근거로 top-1 74.6%와 macro-F1 65.4%의 차이를 클래스 불균형(지원 가중 F1 74.1%)으로 설명한다 |
 | 누수·비교 | VOC 부분집합에 val 중복 5장 주입 | `exact_duplicate` 5건, 제거 후 0건과 `validation_split_changed`, 평가기 버전이 다른 기준값은 `PARTIAL` |
+| YOLO 데이터셋 읽기 | 무작위 데이터셋 300개(링크, 목록, `validation`, `nc`, `../` 경로, 반복·오류 라벨 포함) | 이미지·라벨·빈 라벨·오류 라벨·클래스별 개수가 300개 모두 Ultralytics 8.4.226이 읽은 결과와 같다(real-cases.md 24절) |
 | 포화 | VOC 10회 | 홀드아웃 오차 +0.35pp, 90% 구간 포함 ([12.2](#122-v02)와 같음) |
 | 포화, yolo11s | VOC 10회 | 곡선 없음(`unstable_fit`): 가장 작은 규모의 최고값이 epoch 1에 있다. 사전학습 시작점에 가까운 값일 가능성이 크다. 측정한 D*는 > 2,004장(real-cases.md 8, 16절) |
 | 포화, yolov8n | VOC 10회 | 곡선 없음(`unstable_fit`): 데이터가 두 배가 될 때의 상승폭이 줄지 않는다. 측정한 D*는 > 2,004장(real-cases.md 8, 16절) |

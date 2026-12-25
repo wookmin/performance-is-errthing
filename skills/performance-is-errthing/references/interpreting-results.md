@@ -24,6 +24,8 @@ A `SAME_CONDITIONS` gap can still come from the seed. When the baseline states `
 
 Accuracy comes from the run's `results.csv`, so it was computed on the split recorded under `training_runs`. If the run trained on the profiled dataset (its args.yaml names the dataset YAML the report read) and that recorded split hash differs from the current validation split (for example after removing duplicates), the `validation_split_changed` warning says so: the reported accuracy and any gap describe the recorded split, not the current one. Fixing the dataset does not change these numbers: they come from the training run's `results.csv`, which a standalone validation does not update. Train a new run on the current split and record its hash as a new `training_runs` entry. Never replace the hash recorded for the old run, or its old accuracy would be compared against baselines for the new split.
 
+`unreadable_files` means that the dataset points to images or labels the skill cannot read: missing, outside the project, or protected. The counts, class distribution and leakage checks leave them out, so do not call the profile complete or the dataset free of leaks, and do not read the difference as missing labels. That split has no hash (`—`), so nothing can be compared by it until the files are inside the project.
+
 A leak's possible causes follow each set of splits it joins (`split_sets`): only splits that share an image or session with train are named as possibly inflated, and splits that share one without train are named as not independent of each other. When `validation_split_changed` is also raised, the duplicates may not have been there when the run's scores were computed, so the cause says that is unknown; do not say they inflated those scores.
 
 ## Metrics
@@ -71,6 +73,8 @@ The setups in `evaluations.json`'s `deployment` section, checked against the dep
 - If the measured ranking's `order_established` is `false`, a setup marked `within_seed_spread` may differ from the best by the seed alone: do not say which of them is better, and suggest several seeds per setup. If it is `null`, some setups state no `seed_sd`, so the ranking does not account for seed noise: say so with the ranking, and suggest stating `seed_sd` for each setup.
 
 ## Training progress
+
+`log_cut_off` means that a Detectron2 or MMDetection log ends inside a line, as when training was killed. The accuracy is that of the last evaluation written in full, which may not be the final checkpoint's: say so.
 
 The Training Progress bar (JSON `progress.training`) shows the primary metric on its 0–100% axis for the analyzed run. `▓` reaches the value after the first logged epoch, and `█` adds the gain up to the best epoch.
 

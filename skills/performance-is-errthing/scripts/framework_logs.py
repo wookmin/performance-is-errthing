@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, is_within, metric, relpath, unknown
+from common import ConfigError, contained_file, is_within, metric, observation, relpath, unknown
 from scan_project import find_package_version, walk_project
 
 ULTRALYTICS, DETECTRON2, MMDETECTION = "ultralytics", "detectron2", "mmdetection"
@@ -146,18 +146,25 @@ class Evaluation:
     values: dict[str, Any]
 
 
+class _CutOff(Exception):
+    """The log ends inside a line, as when training was killed while it was written."""
+
+
 def _entry(text: str, number: int, log: LogFormat) -> dict[str, Any]:
     try:
         entry = json.loads(text)
     except (ValueError, RecursionError) as error:
+        if not text.endswith("\n"):
+            raise _CutOff from error
         raise ValueError(f"line {number} of {log.file_name} is not valid JSON") from error
     if isinstance(entry, dict):
         return entry
     raise ValueError(f"line {number} of {log.file_name} is not a JSON object")
 
 
-def read_evaluations(path: Path, log: LogFormat) -> list[Evaluation]:
-    """Every evaluation line of the log, in order. Raises ValueError with a reason that never echoes content."""
+def read_evaluations(path: Path, log: LogFormat) -> tuple[list[Evaluation], int | None]:
+    """Every evaluation line of the log, in order, and the number of its last line if that is cut off, which is not
+    read. Raises ValueError with a reason that never echoes content."""
     if path.stat().st_size > MAX_LOG_BYTES:
         raise ValueError(f"{log.file_name} is larger than {MAX_LOG_BYTES} bytes")
     evaluations: list[Evaluation] = []
@@ -165,14 +172,17 @@ def read_evaluations(path: Path, log: LogFormat) -> list[Evaluation]:
         for number, text in enumerate(handle, start=1):
             if not text.strip():
                 continue
-            entry = _entry(text, number, log)
+            try:
+                entry = _entry(text, number, log)
+            except _CutOff:
+                return evaluations, number
             if not any(key in entry for key in log.keys.values()):
                 continue
             step = entry.get(log.step_key) if log.step_key else len(evaluations) + 1
             if isinstance(step, bool) or not isinstance(step, int) or step < 0:
                 raise ValueError(f"line {number} of {log.file_name} has no valid {log.step_key}")
             evaluations.append(Evaluation(number, step, {m: entry.get(k) for m, k in log.keys.items()}))
-    return evaluations
+    return evaluations, None
 
 
 def _number(raw: Any) -> float | None:
@@ -204,6 +214,7 @@ class LogInspection:
     reason: str | None
     step_unit: str
     required_inputs: dict[str, list[str]]
+    observations: list[dict[str, Any]]
 
 
 def _required_inputs(log: LogFormat) -> dict[str, list[str]]:
@@ -268,6 +279,14 @@ def _records(evaluations: list[Evaluation], log: LogFormat, path: Path, source: 
     return records
 
 
+def _cut_off_observation(line: int, source: str) -> dict[str, Any]:
+    return observation(
+        "log_cut_off", "WARNING",
+        f"line {line} of {source}, its last, is cut off and was not read; accuracy comes from the evaluations before it.",
+        ["training was stopped while the log was written", "training is still running"],
+        "check whether training finished; if it did, evaluate the final checkpoint again", [source])
+
+
 def inspect_log(root: Path, selection: Selection) -> LogInspection:
     """Accuracy metrics from the last evaluation in the selected log, and a record for each evaluation."""
     root = Path(root).resolve()
@@ -279,16 +298,18 @@ def inspect_log(root: Path, selection: Selection) -> LogInspection:
     framework = {"name": log.framework, "label": FRAMEWORK_LABELS[log.framework], "source": source,
                  "detected": selection.detected, "selected_by": selection.selected_by}
     evaluator = find_package_version(root, log.package)[0]
+    cut_off = None
     try:
-        evaluations = read_evaluations(path, log)
+        evaluations, cut_off = read_evaluations(path, log)
         reason = None if evaluations else f"no evaluation line with {log.keys['box_map50_95']} in {source}"
     except ValueError as error:
         evaluations, reason = [], f"{source}: {error}"
     convergence = unknown("training_convergence", "state", log.convergence_reason)
+    observations = [] if cut_off is None else [_cut_off_observation(cut_off, source)]
     if reason:
         metrics = [*(unknown(m, "ratio", reason) for m in log.keys), convergence]
-        return LogInspection(framework, metrics, [], reason, log.step_unit, _required_inputs(log))
+        return LogInspection(framework, metrics, [], reason, log.step_unit, _required_inputs(log), observations)
     final = evaluations[-1]
     metrics = [*(_accuracy(m, final, log, source, evaluator) for m in log.keys), convergence]
     return LogInspection(framework, metrics, _records(evaluations, log, path, source, evaluator), None,
-                         log.step_unit, _required_inputs(log))
+                         log.step_unit, _required_inputs(log), observations)

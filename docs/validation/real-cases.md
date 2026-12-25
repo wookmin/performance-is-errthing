@@ -730,6 +730,24 @@ A first version of the table counted 67, 145 and 515 wrong statements, against t
 
 This is one model, one dataset, one image size and 30 epochs. The gain did not come near 1pp by 10,022 images, so it says nothing about "< Dmax" in ordinary training.
 
+## 24. YOLO datasets read as Ultralytics reads them
+
+A review compared the data profile with what Ultralytics 8.4.226 itself reads, by running its own path, file and label functions on the same directories. Sixteen layouts that differ only in how the dataset is written showed these errors, none of which the tests or the earlier sections had caught:
+
+| Layout | What the report did |
+|---|---|
+| Images that are symlinks inside the project, with their labels beside the links | Counted no labels and warned that they were missing. The split hash left the labels out, so after every val label was replaced a baseline was still compared as `SAME_CONDITIONS` |
+| Train images in HEIC, AVIF or JP2, deleted since, or linked from outside the project | Left them out without a word: runs on up to 200 images were read as up to 100, and D* as "< 100" for "< 200" |
+| A directory linked below a split | Counted none of its images |
+| The `validation` key instead of `val` | Reported no val split, and no leak when train and val shared an image |
+| `train: ../train/images`, as Roboflow exports it | Refused the dataset |
+| `nc` without `names`; one image file as a split | Refused the dataset |
+| A label line written more than once; two classes with one name | Counted every line; counted both classes as one |
+
+After the change the layouts give Ultralytics' counts, except a label value within 1% outside [0, 1], which stays a format error. On 300 random datasets that mix these layouts with plain ones, the images, labels, empty and invalid label files of train and val and the instances per class equal Ultralytics' in all 300. The split hash is unchanged on the 36 of them that have no links and had one before. A file that cannot be read is now counted as unreadable, leaves the split without a hash, and makes a scaling run `unreadable_run`.
+
+The layouts are in `tests/test_dataset_layouts.py` with the counts Ultralytics gave; the random datasets and the script that compared them are not kept. The comparison used one release on macOS and box and polygon labels, not pose labels. The image formats differ between releases: 8.2.0 to 8.4.0 read pfm and 8.4.226 does not, avif, heif and jp2 are read by 8.4.226 and not by 8.4.0, and heic by 8.3.40 and not by 8.3.0. The profile counts all of them, so a run whose release skipped such images is read at a larger scale than it was trained on.
+
 ## Partial IoU evidence from real logs
 
 Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a record with the last evaluation's `box_map50` and `box_map50_95` and `ap_by_iou` of AP50 and AP75 gives an observed `metric_relation` (relation gap 10pp) with a cause. The evidence agrees with the recorded metrics, and the fall is reported as lying between IoU 0.50 and 0.75 with no AP given in between, without claiming where. With AP50 taken from another run (RTMDet-l for RTMDet-s), the evidence does not match and no cause is given.
@@ -754,6 +772,7 @@ Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a re
 - **Saturation, repeats** (section 19). The guide and the PRD asked for repeats that differ in seed or subset. They now recommend changing both below the full dataset, because an interval from repeats on the same images does not cover the choice of images.
 - **Convergence, more epochs** (section 20). `not_converged` told the reader to continue training or increase epochs, and the training bar that accuracy may still rise. Of 48 runs where twice the epochs gained little or lost accuracy, 44 got that advice. Both now say that the verdict, or a best at the last epoch, does not mean more epochs help, and the check is a longer schedule compared by its best value.
 - **Saturation, which scales to train longer** (section 21). For unconverged runs the guide suggested repeating the smallest and the largest scale with a longer schedule. It now names the two scales D* is read from. This follows from how D* is computed, not from the runs of section 21.
+- **YOLO datasets** (section 24). The profile, the split hash and the data scale of scaling runs read a dataset as Ultralytics does, and files that cannot be read are reported instead of left out.
 - **`performance_degradation`, possible causes.** The causes named only overfitting and a late schedule change. On real logs, almost every drop before the end of training recovered. The first cause is now a temporary dip that later evaluations may recover from, which is likely if training had not finished. The check starts by asking whether training had finished.
 
 ## What this does not show

@@ -145,7 +145,7 @@ def _framework_log(root: Path, selection: Selection) -> AdapterOutput:
         data_scaling=None,
         records=log.records,
         required_inputs={**REQUIRED_INPUTS, **log.required_inputs},
-        run_observations=[],
+        run_observations=log.observations,
     )
 
 

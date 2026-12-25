@@ -22,6 +22,7 @@ from analyze_dataset import (
     DatasetAnalysis,
     DatasetRefused,
     Split,
+    distinct_class_names,
     duplicate_finding,
     session_finding,
 )
@@ -165,23 +166,6 @@ def _annotation_label(split: str, index: int, annotation: dict[str, Any]) -> str
     return f"{split} annotation {identifier}" if _is(identifier, int) else f"{split} annotations/{index}"
 
 
-def _class_names(splits: list[dict[int, str]]) -> list[dict[int, str]]:
-    """Each split's category ids with their class names. A name that several ids share within one split is told apart
-    by id in every split, so their instances are neither counted nor hashed as one class; the id is added again while
-    a name so made matches another category's name. One name under different ids in different splits is one class."""
-    shared = {name for names in splits for name, n in Counter(names.values()).items() if n > 1}
-    single = {name for names in splits for name in names.values()} - shared
-
-    def class_name(identifier: int, name: str) -> str:
-        if name not in shared:
-            return name
-        label = f"{name} (id {identifier})"
-        while label in single:
-            label += f" (id {identifier})"
-        return label
-    return [{identifier: class_name(identifier, name) for identifier, name in names.items()} for names in splits]
-
-
 def _read_split(root: Path, split: str, entry: dict[str, str], issues: _Issues) -> _SplitData:
     content, images_dir = _load(root, split, entry)
     images = _records(content, split, "images", IMAGE_KEYS)
@@ -193,7 +177,7 @@ def _read_split(root: Path, split: str, entry: dict[str, str], issues: _Issues) 
     _duplicates(split, {"images": images, "categories": categories, "annotations": annotations}, issues)
     by_id = {image["id"]: image for image in images}
     names = {c["id"]: c["name"] for c in categories}
-    hashed_names = _class_names([names])[0]
+    hashed_names = distinct_class_names([names])[0]
     instances: Counter = Counter()
     boxes: dict[int, list[str]] = {}
     crowd = 0
@@ -232,7 +216,7 @@ def _read_split(root: Path, split: str, entry: dict[str, str], issues: _Issues) 
 def _absent_classes(train: _SplitData, split: _SplitData) -> set[int]:
     """The train category ids with instances whose class has none in split. Ids that share a name are told apart only
     by what these two splits repeat: a name repeated in a third split says nothing about them."""
-    own, names = _class_names([train.names, split.names])
+    own, names = distinct_class_names([train.names, split.names])
     counts = replace(split, names=names).class_counts
     return {identifier for identifier, count in train.instances.items() if count and not counts.get(own[identifier])}
 
@@ -284,7 +268,7 @@ def analyze_coco(root: Path, config: dict[str, dict[str, str]], session_pattern:
         splits = [_read_split(root, name, config[name], issues) for name in SPLITS if name in config]
     except DatasetRefused as refusal:
         return DatasetAnalysis(profile=None, reason=str(refusal))
-    labels = _class_names([s.names for s in splits])
+    labels = distinct_class_names([s.names for s in splits])
     _split_checks(splits, labels, issues)
     splits = [replace(s, names=names) for s, names in zip(splits, labels)]
     cache: dict[Path, str] = {}
