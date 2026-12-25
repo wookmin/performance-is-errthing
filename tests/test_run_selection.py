@@ -65,7 +65,70 @@ class TestDefault:
 
     def test_selection_is_recorded_from_schema_0_9_0(self, make_project) -> None:
         report = _report(make_project())
-        assert report["schema_version"] == "0.12.0" and "selected_by" in report["framework"]
+        assert report["schema_version"] == "0.14.0" and "selected_by" in report["framework"]
+
+
+class TestUnreadablePaths:
+    """A run that may not be read can be the newest, so the run analyzed in its place is not called the newest."""
+
+    @staticmethod
+    def _incomplete(report: dict) -> dict | None:
+        return next((o for o in report["observations"] if o["id"] == "run_search_incomplete"), None)
+
+    @pytest.mark.parametrize("mode", [0, 0o600])
+    def test_a_closed_run_directory_is_named(self, make_project, deny, mode: int) -> None:
+        root = _with_older_run(make_project())
+        deny(root / "runs/detect/train", mode)
+        report = _report(root)
+        assert report["framework"]["source"] == OLDER
+        assert report["framework"]["unreadable_paths"] == ["runs/detect/train"]
+        observation = self._incomplete(report)
+        assert observation is not None and observation["severity"] == "WARNING"
+        assert "runs/detect/train" in observation["fact"] and "--run" in observation["verification"]
+        markdown = render_markdown(report)
+        assert f"`{OLDER}`, the most recently modified of the run files that could be read" in markdown
+
+    def test_a_closed_log_file_is_named(self, make_project, deny) -> None:
+        root = make_project()
+        shutil.copytree(FIXTURES / "detectron2" / "output", root / "output")
+        deny(root / D2_LOG)
+        report = _report(root)
+        assert report["framework"]["name"] == "ultralytics"
+        assert report["framework"]["unreadable_paths"] == [D2_LOG]
+        assert self._incomplete(report) is not None
+
+    def test_a_project_whose_only_run_is_closed_says_so(self, make_project, deny) -> None:
+        root = make_project()
+        deny(root / "runs")
+        report = _report(root)
+        assert report["framework"]["selected_by"] == "none"
+        observation = self._incomplete(report)
+        assert observation is not None and "runs" in observation["fact"]
+
+    def test_only_the_first_paths_are_listed_with_the_total(self, make_project, deny) -> None:
+        root = make_project()
+        for index in range(5):
+            (root / f"closed{index}").mkdir()
+            deny(root / f"closed{index}")
+        report = _report(root)
+        assert len(report["framework"]["unreadable_paths"]) == 5
+        observation = self._incomplete(report)
+        assert observation is not None and observation["fact"].startswith("5 ")
+        assert "closed2" in observation["fact"] and "closed3" not in observation["fact"]
+
+    def test_a_named_run_does_not_depend_on_the_search(self, make_project, deny) -> None:
+        root = _with_older_run(make_project())
+        deny(root / "runs/detect/train")
+        report = _report(root, OLDER)
+        assert "unreadable_paths" not in report["framework"] and self._incomplete(report) is None
+
+    def test_directories_that_are_never_searched_are_not_named(self, make_project, deny) -> None:
+        root = make_project()
+        (root / ".cache").mkdir()
+        deny(root / ".cache")
+        deny(root / "runs/detect/train/weights")
+        report = _report(root)
+        assert "unreadable_paths" not in report["framework"] and self._incomplete(report) is None
 
 
 class TestInspectorYaml:

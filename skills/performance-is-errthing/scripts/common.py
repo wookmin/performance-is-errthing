@@ -21,7 +21,7 @@ except ImportError as error:  # pragma: no cover - exercised only without depend
 
 TOOL_NAME = "performance-is-errthing"
 TOOL_VERSION = "0.13.0"
-SCHEMA_VERSION = "0.12.0"
+SCHEMA_VERSION = "0.14.0"
 SIGNIFICANT_DIGITS = 12
 
 
@@ -53,6 +53,8 @@ EXACT_VERSION_RE = re.compile(
 MAX_YAML_NODES = 1_000_000
 MAX_YAML_DEPTH = 100
 MAX_YAML_BYTES = 1_000_000
+# PyYAML lets the errors of its value constructors through: `!!bool x` is a KeyError, `!!timestamp x` an AttributeError.
+YAML_ERRORS = (yaml.YAMLError, ValueError, LookupError, AttributeError, TypeError, OverflowError, RecursionError)
 
 SENSITIVE_NAMES = {
     "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials", "credentials.json",
@@ -233,9 +235,10 @@ def load_yaml(path: Path) -> Any:
         raise ValueError(f"{path.name} could not be read") from error
     if size > MAX_YAML_BYTES:
         raise ValueError(f"{path.name} is larger than {MAX_YAML_BYTES} bytes")
+    text = read_text(path)
     try:
-        content = yaml.safe_load(read_text(path))
-    except (yaml.YAMLError, RecursionError) as error:
+        content = yaml.safe_load(text)
+    except YAML_ERRORS as error:
         raise ValueError(f"{path.name} is not valid YAML") from error
     _check_structure(path.name, content)
     return content

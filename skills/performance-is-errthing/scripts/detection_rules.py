@@ -7,6 +7,7 @@ from typing import Any
 from common import early_best_note, exceeds, observation, pp
 
 IMBALANCE_RATIO = 10
+LISTED_PATHS = 3
 
 REQUIRED_INPUTS = {
     "box_map50_95": ["results.csv from an Ultralytics detection training run containing this metric"],
@@ -329,6 +330,21 @@ def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] |
     )]
 
 
+def _incomplete_search(unreadable: list[str], selected: str | None) -> list[dict[str, Any]]:
+    if not unreadable:
+        return []
+    effect = "the analyzed run may not be the newest" if selected else "there may be a training run although none was found"
+    more = f" and {len(unreadable) - LISTED_PATHS} more" if len(unreadable) > LISTED_PATHS else ""
+    return [observation(
+        "run_search_incomplete", "WARNING",
+        (f"{len(unreadable)} path(s) searched for training runs could not be read: "
+         f"{', '.join(unreadable[:LISTED_PATHS])}{more}. A run or dataset YAML there is not seen, so {effect}."),
+        ["files or directories this account may not read"],
+        "allow reading them and re-run, or name the run with --run or run in inspector.yaml",
+        ["box_map50_95", "training_convergence"],
+    )]
+
+
 def _run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:
     if runs["count"] < 2 or runs["selected_by"] != "newest_modified":
         return []
@@ -367,4 +383,4 @@ def detection_observations(
 
 
 def run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:
-    return _run_observations(runs)
+    return _incomplete_search(runs["unreadable"], runs["selected"]) + _run_observations(runs)

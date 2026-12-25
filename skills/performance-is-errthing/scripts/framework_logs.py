@@ -19,7 +19,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, is_within, metric, observation, relpath, status_denied, unknown
+from common import (
+    ConfigError,
+    contained_file,
+    is_readable,
+    is_within,
+    metric,
+    observation,
+    relpath,
+    status_denied,
+    unknown,
+)
 from scan_project import find_package_version, walk_project
 
 ULTRALYTICS, DETECTRON2, MMDETECTION = "ultralytics", "detectron2", "mmdetection"
@@ -65,6 +75,7 @@ class Selection:
     path: Path | None
     detected: dict[str, int]
     selected_by: str
+    unreadable: tuple[Path, ...] = ()
 
 
 def _first_entry(path: Path) -> Any:
@@ -75,8 +86,12 @@ def _first_entry(path: Path) -> Any:
         return None
 
 
+def _is_named_as_log(path: Path, log: LogFormat) -> bool:
+    return path.name == log.file_name and (log.parent is None or path.parent.name == log.parent)
+
+
 def _is_log(path: Path, log: LogFormat) -> bool:
-    if path.name != log.file_name or (log.parent is not None and path.parent.name != log.parent):
+    if not _is_named_as_log(path, log):
         return False
     entry = _first_entry(path)
     return isinstance(entry, dict) and log.marker in entry
@@ -120,14 +135,19 @@ def _chosen_file(root: Path, run: str, label: str) -> Path:
 
 def detect_framework(root: Path, run: str | None = None, selected_by: str = INSPECTOR_YAML) -> Selection:
     """The run named by the user, else the framework whose newest run file is the most recent. Ultralytics when
-    no run file is found. A named run that cannot be used raises ConfigError; the newest run never replaces it."""
+    no run file is found. A named run that cannot be used raises ConfigError; the newest run never replaces it.
+    Without a named run, unreadable lists the directories and logs that could not be read, as the newest run may be
+    there."""
     root = Path(root).resolve()
     candidates: dict[str, list[Path]] = {ULTRALYTICS: [], DETECTRON2: [], MMDETECTION: []}
-    for directory, files in walk_project(root):
+    unreadable: list[Path] = []
+    for directory, files in walk_project(root, unreadable.append):
         for name in files:
             path = directory / name
             if name == "results.csv":
                 candidates[ULTRALYTICS].append(path)
+            elif any(_is_named_as_log(path, log) for log in FORMATS.values()) and not is_readable(path):
+                unreadable.append(path)
             for name_, log in FORMATS.items():
                 if _is_log(path, log):
                     candidates[name_].append(path)
@@ -138,9 +158,10 @@ def detect_framework(root: Path, run: str | None = None, selected_by: str = INSP
         return Selection(_framework_of(path) or ULTRALYTICS, path, detected, selected_by)
     newest = max(((p.stat().st_mtime, str(p), name) for name, paths in candidates.items() for p in paths),
                  default=None)
+    closed = tuple(sorted(unreadable))
     if newest is None:
-        return Selection(ULTRALYTICS, None, detected, "none")
-    return Selection(newest[2], Path(newest[1]), detected, "newest_modified")
+        return Selection(ULTRALYTICS, None, detected, "none", closed)
+    return Selection(newest[2], Path(newest[1]), detected, "newest_modified", closed)
 
 
 @dataclass(frozen=True)

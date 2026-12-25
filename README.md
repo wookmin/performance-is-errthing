@@ -282,6 +282,7 @@ Mask and keypoint metrics of segmentation and pose runs, other accelerators, MMD
 ## Security model
 
 - Paths that resolve outside the project root, through absolute paths, `..`, or symbolic links, are never read.
+- Line breaks in class, file and other names are written out in the Markdown report, so a name cannot add lines to it.
 - Hidden files and directories (such as `.env` or `.aws/`) and credential files are never read. The one exception is package `METADATA` in the project's `.venv/`, read for version numbers.
 - Only an allowlist of exact commands (`nvidia-smi` queries, `lscpu`, `sysctl` queries on macOS, `nvcc --version`) may run, without a shell and with a timeout. Each runs by an absolute path from `PATH`; executables inside the project or the current directory, and relative `PATH` entries, are never used. On Windows, CPU and memory details come from the registry and an operating system API, without running any command.
 - Validation errors never echo input values, and the report never contains absolute paths.

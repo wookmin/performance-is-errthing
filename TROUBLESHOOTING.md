@@ -55,6 +55,10 @@ The reason is in the Source column. For an Ultralytics run, its `results.csv` is
 
 Something could not be verified, and the observation lists what. Most often no validation split hash is recorded for the run under `training_runs`, or the evaluator version is unknown or differs. See [interpreting results](skills/performance-is-errthing/references/interpreting-results.md).
 
+### `run_search_incomplete` appears
+
+A directory or run log in the project may not be read by this account, so the newest run may be there and the report may describe an older one. Allow reading the paths it names and run the skill again, or name the run with `--run` or `run` in `inspector.yaml`.
+
 ### `unreadable_files` appears, or the split hash is `—`
 
 Some images or labels the dataset points to are missing, outside the project, protected, or not readable by this account. They are left out of the counts and leakage checks, and their split gets no hash. Copy them into the project or allow reading them, then run the skill again.

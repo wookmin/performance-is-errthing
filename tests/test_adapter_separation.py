@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from common import schema_errors
+from common import SCHEMA_DIR, SCHEMA_VERSION, schema_errors
 from conftest import FakeRunner
 from generate_report import render_markdown
 from metric_definitions import REPORT_DEFINITIONS
@@ -51,7 +51,7 @@ def test_engine_module_imports_no_adapter(module: str) -> None:
 @pytest.mark.parametrize("golden", sorted(p.name for p in GOLDEN.glob("*.json")))
 def test_every_metric_carries_its_definition_with_the_same_unit(golden: str) -> None:
     report = json.loads((GOLDEN / golden).read_text(encoding="utf-8"))
-    assert report["schema_version"] == "0.12.0"
+    assert report["schema_version"] == "0.14.0"
     for entry in report["metrics"]:
         assert entry["definition"] == REPORT_DEFINITIONS[entry["metric_id"]]
         assert entry["definition"]["unit"] == entry["unit"], entry["metric_id"]
@@ -138,6 +138,22 @@ def test_0_9_0_reports_without_a_data_format_still_validate() -> None:
         report = json.loads(path.read_text(encoding="utf-8"))
         assert "format" not in (report.get("data_profile") or {})
         assert schema_errors("report.schema.json", report) == [], path.name
+
+
+def test_0_12_0_reports_still_validate() -> None:
+    paths = sorted(FIXTURES.glob("report-0.12.0-*.json"))
+    assert paths
+    for path in paths:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        assert report["schema_version"] == "0.12.0"
+        assert schema_errors("report.schema.json", report) == [], path.name
+
+
+def test_every_rule_for_newer_reports_covers_the_current_version() -> None:
+    schema = json.loads((SCHEMA_DIR / "report.schema.json").read_text(encoding="utf-8"))
+    conditions = [rule["if"].get("properties", {}) for rule in schema["allOf"]]
+    newest = [c["schema_version"]["enum"][-1] for c in conditions if "schema_version" in c]
+    assert newest and set(newest) == {SCHEMA_VERSION}
 
 
 def test_new_reports_require_the_data_format(make_project) -> None:

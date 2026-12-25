@@ -195,6 +195,28 @@ class TestSplitHash:
         (split / "a" / "loop").symlink_to(split, target_is_directory=True)
         assert directory_split_hash([split]) == expected
 
+    @pytest.mark.parametrize("name", [".DS_Store", "Thumbs.db", "desktop.ini"])
+    def test_opening_the_folder_in_a_file_manager_keeps_the_hash(self, tmp_path: Path, name: str) -> None:
+        split = _split(tmp_path)
+        expected = directory_split_hash([split])
+        (split / name).write_bytes(b"view settings")
+        (split / "a" / name).write_bytes(b"other view settings")
+        assert directory_split_hash([split]) == expected
+
+    def test_other_hidden_files_still_count(self, tmp_path: Path) -> None:
+        split = _split(tmp_path)
+        before = directory_split_hash([split])
+        (split / ".labels.json").write_text("{}")
+        assert directory_split_hash([split]) != before
+
+    def test_a_folder_with_only_a_file_managers_file_holds_no_files(self, tmp_path: Path,
+                                                                    capsys: pytest.CaptureFixture) -> None:
+        empty = tmp_path / "val"
+        empty.mkdir()
+        (empty / ".DS_Store").write_bytes(b"view settings")
+        code, _, err = _run(capsys, tmp_path, *BASE, "--split-path", str(empty))
+        assert code == 2 and "holds no files" in err
+
     def test_overlapping_split_paths_count_each_file_once(self, tmp_path: Path) -> None:
         split = _split(tmp_path)
         assert directory_split_hash([split, split / "a"]) == directory_split_hash([split])

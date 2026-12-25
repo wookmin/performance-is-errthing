@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,7 @@ SPLIT_USED_IN_TRAINING_SINCE = (8, 4, 159)
 MOSAIC_RECOVERY_EPOCHS = 10
 MAX_STRIDE = 32
 VENV_DIRS = (".venv", "venv", "env")
+SITE_PACKAGES = ("lib/python*/site-packages", "Lib/site-packages")
 
 
 @dataclass(frozen=True)
@@ -65,11 +67,27 @@ class ProjectScan:
     run_count: int = 0
 
 
-def walk_project(root: Path):
-    """Directories under root with their contained files, skipping hidden, pruned, and too-deep directories."""
+def _entries_denied(directory: Path, names: list[str]) -> bool:
+    """True if a directory lists its files but does not let their status be read, as without search permission."""
+    if not names:
+        return False
+    try:
+        (directory / names[0]).lstat()
+    except OSError as error:
+        return isinstance(error, PermissionError)
+    return False
+
+
+def walk_project(root: Path, on_unreadable: Callable[[Path], None] = lambda _: None) -> Iterator[tuple[Path, list[str]]]:
+    """Directories under root with their contained files, skipping hidden, pruned, and too-deep directories.
+    on_unreadable is given each directory that would be searched and cannot be read."""
     root_depth = len(root.parts)
-    for current, dirs, files in os.walk(root):
+    for current, dirs, files in os.walk(root, onerror=lambda error: on_unreadable(Path(error.filename))):
         current_path = Path(current)
+        if _entries_denied(current_path, files):
+            on_unreadable(current_path)
+            dirs.clear()
+            continue
         depth = len(current_path.parts) - root_depth
         dirs[:] = sorted(
             d for d in dirs
@@ -270,8 +288,8 @@ def _lockfile_version(root: Path, package: str) -> tuple[str, Path] | None:
 
 
 def _metadata_version(root: Path, package: str) -> tuple[str, Path] | None:
-    for venv in VENV_DIRS:
-        for meta in sorted(root.glob(f"{venv}/lib/python*/site-packages/{package}-*.dist-info/METADATA")):
+    for directory in (f"{venv}/{packages}" for venv in VENV_DIRS for packages in SITE_PACKAGES):
+        for meta in sorted(root.glob(f"{directory}/{package}-*.dist-info/METADATA")):
             if not contained_file(meta, root):
                 continue
             try:

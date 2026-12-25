@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -688,12 +689,23 @@ def _framework_rows(framework: dict[str, Any] | None) -> list[str]:
     if not framework:
         return []
     how = SELECTED_BY.get(framework.get("selected_by", ""))
+    if framework.get("unreadable_paths") and framework.get("selected_by") == "newest_modified":
+        how = "the most recently modified of the run files that could be read"
     source = f" (`{framework['source']}`{', ' + how if how else ''})" if framework["source"] else ""
     others = [f"{count} {name}" for name, count in framework["detected"].items()
               if name != framework["name"] and count]
     also = f"; also found: {', '.join(others)} run file(s), not analyzed" if others else ""
     note = f" {framework['task_note']}" if framework.get("task_note") else ""
     return [f"Framework: {framework['label']}{source}{also}.{note}", ""]
+
+
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def _on_one_line(line: str) -> str:
+    """The line with line breaks and other control characters written out, so that a name from the project, such as a
+    class or file name, cannot start a line of its own and read as part of the report."""
+    return CONTROL_CHARACTERS.sub(lambda match: match.group().encode("unicode_escape").decode("ascii"), line)
 
 
 def render_markdown(report: dict[str, Any]) -> str:
@@ -722,4 +734,4 @@ def render_markdown(report: dict[str, Any]) -> str:
     ]
     lines += [f"- `{u['metric_id']}`: {u['reason']}. Needs: {'; '.join(u['required_inputs'])}" for u in report["uncomputed"]]
     lines += ["", "## Notes", ""] + [f"- {note}" for note in report["notes"]]
-    return "\n".join(lines) + "\n"
+    return "\n".join(_on_one_line(line) for line in lines) + "\n"

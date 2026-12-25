@@ -38,6 +38,7 @@ from scan_project import find_package_version
 
 CONDITION_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 SCALES = ("fraction", "percent")
+FILE_MANAGER_FILES = {".DS_Store", "Thumbs.db", "desktop.ini"}
 REFERENCE = "recorded by record_evaluation.py"
 
 
@@ -64,8 +65,8 @@ def _is_file(path: Path) -> bool:
 
 def _files(path: Path) -> list[Path]:
     """Files under path, following linked directories; a directory already visited, such as a link back to a
-    parent, is not entered again. Raises ConfigError when a part of it cannot be read, since a hash without it would
-    describe another set."""
+    parent, is not entered again. Files that Finder and Explorer write when a folder is opened are not part of the set.
+    Raises ConfigError when a part of it cannot be read, since a hash without it would describe another set."""
     if _is_file(path):
         return [path]
     files, visited = [], set()
@@ -75,7 +76,8 @@ def _files(path: Path) -> list[Path]:
             subdirectories.clear()
             continue
         visited.add(real)
-        files += [Path(directory) / name for name in names if _is_file(Path(directory) / name)]
+        files += [Path(directory) / name for name in names
+                  if name not in FILE_MANAGER_FILES and _is_file(Path(directory) / name)]
     return sorted(files)
 
 

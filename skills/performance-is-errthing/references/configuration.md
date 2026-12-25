@@ -106,6 +106,7 @@ run: runs/detect/train3                       # YOLO run directory (its results.
 - `--run PATH` on the command line takes precedence over `run` in `inspector.yaml`. A relative `--run` path is also read from the project root.
 - Nothing is moved or deleted. A choice that is missing, outside the project, a protected file, or not a run file is refused (exit code 2). The newest run is never used in its place.
 - The report's Framework line says how the run was chosen; the JSON has it in `framework.selected_by`. The "multiple runs" observation appears only when the newest run was chosen for you.
+- A directory or run log that may not be read is listed in `framework.unreadable_paths` with a `run_search_incomplete` warning, since the newest run may be there. Naming the run makes the search, and the warning, unnecessary.
 
 ## Detectron2 and MMDetection projects
 
@@ -212,7 +213,7 @@ python3 scripts/record_evaluation.py --project . \
 
 | Evidence | Option | What is recorded |
 |---|---|---|
-| Evaluation set | `--split-path` (repeat for images, annotations, and so on) | `split_hash`: every file's bytes and its path as reached (symbolic links are not resolved, so a linked image keeps its class directory), relative to the deepest directory holding every given path, so `batch_01/images` and `batch_02/images` stay apart. Moving the whole set does not change it, and a file reached through two given paths counts once; renaming, adding, removing, or editing a file does. A set with a part that cannot be read is refused. The set may be outside the project. |
+| Evaluation set | `--split-path` (repeat for images, annotations, and so on) | `split_hash`: every file's bytes and its path as reached (symbolic links are not resolved, so a linked image keeps its class directory), relative to the deepest directory holding every given path, so `batch_01/images` and `batch_02/images` stay apart. Moving the whole set does not change it, and a file reached through two given paths counts once; renaming, adding, removing, or editing a file does. `.DS_Store`, `Thumbs.db` and `desktop.ini`, which file managers write, are left out. A set with a part that cannot be read is refused. The set may be outside the project. |
 | | `--data-yaml` (YOLO) | `split_hash` of `--split`, computed exactly as the report's `data_profile.val_split_hash`. |
 | Evaluator version | `--evaluator PACKAGE==VERSION`, or `--evaluator PACKAGE` | The exact version given, else the version installed in the Python running the script, else a pinned version in the project's lockfile. The source is printed as a note. |
 | Checkpoint | `--checkpoint` | Its file name and `sha256`. |
