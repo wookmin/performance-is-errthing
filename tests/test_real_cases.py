@@ -5,6 +5,7 @@ implementation of the rules, and the documented results of checking each verdict
 from __future__ import annotations
 
 import csv
+import functools
 import itertools
 import json
 import math
@@ -51,6 +52,7 @@ from scaling_fit import (
     ScalingRun,
     ScalingUnavailable,
     _base_details,
+    _doubling_gain,
     _estimate,
     _holdout,
     measured_d_star,
@@ -1344,6 +1346,70 @@ class TestBelowTheDataAtTheDefaultEpsilon:
         reasons = [_scaling("plateau", self.SEEDS, {n: n for n in sizes}, self._file)["reason_code"]
                    for sizes in (self.STATED, (*self.STATED, 10022))]
         assert reasons == ["insufficient_scales", None]
+
+
+WIDER_SEEDS = tuple(range(600, 648))
+
+
+@pytest.fixture(scope="module")
+def wider_runs() -> list[ScalingRun]:
+    return _scaling_runs("wider", WIDER_SEEDS, {n: n for n in (626, 1252, 2505, 5011, 10022)},
+                         lambda images, seed: f"wider/n{images}_s{seed}")
+
+
+class TestWiderIntervalOnNewRuns:
+    """No frozen layers on VOC2007 and VOC2012, 48 new seeds, a new image draw per seed, the 10,022-image runs held out and
+    criteria fixed before training (docs/validation/real-cases.md, section 23)."""
+
+    SEEDS: ClassVar[tuple[int, ...]] = WIDER_SEEDS
+    STATED: ClassVar[tuple[int, ...]] = (626, 1252, 2505, 5011)
+    EPSILON: ClassVar[float] = SCALING_DEFAULTS["epsilon"]
+
+    @pytest.fixture(autouse=True)
+    def _quantiles_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Thousands of groups need the same few t quantiles."""
+        monkeypatch.setattr("scaling_fit.t_quantile", functools.cache(t_quantile))
+
+    @pytest.fixture
+    def values(self, wider_runs: list[ScalingRun]) -> dict[int, dict[int, float]]:
+        """Best accuracy by scale and seed."""
+        return {n: {run.seed: run.value for run in wider_runs if run.images == n} for n in (*self.STATED, 10022)}
+
+    def test_the_mean_seed_spread_and_gain_at_each_scale(self, values: dict[int, dict[int, float]]) -> None:
+        assert [(round(100 * statistics.fmean(v.values()), 2), round(100 * statistics.stdev(v.values()), 2))
+                for v in values.values()] == [(44.57, 0.83), (47.2, 0.68), (49.77, 0.59), (52.68, 0.53), (55.67, 0.47)]
+        assert [_mean_interval([100 * (values[b][s] - values[a][s]) / math.log2(b / a) for s in self.SEEDS])
+                for a, b in itertools.pairwise(values)] == [
+            (2.63, 2.4, 2.86), (2.57, 2.37, 2.78), (2.91, 2.76, 3.06), (2.98, 2.8, 3.16)]
+
+    @pytest.mark.parametrize(("size", "groups", "missed"), [(2, 1128, 28), (3, 17296, 409)])
+    def test_the_interval_misses_the_gain_of_all_seeds_in_fewer_than_a_tenth_of_groups(
+            self, values: dict[int, dict[int, float]], size: int, groups: int, missed: int) -> None:
+        gain = 100 * statistics.fmean(values[5011][s] - values[2505][s] for s in self.SEEDS) / math.log2(5011 / 2505)
+        intervals = [_doubling_gain({n: [values[n][s] for s in group] for n in self.STATED})[0]["interval"]
+                     for group in itertools.combinations(self.SEEDS, size)]
+        assert len(intervals) == groups
+        assert sum(not i["lower"] <= gain <= i["upper"] for i in intervals) == missed < groups / 10
+
+    def test_two_seeds_at_the_default_epsilon_say_above_2505_or_nothing(self, wider_runs: list[ScalingRun]) -> None:
+        by_seed = {s: [run for run in wider_runs if run.seed == s and run.images in self.STATED] for s in self.SEEDS}
+        said = [measured_d_star(by_seed[a] + by_seed[b], self.EPSILON)[0]
+                for a, b in itertools.combinations(self.SEEDS, 2)]
+        assert (said.count({"greater_than": 2505}), said.count(None)) == (749, 379)
+        everything = [run for seed_runs in by_seed.values() for run in seed_runs]
+        assert measured_d_star(everything, self.EPSILON)[0] == {"greater_than": 2505}
+
+    @pytest.mark.parametrize(("size", "above", "nothing"), [(2, 13, 11), (3, 16, 0)])
+    def test_the_report_of_separate_groups(self, wider_runs: list[ScalingRun], size: int, above: int, nothing: int) -> None:
+        config = {**SCALING_DEFAULTS, "metric_id": "box_map50_95", "source": "scaling_runs.yaml"}
+        said = [_estimate(config, [run for run in wider_runs if run.seed in self.SEEDS[i:i + size] and run.images in self.STATED]
+                          ).metric["value"] for i in range(0, len(self.SEEDS), size)]
+        assert (said.count({"greater_than": 2505}), said.count(None)) == (above, nothing)
+
+    def test_the_runs_that_never_beat_their_first_epoch_are_flagged(self, wider_runs: list[ScalingRun]) -> None:
+        first = {(run.images, run.seed) for run in wider_runs if run.best_epoch == 1}
+        assert first == {(626, 607), (1252, 616), (1252, 623), (1252, 634), (2505, 623), (2505, 626)}
+        assert {(run.images, run.seed) for run in wider_runs if run.early_peak} == first
 
 
 class TestTaskRuns:

@@ -68,6 +68,10 @@ The setup of `wildlife_f23/` (freeze 23, the same GPU) with seeds 100 to 159, fi
 
 The model, val images, GPU and arguments of `length/` (yolo11n, `val_1000`, 30 epochs), with frozen layers and a new nested draw per seed. `pilot_f{10,22,23}_n{1252,2505,5011}_s{400..402}.csv` draw from the 5,011 VOC2007 trainval images, with `freeze` 10, 22 or 23. `gate_n{2505,5011}_s{500..502}.csv` and `n{1252,2505,5011,10022}_s{510..533}.csv` have `freeze=23` and draw from those and the 11,540 images of VOC2012 `Main/{train,val}.txt`, sorted together and shuffled with `random.Random(seed)`. The VOC2012 labels are converted as Ultralytics' `VOC.yaml` does, without objects marked difficult. Made on 2026-12-24 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 22. Only the logs are kept; no images.
 
+## VOC2007 and VOC2012 without frozen layers (`wider/`)
+
+`n{626,1252,2505,5011,10022}_s{600..647}.csv`: the model, val images, GPU, arguments and image pool of `plateau/`, without frozen layers. Each seed trains on its own nested draw from the 16,551 images, sorted and shuffled with `random.Random(seed)`. Made on 2026-12-24 and 25 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 23. Only the logs are kept; no images.
+
 ## KITTI scaling (`kitti/`)
 
 `p{20,40,60,80,100}_s{0,1}.csv`: `results.csv` of yolo11n pretrained on nested subsets of the Ultralytics KITTI train split (`kitti.zip`, Ultralytics assets v0.0.0): 20 / 40 / 60 / 80 / 100% of 5,985 images shuffled with seed 0 (1,197 to 5,985), validated on all 1,496 val images, imgsz 640, batch 16, 30 epochs, seeds 0 and 1. Made on 2026-12-17 with Ultralytics 8.4.226 on Linux with an NVIDIA RTX 5060 Ti, for `docs/validation/real-cases.md` section 12. Only the logs are kept; no images.
