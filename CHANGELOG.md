@@ -38,6 +38,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- CI validates the plugin and marketplace manifests and SKILL.md's frontmatter with `claude plugin validate . --strict` and a pinned Claude Code version.
 - Real cases (section 22): 96 yolo11n runs with `freeze=23` on VOC2007 and VOC2012, criteria fixed before training, to test the `< Dmax` statement at the default `epsilon`. It holds in this setup: 24 seeds up to 5,011 images say `< 5,011`, and the held-out doubling to 10,022 gains 0.53pp (0.46 to 0.60). Most groups of two to four seeds say nothing. The rule was read on three scales, one fewer than the report needs by default. How D* is computed is unchanged.
 - `seed_sd_runs` beside `seed_sd`, for baselines and deployment settings: how many runs it was estimated from (2 to 1000). The seed limit then takes the t quantile for that number in place of 2, never less than 2; of two ranked setups the smaller number counts. Without it the limit is unchanged. `seed_spread` gains `sd_runs`, and the measured ranking `unstated_seed_sd_runs`.
 - Real cases (section 26): the seed limit against 692 recorded runs in 30 setups that differ only in seed, criteria fixed before counting. With `seed_sd` from 2, 3 or 5 runs the seed alone exceeds 2√2 × `seed_sd` in 29.6, 18.8 and 12.2% of cases, not the 5% it was meant for; with the t quantile it is 5.1 to 5.2%.
