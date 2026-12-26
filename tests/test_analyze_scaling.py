@@ -546,6 +546,17 @@ class TestReportIntegration:
         assert "- Fit: A(D) = " in markdown
         assert "- Holdout: not run (holdout validation needs 5 distinct data scales, found 4)" in markdown
 
+    def test_the_accuracy_at_each_data_size_is_shown(self, scaling_project) -> None:
+        """The Metrics table holds one analyzed run, whose value readers had taken for the largest size's."""
+        project = _full(scaling_project(), SIZES[:-1])
+        project.add_run(200, seed=0, value=0.4645)
+        project.add_run(200, seed=1, value=0.4591)
+        project.write_config()
+        markdown = render_markdown(_inspect(project.root))
+        assert "| Images | Runs | `box_map50_95`, mean of each run's best | Lowest–highest run |" in markdown
+        assert "| 40 | 1 | 28.38% | — |" in markdown
+        assert "| 200 | 2 | 46.18% | 45.91–46.45% |" in markdown
+
     def test_unconverged_warning_does_not_claim_a_direction(self, scaling_project) -> None:
         project = _full(scaling_project(), SIZES[:-1])
         project.add_run(200, curve=[0.3, 0.35, power_law(200)])
@@ -569,6 +580,7 @@ class TestReportIntegration:
         assert report["data_scaling"]["reason_code"] == "insufficient_scales"
         uncomputed = {u["metric_id"]: u for u in report["uncomputed"]}
         assert "insufficient_scales" in uncomputed["data_sufficiency"]["reason"]
+        assert "| Images | Runs |" not in render_markdown(report)
 
     def test_without_scaling_file_the_section_is_null(self, scaling_project) -> None:
         report = _inspect(scaling_project().root)

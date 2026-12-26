@@ -435,7 +435,7 @@ runs:
 
 ### 8.6 Output
 
-`metric_id`, $\epsilon$, the $D^*$ statement with the doubling gain behind it (`doubling_gain`), largest observed data size, estimate of $A_\infty$ with an interval, and fit residuals. The report's `data_scaling` section holds these together with every fitted point.
+`metric_id`, $\epsilon$, the $D^*$ statement with the doubling gain behind it (`doubling_gain`), largest observed data size, estimate of $A_\infty$ with an interval, and fit residuals. The report's `data_scaling` section holds these together with every fitted point; the Markdown report prints the mean and the range of the runs at each data size.
 
 - The curve's intervals come from a residual bootstrap (400 resamples, fixed seed, residuals inflated by $\sqrt{n/(n-3)}$), reported as 90% percentile intervals. The output is deterministic and does not depend on the order the runs are listed in (the bootstrap draws in order of scale and value).
 - With `min_sizes` + 1 or more scales, the largest scale is held out, predicted from the rest, and the error (pp) and the coverage of the 90% prediction interval are reported ([12.2](#122-v02)).
@@ -926,7 +926,7 @@ To support a cause for `metric_relation`, an evaluation record may carry breakdo
 | Output | Description |
 |---|---|
 | JSON report | Structured results validated against a JSON Schema. Printed with `--json` or saved with `--output`; never written into the project automatically. |
-| Markdown | Summary report displayed in the Claude Code chat |
+| Markdown | Summary report for the Claude Code chat: a general diagnosis shows it as printed (sections without results may be left out), and a specific question shows the parts the answer rests on |
 
 ### 11.2 Structure
 

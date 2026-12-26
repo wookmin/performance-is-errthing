@@ -37,7 +37,10 @@ Diagnose an AI project's performance from the evidence it already contains. A Py
    - If it exits with `ModuleNotFoundError` or a "requires PyYAML/jsonschema" message, tell the user to run `pip install -r "${CLAUDE_SKILL_DIR}/scripts/requirements.txt"`. Do not install it yourself unless they ask.
    - Exit code 2 means invalid input (for example an invalid `inspector.yaml` or `evaluations.json`); show the error to the user. Exit code 3 is a bug in this skill; report it as one.
 
-3. **Present the report.** Show the Markdown output, including the Evaluations, Training Progress, Saturation Bar, and Environment Best sections exactly as printed, then explain it in the user's language. Read [references/interpreting-results.md](references/interpreting-results.md) before explaining metrics, statuses, or comparability for the first time.
+3. **Present the report** in the user's language. Read [references/interpreting-results.md](references/interpreting-results.md) before explaining metrics, statuses, or comparability for the first time.
+
+   - **If the user asked for a diagnosis or gave no question:** paste the whole Markdown output as printed, then explain it.
+   - **If the user asked a specific question:** answer it first, then paste the table rows, bars, and lines the answer rests on, as printed. End by offering the full report.
 
 4. **Say which framework was analyzed.** The report's "Framework" line names it, the log it read, and how that run was chosen. If it was the most recently modified of several, say so and offer `--run` or `run` in `inspector.yaml`. If `run_search_incomplete` is raised, say which paths could not be read and that the analyzed run may not be the newest. If it also lists run files of another framework, say those were not analyzed. If it says none detected, no training run file was found and only `evaluations.json` and the project files were read. For Detectron2 and MMDetection, convergence and the training bar are `UNKNOWN` by design in this version; say they are not supported yet rather than listing them as problems. Their dataset is profiled only when `coco` in `inspector.yaml` names the COCO annotation files; if the data profile is `UNKNOWN` for that reason, point to "COCO datasets" in `references/configuration.md`. Never guess dataset paths from Python configs.
 

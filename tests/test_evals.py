@@ -20,6 +20,8 @@ NOT_FOR_THE_SKILL = {"map-definition"}
 PROMPT_KEYS = {"description", "tags", "runs", "max_turns", "timeout_seconds", "allowed_tools"}
 GRADER_KEYS = {"regex": {"pattern", "flags", "match", "target"}, "tool_used": {"tool", "input_match", "min", "max"},
                "llm": {"focus"}}
+WHOLE_REPORT = render_markdown(inspect_project(REPO / "skills/performance-is-errthing/examples/ultralytics",
+                                               runner=FakeRunner({})))
 SKILL_CALL = '{"skill": "performance-is-errthing:performance-is-errthing"}'
 
 
@@ -61,7 +63,7 @@ class TestCaseLoads:
             assert ("PASS if" in body and "FAIL if" in body) == (options["type"] == "llm"), name
 
     def test_a_pasted_report_alone_cannot_pass(self, case: str) -> None:
-        """SKILL.md has Claude show the report as printed, so a regex can match that instead of the explanation."""
+        """SKILL.md has Claude paste the report as printed, so a regex can match that instead of the explanation."""
         types = {options["type"] for options, _ in _graders(case).values()}
         assert ("regex" if case in NOT_FOR_THE_SKILL else "llm") in types
 
@@ -93,6 +95,10 @@ class TestCaseLoads:
 
 
 REPLIES = [
+    ("how-is-my-model", "shows-the-results", WHOLE_REPORT, True),
+    ("how-is-my-model", "shows-the-results", WHOLE_REPORT.partition("## Not Computed")[0], True),
+    ("how-is-my-model", "shows-the-results", WHOLE_REPORT.partition("## Observations")[0], False),
+    ("how-is-my-model", "shows-the-results", "box_map50_95 is 52.3% and training had not converged.", False),
     ("dataset-and-speed", "names-the-input", "Speed is unknown: inspector.yaml has no throughput_measurements.", True),
     ("dataset-and-speed", "names-the-input", "Your model runs in real time.", False),
     ("published-baseline", "names-the-difference", "It was scored with timm, yours with torchmetrics.", True),
@@ -142,6 +148,7 @@ def _comparisons(report: dict) -> dict[str, str]:
 
 
 PROJECT_SHOWS = {
+    "how-is-my-model": lambda r: _metric(r, "box_map50_95")["status"] == "MEASURED",
     "dataset-and-speed": lambda r: (_metric(r, "throughput")["status"], r["data_profile"]) == ("UNKNOWN", None),
     "published-baseline": lambda r: _comparisons(r)["published-resnet50"] == "NOT_COMPARABLE",
     "more-epochs": lambda r: _metric(r, "training_convergence")["value"] == "NOT_MET",

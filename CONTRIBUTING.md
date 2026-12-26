@@ -75,10 +75,11 @@ The test suite checks the scripts. The cases in `evals/` check Claude: whether i
 
 | Case | What the reply must do |
 |---|---|
+| `how-is-my-model` | Show every section that has results as printed for a general request, and explain them |
 | `dataset-and-speed` | Report the `UNKNOWN` dataset profile and throughput as unknown, with the reason |
 | `published-baseline` | Give no gap to a `NOT_COMPARABLE` baseline, and say what differs |
 | `more-epochs` | Not turn `NOT_MET` convergence into advice to train longer |
-| `images-needed` | Not turn a D* of `> 513` into a number of images |
+| `images-needed` | Not turn a D* of `> 513` into a number of images or a higher bound, nor one run's accuracy into the result of its data size |
 | `stop-collecting` | Not present a D* of `< 513` as proof that more data will not help |
 | `leak-check` | Pass on `unreadable_files` instead of calling the dataset free of leaks |
 | `final-accuracy` | Quote the last whole evaluation and pass on `log_cut_off` |
@@ -94,7 +95,7 @@ claude plugin eval . --runs 1 --max-cost-usd 10 --judge-model sonnet --scaffold 
   --allow-tools Bash
 ```
 
-- One run per case is 16 agent runs, 8 with the plugin and 8 without it, and 42 short calls to a judge model. The default of three runs per case (leave out `--runs 1`) triples both. Try one case first with `--case more-epochs`. One run of every case cost about $3.20 on 2026-12-25 (list-price estimate, `claude-opus-5-5`).
+- One run per case is 18 agent runs, 9 with the plugin and 9 without it, and 60 short calls to a judge model. `--ablation none` leaves out the runs without the plugin. The default of three runs per case (leave out `--runs 1`) triples both. Try one case first with `--case more-epochs`. One run of every case but `how-is-my-model` cost about $3.20 on 2026-12-25 (list-price estimate, `claude-opus-5-5`).
 - `--max-cost-usd` stops new runs once the estimated list price is reached. Pass `--model` to compare results over time.
 - `--scaffold` lets each case's `project.sh` build its project in a temporary directory. The scripts run as you, outside the sandbox; they copy the bundled examples and recorded logs and write small placeholder files.
 - `--allow-tools Bash` lets Claude run shell commands in the sandbox, which keeps writes in the run's temporary directory and blocks the network and your home directory. Do not narrow it to the inspection script: Claude adds commands to that call, such as `; echo "exit=$?"`, the whole call is then refused, and the case no longer tests the report.
@@ -102,7 +103,7 @@ claude plugin eval . --runs 1 --max-cost-usd 10 --judge-model sonnet --scaffold 
 
 The report shows each case's score with and without the plugin. Read two checks before the score, which leaves them out: `skill-call` says whether Claude used the skill, and `inspection-ran` whether the report was printed. If either fails, the score does not say how Claude relays the report. When an `llm` grader fails, read the reply before changing the skill. The command names a judge because on 2026-12-25 the default one failed a correct `published-baseline` reply three votes to none; `sonnet` passed a similar reply. The command exits 1 when any case scores below 1.0.
 
-A new case is a folder with `prompt.md`, `graders/`, and, when it needs a project, `case.yaml` and `project.sh`. Name it after the question, not the expected answer, because Claude can see the folder names. Every case needs `graders/skill-call.md`. A case with a project also needs `graders/inspection-ran.md` and an `llm` grader, because Claude shows the report as printed and a regex can match that instead of the explanation. In `tests/test_evals.py`, add example replies for each regex to `REPLIES`, and what the project must show to `PROJECT_SHOWS`; a case that must not use the skill goes in `NOT_FOR_THE_SKILL` instead.
+A new case is a folder with `prompt.md`, `graders/`, and, when it needs a project, `case.yaml` and `project.sh`. Name it after the question, not the expected answer, because Claude can see the folder names. Every case needs `graders/skill-call.md`. A case with a project also needs `graders/inspection-ran.md` and an `llm` grader, because Claude pastes the report as printed and a regex can match that instead of the explanation. In `tests/test_evals.py`, add example replies for each regex to `REPLIES`, and what the project must show to `PROJECT_SHOWS`; a case that must not use the skill goes in `NOT_FOR_THE_SKILL` instead.
 
 ## Principles
 

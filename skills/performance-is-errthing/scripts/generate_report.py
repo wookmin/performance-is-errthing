@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import re
 from datetime import datetime, timezone
+from statistics import fmean
 from typing import Any
 
 from common import (
@@ -269,7 +270,7 @@ def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any], bar_dr
     if scaling["reason_code"] not in (None, "undetermined_d_star"):
         return [f"D*: UNKNOWN ({sufficiency['reason']}). Input: {scales}.", *_blank_tail_rows(scaling),
                 *_early_peak_rows(scaling)]
-    rows = [_d_star_row(scaling, sufficiency)]
+    rows = [_d_star_row(scaling, sufficiency), "", *_scale_accuracy_table(scaling), ""]
     fit = scaling["fit"]
     if fit is None:
         rows.append(f"- Fit: not available ({scaling.get('fit_unavailable')}); {scales}, largest "
@@ -300,6 +301,15 @@ def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any], bar_dr
                     "epoch, or the metric still improved in the last convergence window); their "
                     f"accuracy may still have been rising, which may distort D*: {', '.join(scaling['unconverged_runs'])}")
     return rows + _blank_tail_rows(scaling) + _early_peak_rows(scaling)
+
+
+def _scale_accuracy_table(scaling: dict[str, Any]) -> list[str]:
+    rows = [f"| Images | Runs | `{scaling['metric_id']}`, mean of each run's best | Lowest–highest run |", "|---|---|---|---|"]
+    for images in sorted({point["images"] for point in scaling["points"]}):
+        values = [point["value"] for point in scaling["points"] if point["images"] == images]
+        spread = f"{min(values) * 100:.2f}–{max(values) * 100:.2f}%" if len(values) > 1 else "—"
+        rows.append(f"| {images} | {len(values)} | {fmean(values) * 100:.2f}% | {spread} |")
+    return rows
 
 
 def _blank_tail_rows(scaling: dict[str, Any]) -> list[str]:
