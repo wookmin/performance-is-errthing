@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 import math
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -21,10 +22,11 @@ from analyze_dataset import (
     DatasetAnalysis,
     DatasetRefused,
     Split,
+    distinct_class_names,
     duplicate_finding,
     session_finding,
 )
-from common import contained_file, is_within, sha256_file, sha256_lines
+from common import contained_file, is_within, sha256_file, sha256_lines, status_denied
 
 MAX_ANNOTATION_BYTES = 512 * 1024 * 1024
 BOUNDS_TOLERANCE = 1.0
@@ -68,10 +70,17 @@ class _SplitData:
     files: dict[int, Path]
     profile: dict[str, Any]
     annotated: bool
-    class_counts: Counter
+    instances: Counter
     categories: frozenset[tuple[int, str]]
-    category_names: tuple[str, ...]
+    names: dict[int, str]
     hash_entries: tuple[tuple[str, int, str], ...]
+
+    @cached_property
+    def class_counts(self) -> Counter:
+        counts: Counter = Counter(dict.fromkeys(self.names.values(), 0))
+        for identifier, count in self.instances.items():
+            counts[self.names[identifier]] += count
+        return counts
 
 
 def _is(value: Any, kind: type | tuple[type, ...]) -> bool:
@@ -84,6 +93,8 @@ def _load(root: Path, split: str, entry: dict[str, str]) -> tuple[dict[str, Any]
         raise DatasetRefused(f"the {split} annotation file is missing, outside the project, or a protected file")
     if not is_within(images, root):
         raise DatasetRefused(f"the {split} image directory is not inside the project")
+    if status_denied(images):
+        raise DatasetRefused(f"the {split} image directory could not be read")
     if not images.is_dir():
         raise DatasetRefused(f"the {split} image directory does not exist")
     try:
@@ -157,13 +168,6 @@ def _annotation_label(split: str, index: int, annotation: dict[str, Any]) -> str
     return f"{split} annotation {identifier}" if _is(identifier, int) else f"{split} annotations/{index}"
 
 
-def _class_names(categories: list[dict[str, Any]]) -> dict[int, str]:
-    """Each category id's class name. Ids that share a name are told apart by their id, so their instances are neither
-    counted nor hashed as one class."""
-    shared = {name for name, n in Counter(c["name"] for c in categories).items() if n > 1}
-    return {c["id"]: f"{c['name']} (id {c['id']})" if c["name"] in shared else c["name"] for c in categories}
-
-
 def _read_split(root: Path, split: str, entry: dict[str, str], issues: _Issues) -> _SplitData:
     content, images_dir = _load(root, split, entry)
     images = _records(content, split, "images", IMAGE_KEYS)
@@ -174,8 +178,9 @@ def _read_split(root: Path, split: str, entry: dict[str, str], issues: _Issues) 
         raise DatasetRefused(f"the {split} split has more than {MAX_IMAGES} images")
     _duplicates(split, {"images": images, "categories": categories, "annotations": annotations}, issues)
     by_id = {image["id"]: image for image in images}
-    names = _class_names(categories)
-    counts: Counter = Counter({name: 0 for name in names.values()})
+    names = {c["id"]: c["name"] for c in categories}
+    hashed_names = distinct_class_names([names])[0]
+    instances: Counter = Counter()
     boxes: dict[int, list[str]] = {}
     crowd = 0
     for index, annotation in enumerate(annotations):
@@ -185,7 +190,8 @@ def _read_split(root: Path, split: str, entry: dict[str, str], issues: _Issues) 
         if image is None:
             issues.add("orphan_annotation", label)
             continue
-        if not _is(category_id, int) or category_id not in names:
+        hashed_name = hashed_names.get(category_id) if isinstance(category_id, int) and not isinstance(category_id, bool) else None
+        if hashed_name is None:
             issues.add("unknown_category", label)
             continue
         box = _box(annotation.get("bbox"))
@@ -196,8 +202,8 @@ def _read_split(root: Path, split: str, entry: dict[str, str], issues: _Issues) 
             issues.add("box_out_of_bounds", label)
         is_crowd = annotation.get("iscrowd") == 1
         crowd += is_crowd
-        counts[names[category_id]] += 1
-        boxes.setdefault(image["id"], []).append(json.dumps([names[category_id], box, is_crowd]))
+        instances[category_id] += 1
+        boxes.setdefault(image["id"], []).append(json.dumps([hashed_name, box, is_crowd]))
     profile: dict[str, Any] = {"images": len(images), "annotations_provided": annotated, "annotated_images": len(boxes),
                                "background_images": len(images) - len(boxes),
                                "instances": sum(len(b) for b in boxes.values()), "crowd_instances": crowd}
@@ -205,21 +211,30 @@ def _read_split(root: Path, split: str, entry: dict[str, str], issues: _Issues) 
         profile |= dict.fromkeys(("annotated_images", "background_images", "instances", "crowd_instances"))
     entries = tuple((image["file_name"], image["id"], sha256_lines(sorted(boxes.get(image["id"], []))))
                     for image in images)
-    return _SplitData(split, images_dir, _files(root, split, images_dir, images, issues), profile, annotated, counts,
-                      frozenset((c["id"], c["name"]) for c in categories), tuple(names.values()), entries)
+    return _SplitData(split, images_dir, _files(root, split, images_dir, images, issues), profile, annotated, instances,
+                      frozenset((c["id"], c["name"]) for c in categories), names, entries)
 
 
-def _split_checks(splits: list[_SplitData], issues: _Issues) -> None:
+def _absent_classes(train: _SplitData, split: _SplitData) -> set[int]:
+    """The train category ids with instances whose class has none in split. Ids that share a name are told apart only
+    by what these two splits repeat: a name repeated in a third split says nothing about them."""
+    own, names = distinct_class_names([train.names, split.names])
+    counts = replace(split, names=names).class_counts
+    return {identifier for identifier, count in train.instances.items() if count and not counts.get(own[identifier])}
+
+
+def _split_checks(splits: list[_SplitData], labels: list[dict[int, str]], issues: _Issues) -> None:
+    """splits carry their own category names; labels are the names the report shows for them."""
     reference = splits[0].categories
     for split in splits[1:]:
         if split.categories != reference:
             issues.add("category_mismatch", split.name)
-    train = next((s for s in splits if s.name == "train"), None)
+    train, shown = next(((s, names) for s, names in zip(splits, labels) if s.name == "train"), (None, {}))
     if train is None:
         return
-    for name, count in train.class_counts.items():
-        missing = [split.name for split in splits
-                   if split.name != "train" and split.annotated and count and not split.class_counts.get(name)]
+    absent = {split.name: _absent_classes(train, split) for split in splits if split is not train and split.annotated}
+    for identifier, name in shown.items():
+        missing = [split for split, identifiers in absent.items() if identifier in identifiers]
         if missing:
             issues.add("class_absent", f"{name}: {', '.join(missing)}")
 
@@ -240,7 +255,7 @@ def _val_hash(split: _SplitData, cache: dict[Path, str]) -> str | None:
 
 
 def _profile(splits: list[_SplitData], checks: list[dict[str, Any]], val_hash: str | None) -> dict[str, Any]:
-    names = list(dict.fromkeys(name for split in splits for name in split.category_names))
+    names = list(dict.fromkeys(name for split in splits for name in split.names.values()))
     totals: Counter = sum((split.class_counts for split in splits), Counter())
     return {"format": "coco", "source": SOURCE, "val_split_hash": val_hash,
             "splits": {split.name: split.profile for split in splits},
@@ -255,7 +270,9 @@ def analyze_coco(root: Path, config: dict[str, dict[str, str]], session_pattern:
         splits = [_read_split(root, name, config[name], issues) for name in SPLITS if name in config]
     except DatasetRefused as refusal:
         return DatasetAnalysis(profile=None, reason=str(refusal))
-    _split_checks(splits, issues)
+    labels = distinct_class_names([s.names for s in splits])
+    _split_checks(splits, labels, issues)
+    splits = [replace(s, names=names) for s, names in zip(splits, labels)]
     cache: dict[Path, str] = {}
     images = [Split(s.name, s.images_dir, tuple(sorted(set(s.files.values())))) for s in splits]
     val = next((s for s in splits if s.name == "val"), None)

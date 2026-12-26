@@ -33,6 +33,7 @@ from scan_project import (
     ProjectScan,
     run_task,
     scan_project,
+    schedule_end_effects,
     starts_from_weights,
     task_inputs,
     task_refusal,
@@ -159,12 +160,16 @@ def _training_unavailable(reason: str, task: str | None = None) -> dict[str, Any
     return {"reason": reason, "required_inputs": [inputs[0]] if inputs else list(TRAINING_PROGRESS_INPUTS)}
 
 
-def _with_start(convergence: dict[str, Any], from_weights: bool | None) -> dict[str, Any]:
-    """Record whether training started from loaded weights, which decides how an early best epoch is explained."""
+def _with_schedule(convergence: dict[str, Any], args: dict[str, Any], epochs_logged: int,
+                   window: int) -> dict[str, Any]:
+    """Record whether training started from loaded weights and what could change as its schedule ended, which decide
+    how an early best epoch and a late rise are explained."""
     provenance = convergence.get("provenance")
     if not provenance or "conditions" not in provenance:
         return convergence
-    conditions = {**provenance["conditions"], "starts_from_weights": from_weights}
+    last_epoch = max(provenance["conditions"].get("last_epoch", 0), epochs_logged)
+    conditions = {**provenance["conditions"], "starts_from_weights": starts_from_weights(args),
+                  "schedule_end_effects": schedule_end_effects(args, last_epoch, window)}
     return {**convergence, "provenance": {**provenance, "conditions": conditions}}
 
 
@@ -191,7 +196,8 @@ def _training(scan: ProjectScan, primary: str) -> tuple[list[dict[str, Any]], di
 
     params = {**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})}
     source = relpath(scan.run.results_csv, scan.root)
-    convergence = _with_start(convergence_metric(rows, primary, params, source), starts_from_weights(scan.run.args))
+    convergence = _with_schedule(convergence_metric(rows, primary, params, source), scan.run.args, len(rows),
+                                 params["window"])
     metrics = [
         *accuracy_metrics(scan, rows, primary, recorded_split_hash(scan), scan.config.get("baselines", [])),
         convergence,
@@ -221,6 +227,7 @@ class UltralyticsResult:
     task: str | None = None
     framework: dict[str, str] = field(default_factory=dict)
     data_linked: bool = False
+    recorded_split: str | None = None
 
 
 def inspect_ultralytics(root: Path, results_csv: Path | None = None,
@@ -246,6 +253,7 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None,
         task=run_task(scan.run),
         framework=framework_task(scan),
         data_linked=scan.data_linked,
+        recorded_split=recorded_split_hash(scan),
     )
 
 

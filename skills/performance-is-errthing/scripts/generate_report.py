@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -10,10 +11,12 @@ from common import (
     SCHEMA_VERSION,
     TOOL_NAME,
     TOOL_VERSION,
+    decimals,
     early_best_note,
     observation,
     pp,
 )
+from seed_noise import seed_basis
 
 NOTES = (
     (
@@ -156,13 +159,18 @@ def _format_value(value: Any, unit: str) -> str:
     return str(value)
 
 
+def _seed_note(spread: dict[str, Any], limit: str) -> str:
+    return (f", {'within' if spread['within'] else 'beyond'} the seed spread "
+            f"(±{limit}; {seed_basis(spread.get('sd_runs'))})")
+
+
 def _comparison(item: dict[str, Any]) -> str:
     current = _format_value(item["value"], item["unit"])
     if item["gap_pp"] is not None:
         baseline = _format_value(item["baseline"]["value"], "ratio")
         spread = item.get("seed_spread")
-        within = f", within the seed spread (±{spread['limit_pp']:.2f}pp)" if spread and spread["within"] else ""
-        return f"current {current}, baseline {baseline}, gap {_signed(item['gap_pp'])}pp{within}"
+        noise = _seed_note(spread, f"{spread['limit_pp']:.2f}pp") if spread else ""
+        return f"current {current}, baseline {baseline}, gap {_signed(item['gap_pp'])}pp{noise}"
     if item["gap_fps"] is not None:
         baseline = _format_value(item["baseline"]["value"], "fps")
         return f"current {current}, baseline {baseline}, gap {_signed(item['gap_fps'])} fps"
@@ -255,7 +263,7 @@ def _d_star_row(scaling: dict[str, Any], sufficiency: dict[str, Any]) -> str:
         f" — {sufficiency['reason']}" if sufficiency.get("reason") else "")
 
 
-def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> list[str]:
+def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any], bar_drawn: bool) -> list[str]:
     sufficiency = next(m for m in metrics if m["metric_id"] == "data_sufficiency")
     scales = f"{len(scaling['points'])} runs at {scaling['distinct_scales']} data scales"
     if scaling["reason_code"] not in (None, "undetermined_d_star"):
@@ -277,8 +285,8 @@ def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any]) -> lis
         target = scaling["target"]
         if target:
             rows.append(f"- target {target['value'] * 100:.1f}%: the best observed run is "
-                        f"{'at or above' if target['observed_met'] else 'below'} it; the Saturation Bar section shows "
-                        "how it relates to the A∞ interval")
+                        f"{'at or above' if target['observed_met'] else 'below'} it"
+                        + ("; the Saturation Bar section shows how it relates to the A∞ interval" if bar_drawn else ""))
         holdout = scaling["holdout"]
         if holdout:
             rows.append(f"- Holdout: fitted without {holdout['held_out_images']} images, predicted "
@@ -354,7 +362,7 @@ def _progress_rows(progress: dict[str, Any]) -> list[str]:
         f"convergence: {training['convergence']}"),
     ]
     if training["best_is_last_epoch"]:
-        rows.append("- The best epoch is the last logged epoch; accuracy may still rise with more epochs.")
+        rows.append("- The best epoch is the last logged epoch; this alone does not say that more epochs would help.")
     return rows
 
 
@@ -388,12 +396,12 @@ def _evaluation_value(metric: dict[str, Any], comparison: dict[str, Any] | None)
         return current
     baseline = _measured(comparison["baseline_value"], unit)
     spread = comparison.get("seed_spread")
-    within = ""
-    if spread and spread["within"]:
+    noise = ""
+    if spread:
         unit_text = {"pp": "pp", "unitless": ""}.get(comparison["gap_unit"], f" {comparison['gap_unit']}")
         limit = f"{spread['limit']:.2f}pp" if unit_text == "pp" else f"{spread['limit']:g}{unit_text}"
-        within = f", within the seed spread (±{limit})"
-    return f"current {current}, baseline {baseline}, gap {_gap(comparison, bool(within))}{within}"
+        noise = _seed_note(spread, limit)
+    return f"current {current}, baseline {baseline}, gap {_gap(comparison, bool(spread and spread['within']))}{noise}"
 
 
 def _evaluation_source(source: dict[str, Any]) -> str:
@@ -539,6 +547,11 @@ def _target_row(target: dict[str, Any]) -> str:
             "by adding data alone with the current fit. Changing the model or input size changes the curve itself.")
 
 
+def _bar_drawn(report: dict[str, Any]) -> bool:
+    bar = report.get("progress", {}).get("saturation")
+    return bar is not None and "reason" not in bar
+
+
 def _saturation_rows(progress: dict[str, Any]) -> list[str]:
     bar = progress.get("saturation")
     if bar is None:
@@ -601,9 +614,11 @@ def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
         suffix = ("pp" if entry["difference_unit"] == "pp" else "" if entry["difference_unit"] == "unitless"
                   else f" {entry['difference_unit']}")
         digits = 1 if entry["difference_unit"] == "pp" else 4
-        note = "best" if entry["setting_id"] in ranking["best"] else f"{_signed(entry['difference'], digits)}{suffix}"
+        difference = entry["difference"]
+        note = ("best" if entry["setting_id"] in ranking["best"]
+                else f"{'−' if difference < 0 else '+'}{decimals(abs(difference), digits)}{suffix}")
         if entry.get("within_seed_spread"):
-            note += f", within the seed spread of the best (±{entry['seed_limit']:.{max(digits, 2)}f}{suffix})"
+            note += f", within the seed spread of the best (±{decimals(entry['seed_limit'], max(digits, 2))}{suffix})"
         rows.append(f"{position}. `{entry['setting_id']}` {_measured(entry['value'], unit)} ({note})")
     if "order_established" not in ranking:
         return rows
@@ -613,6 +628,10 @@ def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
     elif ranking["order_established"] is None:
         rows.append(f"- The order is not checked against seed noise: {ranking['unstated_seed_sd']} setting(s) state "
                     "no seed_sd, and a small difference may come from the seed alone.")
+    assumed = ranking.get("unstated_seed_sd_runs", 0)
+    if assumed and any(entry.get("seed_limit") is not None for entry in ranking["ranked"]):
+        rows.append(f"- The seed spread takes seed_sd as exact for {assumed} setting(s) that state no seed_sd_runs; "
+                    "when it comes from a few runs, the seed alone can explain a larger difference.")
     return rows
 
 
@@ -680,12 +699,23 @@ def _framework_rows(framework: dict[str, Any] | None) -> list[str]:
     if not framework:
         return []
     how = SELECTED_BY.get(framework.get("selected_by", ""))
+    if framework.get("unreadable_paths") and framework.get("selected_by") == "newest_modified":
+        how = "the most recently modified of the run files that could be read"
     source = f" (`{framework['source']}`{', ' + how if how else ''})" if framework["source"] else ""
     others = [f"{count} {name}" for name, count in framework["detected"].items()
               if name != framework["name"] and count]
     also = f"; also found: {', '.join(others)} run file(s), not analyzed" if others else ""
     note = f" {framework['task_note']}" if framework.get("task_note") else ""
     return [f"Framework: {framework['label']}{source}{also}.{note}", ""]
+
+
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def _on_one_line(line: str) -> str:
+    """The line with line breaks and other control characters written out, so that a name from the project, such as a
+    class or file name, cannot start a line of its own and read as part of the report."""
+    return CONTROL_CHARACTERS.sub(lambda match: match.group().encode("unicode_escape").decode("ascii"), line)
 
 
 def render_markdown(report: dict[str, Any]) -> str:
@@ -707,11 +737,11 @@ def render_markdown(report: dict[str, Any]) -> str:
           if "environment_best" in report else []),
         "## Data Profile", "", *_data_rows(report.get("data_profile"), report.get("leakage_findings", []), report.get("data_profile_unavailable")), "",
         "## Training", "", *_training_rows(report["metrics"]), "",
-        *(["## Data Saturation", "", *_scaling_rows(report["metrics"], report["data_scaling"]), ""]
+        *(["## Data Saturation", "", *_scaling_rows(report["metrics"], report["data_scaling"], _bar_drawn(report)), ""]
           if report.get("data_scaling") else []),
         "## Observations", "", *_observation_rows(report["observations"]),
         "## Not Computed", "",
     ]
     lines += [f"- `{u['metric_id']}`: {u['reason']}. Needs: {'; '.join(u['required_inputs'])}" for u in report["uncomputed"]]
     lines += ["", "## Notes", ""] + [f"- {note}" for note in report["notes"]]
-    return "\n".join(lines) + "\n"
+    return "\n".join(_on_one_line(line) for line in lines) + "\n"

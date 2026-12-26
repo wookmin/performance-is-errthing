@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 import yaml
@@ -210,7 +210,8 @@ class TestSeedSpreadInRanking:
     (2√2·sd when both are equal), may come from the seed alone, so the order is not established."""
 
     def _ranking(self, tmp_path: Path, values: dict[str, float], seed_sd: dict[str, float],
-                 metric_id: str = "box_map50_95", raw_scale: str | None = None) -> dict:
+                 metric_id: str = "box_map50_95", raw_scale: str | None = None,
+                 runs: dict[str, int] | None = None) -> dict:
         records, settings = [], []
         for setting_id, value in values.items():
             record = _accuracy(setting_id, value, metric_id=metric_id)
@@ -218,7 +219,8 @@ class TestSeedSpreadInRanking:
                 record["metrics"][0]["raw_scale"] = raw_scale
             records += [record, _bench(f"{setting_id}-hw", latency_p95=10, peak_memory=1.0)]
             setting = _setting(setting_id, setting_id, f"{setting_id}-hw")
-            settings.append(setting | ({"seed_sd": seed_sd[setting_id]} if setting_id in seed_sd else {}))
+            settings.append(setting | ({"seed_sd": seed_sd[setting_id]} if setting_id in seed_sd else {})
+                            | ({"seed_sd_runs": runs[setting_id]} if setting_id in (runs or {}) else {}))
         root = _write(tmp_path, records, settings, accuracy_metric=metric_id)
         return _environment(root)["rankings"]["measured_accuracy"]
 
@@ -228,6 +230,31 @@ class TestSeedSpreadInRanking:
         second = ranking["ranked"][1]
         assert second["within_seed_spread"] is True
         assert second["seed_limit"] == pytest.approx(2 * (2 * 0.73 ** 2) ** 0.5, abs=1e-6)
+
+    @pytest.mark.parametrize("values", [{"a": 0.46, "b": 0.45}, {"a": 0.41, "b": 0.40}])
+    def test_a_difference_equal_to_the_limit_is_within_it_at_any_level(self, tmp_path: Path,
+                                                                       values: dict[str, float]) -> None:
+        ranking = self._ranking(tmp_path, values, {"a": 0.003, "b": 0.004})
+        assert ranking["ranked"][1]["within_seed_spread"] is True and ranking["order_established"] is False
+
+    @pytest.mark.parametrize("percent", ["a", "b"])
+    def test_one_value_in_two_scales_is_a_tie(self, tmp_path: Path, percent: str) -> None:
+        records, settings = [], []
+        for label in ("a", "b"):
+            record = _accuracy(label, 40.3 if label == percent else 0.403)
+            record["metrics"][0]["raw_scale"] = "percent" if label == percent else "fraction"
+            records += [record, _bench(f"{label}-hw", latency_p95=10, peak_memory=1.0)]
+            settings.append(_setting(label, label, f"{label}-hw") | {"seed_sd": 0})
+        ranking = _environment(_write(tmp_path, records, settings))["rankings"]["measured_accuracy"]
+        assert ranking["best"] == ["a", "b"]
+
+    @pytest.mark.parametrize("factor", [1, 1e3, 1e12])
+    def test_the_unit_does_not_change_the_order(self, tmp_path: Path, factor: float) -> None:
+        ranking = self._ranking(tmp_path, {"a": 1e-11 * factor, "b": 4e-11 * factor}, {"a": 0, "b": 0}, "rmse")
+        assert ranking["best"] == ["a"] and ranking["order_established"] is True
+        second = ranking["ranked"][1]
+        assert second["difference"] == pytest.approx(3e-11 * factor, rel=1e-9) and second["within_seed_spread"] is False
+        assert "`b` " in (text := render_markdown(_report(tmp_path))) and "(+0.0000)" not in text
 
     def test_a_difference_beyond_the_seed_spread_establishes_the_order(self, tmp_path: Path) -> None:
         ranking = self._ranking(tmp_path, {"a": 0.46, "b": 0.40}, {"a": 0.0073, "b": 0.0073})
@@ -240,6 +267,20 @@ class TestSeedSpreadInRanking:
         assert ranking["ranked"][1]["seed_limit"] == pytest.approx(1.0)
         assert ranking["ranked"][1]["within_seed_spread"] is within
         assert ranking["order_established"] is not within
+
+    @pytest.mark.parametrize(("runs", "limit", "unstated"), [
+        ({}, 2.0648, 2), ({"a": 3}, 4.4419, 1), ({"b": 3}, 4.4419, 1), ({"a": 10, "b": 3}, 4.4419, 0),
+        ({"a": 10, "b": 10}, 2.3354, 0)])
+    def test_the_smaller_number_of_runs_sets_the_limit(self, tmp_path: Path, runs: dict[str, int], limit: float,
+                                                       unstated: int) -> None:
+        ranking = self._ranking(tmp_path, {"a": 0.46, "b": 0.43}, {"a": 0.0073, "b": 0.0073}, runs=runs)
+        assert ranking["ranked"][1]["seed_limit"] == pytest.approx(limit, abs=1e-4)
+        assert ranking["order_established"] is (limit < 3)
+        assert ranking["unstated_seed_sd_runs"] == unstated
+
+    def test_seed_sd_runs_without_seed_sd_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigError, match="seed_sd_runs requires seed_sd"):
+            self._ranking(tmp_path, {"a": 0.46}, {}, runs={"a": 3})
 
     def test_without_every_seed_sd_the_order_is_not_checked(self, tmp_path: Path) -> None:
         ranking = self._ranking(tmp_path, {"a": 0.46, "b": 0.40}, {"a": 0.0073})
@@ -263,7 +304,7 @@ class TestSeedSpreadInRanking:
         assert ranking["ranked"][1]["seed_limit"] == pytest.approx(0.565685, abs=1e-6)
         assert ranking["order_established"] is False
 
-    @pytest.mark.parametrize("seed_sd", [0.51, 1e307])
+    @pytest.mark.parametrize("seed_sd", [0.75, 1e307])
     def test_a_seed_sd_no_metric_can_have_is_refused(self, tmp_path: Path, seed_sd: float) -> None:
         with pytest.raises(ConfigError, match="settings/0/seed_sd") as error:
             self._ranking(tmp_path, {"a": 0.46}, {"a": seed_sd})
@@ -279,9 +320,14 @@ class TestSeedSpreadInRanking:
         assert "The order is not established" in opened
         self._ranking(tmp_path / "unchecked", {"a": 0.46, "b": 0.40}, {"a": 0.0073})
         assert "1 setting(s) state no seed_sd" in section(tmp_path / "unchecked")
-        self._ranking(tmp_path / "settled", {"a": 0.46, "b": 0.40}, {"a": 0.0073, "b": 0.0073})
+        self._ranking(tmp_path / "settled", {"a": 0.46, "b": 0.40}, {"a": 0.0073, "b": 0.0073}, runs={"a": 5, "b": 5})
         settled = section(tmp_path / "settled")
         assert "seed" not in settled and "not established" not in settled
+        self._ranking(tmp_path / "assumed", {"a": 0.46, "b": 0.40}, {"a": 0.0073, "b": 0.0073}, runs={"a": 5})
+        assumed = section(tmp_path / "assumed")
+        assert "The seed spread takes seed_sd as exact for 1 setting(s) that state no seed_sd_runs" in assumed
+        self._ranking(tmp_path / "alone", {"a": 0.46}, {"a": 0.0073})
+        assert "seed" not in section(tmp_path / "alone")
 
 
 class TestLinkedSetup:
@@ -334,13 +380,19 @@ class TestLinkedSetup:
 
 
 class TestSaturationRanking:
-    def _project(self, tmp_path: Path, shift: float = 0.1) -> Path:
+    GROWING_GAINS: ClassVar[dict[int, float]] = {40: 0.2909, 80: 0.3833, 120: 0.4092, 160: 0.4451, 200: 0.448}
+
+    def _project(self, tmp_path: Path, shift: float = 0.1, means: dict[int, float] | None = None) -> Path:
         project = ScalingProject(tmp_path / "project")
         files = {}
         for name, offset, delta in (("a", 0, 0.0), ("b", 1, -shift)):
             project.entries = []
             for size in SIZES:
-                project.add_run(size, offset=offset, value=power_law(size) + delta, tag=f"_{name}")
+                if means is None:
+                    project.add_run(size, offset=offset, value=power_law(size) + delta, tag=f"_{name}")
+                    continue
+                for seed, step in enumerate((-0.0003, 0.0003)):
+                    project.add_run(size, seed, offset=offset, value=means[size] + delta + step, tag=f"_{name}")
             files[name] = f"experiments/{name}.yaml"
             (project.root / "experiments").mkdir(exist_ok=True)
             (project.root / files[name]).write_text(yaml.safe_dump({
@@ -366,6 +418,48 @@ class TestSaturationRanking:
         ranking = _environment(root)["rankings"]["saturation_point"]
         assert "ranked" not in ranking and "box type" in ranking["reason"]
 
+    def test_a_log_of_another_box_type_than_args_yaml_names_is_not_ranked(self, tmp_path: Path) -> None:
+        root = self._project(tmp_path)
+        for path in root.glob("runs/*_b/results.csv"):
+            rows = path.read_text().splitlines()
+            path.write_text("\n".join(row + (",val/angle_loss" if i == 0 else ",0.2") for i, row in enumerate(rows)) + "\n")
+        ranking = _environment(root)["rankings"]["saturation_point"]
+        assert "ranked" not in ranking and "box type" in ranking["reason"]
+
+    @pytest.mark.parametrize("conflicting_first", [False, True])
+    def test_one_run_of_unknown_box_type_stops_the_ranking_in_any_order(self, tmp_path: Path,
+                                                                         conflicting_first: bool) -> None:
+        root = self._project(tmp_path)
+        path = root / "experiments" / "b.yaml"
+        config = yaml.safe_load(path.read_text())
+        log = root / config["runs"][-1]["results"]
+        rows = log.read_text().splitlines()
+        log.write_text("\n".join(row + (",val/angle_loss" if i == 0 else ",0.2") for i, row in enumerate(rows)) + "\n")
+        if conflicting_first:
+            path.write_text(yaml.safe_dump({**config, "runs": config["runs"][::-1]}))
+        ranking = _environment(root)["rankings"]["saturation_point"]
+        assert "ranked" not in ranking and "box type" in ranking["reason"]
+
+    def test_estimates_whose_runs_all_have_an_unknown_box_type_are_not_ranked(self, tmp_path: Path) -> None:
+        root = self._project(tmp_path)
+        for log in root.glob("runs/*/results.csv"):
+            rows = log.read_text().splitlines()
+            log.write_text("\n".join(row + (",val/angle_loss" if i == 0 else ",0.2") for i, row in enumerate(rows)) + "\n")
+        ranking = _environment(root)["rankings"]["saturation_point"]
+        assert "ranked" not in ranking and "box type" in ranking["reason"]
+
+    def test_runs_of_another_box_type_than_the_accuracy_record_are_not_ranked(self, tmp_path: Path) -> None:
+        root = self._project(tmp_path)
+        path = root / "evaluations.json"
+        content = json.loads(path.read_text())
+        for record in content["evaluations"]:
+            if record["evaluation_id"] in ("a", "b"):
+                record.setdefault("conditions", {})["box_type"] = "oriented"
+        path.write_text(json.dumps(content))
+        rankings = _environment(root)["rankings"]
+        assert "ranked" in rankings["measured_accuracy"]
+        assert "ranked" not in rankings["saturation_point"] and "box type" in rankings["saturation_point"]["reason"]
+
     def test_estimate_outside_the_supported_range_is_not_ranked(self, tmp_path: Path) -> None:
         root = self._project(tmp_path)
         path = root / "experiments" / "b.yaml"
@@ -374,6 +468,41 @@ class TestSaturationRanking:
         saturation = _setting_out(environment, "b")["saturation"]
         assert saturation["status"] == "UNKNOWN" and saturation["value"] is None
         assert "D*" in saturation["reason"]
+        assert "UNKNOWN" in environment["rankings"]["saturation_point"]["reason"]
+
+    def test_runs_at_another_input_size_than_the_accuracy_record_are_not_ranked(self, tmp_path: Path) -> None:
+        root = self._project(tmp_path)
+        for args in root.glob("runs/*_b/args.yaml"):
+            args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "imgsz": 1280}))
+        rankings = _environment(root)["rankings"]
+        assert "ranked" in rankings["measured_accuracy"]
+        assert "ranked" not in rankings["saturation_point"] and "input size" in rankings["saturation_point"]["reason"]
+
+    @pytest.mark.parametrize("imgsz", [[320, 320], [256, 320], 310])
+    def test_an_input_size_that_training_turned_into_the_records_is_ranked(self, tmp_path: Path, imgsz: object) -> None:
+        """args.yaml keeps the size as it was asked for: training takes the largest of a list and raises it to a
+        multiple of 32."""
+        root = self._project(tmp_path)
+        for args in root.glob("runs/*_b/args.yaml"):
+            args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "imgsz": imgsz}))
+        assert _environment(root)["rankings"]["saturation_point"]["best"] == ["a"]
+
+    def test_accuracy_records_on_another_split_do_not_stop_the_ranking(self, tmp_path: Path) -> None:
+        """The estimates share one split with each other, which is what their ranking compares."""
+        root = self._project(tmp_path)
+        path = root / EVALUATIONS_FILE
+        content = json.loads(path.read_text())
+        for record in content["evaluations"]:
+            record["dataset"]["split_hash"] = OTHER_HASH
+        path.write_text(json.dumps(content))
+        assert _environment(root)["rankings"]["saturation_point"]["best"] == ["a"]
+
+    def test_a_setup_whose_gains_do_not_shrink_is_not_ranked(self, tmp_path: Path) -> None:
+        """The curve gives A(D*) only if the gain per doubling shrinks, which these repeated scales contradict."""
+        environment = _environment(self._project(tmp_path, means=self.GROWING_GAINS))
+        saturation = _setting_out(environment, "a")["saturation"]
+        assert saturation["status"] == "UNKNOWN" and saturation["value"] is None
+        assert "do not shrink" in saturation["reason"]
         assert "UNKNOWN" in environment["rankings"]["saturation_point"]["reason"]
 
     def test_rankings_stay_separate(self, tmp_path: Path) -> None:

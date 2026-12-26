@@ -6,14 +6,13 @@ convergence defaults.
 
 from __future__ import annotations
 
-import statistics
 from collections.abc import Iterable
 from typing import Any
 
-from common import ConfigError, exceeds, observation
+from common import ConfigError, exact_decimal, exact_difference, exceeds, observation, pp
 from diagnostic_evidence import EVIDENCE_NEEDS, check_evidence, explain, guidance
 from metric_definitions import HIGHER
-from regression_evidence import relation
+from regression_evidence import INCONSISTENT_NEED, Relation, relation, sums_need
 
 EVALUATIONS_FILE = "evaluations.json"
 RELATIONS = {
@@ -52,12 +51,17 @@ def _train_better(definition: dict[str, Any], train: float, val: float, gap: flo
     return exceeds(train, val, gap) if _sign(definition) > 0 else exceeds(val, train, gap)
 
 
+def _better_by(definition: dict[str, Any], first: float, second: float) -> float:
+    """How much better first is than second, in the metric's direction."""
+    return exact_difference(first, second) if _sign(definition) > 0 else exact_difference(second, first)
+
+
 def _amount(value: float, unit: str) -> str:
-    return f"{100 * value:.1f}pp" if unit == "ratio" else f"{round(value, 6):g} {unit}".rstrip()
+    return pp(value) if unit == "ratio" else f"{value:g} {unit}".rstrip()
 
 
 def _value(value: float, unit: str) -> str:
-    return f"{100 * value:.1f}%" if unit == "ratio" else f"{round(value, 6):g} {unit}".rstrip()
+    return f"{100 * value:.1f}%" if unit == "ratio" else f"{value:g} {unit}".rstrip()
 
 
 def _range(bounds: tuple[float, float], unit: str, show: Any) -> str:
@@ -138,7 +142,7 @@ def _degradation(metric_id: str, points: list, unit: str, definition: dict[str, 
     sign = _sign(definition)
     best_step, best, _ = max(points, key=lambda p: (sign * p[1], -p[0]))
     last_step, last, _ = points[-1]
-    drop = sign * (best - last)
+    drop = _better_by(definition, best, last)
     ratio_unit = definition["unit"]
     compared = ("the best of the series" if best_step == last_step else
                 f"{_amount(drop, ratio_unit)} worse than the best {_value(best, ratio_unit)} at {unit} {best_step}")
@@ -158,8 +162,9 @@ def _still_improving(metric_id: str, points: list, unit: str, definition: dict[s
                        needs=f"a convergence window in {unit} for {metric_id}")
     last_step = points[-1][0]
     start = last_step - declared["window"]
-    inside = [v for step, v, _ in points if step > start]
-    before = [v for step, v, _ in points if step <= start]
+    sign, delta, ratio_unit = _sign(definition), declared["delta"], definition["unit"]
+    inside = [sign * exact_decimal(v) for step, v, _ in points if step > start]
+    before = [sign * exact_decimal(v) for step, v, _ in points if step <= start]
     if len(inside) < 2:
         return _result(rule, metric_id, ids, "not_applied",
                        reason=(f"the last window of {declared['window']} {unit}s holds {len(inside)} evaluation; "
@@ -168,14 +173,13 @@ def _still_improving(metric_id: str, points: list, unit: str, definition: dict[s
     if not before:
         return _result(rule, metric_id, ids, "not_applied", reason="no evaluation lies before the window",
                        needs="evaluations before the last convergence window")
-    sign, delta, ratio_unit = _sign(definition), declared["delta"], definition["unit"]
-    improvement = max(sign * v for v in inside) - max(sign * v for v in before)
+    improvement = max(inside) - max(before)
     half = len(inside) // 2
-    rise = sign * (statistics.fmean(inside[-half:]) - statistics.fmean(inside[:half]))
+    rise = (sum(inside[-half:]) - sum(inside[:half])) / half
     fact = (f"over {unit} {start + 1}–{last_step} ({len(inside)} evaluations), the best {metric_id} improved on the "
-            f"earlier best by {_amount(improvement, ratio_unit)} and the later half improved on the earlier half by "
-            f"{_amount(rise, ratio_unit)} (delta {_amount(delta, ratio_unit)})")
-    status = "observed" if improvement > delta or rise > delta else "not_observed"
+            f"earlier best by {_amount(float(improvement), ratio_unit)} and the later half improved on the earlier half by "
+            f"{_amount(float(rise), ratio_unit)} (delta {_amount(delta, ratio_unit)})")
+    status = "observed" if max(improvement, rise) > exact_decimal(delta) else "not_observed"
     return _result(rule, metric_id, ids, status, fact=fact)
 
 
@@ -322,7 +326,7 @@ def _train_val_rules(records: list[dict[str, Any]], values: dict, definitions: d
             for val in clean:
                 val_value = values[(val["evaluation_id"], metric_id)]
                 unit = definitions[metric_id]["unit"]
-                difference = _sign(definitions[metric_id]) * (train_value - val_value)
+                difference = _better_by(definitions[metric_id], train_value, val_value)
                 fact = (f"{metric_id} is {_value(train_value, unit)} on train and {_value(val_value, unit)} on "
                         f"val for the same checkpoint; train is better by {_amount(difference, unit)} "
                         f"(threshold {_amount(gap, unit)})")
@@ -343,6 +347,17 @@ def _latest(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [r for r in records if not (step := _step(r)) or step["value"] == last[_setup_key(r, step["unit"])]]
 
 
+def _relation_hold(found: Relation | None, observed: bool, label: str, record: dict[str, Any]) -> tuple[str, str] | None:
+    """Why the error sums leave whether the gap is above relation_gap open, and what would settle it, or None."""
+    if found is None or (found.agrees and found.above is not None) or found.above == observed:
+        return None
+    if found.agrees:
+        return (f"the error sums leave {label} on both sides of relation_gap, and the recorded values are coarser, so "
+                "whether the gap is above it cannot be told"), sums_need(record["evidence"]["abs_error"])
+    return (f"the error sums do not agree with the recorded values or put {label} on the same side of relation_gap, so "
+            "whether the gap is above it cannot be told"), f"{INCONSISTENT_NEED}, added up in float64"
+
+
 def _relation_rules(records: list[dict[str, Any]], values: dict, definitions: dict[str, Any],
                     declared: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
@@ -359,7 +374,7 @@ def _relation_rules(records: list[dict[str, Any]], values: dict, definitions: di
                                        needs=f"relation_gap for {second} under diagnostics in {EVALUATIONS_FILE}"))
                 continue
             unit = definitions[second]["unit"]
-            difference = first_value - second_value
+            difference = exact_difference(first_value, second_value)
             fact = (f"{first} {_value(first_value, unit)} and {second} {_value(second_value, unit)} in {eid}: {label} = "
                     f"{_amount(difference, unit)}")
             observed = exceeds(first_value, second_value, gap)
@@ -369,12 +384,10 @@ def _relation_rules(records: list[dict[str, Any]], values: dict, definitions: di
                          f"{_range(from_errors.mae, unit, _value)}, {label} = "
                          f"{_range(from_errors.gap, unit, _amount)}")
             fact += f" (relation_gap {_amount(gap, unit)})"
-            if from_errors and from_errors.above is None:
-                results.append(_result(
-                    "metric_relation", second, [eid], "not_applied",
-                    reason=(f"{fact}: the error sums leave {label} on both sides of relation_gap, and the recorded "
-                            "values are coarser, so whether the gap is above it cannot be told"),
-                    needs="sum_abs_error and sum_squared_error accumulated in float64, or every error"))
+            hold = _relation_hold(from_errors, observed, label, record)
+            if hold:
+                results.append(_result("metric_relation", second, [eid], "not_applied", reason=f"{fact}: {hold[0]}",
+                                       needs=hold[1]))
                 continue
             if from_errors:
                 observed = bool(from_errors.above)
@@ -394,7 +407,9 @@ OBSERVATIONS = {
        "the same split, and compare their training curves")),
     "still_improving": ("INFO", [
         "training stopped while the metric was still improving by more than the declared delta",
-    ], "continue training from the last checkpoint and check whether the metric keeps improving"),
+        "accuracy often rises as a learning-rate schedule ends, whatever its length",
+    ], ("if training stopped before its schedule ended, continue it from the last checkpoint; if the schedule had "
+       "finished, train the same setup with a longer schedule and compare the best values")),
     "train_val_gap": ("WARNING", [
         "the model fits the training split more closely than it generalizes",
         "the train and val splits differ in distribution",

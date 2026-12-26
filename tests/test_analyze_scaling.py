@@ -4,6 +4,7 @@ import csv
 import math
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -324,6 +325,69 @@ class TestRefusals:
         project.add_run(200, seed=0, value=power_law(200) + 0.001, tag="_again")
         self._assert_unknown(project.analyze(), "incomparable_runs", "same training subset and seed")
 
+    def test_a_seed_written_as_a_string_is_the_same_seed(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        project.add_run(200, seed=0, value=power_law(200) + 0.001, args={"seed": "0"}, tag="_again")
+        self._assert_unknown(project.analyze(), "incomparable_runs", "same training subset and seed")
+
+    def test_a_copied_results_file_is_not_a_repeat(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        path = project.add_run(200, seed=1, tag="_copy")
+        assert (project.root / path).read_bytes() == (project.root / "runs/n200_o0_s0/results.csv").read_bytes()
+        self._assert_unknown(project.analyze(), "incomparable_runs", "identical results.csv")
+
+    def test_a_copy_that_differs_only_in_time_and_line_endings_is_not_a_repeat(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        for path, second in ((project.root / "runs/n200_o0_s0/results.csv", 1),
+                             (project.root / project.add_run(200, seed=1, tag="_copy"), 2)):
+            lines = path.read_text().splitlines()
+            path.write_bytes(("\r\n" if second == 2 else "\n").join(
+                line + (",time" if i == 0 else f",{i * second}") for i, line in enumerate(lines)).encode() + b"\n")
+        self._assert_unknown(project.analyze(), "incomparable_runs", "identical results.csv")
+
+    @pytest.mark.parametrize("fraction", [0.999, 1, 200, 5000, [1.0, 1.0]])
+    def test_fractions_that_use_every_image_are_one_subset(self, scaling_project, fraction: Any) -> None:
+        project = _full(scaling_project())
+        project.add_run(200, seed=0, value=power_law(200) + 0.001, args={"fraction": fraction}, tag="_again")
+        self._assert_unknown(project.analyze(), "incomparable_runs", "same training subset and seed")
+
+    def test_a_fraction_of_a_list_is_the_list_of_its_first_images(self, scaling_project) -> None:
+        project = _full(scaling_project())
+        first = sorted(f"./images/train/img_{i:04d}.jpg" for i in range(SIZES[0]))
+        assert len(first) == SIZES[0]
+        project.add_run(200, seed=0, value=power_law(SIZES[0]) + 0.001, args={"fraction": SIZES[0] / 200}, tag="_part")
+        self._assert_unknown(project.analyze(), "incomparable_runs", "same training subset and seed")
+
+    @pytest.mark.parametrize(("fraction", "images"), [(80, 80), ([0.4, 1.0], 80), ([80], 80), (0.4, 80)])
+    def test_a_fraction_may_be_a_count_or_a_list_per_split(self, scaling_project, fraction: Any, images: int) -> None:
+        project = scaling_project()
+        project.add_run(200, args={"fraction": fraction})
+        assert project.analyze().details["points"][0]["images"] == images
+
+    def test_a_run_validated_on_part_of_val_is_refused(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:-1])
+        project.add_run(SIZES[-1], args={"fraction": [1.0, 0.1]})
+        self._assert_unknown(project.analyze(), "incomparable_runs", "part of its evaluation split")
+
+    def test_a_run_validated_on_another_split_is_refused(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:-1])
+        project.add_run(SIZES[-1], args={"split": "test"})
+        self._assert_unknown(project.analyze(), "incomparable_runs", "a split other than val")
+
+    def test_split_is_ignored_for_a_version_that_trained_without_it(self, scaling_project) -> None:
+        project = scaling_project()
+        for size in SIZES:
+            for seed in (0, 1):
+                project.add_run(size, seed, value=power_law(size) + 0.001 * seed, args={"split": "test"},
+                                evaluator={"package": "ultralytics", "version": "8.3.40"})
+        assert project.analyze().metric["status"] == "ESTIMATED"
+
+    @pytest.mark.parametrize("fraction", [True, 0, -0.5, 1.5, "half", []])
+    def test_a_fraction_that_cannot_be_read_is_refused(self, scaling_project, fraction: Any) -> None:
+        project = _full(scaling_project())
+        project.add_run(200, seed=1, args={"fraction": fraction})
+        self._assert_unknown(project.analyze(), "unreadable_run", "fraction")
+
     def test_missing_results(self, scaling_project) -> None:
         project = _full(scaling_project())
         project.entries.append({"results": "runs/ghost/results.csv", "split_hash": SPLIT_HASH})
@@ -382,6 +446,11 @@ class TestRefusals:
         project = _full(scaling_project(), SIZES[:4])
         project.add_run(200, evaluator={"package": "ultralytics", "version": "8.3.40"})
         self._assert_unknown(project.analyze(), "incomparable_runs", "evaluator")
+
+    def test_a_version_too_long_to_be_one_does_not_tell_the_split(self, scaling_project) -> None:
+        project = _full(scaling_project(), SIZES[:4])
+        project.add_run(200, args={"split": "test"}, evaluator={"package": "ultralytics", "version": "8.4." + "9" * 5000})
+        self._assert_unknown(project.analyze(), "incomparable_runs", "the run's version is unknown")
 
     def test_evaluator_version_range_is_rejected_by_schema(self, scaling_project) -> None:
         project = _full(scaling_project(), SIZES[:4])

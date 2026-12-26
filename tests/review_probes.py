@@ -224,10 +224,13 @@ def test_coco_absent_count(tmp_path: Path) -> None:
 def test_kitti_holdout(seeds: tuple[int, ...]) -> None:
     from test_real_cases import KITTI_SCALE_IMAGES, _scaling
 
-    # A failed fit on all five scales returns before the holdout is attempted.
+    # A failed fit on all five scales returns before the holdout is attempted. Since D* is read from the runs, the
+    # failed fit is in fit_unavailable and reason_code is D*'s own: undetermined with one seed, None with two.
     for limit in (80, 100):
         sizes = {p: n for p, n in KITTI_SCALE_IMAGES.items() if p <= limit}
         assert len(sizes) == limit // 20
         details = _scaling("kitti", seeds, sizes)
-        assert details["reason_code"] == "unstable_fit", (sizes, details)
+        assert details["fit_unavailable"].startswith("unstable_fit"), (sizes, details)
+        assert details["holdout"] is None
+        assert details["reason_code"] == (None if len(seeds) == 2 else "undetermined_d_star"), (sizes, details)
         assert len(details["points"]) == len(sizes) * len(seeds)

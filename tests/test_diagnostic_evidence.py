@@ -12,7 +12,7 @@ import statistics
 import struct
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from common import ConfigError
@@ -20,6 +20,7 @@ from generate_report import render_markdown
 from regression_evidence import error_cause as _error_cause
 from regression_evidence import near_level as _near_level
 from regression_evidence import normal_p as _normal_p
+from regression_evidence import relation
 from test_evaluation_rules import _levels, _observation, _one, _rec, _report
 
 F1_GAP = [{"metric_id": "macro_f1", "relation_gap": 0.05}]
@@ -421,7 +422,7 @@ class TestRefusals:
         (_regression({"abs_error": {"count": 10, "quantiles": {**QUANTILES, "p90": 0.1}}}), "nondecreasing"),
         (_regression(_errors(largest=[{"sample": "s", "abs_error": 46.0}])), "max"),
         (_regression(_errors(largest=[{"sample": "s", "abs_error": 34.0}])), "is not its max"),
-        (_regression({"abs_error": {"count": 10, "quantiles": QUANTILES, "sum_abs_error": 20.0}}), "dependentRequired"),
+        (_regression({"abs_error": {"count": 10, "quantiles": QUANTILES, "sum_abs_error": 20.0}}), "sum_abs_error requires sum_squared_error"),
         (_classification(_classes(("a", 0, 0.5), ("b", 0, 0.5))), "no samples"),
         (_classification({"confusion_matrix": {"labels": ["a", "a"], "counts": [[1, 0], [0, 1]]}}), "duplicate"),
         (_detection(_ap([70.0, 45.0], [0.5, 0.75])), "[0, 1]"),
@@ -697,6 +698,10 @@ class TestRegressionExactness:
         evidence = {"abs_error": {"count": 20, "quantiles": {"p50": 0.0, "p90": 0.0, "p99": 0.0, "max": 0.0}}}
         assert _error_cause(evidence, 0.0, 0.0)[2] != "inconsistent_evidence"
 
+    def test_errors_of_any_size_are_shown(self) -> None:
+        text = _error_cause(_abs_error([4e-7, 2e-7], [4e-7]), 3.16e-7, 3e-7)[0]
+        assert "max 4e-07" in text and "largest: s0 4e-07" in text
+
     def test_a_metric_rounded_to_zero_is_not_taken_as_exact(self) -> None:
         errors = [0.5] * 4 + [0.0]
         evidence = _abs_error(errors, errors[:4])
@@ -773,3 +778,106 @@ class TestRegressionGuidance:
         verify = _observation(report, "metric_relation")["verification"]
         assert "does not agree with the recorded metrics" in verify and "were taken from the same evaluation" in verify
         assert "every error" not in verify
+
+
+class TestSumsOfUnknownPrecision:
+    """Sums accumulated in float32 fit a float64 reading too; a gap verdict that float32 error could change is held."""
+
+    VALUE = 1_010_000
+
+    @staticmethod
+    def _float32(number: float) -> float:
+        return struct.unpack("f", struct.pack("f", number))[0]
+
+    def _item(self, squared: float, listed: int = 0) -> dict[str, Any]:
+        item: dict[str, Any] = {"count": 20, "quantiles": dict.fromkeys(["p50", "p90", "p99", "max"], self.VALUE),
+                                "sum_abs_error": 20 * self.VALUE, "sum_squared_error": squared}
+        if listed:
+            item["largest"] = [{"sample": str(i), "abs_error": self.VALUE} for i in range(listed)]
+        return item
+
+    def _above(self, item: dict[str, Any]) -> bool | None:
+        found = relation({"evidence": {"abs_error": item}}, self.VALUE, self.VALUE, 0.01)
+        assert found is not None
+        return found.above
+
+    def test_a_float32_sum_of_squares_is_not_read_as_a_gap(self) -> None:
+        squared = 0.0
+        for _ in range(20):
+            squared = self._float32(squared + self._float32(self.VALUE * self.VALUE))
+        assert squared != 20 * self.VALUE ** 2
+        assert self._above(self._item(squared)) is None
+
+    @pytest.mark.parametrize(("count", "value"), [(5000, 10_000), (20_000, 1000), (10_000, 1500)])
+    def test_equal_errors_added_up_in_float32_over_many_samples_show_no_gap(self, count: int, value: int) -> None:
+        total = squared = 0.0
+        for _ in range(count):
+            total, squared = self._float32(total + value), self._float32(squared + self._float32(value * value))
+        assert squared / (count * value ** 2) - 1 > 1e-5
+        item = {"count": count, "quantiles": dict.fromkeys(["p50", "p90", "p99", "max"], value), "sum_abs_error": total,
+                "sum_squared_error": squared}
+        found = relation({"evidence": {"abs_error": item}}, value, value, 0.01)
+        assert found is not None and found.above is None and found.gap[0] == pytest.approx(0, abs=1e-9)
+        declared = relation({"evidence": {"abs_error": {**item, "sum_precision": "float64"}}}, value, value, 0.01)
+        assert declared is not None and declared.above is True
+
+    def test_the_cause_shows_what_float32_sums_leave_open(self) -> None:
+        total = squared = 0.0
+        for error in [1.0] * 19 + [5000.0]:
+            total, squared = self._float32(total + error), self._float32(squared + self._float32(error * error))
+        item = {"count": 20, "quantiles": {"p50": 1, "p90": 1, "p99": 4050.19, "max": 5000}, "sum_abs_error": total,
+                "sum_squared_error": squared, "largest": [{"sample": "a", "abs_error": 5000}]}
+        _, cause, status, _ = _error_cause({"abs_error": item}, 1118.03, 250.95)
+        assert status == "supported" and cause is not None and "without them RMSE − MAE is 0–" in cause
+        exact = {**item, "sum_squared_error": 25_000_019, "sum_precision": "float64"}
+        declared = _error_cause({"abs_error": exact}, 1118.03, 250.95)[1]
+        assert declared is not None and "without them RMSE − MAE is 0–0.000" in declared
+
+    def test_a_held_verdict_asks_for_the_precision_of_the_sums(self, tmp_path: Path) -> None:
+        item = {"count": 5000, "quantiles": dict.fromkeys(["p50", "p90", "p99", "max"], 10_000),
+                "sum_abs_error": 50_000_000.0, "sum_squared_error": 500_028_440_576.0}
+        result = _one(_report(tmp_path, [_regression({"abs_error": item}, rmse=10_000, mae=10_000)],
+                              [{"metric_id": "mae", "relation_gap": 0.01}]), "metric_relation")
+        assert result["status"] == "not_applied" and "sum_precision: float64" in result["needs"]
+
+    def test_exact_sums_and_every_error_still_decide(self) -> None:
+        assert self._above(self._item(20 * self.VALUE ** 2, listed=20)) is False
+
+
+class TestEvidenceThatDisagreesWithTheRecord:
+    """The RMSE of 5,000 equal errors of 10,000, added up one by one in float32, is 0.28 above their MAE. Float64 sums
+    or a list of every error show that the gap is 0, and the recorded value alone must not decide against them."""
+
+    FLOAT32_RMSE = math.sqrt(500_028_440_576 / 5000)
+    SUMS: ClassVar[dict[str, Any]] = {
+        "count": 5000, "quantiles": dict.fromkeys(["p50", "p90", "p99", "max"], 10_000), "sum_abs_error": 5e7,
+        "sum_squared_error": 5e11, "sum_precision": "float64"}
+
+    def _status(self, tmp_path: Path, item: dict[str, Any], gap: float, rmse: float = FLOAT32_RMSE,
+                mae: float = 10_000) -> dict:
+        return _one(_report(tmp_path, [_regression({"abs_error": item}, rmse=rmse, mae=mae)],
+                            [{"metric_id": "mae", "relation_gap": gap}]), "metric_relation")
+
+    def test_sums_that_give_another_answer_hold_the_verdict(self, tmp_path: Path) -> None:
+        result = self._status(tmp_path, self.SUMS, 0.01)
+        assert result["status"] == "not_applied" and result["cause"] is None
+        assert "do not agree with the recorded values" in result["reason"]
+        assert "taken from the same evaluation" in result["needs"] and "float64" in result["needs"]
+
+    def test_every_error_listed_that_gives_another_answer_holds_the_verdict(self, tmp_path: Path) -> None:
+        item = {"count": 3, "quantiles": dict.fromkeys(["p50", "p90", "p99", "max"], 10_000),
+                "largest": [{"sample": str(i), "abs_error": 10_000} for i in range(3)]}
+        result = self._status(tmp_path, item, 0.01)
+        assert result["status"] == "not_applied" and "do not agree with the recorded values" in result["reason"]
+
+    def test_sums_that_give_the_same_answer_leave_the_verdict(self, tmp_path: Path) -> None:
+        result = self._status(tmp_path, self.SUMS, 0.5)
+        assert result["status"] == "not_observed" and result["cause_status"] == "inconsistent_evidence"
+
+
+def test_a_variance_range_never_goes_below_zero(tmp_path: Path) -> None:
+    item = {"count": 20, "quantiles": dict.fromkeys(["p50", "p90", "p99", "max"], 1),
+            "largest": [{"sample": "0", "abs_error": 1}]}
+    result = _one(_report(tmp_path, [_regression({"abs_error": item}, rmse=1, mae=1)],
+                          [{"metric_id": "mae", "relation_gap": 0.01}]), "metric_relation")
+    assert "RMSE² − MAE² = 0–0.25 is their variance" in result["evidence"]

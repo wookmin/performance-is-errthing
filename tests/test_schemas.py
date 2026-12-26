@@ -409,11 +409,20 @@ class TestConfigSchema:
         config["baselines"][0]["value"] = 85.2
         assert _errors(CONFIG, config)
 
-    @pytest.mark.parametrize(("seed_sd", "accepted"), [(0.5, True), (0.51, False), (0.73, False)])
-    def test_baseline_seed_sd_is_at_most_half(self, seed_sd: float, accepted: bool) -> None:
-        # a value in [0, 1] cannot vary with a standard deviation above 0.5; 0.73 is 0.73pp written in the wrong scale
+    @pytest.mark.parametrize(("seed_sd", "accepted"), [(0.5657, True), (0.71, False), (0.73, False)])
+    def test_baseline_seed_sd_is_at_most_root_half(self, seed_sd: float, accepted: bool) -> None:
+        # the sample standard deviation of values in [0, 1] cannot exceed √½ (runs at 0 and 1); 0.73 is 0.73pp written
+        # in the wrong scale
         config = copy.deepcopy(self.VALID)
         config["baselines"][0]["seed_sd"] = seed_sd
+        assert (_errors(CONFIG, config) == []) is accepted
+
+    @pytest.mark.parametrize(("stated", "accepted"), [
+        ({"seed_sd": 0.01, "seed_sd_runs": 2}, True), ({"seed_sd": 0.01, "seed_sd_runs": 1}, False),
+        ({"seed_sd": 0.01, "seed_sd_runs": True}, False), ({"seed_sd_runs": 3}, False)])
+    def test_baseline_seed_sd_runs_needs_seed_sd_and_two_runs(self, stated: dict, accepted: bool) -> None:
+        config = copy.deepcopy(self.VALID)
+        config["baselines"][0] |= stated
         assert (_errors(CONFIG, config) == []) is accepted
 
     def test_baseline_requires_evaluator_version(self) -> None:

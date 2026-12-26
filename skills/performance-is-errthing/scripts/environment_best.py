@@ -6,11 +6,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, pair_seed_limit
+from common import ConfigError, contained_file, exact_decimal, exact_difference, within
 from evaluations import EVALUATIONS_FILE, GAP_UNITS, check_seed_sd, seed_sd_in_unit
 from metric_definitions import HIGHER
 from saturation import saturation_point
 from scaling_fit import ScalingAnalysis, d_star_value
+from seed_noise import SeedSd, pair_seed_limit, stated_runs
 
 ScalingReader = Callable[[Path, str], ScalingAnalysis]
 SETUP_INDEPENDENT = {"device", "batch_size", "includes_pre_post"}
@@ -133,19 +134,21 @@ def _saturation(root: Path, path: str | None, read_scaling: ScalingReader) -> di
         return None
     analysis = read_scaling(root, path)
     curve = analysis.curve
-    reason = (analysis.details or {}).get("fit_unavailable") or analysis.metric["reason"]
-    if curve is not None:
+    reason = analysis.contradiction or (analysis.details or {}).get("fit_unavailable") or analysis.metric["reason"]
+    if curve is not None and analysis.contradiction is None:
         config, images = curve.config, [r.images for r in curve.runs]
         _, reason = d_star_value(curve.fit.d_star(config["epsilon"]), min(images), max(images),
                                  config["max_extrapolation"])
     if curve is None or reason is not None:
         return {"source": path, "status": "UNKNOWN", "value": None, "interval": None, "epsilon": None,
-                "reason": reason, "key": None}
+                "reason": reason, "key": None, "box_type": None, "input_sizes": frozenset()}
     value, interval = saturation_point(curve)
     run = curve.runs[0]
+    box_types = {r.box_type for r in curve.runs}
     return {"source": path, "status": "ESTIMATED", "value": round(value, 6), "interval": interval,
             "epsilon": config["epsilon"], "reason": None,
-            "key": (config["metric_id"], config["epsilon"], run.evaluator, run.split_hash, run.box_type)}
+            "key": (config["metric_id"], config["epsilon"], run.evaluator, run.split_hash),
+            "box_type": box_types.pop() if len(box_types) == 1 else None, "input_sizes": run.input_sizes}
 
 
 def _setting(root: Path, setting: dict[str, Any], deployment: dict[str, Any], raw: dict[str, Any],
@@ -168,44 +171,50 @@ def _setting(root: Path, setting: dict[str, Any], deployment: dict[str, Any], ra
     }
 
 
-def _seed_sds(deployment: dict[str, Any], raw: dict[str, Any], unit: str) -> dict[str, float | None]:
+def _seed_sds(deployment: dict[str, Any], raw: dict[str, Any], unit: str) -> dict[str, SeedSd | None]:
     """Each setting's seed_sd in the accuracy metric's unit, or None when it states none."""
-    sds: dict[str, float | None] = {}
+    sds: dict[str, SeedSd | None] = {}
     for setting in deployment["settings"]:
         accuracy = _metric_out(raw[setting["accuracy"]], deployment["accuracy_metric"]) or {}
         sd = setting.get("seed_sd")
-        sds[setting["setting_id"]] = None if sd is None else seed_sd_in_unit(sd, accuracy.get("raw_scale"), unit)
+        sds[setting["setting_id"]] = None if sd is None else SeedSd(
+            seed_sd_in_unit(sd, accuracy.get("raw_scale"), unit), stated_runs(setting))
     return sds
 
 
-def _seed_spread(ordered: list[dict[str, Any]], best: float, seed_sds: dict[str, float | None],
+def _ties(setting: dict[str, Any], best: float) -> bool:
+    return exact_decimal(setting["accuracy"]["value"]) == exact_decimal(best)
+
+
+def _seed_spread(ordered: list[dict[str, Any]], best: float, seed_sds: dict[str, SeedSd | None],
                  scale: float) -> tuple[list[dict[str, Any]], bool | None]:
     """For each setting below the best, whether its difference could come from the seed alone, and whether the order
     is established: not when one could, unknown when a seed_sd needed to tell is missing."""
-    tops = [seed_sds[s["setting_id"]] for s in ordered if s["accuracy"]["value"] == best]
+    tops = [seed_sds[s["setting_id"]] for s in ordered if _ties(s, best)]
     fields: list[dict[str, Any]] = []
     within_any, unchecked = False, False
     for setting in ordered:
         own = seed_sds[setting["setting_id"]]
-        if setting["accuracy"]["value"] == best or own is None or None in tops:
-            unchecked = unchecked or setting["accuracy"]["value"] != best
+        top = _ties(setting, best)
+        if top or own is None or None in tops:
+            unchecked = unchecked or not top
             fields.append({"within_seed_spread": None, "seed_limit": None})
             continue
         limit = max(pair_seed_limit(own, top) for top in tops if top is not None)
-        within = abs(setting["accuracy"]["value"] - best) <= limit
-        within_any = within_any or within
-        fields.append({"within_seed_spread": within, "seed_limit": round(scale * limit, 6)})
+        close = within(setting["accuracy"]["value"], best, limit)
+        within_any = within_any or close
+        fields.append({"within_seed_spread": close, "seed_limit": scale * limit})
     return fields, False if within_any else (None if unchecked else True)
 
 
 def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], definition: dict[str, Any],
-                      seed_sds: dict[str, float | None]) -> dict[str, Any]:
+                      seed_sds: dict[str, SeedSd | None]) -> dict[str, Any]:
     if not eligible:
         return {"reason": "no setting meets every constraint with a measured accuracy"}
     keys = {s["setting_id"]: raw[s["accuracy"]["evaluation_id"]] for s in eligible}
     evaluators = {(r["evaluator"]["package"], r["evaluator"]["version"]) for r in keys.values()}
     splits = {r["dataset"]["split_hash"] for r in keys.values()}
-    box_types = {r.get("conditions", {}).get("box_type", DEFAULT_BOX_TYPE) for r in keys.values()}
+    box_types = {_box_type(r) for r in keys.values()}
     issues = []
     if len(evaluators) > 1 or any(version is None for _, version in evaluators):
         issues.append("the accuracy records do not share one evaluator package and exact version")
@@ -215,20 +224,21 @@ def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], defin
         issues.append("the accuracy records do not share one box_type (absent means axis_aligned)")
     if issues:
         return {"reason": "; ".join(issues)}
-    higher = definition["direction"] == HIGHER
-    ordered = sorted(eligible, key=lambda s: (-s["accuracy"]["value"] if higher else s["accuracy"]["value"],
-                                              s["setting_id"]))
+    sign = -1 if definition["direction"] == HIGHER else 1
+    ordered = sorted(eligible, key=lambda s: (sign * exact_decimal(s["accuracy"]["value"]), s["setting_id"]))
     best = ordered[0]["accuracy"]["value"]
     scale = 100 if definition["unit"] == "ratio" else 1
     spread, established = _seed_spread(ordered, best, seed_sds, scale)
+    stated = [seed for s in ordered if (seed := seed_sds[s["setting_id"]]) is not None]
     return {
         "ranked": [{"setting_id": s["setting_id"], "value": s["accuracy"]["value"],
-                    "difference": round(scale * (s["accuracy"]["value"] - best), 6),
+                    "difference": exact_difference(scale * s["accuracy"]["value"], scale * best),
                     "difference_unit": GAP_UNITS[definition["unit"]], **seed}
                    for s, seed in zip(ordered, spread)],
-        "best": [s["setting_id"] for s in ordered if s["accuracy"]["value"] == best],
+        "best": [s["setting_id"] for s in ordered if _ties(s, best)],
         "order_established": established,
-        "unstated_seed_sd": sum(seed_sds[s["setting_id"]] is None for s in ordered),
+        "unstated_seed_sd": len(ordered) - len(stated),
+        "unstated_seed_sd_runs": sum(seed.runs is None for seed in stated),
     }
 
 
@@ -243,7 +253,11 @@ def rank_saturation(entries: list[dict[str, Any]]) -> dict[str, Any]:
             "order_established": not any(r["overlaps_best"] for r in ranked)}
 
 
-def _saturation_ranking(eligible: list[dict[str, Any]]) -> dict[str, Any]:
+def _box_type(record: dict[str, Any]) -> str:
+    return record.get("conditions", {}).get("box_type", DEFAULT_BOX_TYPE)
+
+
+def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any]) -> dict[str, Any]:
     if not eligible:
         return {"reason": "no setting meets every constraint with a measured accuracy"}
     missing = [s["setting_id"] for s in eligible if s["saturation"] is None]
@@ -253,8 +267,18 @@ def _saturation_ranking(eligible: list[dict[str, Any]]) -> dict[str, Any]:
     if unknown:
         return {"reason": f"the saturation estimate is UNKNOWN for {len(unknown)} eligible setting(s)"}
     if len({s["saturation"]["key"] for s in eligible}) > 1:
-        return {"reason": ("the saturation estimates differ in metric, epsilon, evaluator version, split_hash, or box "
-                           "type")}
+        return {"reason": "the saturation estimates differ in metric, epsilon, evaluator version, or split_hash"}
+    if any(raw[s["accuracy"]["evaluation_id"]].get("conditions", {}).get("input_size")
+           not in s["saturation"]["input_sizes"] for s in eligible):
+        return {"reason": ("the runs behind a saturation estimate were trained at another input size than the setting's "
+                           "accuracy record declares (conditions.input_size), so they may be another setup's")}
+    if any(s["saturation"]["box_type"] is None for s in eligible):
+        return {"reason": "the box type of the runs behind a saturation estimate is unknown or differs between them"}
+    if any(s["saturation"]["box_type"] != _box_type(raw[s["accuracy"]["evaluation_id"]]) for s in eligible):
+        return {"reason": ("the runs behind a saturation estimate have another box type than the setting's accuracy "
+                           "record (absent means axis_aligned)")}
+    if len({s["saturation"]["box_type"] for s in eligible}) > 1:
+        return {"reason": "the saturation estimates differ in box type"}
     return rank_saturation([{"setting_id": s["setting_id"], **{k: s["saturation"][k] for k in ("value", "interval")}}
                             for s in eligible])
 
@@ -277,9 +301,10 @@ def analyze_environment(root: Path, loaded: tuple[dict[str, Any], dict[str, Any]
     rankings = {
         "measured_accuracy": _measured_ranking(eligible, raw, definitions[deployment["accuracy_metric"]],
                                                _seed_sds(deployment, raw, accuracy_unit)),
-        "saturation_point": _saturation_ranking(eligible),
+        "saturation_point": _saturation_ranking(eligible, raw),
     }
-    public = [{**s, "saturation": s["saturation"] and {k: v for k, v in s["saturation"].items() if k != "key"}}
+    public = [{**s, "saturation": s["saturation"] and {k: v for k, v in s["saturation"].items()
+                                                       if k not in ("key", "box_type", "input_sizes")}}
               for s in settings]
     return {
         "device": deployment["device"],

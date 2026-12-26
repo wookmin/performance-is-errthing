@@ -7,13 +7,23 @@ project root, or enters hidden directories (except a project-local virtualenv's 
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, is_exact_version, load_yaml, read_text, schema_errors
+from common import (
+    ConfigError,
+    configuration_file,
+    contained_file,
+    is_exact_version,
+    load_yaml,
+    read_text,
+    schema_errors,
+)
 
 PRUNED_DIRS = {"node_modules", "__pycache__", "venv", "env", "site-packages", "images", "labels", "weights"}
 MAX_DEPTH = 6
@@ -22,10 +32,15 @@ MAX_CANDIDATE_YAML_BYTES = 64_000
 ARGS_ALLOWLIST = (
     "task", "mode", "model", "data", "epochs", "batch", "imgsz", "device", "seed", "optimizer",
     "lr0", "lrf", "momentum", "weight_decay", "warmup_epochs", "patience", "pretrained", "amp",
+    "time", "mosaic", "close_mosaic", "fraction", "split",
 )
 PATH_ARGS = {"model", "data"}
 LOCKFILES = ("uv.lock", "poetry.lock")
+SPLIT_USED_IN_TRAINING_SINCE = (8, 4, 159)
+MOSAIC_RECOVERY_EPOCHS = 10
+MAX_STRIDE = 32
 VENV_DIRS = (".venv", "venv", "env")
+SITE_PACKAGES = ("lib/python*/site-packages", "Lib/site-packages")
 
 
 @dataclass(frozen=True)
@@ -52,11 +67,27 @@ class ProjectScan:
     run_count: int = 0
 
 
-def walk_project(root: Path):
-    """Directories under root with their contained files, skipping hidden, pruned, and too-deep directories."""
+def _entries_denied(directory: Path, names: list[str]) -> bool:
+    """True if a directory lists its files but does not let their status be read, as without search permission."""
+    if not names:
+        return False
+    try:
+        (directory / names[0]).lstat()
+    except OSError as error:
+        return isinstance(error, PermissionError)
+    return False
+
+
+def walk_project(root: Path, on_unreadable: Callable[[Path], None] = lambda _: None) -> Iterator[tuple[Path, list[str]]]:
+    """Directories under root with their contained files, skipping hidden, pruned, and too-deep directories.
+    on_unreadable is given each directory that would be searched and cannot be read."""
     root_depth = len(root.parts)
-    for current, dirs, files in os.walk(root):
+    for current, dirs, files in os.walk(root, onerror=lambda error: on_unreadable(Path(error.filename))):
         current_path = Path(current)
+        if _entries_denied(current_path, files):
+            on_unreadable(current_path)
+            dirs.clear()
+            continue
         depth = len(current_path.parts) - root_depth
         dirs[:] = sorted(
             d for d in dirs
@@ -185,11 +216,9 @@ def _choose_data_yaml(run: TrainingRun | None, yaml_files: list[Path]) -> tuple[
 
 
 def load_config(root: Path) -> tuple[dict[str, Any], Path | None]:
-    path = root / "inspector.yaml"
-    if not path.exists() and not path.is_symlink():
+    path = configuration_file(root, "inspector.yaml")
+    if path is None:
         return {"version": 1}, None
-    if not contained_file(path, root):
-        raise ConfigError("inspector.yaml resolves outside the project or to a protected file; it was not read")
     try:
         config = load_yaml(path)
     except ValueError as error:
@@ -259,8 +288,8 @@ def _lockfile_version(root: Path, package: str) -> tuple[str, Path] | None:
 
 
 def _metadata_version(root: Path, package: str) -> tuple[str, Path] | None:
-    for venv in VENV_DIRS:
-        for meta in sorted(root.glob(f"{venv}/lib/python*/site-packages/{package}-*.dist-info/METADATA")):
+    for directory in (f"{venv}/{packages}" for venv in VENV_DIRS for packages in SITE_PACKAGES):
+        for meta in sorted(root.glob(f"{directory}/{package}-*.dist-info/METADATA")):
             if not contained_file(meta, root):
                 continue
             try:
@@ -322,6 +351,68 @@ def scan_project(root: Path, results_csv: Path | None = None, read_data_yaml: bo
         version_files=tuple(dict.fromkeys(p for p in (evaluator_file, torch_file) if p)),
         run_count=len(results),
     )
+
+
+def schedule_end_effects(args: dict[str, Any], last_epoch: int, window: int) -> list[str]:
+    """What can change in the last window epochs of an Ultralytics schedule that ran to last_epoch, by args.yaml: the
+    learning rate falls (lrf below 1) and mosaic augmentation stops (for the last close_mosaic epochs). Accuracy drops
+    when mosaic stops and was still recovering 10 epochs later in recorded runs, so a window that starts within those
+    epochs can hold the recovery. A setting args.yaml does not give leaves its effect possible; a run that stopped
+    before its last epoch has none, unless time (0 is off) sets its length."""
+    def number(name: str, default: float) -> float:
+        value = args.get(name)
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+
+    epochs = number("epochs", math.inf)
+    if not args.get("time") and last_epoch < epochs < math.inf:
+        return []
+    close_mosaic = number("close_mosaic", 10)
+    closes = 0 < close_mosaic < epochs and close_mosaic - window < MOSAIC_RECOVERY_EPOCHS
+    return [name for name, possible in (("learning_rate", number("lrf", 0.01) < 1),
+                                        ("mosaic", number("mosaic", 1.0) > 0 and closes)) if possible]
+
+
+def _trains_with_split(version: str | None) -> bool | None:
+    """Whether training in this Ultralytics version validates on the split args.yaml names (since 8.4.159) rather than
+    always on val; None when the version does not tell."""
+    numbers = re.match(r"(\d+)\.(\d+)\.(\d+)", version or "") if is_exact_version(version) else None
+    return tuple(int(n) for n in numbers.groups()) >= SPLIT_USED_IN_TRAINING_SINCE if numbers else None
+
+
+def validated_split(args: dict[str, Any], version: str | None) -> str | None:
+    """The split a run of this Ultralytics version was validated on; None when it is not known or has another name."""
+    split = args.get("split") or "val"
+    used = _trains_with_split(version)
+    if split == "val" or used is False:
+        return "val"
+    return split if used and split in ("train", "test") else None
+
+
+def evaluation_split_issue(args: dict[str, Any], version: str | None) -> str | None:
+    """Why the split hash recorded for an Ultralytics run, that of its whole val split, may not describe the images it
+    was validated on: it used another split, or its val entry of a [train, val, test] fraction is not 1. A single
+    fraction applies to train only, and a missing entry means all. A count is taken as part of the split, whatever the
+    split's size."""
+    if validated_split(args, version) != "val":
+        if _trains_with_split(version):
+            return "the run was validated on a split other than val (split in args.yaml)"
+        return ("the run may have been validated on a split other than val (split in args.yaml, which training uses since "
+                "Ultralytics 8.4.159; the run's version is unknown)")
+    fraction = args.get("fraction")
+    entry = fraction[1] if isinstance(fraction, list) and len(fraction) > 1 else None
+    if entry is not None and entry != 1:
+        return "the run may have been validated on part of its evaluation split (fraction in args.yaml)"
+    return None
+
+
+def trained_input_sizes(imgsz: Any) -> set[int]:
+    """The input sizes an Ultralytics imgsz stands for: the value itself, the largest of a list, and the multiple of 32
+    that training and validation raise it to. args.yaml is written before that, so it keeps the value asked for."""
+    sizes = imgsz if isinstance(imgsz, list) else [imgsz]
+    if not sizes or not all(isinstance(s, (int, float)) and not isinstance(s, bool) and s > 0 for s in sizes):
+        return set()
+    size = int(max(sizes))
+    return {size, math.ceil(size / MAX_STRIDE) * MAX_STRIDE}
 
 
 def starts_from_weights(args: dict[str, Any]) -> bool | None:

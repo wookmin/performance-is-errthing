@@ -21,7 +21,7 @@ except ImportError as error:  # pragma: no cover - exercised only without depend
 
 TOOL_NAME = "performance-is-errthing"
 TOOL_VERSION = "0.13.0"
-SCHEMA_VERSION = "0.12.0"
+SCHEMA_VERSION = "0.14.0"
 SIGNIFICANT_DIGITS = 12
 
 
@@ -34,17 +34,27 @@ def exact_decimal(value: float) -> Fraction:
 def exceeds(first: float, second: float, threshold: float) -> bool:
     """Whether first − second is above threshold, computed on the decimals as written, so 0.1 − 0.01 equals 0.09."""
     return exact_decimal(first) - exact_decimal(second) > exact_decimal(threshold)
+
+
+def exact_difference(first: float, second: float) -> float:
+    """first − second computed on the decimals as written, so 0.46 − 0.45 is 0.01 in any unit."""
+    return float(exact_decimal(first) - exact_decimal(second))
+
+
 JSONSCHEMA_HINT = "performance-is-errthing requires jsonschema>=4.18: pip install -r scripts/requirements.txt"
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 SCHEMA_DIR = SKILL_DIR / "assets" / "schemas"
 
 EXACT_VERSION_RE = re.compile(
-    r"^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?(\+[A-Za-z0-9]+(\.[A-Za-z0-9]+)*)?$"
+    r"^[0-9]{1,18}\.[0-9]{1,18}\.[0-9]{1,18}(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?"
+    r"(\+[A-Za-z0-9]+(\.[A-Za-z0-9]+)*)?$"
 )
 MAX_YAML_NODES = 1_000_000
 MAX_YAML_DEPTH = 100
 MAX_YAML_BYTES = 1_000_000
+# PyYAML lets the errors of its value constructors through: `!!bool x` is a KeyError, `!!timestamp x` an AttributeError.
+YAML_ERRORS = (yaml.YAMLError, ValueError, LookupError, AttributeError, TypeError, OverflowError, RecursionError)
 
 SENSITIVE_NAMES = {
     "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials", "credentials.json",
@@ -174,6 +184,41 @@ def contained_file(path: Path, root: Path) -> bool:
         return False
 
 
+def status_denied(path: Path) -> bool:
+    """True if there is no permission to see what is at the path, which must not be taken for nothing being there."""
+    try:
+        path.stat()
+    except PermissionError:
+        return True
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def is_readable(path: Path) -> bool:
+    """True if the file can be opened."""
+    try:
+        with path.open("rb"):
+            return True
+    except OSError:
+        return False
+
+
+def configuration_file(root: Path, relative: str) -> Path | None:
+    """The path of a configuration file of the project, or None if there is none. Raises ConfigError when it cannot be
+    read, so that a file the user wrote is never taken for a missing one."""
+    path = root / relative
+    try:
+        path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as error:
+        raise ConfigError(f"{relative} could not be read") from error
+    if not contained_file(path, root):
+        raise ConfigError(f"{relative} resolves outside the project or to a protected file; it was not read")
+    return path
+
+
 def read_text(path: Path) -> str:
     """Read UTF-8 text (BOM stripped, undecodable bytes replaced). Raises ValueError on I/O errors."""
     try:
@@ -190,9 +235,10 @@ def load_yaml(path: Path) -> Any:
         raise ValueError(f"{path.name} could not be read") from error
     if size > MAX_YAML_BYTES:
         raise ValueError(f"{path.name} is larger than {MAX_YAML_BYTES} bytes")
+    text = read_text(path)
     try:
-        content = yaml.safe_load(read_text(path))
-    except (yaml.YAMLError, RecursionError) as error:
+        content = yaml.safe_load(text)
+    except YAML_ERRORS as error:
         raise ValueError(f"{path.name} is not valid YAML") from error
     _check_structure(path.name, content)
     return content
@@ -212,8 +258,9 @@ def load_json(path: Path) -> Any:
         raise ValueError(f"{path.name} could not be read") from error
     if size > MAX_YAML_BYTES:
         raise ValueError(f"{path.name} is larger than {MAX_YAML_BYTES} bytes")
+    text = read_text(path)
     try:
-        content = json.loads(read_text(path), parse_constant=_reject_constant)
+        content = json.loads(text, parse_constant=_reject_constant)
     except (ValueError, RecursionError) as error:
         raise ValueError(f"{path.name} is not valid JSON") from error
     _check_structure(path.name, content)
@@ -301,29 +348,27 @@ def _describe_error(error: Any) -> str:
         return f"must satisfy {keyword} {json.dumps(expected)}"
     if keyword == "additionalProperties":
         return "contains properties that are not allowed here"
+    if keyword == "dependentRequired":
+        return "; ".join(f"{name} requires {', '.join(needed)}" for name, needed in expected.items()
+                         if name in error.instance and any(n not in error.instance for n in needed))
     return f"fails the '{keyword}' constraint"
 
 
-SEED_SPREAD_FACTOR = 2 * 2 ** 0.5
+def within(first: float, second: float, limit: float) -> bool:
+    """Whether two values differ by at most limit, computed on the decimals as written, so a change of unit does not
+    change the answer."""
+    return abs(exact_decimal(first) - exact_decimal(second)) <= exact_decimal(limit)
 
 
-def seed_spread(difference: float, sd: float) -> tuple[float, bool]:
-    """The difference two single runs of one setup can show from the seed alone, when one run varies between seeds
-    with standard deviation sd (their difference varies with √2·sd; twice that holds about 95% of normal noise), and
-    whether a difference lies within it."""
-    limit = SEED_SPREAD_FACTOR * sd
-    return limit, abs(difference) <= limit
-
-
-def pair_seed_limit(sd_a: float, sd_b: float) -> float:
-    """How far apart two single runs can be from the seed alone when they vary between seeds with standard deviations
-    sd_a and sd_b: twice the standard deviation of their difference, 2·√(sd_a² + sd_b²) (2√2·sd when equal)."""
-    return 2 * math.hypot(sd_a, sd_b)
+def decimals(value: float, digits: int) -> str:
+    """A value with this many decimals, or 2 significant digits when those would show it as zero."""
+    text = f"{value:.{digits}f}"
+    return f"{value:.2g}" if value and not float(text) else text
 
 
 def pp(value: float) -> str:
     """A [0, 1] difference in percentage points."""
-    return f"{value * 100:.1f}pp"
+    return f"{decimals(100 * value, 1)}pp"
 
 
 def observation(id_: str, severity: str, fact: str, causes: list[str], verification: str,

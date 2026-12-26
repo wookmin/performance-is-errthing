@@ -291,9 +291,20 @@
         "seed_sd": {
           "type": "number",
           "minimum": 0,
-          "maximum": 0.5,
-          "description": "How much one run of the baseline's setup varies between seeds: the standard deviation of the metric over runs that differ only in seed, in [0, 0.5] (a value in [0, 1] cannot vary more). A gap within 2√2 × seed_sd is noted as possibly coming from the seed alone."
+          "maximum": 0.7071067811865476,
+          "description": "How much one run of the baseline's setup varies between seeds: the standard deviation of the metric over runs that differ only in seed, in [0, 0.7071] (the sample standard deviation of values in [0, 1] cannot exceed √½, reached by two runs at 0 and 1). A gap within 2√2 × seed_sd is noted as possibly coming from the seed alone."
+        },
+        "seed_sd_runs": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 1000,
+          "description": "How many runs seed_sd was estimated from. A standard deviation from a few runs is itself uncertain, so the limit takes t(0.975, runs − 1) in place of 2 (12.7 for 2 runs, 4.3 for 3, 2.8 for 5), never less than 2. Without it seed_sd is taken as exact, and the report says so."
         }
+      },
+      "dependentRequired": {
+        "seed_sd_runs": [
+          "seed_sd"
+        ]
       }
     },
     "throughput_baseline": {

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import csv
-from collections.abc import Callable
+import os
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -148,6 +149,22 @@ def make_project(tmp_path: Path) -> Callable[..., Path]:
         return build_project(tmp_path / "project", ProjectSpec(**overrides))
 
     return factory
+
+
+@pytest.fixture
+def deny() -> Iterator[Callable[..., None]]:
+    """Take permissions away from a path until the test ends: 0 denies its content, and 0o600 on a directory denies the
+    status of everything in it."""
+    if os.name == "nt" or os.geteuid() == 0:
+        pytest.skip("permissions are not enforced")
+    changed: list[tuple[Path, int]] = []
+
+    def apply(path: Path, mode: int = 0) -> None:
+        changed.append((path, path.stat().st_mode))
+        path.chmod(mode)
+    yield apply
+    for path, mode in reversed(changed):
+        path.chmod(mode)
 
 
 class FakeRunner:

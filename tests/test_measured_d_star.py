@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from typing import ClassVar
 
 import pytest
 from scaling_fit import ScalingRun, d_star_value, measured_d_star
@@ -26,7 +27,7 @@ class TestTQuantile:
 
 class TestMeasuredDStar:
     def test_a_doubling_that_still_gains_more_than_epsilon_puts_d_star_above_its_start(self) -> None:
-        value, reason, gain = measured_d_star(_runs({256: [0.65, 0.66], 513: [0.70, 0.71], 1027: [0.75, 0.76]}), 0.01)
+        value, reason, gain = measured_d_star(_runs({513: [0.70, 0.71], 1027: [0.75, 0.76]}), 0.01)
         assert value == {"greater_than": 513}
         assert gain is not None
         assert (gain["from_images"], gain["to_images"], gain["runs"]) == (513, 1027, {"from": 2, "to": 2})
@@ -40,7 +41,7 @@ class TestMeasuredDStar:
     def test_a_doubling_that_gains_less_than_epsilon_puts_d_star_below_its_end(self) -> None:
         value, reason, _ = measured_d_star(_runs({500: [0.700, 0.701], 1000: [0.702, 0.703]}), 0.01)
         assert value == {"less_than": 1000}
-        assert reason is not None and "below 1000 images" in reason
+        assert reason is not None and "below 1000 images, if the gain per doubling does not grow again" in reason
 
     def test_an_interval_that_contains_epsilon_leaves_d_star_undetermined(self) -> None:
         value, reason, gain = measured_d_star(_runs({500: [0.70, 0.72], 1000: [0.71, 0.73]}), 0.01)
@@ -72,6 +73,33 @@ class TestMeasuredDStar:
         assert gain["value_pp"] == pytest.approx(9.5, abs=1e-4)
         assert gain["interval"]["lower"] == pytest.approx(9.5 - half, abs=1e-4)
 
+    def test_the_spread_is_pooled_over_every_repeated_scale(self) -> None:
+        _, _, gain = measured_d_star(_runs({250: [0.60, 0.62, 0.64], 500: [0.70, 0.71], 1000: [0.80, 0.81]}), 0.01)
+        pooled = (2 * 0.0004 + 1 * 0.00005 + 1 * 0.00005) / 4
+        half = 100 * 2.131847 * math.sqrt(pooled * (1 / 2 + 1 / 2))
+        assert gain is not None and gain["runs"] == {"from": 2, "to": 2}
+        assert gain["interval"] == pytest.approx({"level": 0.9, "lower": 10 - half, "upper": 10 + half}, abs=1e-4)
+
+    def test_a_spread_larger_at_the_two_scales_than_pooled_widens_the_interval(self) -> None:
+        """Small scales that vary less than the top two would shrink the pooled spread and settle D*."""
+        top = {500: [0.700, 0.710], 1000: [0.725, 0.735]}
+        steady = {125: [0.5000, 0.5002], 250: [0.6000, 0.6002]}
+        value, reason, gain = measured_d_star(_runs({**steady, **top}), 0.01)
+        half = 100 * 2.919986 * math.sqrt(0.00005)
+        assert gain is not None
+        assert gain["interval"] == pytest.approx({"level": 0.9, "lower": 2.5 - half, "upper": 2.5 + half}, abs=1e-4)
+        assert value is None and "contains epsilon" in reason
+
+    def test_a_scale_with_one_run_adds_nothing_to_the_spread(self) -> None:
+        repeated = {500: [0.70, 0.71], 1000: [0.80, 0.81]}
+        assert measured_d_star(_runs({250: [0.60], **repeated}), 0.01) == measured_d_star(_runs(repeated), 0.01)
+
+    def test_a_spread_small_by_chance_at_the_two_scales_does_not_settle_d_star(self) -> None:
+        top = {256: [0.7201, 0.7206], 513: [0.7243, 0.7249]}
+        assert measured_d_star(_runs(top), 0.01)[0] == {"less_than": 513}
+        value, reason, _ = measured_d_star(_runs({64: [0.66, 0.68], 128: [0.69, 0.70], **top}), 0.01)
+        assert value is None and "contains epsilon" in reason
+
     def test_identical_repeats_give_a_point_interval(self) -> None:
         value, _, gain = measured_d_star(_runs({500: [0.70, 0.70], 1000: [0.75, 0.75]}), 0.01)
         assert value == {"greater_than": 500}
@@ -92,3 +120,67 @@ class TestFittedDStarRange:
 
     def test_inside_the_range_is_a_count(self) -> None:
         assert d_star_value(137.4, 40, 200, 4) == (137, None)
+
+
+class TestShrinkingGains:
+    """Rule M assumes the gain per doubling shrinks as data grows; measured scale pairs that contradict each other under
+    that assumption leave D* undetermined rather than letting the largest doubling override them."""
+
+    REVIEW: ClassVar[dict[int, float]] = {40: 0.485, 60: 0.4975, 80: 0.500, 120: 0.5085, 160: 0.509, 200: 0.514}
+
+    def _runs(self, means: dict[int, float], spread: float = 0.0001) -> list[ScalingRun]:
+        return _runs({images: [mean - spread / 2, mean + spread / 2] for images, mean in means.items()})
+
+    def test_an_exact_doubling_below_epsilon_vetoes_a_wider_one_above_it(self) -> None:
+        value, reason, gain = measured_d_star(self._runs(self.REVIEW), 0.01)
+        assert value is None
+        assert reason.startswith("undetermined_d_star: ")
+        assert "doubling from 160 to 200 images gained 1.55pp" in reason and "do not shrink" in reason
+        assert "while doubling from 60 to 80 images gained 0.60pp" in reason
+        assert gain is not None and (gain["from_images"], gain["to_images"]) == (80, 200)
+
+    def test_without_the_contradicting_scales_the_statement_stands(self) -> None:
+        means = {k: v for k, v in self.REVIEW.items() if k in (40, 80, 200)}
+        assert measured_d_star(self._runs(means), 0.01)[0] == {"greater_than": 80}
+
+    def test_shrinking_gains_at_every_scale_keep_the_statement(self) -> None:
+        means = {images: 0.6 - 2 * images ** -0.5 for images in (40, 80, 120, 160, 200)}
+        assert measured_d_star(self._runs(means), 0.01)[0] == {"greater_than": 80}
+
+    def test_a_single_run_scale_takes_no_part(self) -> None:
+        runs = self._runs({k: v for k, v in self.REVIEW.items() if k in (40, 80, 200)}) + [_run(160, 0, 0.509)]
+        assert measured_d_star(runs, 0.01)[0] == {"greater_than": 80}
+
+    @pytest.mark.parametrize(("means", "spreads", "start", "named"), [
+        ({25: 0.500, 50: 0.501, 100: 0.502, 200: 0.520}, (0.0001, 0.0001, 0.0001, 0.0015), 100, 100),
+        ({40: 0.470, 80: 0.500, 160: 0.504, 200: 0.524}, (0.00005, 0.00005, 0.00005, 0.0015), 80, 160)])
+    def test_the_statement_itself_takes_part(self, means: dict[int, float], spreads: tuple[float, ...],
+                                             start: int, named: int) -> None:
+        """The largest doubling alone would put D* above its start. The pair that bounds D* highest is named."""
+        runs = _runs({images: [mean - spread, mean + spread] for (images, mean), spread in zip(means.items(), spreads)})
+        value, reason, gain = measured_d_star(runs, 0.01)
+        assert gain is not None and gain["from_images"] == start and gain["interval"]["lower"] > 1
+        assert value is None and f"doubling from {named} to 200 images" in reason and "do not shrink" in reason
+
+
+    def test_an_earlier_pair_is_also_read_with_the_pooled_spread(self) -> None:
+        """50 to 100 images gained 0.03–0.97pp with the pooled spread that the statement for 100 to 200 uses, but up to
+        1.08pp with the spread of its own two scales."""
+        means = {50: 0.500, 100: 0.505, 200: 0.523}
+        value, reason, _ = measured_d_star(self._runs(means, 0.00283) + [_run(25, 0, 0.495)], 0.01)
+        assert value is None
+        assert "while doubling from 50 to 100 images gained 0.50pp" in reason and "do not shrink" in reason
+
+    def test_shrinking_gains_with_the_same_spread_keep_the_statement(self) -> None:
+        means = {50: 0.460, 100: 0.495, 200: 0.513}
+        value = measured_d_star(self._runs(means, 0.00283) + [_run(25, 0, 0.410)], 0.01)[0]
+        assert value == {"greater_than": 100}
+
+
+class TestEpsilonBoundary:
+    @pytest.mark.parametrize(("means", "epsilon"), [((0.500, 0.509), 0.009), ((0.500, 0.535), 0.035),
+                                                    ((0.500, 0.510), 0.01)])
+    def test_a_gain_equal_to_epsilon_is_undetermined(self, means: tuple[float, float], epsilon: float) -> None:
+        runs = _runs({100: [means[0], means[0]], 200: [means[1], means[1]]})
+        value, reason, _ = measured_d_star(runs, epsilon)
+        assert value is None and "contains epsilon" in reason

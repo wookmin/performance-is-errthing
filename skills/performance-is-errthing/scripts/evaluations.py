@@ -9,8 +9,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, load_json, schema_errors, seed_spread
+from common import (
+    ConfigError,
+    configuration_file,
+    contained_file,
+    exact_difference,
+    load_json,
+    schema_errors,
+)
 from metric_definitions import HIGHER, NON_NEGATIVE_METRICS, STANDARD_DEFINITIONS
+from seed_noise import SeedSd, seed_spread, stated_runs
 
 EVALUATIONS_FILE = "evaluations.json"
 EVALUATIONS_INPUTS = [
@@ -19,18 +27,16 @@ EVALUATIONS_INPUTS = [
 ]
 NON_NEGATIVE_UNITS = {"ms", "fps", "GiB"}
 MAX_MAGNITUDE = 1e12
-MAX_RATIO_SD = 0.5  # the largest standard deviation a value in [0, 1] can have
+MAX_RATIO_SD = 0.5 ** 0.5  # the largest sample standard deviation values in [0, 1] can have: two runs at 0 and 1
 MAX_RECORDS = 1000
 GAP_UNITS = {"ratio": "pp", "ms": "ms", "fps": "fps", "GiB": "GiB", "unitless": "unitless"}
 DIAGNOSTICS_INPUT = "the inputs a diagnostic rule needs (see diagnostics in evaluations.json and its results)"
 
 
 def _load(root: Path) -> dict[str, Any] | None:
-    path = root / EVALUATIONS_FILE
-    if not path.exists() and not path.is_symlink():
+    path = configuration_file(root, EVALUATIONS_FILE)
+    if path is None:
         return None
-    if not contained_file(path, root):
-        raise ConfigError(f"{EVALUATIONS_FILE} resolves outside the project or to a protected file; it was not read")
     try:
         content = load_json(path)
     except ValueError as error:
@@ -92,7 +98,8 @@ def check_seed_sd(seed_sd: float, raw_scale: str | None, unit: str, where: str) 
         raise ConfigError(f"{EVALUATIONS_FILE}: {where}/seed_sd is above {MAX_MAGNITUDE:g}, too large to compare reliably")
     if unit == "ratio" and seed_sd_in_unit(seed_sd, raw_scale, unit) > MAX_RATIO_SD:
         raise ConfigError(
-            f"{EVALUATIONS_FILE}: {where}/seed_sd is above {MAX_RATIO_SD:g} (50 with raw_scale 'percent'): "
+            f"{EVALUATIONS_FILE}: {where}/seed_sd is above {MAX_RATIO_SD:.4f} ({100 * MAX_RATIO_SD:.2f} with raw_scale "
+            "'percent'): "
             "a ratio in [0, 1] cannot vary more; give it in the scale of raw_value"
         )
 
@@ -168,7 +175,7 @@ def _split_issues(current: str | None, baseline: str | None) -> tuple[list[str],
 
 
 def _change(gap: float, direction: str) -> str:
-    if abs(gap) < 1e-12:
+    if gap == 0:
         return "unchanged"
     return "improved" if (gap > 0) == (direction == HIGHER) else "worsened"
 
@@ -190,15 +197,16 @@ def compare(
         return {**result, "comparability": "NOT_COMPARABLE"}
     if unknown:
         return {**result, "comparability": "PARTIAL"}
-    difference = value - baseline["value"]
+    difference = exact_difference(value, baseline["value"])
     ratio = definition["unit"] == "ratio"
-    gap = round(100 * difference, 4) if ratio else round(difference, 6)
+    gap = round(100 * difference, 4) if ratio else difference
     result = {**result, "comparability": "SAME_CONDITIONS", "gap": gap, "gap_unit": GAP_UNITS[definition["unit"]],
               "change": _change(difference, definition["direction"])}
     if baseline.get("seed_sd") is not None:
-        limit, within = seed_spread(difference, baseline["seed_sd"])
-        shown = (lambda v: round(100 * v, 4)) if ratio else (lambda v: round(v, 6))
-        result["seed_spread"] = {"sd": shown(baseline["seed_sd"]), "limit": shown(limit), "within": within}
+        seed = SeedSd(baseline["seed_sd"], stated_runs(baseline))
+        limit, within = seed_spread(value, baseline["value"], seed)
+        shown = (lambda v: round(100 * v, 4)) if ratio else float
+        result["seed_spread"] = {"sd": shown(seed.sd), "sd_runs": seed.runs, "limit": shown(limit), "within": within}
     return result
 
 
@@ -258,6 +266,7 @@ def _baseline(baseline: dict[str, Any], definitions: dict[str, Any]) -> dict[str
         "source": baseline["source"],
         **({"seed_sd": seed_sd_in_unit(baseline["seed_sd"], baseline.get("raw_scale"), unit)}
            if "seed_sd" in baseline else {}),
+        **({"seed_sd_runs": stated_runs(baseline)} if "seed_sd_runs" in baseline else {}),
     }
 
 

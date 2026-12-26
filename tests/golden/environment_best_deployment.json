@@ -86,7 +86,8 @@
             "within_seed_spread": null
           }
         ],
-        "unstated_seed_sd": 2
+        "unstated_seed_sd": 2,
+        "unstated_seed_sd_runs": 0
       },
       "saturation_point": {
         "reason": "2 eligible setting(s) have no scaling_runs"
@@ -949,7 +950,7 @@
       ]
     }
   },
-  "schema_version": "0.12.0",
+  "schema_version": "0.14.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

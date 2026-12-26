@@ -97,6 +97,11 @@ class TestDegradation:
         result = _one(report, "performance_degradation")
         assert result["status"] == "observed" and "0.2" in result["fact"]
 
+    def test_a_last_value_equal_to_an_earlier_best_is_zero_worse(self, tmp_path: Path) -> None:
+        records = _series([3, 4, 3], "rmse", task="regression", conditions={})
+        report = _report(tmp_path, records, [{"metric_id": "rmse", "degradation_tolerance": 0.1}])
+        assert ", 0 unitless worse than the best" in _one(report, "performance_degradation")["fact"]
+
     def test_improving_lower_is_better_series_is_not_observed(self, tmp_path: Path) -> None:
         records = _series([2.0, 1.7, 1.5], "rmse", task="regression", conditions={})
         report = _report(tmp_path, records, [{"metric_id": "rmse", "degradation_tolerance": 0.1}])
@@ -192,6 +197,20 @@ class TestStillImproving:
         assert result["status"] == "observed" and "epoch 11" in result["fact"]
         assert _observation(report, "still_improving")["severity"] == "INFO"
 
+    @pytest.mark.parametrize(("low", "high", "delta"), [(0.500, 0.502, 0.002), (0.400, 0.410, 0.01)])
+    def test_an_improvement_of_exactly_delta_is_not_above_it(self, tmp_path: Path, low: float, high: float,
+                                                             delta: float) -> None:
+        convergence = [{"metric_id": "top1_accuracy", "convergence": {"window": 10, "unit": "epoch", "delta": delta}}]
+        report = _report(tmp_path, _series([low] * 10 + [high] * 10, every=1), convergence)
+        assert _one(report, "still_improving")["status"] == "not_observed"
+
+    def test_the_advice_depends_on_whether_the_schedule_had_finished(self, tmp_path: Path) -> None:
+        report = _report(tmp_path, _series([0.5 + 0.01 * i for i in range(20)], every=1),
+                         [{"metric_id": "top1_accuracy", "convergence": {"window": 10, "unit": "epoch", "delta": 0.002}}])
+        advice = _observation(report, "still_improving")["verification"]
+        assert "if training stopped before its schedule ended" in advice
+        assert "a longer schedule and compare the best values" in advice
+
     def test_rise_below_the_earlier_best_is_still_improving(self, tmp_path: Path) -> None:
         values = [0.90, 0.80, 0.80, 0.80, 0.80, 0.80, 0.81, 0.82, 0.83, 0.84]
         report = _report(tmp_path, _series(values, every=2), CONVERGENCE)
@@ -203,6 +222,19 @@ class TestStillImproving:
         report = _report(tmp_path, records,
                          [{"metric_id": "rmse", "convergence": {"window": 10, "unit": "epoch", "delta": 0.01}}])
         assert _one(report, "still_improving")["status"] == "observed"
+
+    def test_the_fact_shows_values_of_any_size(self, tmp_path: Path) -> None:
+        values = [5e-6, 4e-6, 3e-6, 2.5e-6, 2e-6, 1.5e-6]
+        report = _report(tmp_path, _series(values, "rmse", every=1, task="regression", conditions={}),
+                         [{"metric_id": "rmse", "convergence": {"window": 3, "unit": "epoch", "delta": 1e-7}}])
+        fact = _one(report, "still_improving")["fact"]
+        assert "earlier best by 1.5e-06 " in fact and "earlier half by 1e-06 " in fact and "(delta 1e-07 " in fact
+
+    def test_a_small_ratio_threshold_is_not_shown_as_zero(self, tmp_path: Path) -> None:
+        report = _report(tmp_path, _series([0.5] * 10 + [0.5001] * 10, every=1),
+                         [{"metric_id": "top1_accuracy", "convergence": {"window": 10, "unit": "epoch", "delta": 0.0002}}])
+        fact = _one(report, "still_improving")["fact"]
+        assert "earlier best by 0.01pp" in fact and "(delta 0.02pp)" in fact
 
     def test_step_unit_must_match_the_declaration(self, tmp_path: Path) -> None:
         report = _report(tmp_path, _series([0.5, 0.6, 0.7, 0.8], unit="iteration"), CONVERGENCE)
@@ -248,6 +280,12 @@ class TestTrainValGap:
         assert result["status"] == "observed" and result["evaluation_ids"] == ["train", "val"]
         assert "11.0pp" in result["fact"]
         assert _observation(report, "train_val_gap")["severity"] == "WARNING"
+
+    def test_equal_lower_is_better_values_are_zero_apart(self, tmp_path: Path) -> None:
+        records = [_rec(split, {"rmse": 3}, 30, split=split, checkpoint=CHECKPOINT, task="regression", conditions={})
+                   for split in ("train", "val")]
+        report = _report(tmp_path, records, [{"metric_id": "rmse", "train_val_gap": 0.1}])
+        assert "train is better by 0 unitless" in _one(report, "train_val_gap")["fact"]
 
     def test_gap_within_the_threshold_is_not_observed(self, tmp_path: Path) -> None:
         report = _report(tmp_path, self._pair(), [{"metric_id": "top1_accuracy", "train_val_gap": 0.2}])
@@ -369,6 +407,11 @@ class TestMetricRelation:
         result = _one(_report(tmp_path, [record], [{"metric_id": "mae", "relation_gap": 1.0}]), "metric_relation")
         assert result["status"] == "observed" and "2.1" in result["fact"]
 
+    def test_a_difference_is_shown_without_float_noise(self, tmp_path: Path) -> None:
+        record = _rec("a", {"rmse": 0.3, "mae": 0.1}, task="regression", conditions={})
+        fact = _one(_report(tmp_path, [record], [{"metric_id": "mae", "relation_gap": 1e-7}]), "metric_relation")["fact"]
+        assert "RMSE − MAE = 0.2 " in fact and "(relation_gap 1e-07 " in fact
+
     def test_relation_gap_on_a_metric_without_a_pair_is_refused(self, tmp_path: Path) -> None:
         with pytest.raises(ConfigError, match="relation_gap"):
             _report(tmp_path, [_rec("a", {"top1_accuracy": 0.9})],
@@ -403,4 +446,4 @@ class TestReport:
 
     def test_report_carries_diagnostics_from_schema_0_8_0(self, tmp_path: Path) -> None:
         report = _report(tmp_path, _series([0.8, 0.9]))
-        assert report["schema_version"] == "0.12.0" and "diagnostics" in report["evaluations"]
+        assert report["schema_version"] == "0.14.0" and "diagnostics" in report["evaluations"]

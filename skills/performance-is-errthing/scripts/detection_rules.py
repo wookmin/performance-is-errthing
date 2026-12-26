@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from common import early_best_note, observation, pp
+from common import early_best_note, exceeds, observation, pp
+from seed_noise import seed_basis, seed_multiplier
 
 IMBALANCE_RATIO = 10
+LISTED_PATHS = 3
 
 REQUIRED_INPUTS = {
     "box_map50_95": ["results.csv from an Ultralytics detection training run containing this metric"],
@@ -76,6 +78,12 @@ def _leakage_observations(findings: list[dict[str, Any]], split_changed: bool) -
     return observations
 
 
+SCHEDULE_EFFECTS = {
+    "learning_rate": "the learning rate falls",
+    "mosaic": "Ultralytics stops mosaic augmentation (close_mosaic)",
+}
+
+
 def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     convergence = metrics.get("training_convergence")
     if not convergence:
@@ -86,9 +94,13 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
     conditions = convergence["provenance"]["conditions"]
     observations = []
     below_best = ("last_value" in conditions
-                  and round(conditions["best_value"] - conditions["last_value"], 6) > conditions["delta"])
+                  and exceeds(conditions["best_value"], conditions["last_value"], conditions["delta"]))
     if convergence["value"] == "NOT_MET":
         causes = ["training stopped before the metric plateaued (too few epochs or early stopping)"]
+        effects = [SCHEDULE_EFFECTS[name] for name in conditions.get("schedule_end_effects", SCHEDULE_EFFECTS)]
+        if effects:
+            causes.insert(0, "accuracy often rises as a schedule ends, whatever its length, possibly because "
+                          + " and ".join(effects))
         near = conditions.get("last_near_best_epoch", conditions["best_epoch"])
         if (below_best and conditions["max_improvement"] <= conditions["delta"]
                 and near <= conditions["last_epoch"] - conditions["window"]):
@@ -101,7 +113,8 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
             f"rose by {pp(conditions.get('window_rise', 0.0))} within the last {conditions['window']} epochs "
             f"(threshold {pp(conditions['delta'])}).",
             causes,
-            "continue training or increase epochs, then check whether the primary metric plateaus",
+            ("NOT_MET does not say that more epochs help: train the same setup with a longer schedule and compare the "
+             "best values"),
             ["training_convergence"],
         ))
     if below_best:
@@ -156,7 +169,7 @@ def _below_best_epoch(conditions: dict[str, Any], state: str) -> dict[str, Any]:
         causes.append(f"the training schedule (learning rate, warmup) lowered accuracy after epoch {near}"
                       + START_EXAMPLE.get(conditions.get("starts_from_weights"), ""))
     if state == "NOT_MET":
-        causes.append("the last epochs are a temporary dip that more training may recover from")
+        causes.append("the last epochs are a temporary dip or the recovery from one")
     if loss_min is not None and loss_min < last_epoch:
         causes.append("the model kept training past its best point and started to overfit")
     if near > conditions["window"]:
@@ -218,8 +231,18 @@ def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
     observations = []
     splits = profile["splits"]
     malformed = sum(s["malformed_labels"] for s in splits.values())
-    missing = sum(s["images"] - s["labels"] for s in splits.values())
+    unread = {kind: sum(s.get(f"unreadable_{kind}", 0) for s in splits.values()) for kind in ("images", "labels")}
+    missing = sum(s["images"] - s["labels"] for s in splits.values()) - unread["labels"]
     empty = sum(s["empty_labels"] for s in splits.values())
+    if any(unread.values()):
+        observations.append(observation(
+            "unreadable_files", "WARNING",
+            (f"{unread['images']} image(s) and {unread['labels']} label file(s) of the dataset cannot be read here, so "
+             "the counts, class distribution and leakage checks leave them out, and their split has no hash."),
+            ["files moved or deleted after training", "links or list entries that point outside the project",
+             "files or directories this account may not read"],
+            "restore the files, copy them into the project or allow reading them, then re-run", ["data_profile"],
+        ))
     if malformed:
         observations.append(observation(
             "malformed_labels", "WARNING", f"{malformed} label file(s) contain invalid lines.",
@@ -270,7 +293,9 @@ def _comparison_observations(metrics: list[dict[str, Any]]) -> list[dict[str, An
                 f"gap_within_seed_spread_{item['metric_id']}", "INFO",
                 (f"The {item['metric_id']} gap ({item['gap_pp']:+.2f}pp) is within the seed spread the baseline states: "
                  f"one run varies by {spread['sd_pp']:.2f}pp between seeds, so two single runs of the same setup "
-                 f"can differ by up to about {spread['limit_pp']:.2f}pp (2√2 × that) from the seed alone."),
+                 f"can differ by up to about {spread['limit_pp']:.2f}pp "
+                 f"({2 ** 0.5 * seed_multiplier(spread['sd_runs']):.1f} × that, with {seed_basis(spread['sd_runs'])}) "
+                 "from the seed alone."),
                 ["the two runs differ only in seed, or in a change too small to show above that spread"],
                 "train both setups with several seeds and compare their means",
                 [item["metric_id"]],
@@ -308,6 +333,21 @@ def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] |
     )]
 
 
+def _incomplete_search(unreadable: list[str], selected: str | None) -> list[dict[str, Any]]:
+    if not unreadable:
+        return []
+    effect = "the analyzed run may not be the newest" if selected else "there may be a training run although none was found"
+    more = f" and {len(unreadable) - LISTED_PATHS} more" if len(unreadable) > LISTED_PATHS else ""
+    return [observation(
+        "run_search_incomplete", "WARNING",
+        (f"{len(unreadable)} path(s) searched for training runs could not be read: "
+         f"{', '.join(unreadable[:LISTED_PATHS])}{more}. A run or dataset YAML there is not seen, so {effect}."),
+        ["files or directories this account may not read"],
+        "allow reading them and re-run, or name the run with --run or run in inspector.yaml",
+        ["box_map50_95", "training_convergence"],
+    )]
+
+
 def _run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:
     if runs["count"] < 2 or runs["selected_by"] != "newest_modified":
         return []
@@ -326,14 +366,18 @@ def detection_observations(
     profile: dict[str, Any] | None,
     findings: list[dict[str, Any]],
     profile_of_run: bool = True,
+    recorded_split: str | None = None,
 ) -> list[dict[str, Any]]:
     """Observations from the metrics and the data profile. The profile's val split hash is compared with the run's
-    recorded one only when the profiled dataset is the run's (profile_of_run): a COCO dataset named in an Ultralytics
-    project is not what its YOLO run trained on."""
+    recorded one (recorded_split, from inspector.yaml) only when the profiled dataset is the run's (profile_of_run): a
+    COCO dataset named in an Ultralytics project is not what its YOLO run trained on. A leak's cause uses the recorded
+    hash even when the run has no accuracy to be stale."""
     by_id = {m["metric_id"]: m for m in metrics}
     split_changed = _split_observations(metrics, profile) if profile_of_run else []
+    current = (profile or {}).get("val_split_hash")
+    recorded_differs = profile_of_run and None not in (recorded_split, current) and recorded_split != current
     return (
-        _leakage_observations(findings, bool(split_changed))
+        _leakage_observations(findings, bool(split_changed) or recorded_differs)
         + split_changed
         + _training_observations(by_id)
         + _data_observations(profile)
@@ -342,4 +386,4 @@ def detection_observations(
 
 
 def run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:
-    return _run_observations(runs)
+    return _incomplete_search(runs["unreadable"], runs["selected"]) + _run_observations(runs)

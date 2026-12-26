@@ -19,7 +19,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, is_within, metric, relpath, unknown
+from common import (
+    ConfigError,
+    contained_file,
+    is_readable,
+    is_within,
+    metric,
+    observation,
+    relpath,
+    status_denied,
+    unknown,
+)
 from scan_project import find_package_version, walk_project
 
 ULTRALYTICS, DETECTRON2, MMDETECTION = "ultralytics", "detectron2", "mmdetection"
@@ -65,6 +75,7 @@ class Selection:
     path: Path | None
     detected: dict[str, int]
     selected_by: str
+    unreadable: tuple[Path, ...] = ()
 
 
 def _first_entry(path: Path) -> Any:
@@ -75,8 +86,12 @@ def _first_entry(path: Path) -> Any:
         return None
 
 
+def _is_named_as_log(path: Path, log: LogFormat) -> bool:
+    return path.name == log.file_name and (log.parent is None or path.parent.name == log.parent)
+
+
 def _is_log(path: Path, log: LogFormat) -> bool:
-    if path.name != log.file_name or (log.parent is not None and path.parent.name != log.parent):
+    if not _is_named_as_log(path, log):
         return False
     entry = _first_entry(path)
     return isinstance(entry, dict) and log.marker in entry
@@ -91,9 +106,13 @@ def _framework_of(path: Path) -> str | None:
 def _chosen_file(root: Path, run: str, label: str) -> Path:
     """The run file the user named, or its single run file if a directory was named. Raises ConfigError."""
     path = Path(run) if Path(run).is_absolute() else root / run
+    if status_denied(path):
+        raise ConfigError(f"{label} could not be read")
     if path.is_dir():
         if not is_within(path, root):
             raise ConfigError(f"{label} is not inside the project")
+        if any(status_denied(path / name) for name in RUN_FILES):
+            raise ConfigError(f"{label} is a directory whose files could not be read")
         present = [path / name for name in RUN_FILES if (path / name).is_file()]
         if any(not contained_file(f, root) for f in present):
             raise ConfigError(f"{label} holds a run file that is not inside the project, or is a protected file")
@@ -116,14 +135,19 @@ def _chosen_file(root: Path, run: str, label: str) -> Path:
 
 def detect_framework(root: Path, run: str | None = None, selected_by: str = INSPECTOR_YAML) -> Selection:
     """The run named by the user, else the framework whose newest run file is the most recent. Ultralytics when
-    no run file is found. A named run that cannot be used raises ConfigError; the newest run never replaces it."""
+    no run file is found. A named run that cannot be used raises ConfigError; the newest run never replaces it.
+    Without a named run, unreadable lists the directories and logs that could not be read, as the newest run may be
+    there."""
     root = Path(root).resolve()
     candidates: dict[str, list[Path]] = {ULTRALYTICS: [], DETECTRON2: [], MMDETECTION: []}
-    for directory, files in walk_project(root):
+    unreadable: list[Path] = []
+    for directory, files in walk_project(root, unreadable.append):
         for name in files:
             path = directory / name
             if name == "results.csv":
                 candidates[ULTRALYTICS].append(path)
+            elif any(_is_named_as_log(path, log) for log in FORMATS.values()) and not is_readable(path):
+                unreadable.append(path)
             for name_, log in FORMATS.items():
                 if _is_log(path, log):
                     candidates[name_].append(path)
@@ -134,9 +158,10 @@ def detect_framework(root: Path, run: str | None = None, selected_by: str = INSP
         return Selection(_framework_of(path) or ULTRALYTICS, path, detected, selected_by)
     newest = max(((p.stat().st_mtime, str(p), name) for name, paths in candidates.items() for p in paths),
                  default=None)
+    closed = tuple(sorted(unreadable))
     if newest is None:
-        return Selection(ULTRALYTICS, None, detected, "none")
-    return Selection(newest[2], Path(newest[1]), detected, "newest_modified")
+        return Selection(ULTRALYTICS, None, detected, "none", closed)
+    return Selection(newest[2], Path(newest[1]), detected, "newest_modified", closed)
 
 
 @dataclass(frozen=True)
@@ -146,18 +171,25 @@ class Evaluation:
     values: dict[str, Any]
 
 
+class _CutOff(Exception):
+    """The log ends inside a line, as when training was killed while it was written."""
+
+
 def _entry(text: str, number: int, log: LogFormat) -> dict[str, Any]:
     try:
         entry = json.loads(text)
     except (ValueError, RecursionError) as error:
+        if not text.endswith("\n"):
+            raise _CutOff from error
         raise ValueError(f"line {number} of {log.file_name} is not valid JSON") from error
     if isinstance(entry, dict):
         return entry
     raise ValueError(f"line {number} of {log.file_name} is not a JSON object")
 
 
-def read_evaluations(path: Path, log: LogFormat) -> list[Evaluation]:
-    """Every evaluation line of the log, in order. Raises ValueError with a reason that never echoes content."""
+def read_evaluations(path: Path, log: LogFormat) -> tuple[list[Evaluation], int | None]:
+    """Every evaluation line of the log, in order, and the number of its last line if that is cut off, which is not
+    read. Raises ValueError with a reason that never echoes content."""
     if path.stat().st_size > MAX_LOG_BYTES:
         raise ValueError(f"{log.file_name} is larger than {MAX_LOG_BYTES} bytes")
     evaluations: list[Evaluation] = []
@@ -165,14 +197,17 @@ def read_evaluations(path: Path, log: LogFormat) -> list[Evaluation]:
         for number, text in enumerate(handle, start=1):
             if not text.strip():
                 continue
-            entry = _entry(text, number, log)
+            try:
+                entry = _entry(text, number, log)
+            except _CutOff:
+                return evaluations, number
             if not any(key in entry for key in log.keys.values()):
                 continue
             step = entry.get(log.step_key) if log.step_key else len(evaluations) + 1
             if isinstance(step, bool) or not isinstance(step, int) or step < 0:
                 raise ValueError(f"line {number} of {log.file_name} has no valid {log.step_key}")
             evaluations.append(Evaluation(number, step, {m: entry.get(k) for m, k in log.keys.items()}))
-    return evaluations
+    return evaluations, None
 
 
 def _number(raw: Any) -> float | None:
@@ -204,6 +239,7 @@ class LogInspection:
     reason: str | None
     step_unit: str
     required_inputs: dict[str, list[str]]
+    observations: list[dict[str, Any]]
 
 
 def _required_inputs(log: LogFormat) -> dict[str, list[str]]:
@@ -268,6 +304,14 @@ def _records(evaluations: list[Evaluation], log: LogFormat, path: Path, source: 
     return records
 
 
+def _cut_off_observation(line: int, source: str) -> dict[str, Any]:
+    return observation(
+        "log_cut_off", "WARNING",
+        f"line {line} of {source}, its last, is cut off and was not read; accuracy comes from the evaluations before it.",
+        ["training was stopped while the log was written", "training is still running"],
+        "check whether training finished; if it did, evaluate the final checkpoint again", [source])
+
+
 def inspect_log(root: Path, selection: Selection) -> LogInspection:
     """Accuracy metrics from the last evaluation in the selected log, and a record for each evaluation."""
     root = Path(root).resolve()
@@ -279,16 +323,18 @@ def inspect_log(root: Path, selection: Selection) -> LogInspection:
     framework = {"name": log.framework, "label": FRAMEWORK_LABELS[log.framework], "source": source,
                  "detected": selection.detected, "selected_by": selection.selected_by}
     evaluator = find_package_version(root, log.package)[0]
+    cut_off = None
     try:
-        evaluations = read_evaluations(path, log)
+        evaluations, cut_off = read_evaluations(path, log)
         reason = None if evaluations else f"no evaluation line with {log.keys['box_map50_95']} in {source}"
     except ValueError as error:
         evaluations, reason = [], f"{source}: {error}"
     convergence = unknown("training_convergence", "state", log.convergence_reason)
+    observations = [] if cut_off is None else [_cut_off_observation(cut_off, source)]
     if reason:
         metrics = [*(unknown(m, "ratio", reason) for m in log.keys), convergence]
-        return LogInspection(framework, metrics, [], reason, log.step_unit, _required_inputs(log))
+        return LogInspection(framework, metrics, [], reason, log.step_unit, _required_inputs(log), observations)
     final = evaluations[-1]
     metrics = [*(_accuracy(m, final, log, source, evaluator) for m in log.keys), convergence]
     return LogInspection(framework, metrics, _records(evaluations, log, path, source, evaluator), None,
-                         log.step_unit, _required_inputs(log))
+                         log.step_unit, _required_inputs(log), observations)

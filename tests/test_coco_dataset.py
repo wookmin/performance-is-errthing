@@ -235,6 +235,49 @@ class TestChecks:
             hashes.append(profile["val_split_hash"])
         assert hashes[0] != hashes[1]
 
+    def test_a_shared_name_is_told_apart_in_a_split_that_has_only_one_of_its_ids(self, tmp_path: Path) -> None:
+        splits = _default()
+        splits["train"]["categories"] = [{"id": 1, "name": "dog"}, {"id": 2, "name": "dog"}]
+        splits["val"]["categories"] = [{"id": 1, "name": "dog"}]
+        splits["val"]["annotations"] = splits["val"]["annotations"][:1]
+        profile = _report(_project(tmp_path, splits))["data_profile"]
+        checks = _checks({"data_profile": profile})
+        assert set(profile["class_counts"]) == {"dog (id 1)", "dog (id 2)"}
+        assert (checks["class_absent"]["count"], checks["class_absent"]["examples"]) == (1, ["dog (id 2): val"])
+        assert checks["category_mismatch"]["examples"] == ["val"]
+
+    def test_a_name_repeated_only_in_test_does_not_change_what_val_holds(self, tmp_path: Path) -> None:
+        splits = _default()
+        train = [{"id": 1, "name": "person"}, {"id": 2, "name": "cup"}]
+        splits["train"]["categories"] = train
+        splits["val"]["categories"] = [{"id": 7, "name": "person"}, train[1]]
+        splits["val"]["annotations"][0]["category_id"] = 7
+        splits["test"] = {"images": [_image(1, "t.jpg")], "categories": [*train, {"id": 3, "name": "person"}]}
+        assert "class_absent" not in _checks(_report(_project(tmp_path, splits)))
+
+    def test_one_name_under_two_ids_in_different_splits_is_one_class(self, tmp_path: Path) -> None:
+        splits = deepcopy(_default())
+        splits["val"] = deepcopy(splits["val"])
+        for item in (*splits["val"]["categories"], *splits["val"]["annotations"]):
+            key = "id" if "name" in item else "category_id"
+            item[key] += 10
+        checks = _checks(_report(_project(tmp_path, splits)))
+        assert "category_mismatch" in checks and "class_absent" not in checks
+
+    def test_a_name_that_looks_like_a_told_apart_name_stays_its_own_class(self, tmp_path: Path) -> None:
+        profiles = []
+        for category in (1, 3):
+            splits = _default()
+            for split in splits.values():
+                split["categories"] = [{"id": 1, "name": "dog"}, {"id": 2, "name": "dog"},
+                                       {"id": 3, "name": "dog (id 1)"}]
+            splits["val"]["annotations"][0]["category_id"] = category
+            (tmp_path / str(category)).mkdir()
+            profiles.append(_report(_project(tmp_path / str(category), splits))["data_profile"])
+        assert len(profiles[0]["class_counts"]) == 3
+        assert profiles[0]["class_counts"] != profiles[1]["class_counts"]
+        assert profiles[0]["val_split_hash"] != profiles[1]["val_split_hash"]
+
     def test_identical_images_across_splits(self, tmp_path: Path) -> None:
         root = _project(tmp_path)
         shutil.copy(root / "data" / "train" / "a.jpg", root / "data" / "val" / "d.jpg")
@@ -289,6 +332,11 @@ class TestRefusals:
         report = _report(_project(tmp_path))
         assert report["data_profile"] is None and "could not be read" in report["data_profile_unavailable"]["reason"]
 
+    def test_image_directory_that_cannot_be_reached_leaves_the_report(self, tmp_path: Path, deny) -> None:
+        root = _project(tmp_path)
+        deny(root / "data", 0o600)
+        assert _report(root)["data_profile_unavailable"]["reason"] == "the train image directory could not be read"
+
     def test_oversize_annotation_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         import coco_dataset
         monkeypatch.setattr(coco_dataset, "MAX_ANNOTATION_BYTES", 10)
@@ -325,7 +373,7 @@ class TestWithoutConfiguration:
         assert _report(make_project())["data_profile"]["format"] == "yolo"
 
     def test_schema_version_is_0_10_0(self, tmp_path: Path) -> None:
-        assert _report(_project(tmp_path))["schema_version"] == "0.12.0"
+        assert _report(_project(tmp_path))["schema_version"] == "0.14.0"
 
 
 class TestWithoutRunFile:

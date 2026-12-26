@@ -5,11 +5,20 @@ from __future__ import annotations
 import csv
 import math
 import statistics
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from common import metric, relpath, seed_spread, unknown
-from scan_project import ProjectScan, TrainingRun, run_task
+from common import exact_decimal, exceeds, metric, relpath, unknown
+from scan_project import (
+    ProjectScan,
+    TrainingRun,
+    evaluation_split_issue,
+    run_task,
+    trained_input_sizes,
+    validated_split,
+)
+from seed_noise import SeedSd, seed_spread, stated_runs
 
 ACCURACY_COLUMNS = {
     "box_map50_95": "metrics/mAP50-95(B)",
@@ -102,19 +111,26 @@ def resolved_task(run: TrainingRun | None, rows: list[Row]) -> tuple[str | None,
     return (found[0], "results.csv") if len(found) == 1 else (None, None)
 
 
-def _box_type(run: TrainingRun, rows: list[Row]) -> str | None:
-    """The run's box type, or None when its task is unknown or its results.csv logs a column of a task with the other
-    box type: such conflicting evidence leaves the box type unknown."""
-    task = resolved_task(run, rows)[0]
+def box_type_of(task: str | None, rows: list[Row]) -> str | None:
+    """The box type of a run whose args.yaml names task (or none), or None when the task is unknown or its results.csv
+    logs a column of a task with the other box type: such conflicting evidence leaves the box type unknown."""
     logged = [name for name, column in TASK_COLUMNS.items() if rows and column in rows[0]]
+    if task is None and len(logged) == 1:
+        task = logged[0]
     found = {BOX_TYPES.get(name) for name in [task, *logged] if name}
     return found.pop() if len(found) == 1 else None
+
+
+def _box_type(run: TrainingRun, rows: list[Row]) -> str | None:
+    return box_type_of(run_task(run), rows)
 
 
 def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], epoch: int,
                          split_hash: str | None) -> dict[str, Any]:
     args = run.args
-    target: dict[str, Any] = {"split": "val"}
+    version = scan.evaluator["version"]
+    split = validated_split(args, version)
+    target: dict[str, Any] = {"split": split} if split else {}
     if "model" in args:
         target["model"] = str(args["model"])
     if scan.data_linked and scan.data_yaml is not None:
@@ -123,11 +139,13 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], e
         target["split_hash"] = split_hash
         target["split_hash_source"] = "USER_SPECIFIED"
     conditions: dict[str, Any] = {"epoch": epoch}
-    if isinstance(args.get("imgsz"), int):
-        conditions["imgsz"] = args["imgsz"]
+    if sizes := trained_input_sizes(args.get("imgsz")):
+        conditions["imgsz"] = min(sizes)
     box_type = _box_type(run, rows)
     if box_type:
         conditions["box_type"] = box_type
+    if issue := evaluation_split_issue(args, version):
+        conditions["evaluation_split_issue"] = issue
     return {
         "source": relpath(run.results_csv, scan.root),
         "evaluator": scan.evaluator,
@@ -154,7 +172,7 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any]) -> tuple[str,
     imgsz = provenance["conditions"].get("imgsz")
     if imgsz is None:
         partial.append("project imgsz is unknown")
-    elif imgsz != evaluation["imgsz"]:
+    elif trained_input_sizes(imgsz).isdisjoint(trained_input_sizes(evaluation["imgsz"])):
         mismatched.append(f"imgsz differs ({imgsz} vs {evaluation['imgsz']})")
 
     box_type, baseline_box = provenance["conditions"].get("box_type"), evaluation.get("box_type", "axis_aligned")
@@ -174,6 +192,9 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any]) -> tuple[str,
     elif project_hash != baseline_hash:
         mismatched.append("evaluation split differs")
 
+    if issue := provenance["conditions"].get("evaluation_split_issue"):
+        partial.append(f"{issue}, so its split hash does not say which images were evaluated")
+
     if mismatched:
         return "NOT_COMPARABLE", mismatched + partial
     if partial:
@@ -185,6 +206,8 @@ def _baseline_record(baseline: dict[str, Any]) -> dict[str, Any]:
     record: dict[str, Any] = {"value": baseline["value"], "source": baseline["source"]}
     if "seed_sd" in baseline:
         record["seed_sd"] = baseline["seed_sd"]
+    if "seed_sd_runs" in baseline:
+        record["seed_sd_runs"] = stated_runs(baseline)
     evaluation = baseline["evaluation"]
     if evaluation.get("split_hash"):
         record["evaluation"] = {
@@ -230,8 +253,9 @@ def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]]) -> d
         "reason": "; ".join(issues) or None,
     }
     if same and "seed_sd" in baseline:
-        limit, within = seed_spread(result["value"] - baseline["value"], baseline["seed_sd"])
-        compared_result["seed_spread"] = {"sd_pp": round(100 * baseline["seed_sd"], 4),
+        seed = SeedSd(baseline["seed_sd"], stated_runs(baseline))
+        limit, within = seed_spread(result["value"], baseline["value"], seed)
+        compared_result["seed_spread"] = {"sd_pp": round(100 * seed.sd, 4), "sd_runs": seed.runs,
                                           "limit_pp": round(100 * limit, 4), "within": within}
     return compared_result
 
@@ -275,10 +299,10 @@ def _slope(values: list[float]) -> float:
     return numerator / denominator
 
 
-def _window_rise(tail: list[float]) -> float:
+def _window_rise(tail: list[Fraction]) -> Fraction:
     """Mean of the window's later half minus the mean of its earlier half (middle value skipped if odd)."""
     half = len(tail) // 2
-    return sum(tail[-half:]) / half - sum(tail[:half]) / half
+    return (sum(tail[-half:], Fraction(0)) - sum(tail[:half], Fraction(0))) / half
 
 
 def _losses(rows: list[Row], split: str) -> list[float] | None:
@@ -352,14 +376,14 @@ def is_converged(rows: list[Row], primary: str, params: dict[str, Any] = CONVERG
     return None if result["status"] != "MEASURED" else result["value"] == "MET"
 
 
-def _rounded(value: float) -> float:
-    """Differences are compared with thresholds at 6 places, so a change of exactly delta is not above it."""
-    return round(value, 6)
+def _shown(value: Fraction) -> float:
+    """A nonnegative change to 6 significant digits, 0 for a fall."""
+    return float(f"{float(max(value, Fraction(0))):.6g}")
 
 
 def _last_near_best(values: list[float], best: int, delta: float) -> int:
     """The last index whose value is within delta of the best: later epochs that reach the best again count."""
-    return max(i for i, v in enumerate(values) if _rounded(values[best] - v) <= delta)
+    return max(i for i, v in enumerate(values) if not exceeds(values[best], v, delta))
 
 
 def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], source: str) -> dict[str, Any]:
@@ -380,17 +404,17 @@ def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], so
         return result
 
     tail = values[-window:]
-    previous_best = max(values[:-window])
-    improvement = _rounded(max(tail) - previous_best)
-    rise = _rounded(_window_rise(tail))
+    exact_tail = [exact_decimal(v) for v in tail]
+    improvement = max(exact_tail) - exact_decimal(max(values[:-window]))
+    rise = _window_rise(exact_tail)
     overfitting, overfitting_evidence = _overfitting(rows, values, best)
     near = _last_near_best(values, best, delta)
     conditions = {
         "metric_id": primary,
         "window": window,
         "delta": delta,
-        "max_improvement": max(improvement, 0.0),
-        "window_rise": max(rise, 0.0),
+        "max_improvement": _shown(improvement),
+        "window_rise": _shown(rise),
         "slope_per_epoch": round(_slope(tail), 6),
         "overfitting_suspected": overfitting,
         "overfitting_evidence": overfitting_evidence,
@@ -401,7 +425,7 @@ def convergence_metric(rows: list[Row], primary: str, params: dict[str, Any], so
         "last_epoch": _epoch(rows[-1], len(rows) - 1),
         "last_value": values[-1],
     }
-    state = "MET" if improvement <= delta and rise <= delta else "NOT_MET"
+    state = "MET" if max(improvement, rise) <= exact_decimal(delta) else "NOT_MET"
     return metric(
         "training_convergence",
         "state",

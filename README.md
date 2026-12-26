@@ -149,7 +149,7 @@ Command-line options:
 | `--gpu-samples N` | `3` | Number of `nvidia-smi` samples |
 | `--gpu-interval SECONDS` | `1.0` | Seconds between GPU samples |
 
-Exit codes: `0` success, `2` invalid arguments or configuration, `3` internal schema validation failure.
+Exit codes: `0` success, `2` arguments or configuration that are invalid or cannot be read, `3` internal schema validation failure.
 
 ## What it reports
 
@@ -160,7 +160,7 @@ Exit codes: `0` success, `2` invalid arguments or configuration, `3` internal sc
 |----------------------|-------------------------------------------|-----------|-----------------|
 | box_map50_95         | current 82.0%, baseline 85.2%, gap −3.2pp | MEASURED  | SAME_CONDITIONS |
 | training_convergence | NOT_MET                                   | MEASURED  | N/A             |
-| data_sufficiency     | 5228 images                               | ESTIMATED | N/A             |
+| data_sufficiency     | > 2004 images                             | ESTIMATED | N/A             |
 | gpu_compute_activity | 78.0%                                     | MEASURED  | N/A             |
 ```
 
@@ -187,7 +187,7 @@ Each report also contains a dataset profile, train/val leakage findings, device 
 | `box_map50_95` | Primary accuracy: mAP over IoU 0.50–0.95. YOLO: at the best epoch. Detectron2 and MMDetection: at the last evaluation in the log |
 | `box_map50` | Secondary accuracy: mAP at IoU 0.50, from the same epoch or evaluation |
 | `training_convergence` | Whether the primary metric has plateaued, with an overfitting flag |
-| `data_sufficiency` | Estimated training-set size $D^*$ past which doubling the data adds less than a set gain |
+| `data_sufficiency` | Bound (`> N` or `< N` images) on the training-set size $D^*$ past which doubling the data adds less than a set gain |
 | `gpu_memory_used`, `gpu_compute_activity` | GPU memory and kernel activity sampled with `nvidia-smi` |
 | `throughput` | Throughput you measured and recorded, with optional baselines (YOLO projects) |
 | `runtime_compatibility` | Whether installed `ultralytics` and `torch` versions are supported (YOLO projects) |
@@ -197,24 +197,24 @@ A Detectron2 or MMDetection project lists only the accuracy, convergence, and GP
 ### Checks and observations
 
 - **Leakage:** identical images across splits (`ERROR`) and capture-session overlap by filename pattern (`WARNING`).
-- **Dataset profile:** images, labels, empty and malformed labels per split, and instances per class.
-- **Training:** non-convergence, overfitting, and runs whose best epoch is the last.
+- **Dataset profile:** images, labels, empty and malformed labels per split, instances per class, and files that cannot be read. COCO annotations are also checked for broken links, invalid boxes, and mismatched categories.
+- **Training:** non-convergence, suspected overfitting, and runs that end below their best epoch.
 - **Comparability:** baselines measured under different conditions, and validation splits that changed after training.
 
 ### Data saturation
 
-Given training runs at several data scales, the skill fits $A(D) = A_\infty - aD^{-b}$ and reports $D^*$ with a 90% bootstrap interval, the asymptote $A_\infty$, and a holdout prediction of the largest scale. On PASCAL VOC2007 (5 scales × 2 seeds, YOLO11n), the holdout prediction was within **0.35pp** of the measured accuracy. See the [requirements document](docs/PRD.en.md#122-v02) for the full validation.
+Given training runs at several data scales, the skill reads $D^*$, the scale above which doubling the data gains less than `epsilon`, as a bound (`> N` or `< N` images) from the measured gain per doubling and its 90% interval. It also fits $A(D) = A_\infty - aD^{-b}$ for the asymptote $A_\infty$ and a holdout prediction of the largest scale. On PASCAL VOC2007 (5 scales × 2 seeds, YOLO11n), the holdout prediction was within **0.35pp** of the measured accuracy. See the [requirements document](docs/PRD.en.md#122-v02) for the full validation.
 
 The Saturation Bar places the current run on the same curve. It shows accuracy and data size as separate lines, never as one percentage:
 
 ```text
 0% ████████████░░░░░│░░░░░░┊░░░░░░░░░░░░░░░ 100%
 █ current measurement · │ saturation point · ┊ A∞ (reference)
-- Accuracy: current 30.0% · curve at the same data size 41.7% · saturation point 42.9%, gap +12.9pp
-- Data: current 120 images · saturation point about 137 images, below the saturation size · doubling the data: +5.3pp
+- Accuracy: current 30.0% · curve at the same data size 37.6% (37.4–37.9%) · saturation point 42.9% (42.3–43.8%), gap +12.9pp
+- Data: current 80 images · D* > 80 images, below D* · doubling the data on the curve: +6.5pp (6.4–6.7pp)
 ```
 
-The saturation point is where doubling the data gains less than `epsilon`. It is not a maximum. If accuracy falls at a larger scale, the curve is not fitted and the decline is reported instead.
+The saturation point is where doubling the data gains less than `epsilon`. It is not a maximum. If accuracy falls at a larger scale, the curve is not fitted and the decline is reported instead. If the gains of repeated scales contradict each other, the bar is not drawn.
 
 ### Evaluation records
 
@@ -282,7 +282,8 @@ Mask and keypoint metrics of segmentation and pose runs, other accelerators, MMD
 ## Security model
 
 - Paths that resolve outside the project root, through absolute paths, `..`, or symbolic links, are never read.
-- Hidden files and directories (such as `.env` or `.aws/`) and credential files are never read.
+- Line breaks in class, file and other names are written out in the Markdown report, so a name cannot add lines to it.
+- Hidden files and directories (such as `.env` or `.aws/`) and credential files are never read. The one exception is package `METADATA` in the project's `.venv/`, read for version numbers.
 - Only an allowlist of exact commands (`nvidia-smi` queries, `lscpu`, `sysctl` queries on macOS, `nvcc --version`) may run, without a shell and with a timeout. Each runs by an absolute path from `PATH`; executables inside the project or the current directory, and relative `PATH` entries, are never used. On Windows, CPU and memory details come from the registry and an operating system API, without running any command.
 - Validation errors never echo input values, and the report never contains absolute paths.
 

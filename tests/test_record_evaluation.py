@@ -195,6 +195,28 @@ class TestSplitHash:
         (split / "a" / "loop").symlink_to(split, target_is_directory=True)
         assert directory_split_hash([split]) == expected
 
+    @pytest.mark.parametrize("name", [".DS_Store", "Thumbs.db", "desktop.ini"])
+    def test_opening_the_folder_in_a_file_manager_keeps_the_hash(self, tmp_path: Path, name: str) -> None:
+        split = _split(tmp_path)
+        expected = directory_split_hash([split])
+        (split / name).write_bytes(b"view settings")
+        (split / "a" / name).write_bytes(b"other view settings")
+        assert directory_split_hash([split]) == expected
+
+    def test_other_hidden_files_still_count(self, tmp_path: Path) -> None:
+        split = _split(tmp_path)
+        before = directory_split_hash([split])
+        (split / ".labels.json").write_text("{}")
+        assert directory_split_hash([split]) != before
+
+    def test_a_folder_with_only_a_file_managers_file_holds_no_files(self, tmp_path: Path,
+                                                                    capsys: pytest.CaptureFixture) -> None:
+        empty = tmp_path / "val"
+        empty.mkdir()
+        (empty / ".DS_Store").write_bytes(b"view settings")
+        code, _, err = _run(capsys, tmp_path, *BASE, "--split-path", str(empty))
+        assert code == 2 and "holds no files" in err
+
     def test_overlapping_split_paths_count_each_file_once(self, tmp_path: Path) -> None:
         split = _split(tmp_path)
         assert directory_split_hash([split, split / "a"]) == directory_split_hash([split])
@@ -237,6 +259,33 @@ class TestRefusals:
         base = BASE[:-2] if args[0] == "--metric" else BASE
         code, _, err = _run(capsys, tmp_path, *base, *args)
         assert code == 2 and fragment in err
+
+    @pytest.mark.parametrize("closed, mode, flag", [
+        *[("files", 0o600, flag) for flag in ("--checkpoint", "--evidence", "--source", "--split-path")],
+        *[("files/a.json", 0, flag) for flag in ("--checkpoint", "--evidence", "--split-path")],
+    ])
+    def test_a_file_without_permission_exits_2(self, tmp_path: Path, capsys: pytest.CaptureFixture, deny,
+                                               closed: str, mode: int, flag: str) -> None:
+        path = tmp_path / "files" / "a.json"
+        path.parent.mkdir()
+        path.write_text("{}")
+        deny(tmp_path / closed, mode)
+        code, _, err = _run(capsys, tmp_path, *BASE, flag, str(path))
+        assert code == 2 and err.startswith(f"error: {flag}") and "could not be read" in err
+
+    @pytest.mark.parametrize("closed, mode", [("a", 0), ("a", 0o600), ("a/1.jpg", 0)])
+    def test_a_split_with_an_unreadable_part_has_no_hash(self, tmp_path: Path, capsys: pytest.CaptureFixture, deny,
+                                                         closed: str, mode: int) -> None:
+        split = _split(tmp_path)
+        deny(split / closed, mode)
+        code, _, err = _run(capsys, tmp_path, *BASE, "--split-path", str(split))
+        assert code == 2 and err.startswith("error: --split-path") and "could not be read" in err
+
+    def test_a_project_that_cannot_be_reached_exits_2(self, tmp_path: Path, capsys: pytest.CaptureFixture, deny) -> None:
+        (tmp_path / "closed" / "project").mkdir(parents=True)
+        deny(tmp_path / "closed", 0o600)
+        code, _, err = _run(capsys, tmp_path / "closed" / "project", *BASE)
+        assert (code, err) == (2, "error: --project could not be read\n")
 
     def test_errors_never_echo_values(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         code, _, err = _run(capsys, tmp_path, *BASE, "--condition", f"input_size{SECRET_VALUE}")

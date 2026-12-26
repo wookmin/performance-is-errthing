@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import sys
 import time
 from collections.abc import Callable
@@ -22,7 +23,7 @@ from typing import Any
 
 from analyze_dataset import DatasetAnalysis
 from coco_dataset import COCO_INPUT, analyze_coco
-from common import ConfigError, is_within, schema_errors
+from common import ConfigError, is_within, relpath, schema_errors, status_denied
 from detection_rules import DATA_PROFILE_INPUTS, REQUIRED_INPUTS, detection_observations, run_observations
 from environment_best import analyze_environment
 from evaluation_rules import apply_rules
@@ -31,7 +32,7 @@ from framework_logs import COMMAND_LINE, FRAMEWORK_LABELS, ULTRALYTICS, Selectio
 from generate_report import build_report, render_markdown, saturation_observations, scaling_observations
 from metric_definitions import REPORT_DEFINITIONS, metric_config
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
-from saturation import saturation_progress
+from saturation import data_sufficiency_inputs, saturation_progress
 from scan_project import load_config, task_inputs
 from ultralytics_adapter import SATURATION_INPUTS, inspect_ultralytics, read_scaling_runs
 
@@ -58,6 +59,12 @@ class AdapterOutput:
     required_inputs: dict[str, list[str]]
     run_observations: list[dict[str, Any]]
     profile_of_run: bool = True
+    recorded_split: str | None = None
+
+
+def _unreadable_paths(root: Path, selection: Selection) -> dict[str, list[str]]:
+    paths = [relpath(path, root) for path in selection.unreadable]
+    return {"unreadable_paths": paths} if paths else {}
 
 
 def _framework(selection: Selection, source: str | None) -> dict[str, Any]:
@@ -88,6 +95,8 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
     yolo = inspect_ultralytics(root, selection.path, coco)
     dataset = yolo.dataset
     inputs = task_inputs(yolo.task)
+    task_needs = {key: [inputs[0]] for key in BOX_METRICS} if inputs else {}
+    data_needs = data_sufficiency_inputs(yolo.scaling)
     return AdapterOutput(
         root=yolo.root,
         framework={**_framework(selection, yolo.runs["selected"]), **yolo.framework},
@@ -104,10 +113,10 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
         findings=_with_run_link(dataset.findings, coco is None and yolo.data_linked),
         data_scaling=yolo.scaling.details,
         records=[],
-        required_inputs=({**REQUIRED_INPUTS, **{key: [inputs[0]] for key in BOX_METRICS}} if inputs
-                         else REQUIRED_INPUTS),
+        required_inputs={**REQUIRED_INPUTS, **task_needs, **({"data_sufficiency": data_needs} if data_needs else {})},
         run_observations=scaling_observations(yolo.scaling.details),
         profile_of_run=coco is None and yolo.data_linked,
+        recorded_split=yolo.recorded_split,
     )
 
 
@@ -142,7 +151,7 @@ def _framework_log(root: Path, selection: Selection) -> AdapterOutput:
         data_scaling=None,
         records=log.records,
         required_inputs={**REQUIRED_INPUTS, **log.required_inputs},
-        run_observations=[],
+        run_observations=log.observations,
     )
 
 
@@ -177,18 +186,20 @@ def inspect_project(
     metrics = [{**m, "definition": REPORT_DEFINITIONS[m["metric_id"]]}
                for m in (*adapter.leading_metrics, memory, activity, *adapter.trailing_metrics)]
     devices = [analysis_host(runner, reader, system=system), *adapter.devices]
-    runs = {"count": sum(selection.detected.values()), "selected": adapter.framework["source"],
-            "selected_by": selection.selected_by}
+    framework = {**adapter.framework, **_unreadable_paths(adapter.root, selection)}
+    runs = {"count": sum(selection.detected.values()), "selected": framework["source"],
+            "selected_by": selection.selected_by, "unreadable": framework.get("unreadable_paths", [])}
     observations = (
         run_observations(runs)
         + adapter.run_observations
         + saturation_observations(adapter.progress)
-        + detection_observations(metrics, adapter.data_profile, adapter.findings, adapter.profile_of_run)
+        + detection_observations(metrics, adapter.data_profile, adapter.findings, adapter.profile_of_run,
+                                 adapter.recorded_split)
         + rule_observations
     )
     return build_report(
         config=adapter.config,
-        framework=adapter.framework,
+        framework=framework,
         devices=devices,
         metrics=metrics,
         data_profile=adapter.data_profile,
@@ -218,6 +229,25 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _is_same_directory(first: Path, second: Path) -> bool:
+    try:
+        return os.path.samefile(first, second)
+    except (OSError, ValueError):
+        return False
+
+
+def _writes_into(output: Path, project: Path) -> bool:
+    """True if the output would be written inside the project. Directories are compared as the file system knows them,
+    since macOS and Windows open one directory under names that differ in case."""
+    if is_within(output, project):
+        return True
+    try:
+        parents = output.resolve().parents
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return any(_is_same_directory(parent, project) for parent in parents)
+
+
 def _use_utf8_stdout() -> None:
     """Print the report as UTF-8 even when the console uses a legacy encoding, such as cp1252 on Windows."""
     encoding = (getattr(sys.stdout, "encoding", None) or "").lower().replace("-", "")
@@ -227,10 +257,13 @@ def _use_utf8_stdout() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    if status_denied(args.project):
+        print(f"error: {args.project} could not be read", file=sys.stderr)
+        return 2
     if not args.project.is_dir():
         print(f"error: {args.project} is not a directory", file=sys.stderr)
         return 2
-    if args.output and is_within(args.output, args.project):
+    if args.output and _writes_into(args.output, args.project):
         print("error: --output must not point inside the project; this tool never writes into it", file=sys.stderr)
         return 2
     if args.gpu_samples < 1 or args.gpu_interval < 0:

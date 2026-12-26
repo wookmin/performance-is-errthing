@@ -1,6 +1,6 @@
 # Diagnostic rules on real cases
 
-Validation of the diagnostic rules, the leakage and comparison checks, and the saturation estimate on real training runs (PRD §12.6). Run on 2026-12-08, with sections 4–7 and the runs they add on 2026-12-09 and 2026-12-10, section 8 on 2026-12-10, section 12 on 2026-12-17, the LVIS files of section 6 and section 13 on 2026-12-18, against the code at this commit. `tests/test_real_cases.py` keeps the results below from changing unnoticed, and `python3 tests/real_cases.py` prints the two tables in "Checked against later evaluations".
+Validation of the diagnostic rules, the leakage and comparison checks, and the saturation estimate on real training runs (PRD §12.6). Run from 2026-12-08 to 2026-12-25; the [fixtures README](../../tests/fixtures/cases/README.md) dates most groups of runs. `tests/test_real_cases.py` keeps the results below from changing unnoticed, and `python3 tests/real_cases.py` prints the two tables in "Checked against later evaluations".
 
 ## Cases
 
@@ -27,6 +27,12 @@ Validation of the diagnostic rules, the leakage and comparison checks, and the s
 | VOC scaling, ten more seeds on CUDA | yolo11n pretrained, as the VOC scaling runs: 5 data scales × seeds 10–19 | 30 epochs each | Trained on another machine; logs in fixtures |
 | KITTI scaling | yolo11n pretrained, 5 nested subsets of the Ultralytics KITTI train split (1,197 to 5,985 images) × 2 seeds, imgsz 640 | 30 epochs each | Trained on another machine; logs in fixtures |
 | African wildlife scaling | yolo11n pretrained, 5 nested subsets of the Ultralytics african-wildlife train split (64 to 1,027 images) × seeds 0–9, imgsz 320, on CUDA | 30 epochs each | Trained on another machine; logs in fixtures |
+| African wildlife, frozen layers | yolo11n pretrained, the african-wildlife subsets above with `freeze` 10, 22 or 23 × seeds 0 and 1 (pilot), and `freeze=23` (only the Detect head trains) × seeds 10–19 | 30 epochs each | Trained on another machine; logs in fixtures |
+| African wildlife, frozen layers, pooled spread | As above: `freeze=22` × seeds 10–19 and `freeze=23` × seeds 20–29 | 30 epochs each | Trained on another machine; logs in fixtures |
+| African wildlife, frozen layers, image draws | As above, `freeze=23` × seeds 100–159: 256 and 513 images of the subsets above, 256 and 513 images drawn anew for each seed, and all 1,027 | 30 epochs each | Trained on another machine; logs in fixtures |
+| Schedule length | yolo11n pretrained on all 1,027 african-wildlife train images and on the VOC 1,002-image split × 30, 60, 120 and 240 epochs × seeds 200–211, imgsz 320, no early stopping, on CUDA | 30 to 240 each | Trained on another machine; logs in fixtures |
+| VOC2007 and VOC2012, frozen layers | yolo11n pretrained, a new image draw per seed: `freeze` 10, 22 or 23 on 1,252 to 5,011 VOC2007 images × seeds 400–402 (pilot), and `freeze=23` on 2,505 and 5,011 images × seeds 500–502 (gate) and 1,252 to 10,022 images × seeds 510–533, both from VOC2007 and VOC2012, imgsz 320, on CUDA | 30 epochs each | Trained on another machine; logs in fixtures |
+| VOC2007 and VOC2012, no frozen layers | yolo11n pretrained, a new image draw per seed: 626 to 10,022 images from both × seeds 600–647, imgsz 320, on CUDA | 30 epochs each | Trained on another machine; logs in fixtures |
 | Run-to-run noise | The VOC 1,002-image and KITTI 1,197-image setups with seeds 2–9 and seed 0 twice more, joining seeds 0 and 1; the VOC setup again on CUDA with seeds 0–9 | 30 epochs each | VOC local and on another machine, KITTI on another machine; logs in fixtures |
 | VOC crop classifier | yolo11n-cls from scratch on 13,358 VOC box crops in 20 classes (person 36% of train), 60 epochs | 7 checkpoints on train and val, with confusion matrices | Local run; evaluation records in fixtures |
 | Ultralytics segment, pose, and OBB | yolo11n-seg, -pose, and -obb pretrained, on coco8-seg, coco8-pose, and dota8 (4 train and 4 val images each), 40 epochs; held out: yolo11s-seg, -pose, and -obb on crack-seg, tiger-pose, and dota128, 100 epochs | 40 or 100 each | Ultralytics sample datasets, not redistributed; the coco8 and dota8 `results.csv` in fixtures |
@@ -510,7 +516,302 @@ The report as it was gives no estimate for 22 of the 45 pairs (`unstable_fit`), 
 
 One wording was changed after validation, from the definition and not from the runs. The frozen rule said "D* > Dmax" when the doubling still gains more than epsilon, but the doubling measured starts at Dh: a gain above epsilon from Dh shows D* > Dh, not beyond Dmax. The report says "> Dh" (here > 513, on the VOC scales > 2,004). A gain below epsilon is stated as "< Dmax", which the frozen "<= Dmax" covers. Which sets get a statement is unchanged, so every count above stands. Both statements assume that the gain per doubling shrinks as data grows, the shape the curve itself assumes.
 
+After review, two things were added that do not change any count above. Every pair of repeated scales is now read with the same assumption: a pair (a, b) whose interval lies above epsilon puts D* above min(a, b/2), below it puts D* below max(a, b/2), and when those bounds cross, the gains do not shrink and D* is `UNKNOWN`. A synthetic case made that necessary: means of 48.50, 49.75, 50.00, 50.85, 50.90 and 51.40% at 40 to 200 images gave "> 80" from 80 to 200 images although 80 to 160 had gained 0.90pp, below epsilon. On the real runs here the check withholds none of the 168 statements (45 wildlife pairs and the ten seeds, 118 VOC pairs and the twenty seeds, the KITTI, yolo11s and yolov8n pairs). And an interval end equal to epsilon now gives no statement; in floats, 0.9pp against epsilon 0.009 had counted as above.
+
+M treats the runs at the two scales as independent samples. These runs share seeds across scales, and pairing them by seed gives fewer statements, mostly from the lost degrees of freedom: 29 of 45 wildlife pairs and 69 of 190 VOC pairs instead of 45 and 118, still with none contradicted. The input does not say whether seeds correspond across scales, so the rule stays as fixed. The 45 pairs reuse ten seeds and are not 45 independent checks.
+
 M does not need the curve. On the earlier cases it gives D* > 2,004 for the PRD §12.2 VOC pair and for the yolo11s and yolov8n pairs, whose curves are `unstable_fit` (section 8), and D* > 2,394 for the KITTI pair (section 12); a single seed gives no statement, since one run per scale has no spread. Nothing was retrained, dropped or changed.
+
+## 17. D* below the data, and gains near epsilon
+
+Section 16 saw only the "> Dh" statement, with a gain four times epsilon. To see the other side, layers of yolo11n were frozen so that more data gains less. The subsets, val images and arguments are those of section 16. Both registrations were fixed before their runs.
+
+A pilot (`freeze` 10, 22 and 23, seeds 0 and 1) was to pick a setting whose gain from 256 to 513 images was at most 0.5pp per doubling, and one near 1pp. It gained 4.18, 2.06 and 1.79pp; even with only the Detect head training (`freeze=23`), 513 to 1,027 images gained 1.59pp. No setting qualified, so on this dataset the default epsilon of 1pp cannot be tested on this side, and that test stopped there.
+
+epsilon is a user setting. A second registration kept `freeze=23` and set epsilon from the pilot: 3pp, about 1.2pp above the pilot's gain, and 2pp, about 0.2pp above it. It tests whether M reads the "< Dmax" side correctly when epsilon is above the gain, not M at the default. Seeds 10–19 were trained, 50 runs. Statements use only 64–513 images (Dmax 513, Dh 256); the 1,027-image runs are held out. The ten-seed means are 66.53, 69.26, 71.53, 72.91 and 74.51% (seed SD 1.13, 0.78, 0.52, 0.47 and 0.53pp). The ten seeds gain 1.37pp per doubling from 256 to 513 images (90% 0.99–1.75) and 1.60pp from 513 to 1,027 (1.22–1.99): the gain did not shrink on average, within overlapping intervals.
+
+| Expectation | Outcome |
+|---|---|
+| 1. epsilon 3pp: the ten seeds say "< 513" | Met |
+| 2. epsilon 3pp: at most 3 of the 45 seed pairs say the opposite | Met: 30 say "< 513", 15 nothing, none "> 256" |
+| 3. epsilon 3pp: the held-out doubling, 513 to 1,027, does not lie above epsilon | Met: lower end 1.22pp |
+| 4. epsilon 2pp: at most 3 of the 45 pairs say the opposite of the ten seeds ("< 513") | Met: 14 say "< 513", 31 nothing, none "> 256" |
+| 5. epsilon 2pp: the held-out doubling does not lie above epsilon | Met: lower end 1.22pp |
+| 6. "< Dmax" counts as validated, for epsilon above the gain, only if 1–3 are met | Validated |
+
+With all five scales, the ten seeds say "< 1,027" at both values. The consistency check withheld nothing.
+
+Outside the expectations, at the default epsilon of 1pp: the ten seeds over 64–513 images say nothing (0.99–1.75 contains 1pp), 4 pairs say "> 256", and 1 pair says "< 513". That pair, seeds 11 and 12, gained 0.43pp (90% 0.30–0.55): both seeds reached 72.0% at 256 images and 72.4–72.5% at 513, so their spread (SD 0.04pp) is far below the ten-seed SD at those scales (0.52 and 0.47pp), and the interval is narrow by chance. The same pair then gained 1.96pp (1.42–2.50) from 513 to 1,027 images, and the ten seeds 1.60pp (1.22–1.99). Under M's own assumption that gains shrink, the next doubling should have gained less than epsilon: the statement is wrong. One pair of 45, and the pairs share seeds. Two runs per scale estimate the spread poorly, and M has no guard against a spread that is small by chance. M was not changed on these runs; section 18 tests a change on new ones.
+
+## 18. A spread pooled over every repeated scale
+
+Section 17's wrong statement came from two runs that agreed by chance at both scales. Candidates were compared on runs already seen (VOC seeds 0–19, wildlife seeds 0–9, `freeze=23` seeds 10–19): statements from every scale but the largest, on every subset of 2, 3 and 4 seeds, at epsilon 0.25 to 5pp in steps of 0.25. A statement counts as wrong when all seeds of the dataset, at the same epsilon, contradict it: "< Dmax" when the gain over the same doubling or the held-out one lies above epsilon, "> Dh" when the gain over the same doubling lies below it.
+
+| Candidate | Statements | Wrong "<" | Wrong ">" |
+|---|---|---|---|
+| M, spread from the two scales of the doubling | 99,684 | 21 | 10 |
+| MP, spread pooled over every repeated scale | 96,929 | 11 | 0 |
+| Pooled over the three largest repeated scales | 100,235 | 18 | 6 |
+
+Requiring 3 runs at both scales leaves the errors of VOC triples and quadruples as they are and takes every statement from pairs. MP was fixed as the candidate: s² = Σ(nᵢ − 1)sᵢ² / Σ(nᵢ − 1) over every scale with at least 2 runs, with Σ(nᵢ − 1) degrees of freedom; everything else as M. Then 100 new runs were trained on the subsets of section 16: `freeze=22` with seeds 10–19 (A) and `freeze=23` with seeds 20–29 (B), analysed the same way on pairs and triples.
+
+| Expectation, fixed before training | Outcome |
+|---|---|
+| 1. MP makes fewer wrong statements than M | Met: 6 against 9 |
+| 2. MP makes at least 85% as many statements as M | Met, narrowly: 3,739 of 4,360 (85.8%) |
+| 3. MP replaces M only if 1 and 2 are met; on a tie M stays | Adopted |
+
+The margin is small. Every wrong statement is "< 513" in B at epsilon 1.5pp. On seed pairs, the case this was meant to fix, both rules make 3, on different pairs; on triples M makes 6 and MP 3. A check made afterwards, not registered, shows that M with a wider interval (one-sided level 0.975 instead of 0.95) makes 3,724 statements with 5 wrong: on these runs MP is better by being more cautious, not by estimating the spread better.
+
+What fails in B is the assumption that gains shrink, not the interval. The ten seeds gain 1.15pp per doubling from 256 to 513 images (90% 0.78–1.52) and 1.91pp from 513 to 1,027 (1.59–2.22), and all twenty `freeze=23` seeds 1.26pp (1.01–1.51) and then 1.75pp (1.51–2.00). A gains 1.75pp (1.40–2.11) and then 1.53pp (1.13–1.92). All seeds train on the same nested subsets, so which images a size adds is a possible cause, not tested here (section 19 tests it); if it is, more seeds do not help. The report now says that "< Dmax" holds if the gain per doubling does not grow again with more data.
+
+With MP the earlier figures become, by the same runs: section 16, the ten wildlife seeds 4.30pp (3.26–5.34), 36 of 45 pairs "> 513" and 9 nothing, 166 of 190 VOC pairs "> 2,004" and 24 nothing, still none opposite; the noisy 64-image runs widen the wildlife interval, and more degrees of freedom narrow the VOC one. The KITTI, VOC, yolo11s and yolov8n pairs keep their statements. Section 17, the ten seeds 1.37pp (0.79–1.95) with "< 513" at 2 and 3pp, 25 pairs at 3pp and 4 at 2pp instead of 30 and 14, over all five scales "< 1,027" at 3pp and nothing at 2pp, and at 1pp no pair says "< 513" (1 says "> 256"). The consistency check, which reads each pair with the spread of its own two scales as before, withholds none of the 207 statements at the default epsilon.
+
+A later review showed that the check left out the stated gain itself, whose spread is pooled, so a statement could contradict a pair it was checked against. The stated gain now takes part. On every subset of 2 and 3 seeds of the runs of sections 15 to 18, and on the KITTI, VOC, yolo11s and yolov8n pairs, with and without the largest scale, at epsilon 0.25 to 5pp, no statement changes, so the figures above stand.
+
+A second review showed the other half of the same gap: the earlier pairs were still read only with the spread of their own two scales, so a pair that the pooled spread puts below epsilon could pass unnoticed while the statement used that spread. With means of 50.0, 50.5 and 52.3% at 50, 100 and 200 images, two runs each and a standard deviation of 0.2pp, the report said "> 100" although 50 to 100 images had gained 0.03 to 0.97pp by the pooled spread. Each pair is now read with both spreads. On the same subsets this withholds 42 of 52,137 statements and none at the default epsilon. Of the 3,739 statements compared above it withholds 2, and the 6 wrong ones remain. In a simulation of normal runs (1,500 draws each, not registered) with gains of 0.5, 0.5 and 1.8pp, two runs at each of four scales and a standard deviation of 0.4pp, wrong statements fall from 10.5% to 4.6% of draws; with shrinking gains no statement was lost.
+
+The same review pointed out that pooling assumes an equal spread at every scale. A simulation of normal runs (40,000 draws each, not registered) gives how often the pooled 90% interval of the top gain holds the true gain:
+
+| Standard deviation at the four scales | 10 runs each | 10, 10, 2, 2 runs | 3 runs each | 2 runs each |
+|---|---|---|---|---|
+| 0.5, 0.5, 0.5, 0.5pp | 90% | 90% | 90% | 90% |
+| 0.25, 0.25, 0.5, 0.5pp | 81% | 66% | 81% | 82% |
+| 0.1, 0.1, 0.5, 0.5pp | 76% | 44% | 75% | 75% |
+| 1.0, 1.0, 0.5, 0.5pp | 99% | 100% | 98% | 97% |
+
+The spread of the top two scales alone holds it in about 90% everywhere. In the recorded runs the small scales vary more, not less: from 0.63pp at 1,002 VOC images to 0.42pp at 5,011, and 1.1 to 2.7pp at 64 wildlife images against 0.3 to 0.6pp at 1,027. With those spreads the pooled interval holds the true gain in 90 to 99.9% of draws, so here it withholds statements rather than making wrong ones. A project whose small scales vary less would get intervals that are too narrow.
+
+The interval is therefore now the wider of the pooled one and that of the two scales alone. Both have the same centre, so a statement needs both to exclude epsilon: statements can only be withheld, never added or reversed. This was chosen on runs already seen; section 23 validates it on new ones with criteria fixed in advance. On the subsets above:
+
+| | Pooled spread | Wider of the two |
+|---|---|---|
+| Statements, epsilon 0.25 to 5pp | 52,095 | 48,686 |
+| Wrong statements | 32 | 25 |
+| Of these, in arms A and B without the largest scale | 6 of 3,737 | 3 of 3,598 |
+| Statements at the default epsilon, two seeds (748 readings) | 404 | 322 |
+| Statements at the default epsilon, two or three seeds (3,988 readings) | 2,934 | 2,680 |
+
+In arms A and B it makes 82.5% as many statements as M (3,598 of 4,360), below the 85% that expectation 2 required of MP, so it would not have been adopted under that criterion. It is used because of the failure it removes. In a simulation of normal runs (3,000 draws each, not registered) with a top gain of 0.9pp, epsilon 1pp and standard deviations of 0.1, 0.1, 0.5 and 0.5pp, wrong "> Dh" statements fall from 21.8% to 3.8% of draws with 10, 10, 2 and 2 runs, and from 8.9% to 3.8% with 2 runs each; over all nine settings tried with that gain they are at most 3.8%. The cost is largest where the pooled spread helped most: with a top gain of 2.2pp and an equal standard deviation of 0.5pp, correct statements fall from 63.6% to 43.5% with 2 runs each and from 85.2% to 75.9% with 3.
+
+With the wider interval the figures above become: the ten wildlife seeds, 36 of 45 pairs and the KITTI, VOC, yolo11s and yolov8n pairs as before; 115 of 190 VOC pairs "> 2,004" and 75 nothing; section 17, the ten seeds as before, 20 pairs "< 513" at 3pp and 4 at 2pp, and at 1pp no pair says anything. "< Dmax" never occurs at the default epsilon in the 3,988 readings, so that side was not validated there by these runs; section 22 tests it. The consistency check withholds 52 of the 48,738 statements the wider interval would make, none at the default epsilon. The saturation bar and the saturation-point ranking are now withheld when the check finds a contradiction, which at the default epsilon happens in 1 of the 3,988 readings.
+
+## 19. Whether the image draw makes the gain grow
+
+In section 18 the gain per doubling grew with more data, which "< Dmax" assumes it does not, and every seed had trained on the same nested subsets (one shuffle, called the shared draw here). To test whether that draw is the cause, 300 new runs with `freeze=23` and seeds 100–159 were trained: for each seed, the 256 and 513 images of the shared draw, the first 256 and 513 of the 1,027 train images shuffled with that seed, and all 1,027 images, which both share. Growth is the gain per doubling from 513 to 1,027 images less the gain from 256 to 513, per seed. The criteria and the analysis were fixed before training: gains grow over new draws too if the 90% interval of the mean growth with new draws lies above 0; otherwise the draw is a cause if both the growth on the shared draw and its difference from the growth with new draws lie above 0.
+
+| Mean over 60 seeds, 90% interval | Shared draw | New draw per seed |
+|---|---|---|
+| Gain per doubling, 256 to 513 images | 1.17pp (1.04 to 1.31) | 1.95pp (1.78 to 2.12) |
+| Gain per doubling, 513 to 1,027 images | 1.66pp (1.54 to 1.78) | 1.69pp (1.56 to 1.83) |
+| Growth | +0.48pp (0.27 to 0.70) | −0.26pp (−0.50 to −0.01) |
+
+The difference in growth is 0.74pp (0.43 to 1.05), so the draw is a cause: the growth replicates on the shared draw and is absent with new ones.
+
+This paragraph and the next were not registered, except the variance ratios, which were recorded without an expectation. The suspicion was that the shared 513 images teach less than others. They do not (+0.04pp against new draws, −0.11 to 0.18). The shared 256 images score 0.81pp higher than new draws (0.64 to 0.99), so the first doubling looks small. That is not an unusual draw: over seeds, new draws have 2.38 times the variance of the shared one at 256 images, a spread of about 0.59pp from the images alone, and the shared draw lies 1.4 times that above the mean. At 513 images the ratio is 1.16.
+
+More seeds do not reveal this. At epsilon 1.5pp, the value of section 18's wrong statements, the tool's rule on all 60 seeds of the shared draw says "< 513" from the 256- and 513-image runs, and the next doubling then gains more than 1.5pp (1.52 to 1.79). With new draws the same rule says "> 256". The interval of repeats that share their images is about those images only.
+
+The guide and the PRD now recommend repeats that change the images as well as the seed. How D* is computed is unchanged. The registered count of statements on seed pairs and triples, at epsilon 0.25 to 5pp, has 6 wrong of 633 on the shared draw and 1 wrong of 480 with new ones; no expectation was set for it, and new draws also give fewer statements, so it does not show that new draws make "< Dmax" more reliable.
+
+This is one dataset, one model and one `freeze` setting, and the interval with new draws ends just below 0, so it does not show that gains never grow again. The draws come from one pool of 1,027 images: two draws of 513 share about half their images, and the 1,027 images are one draw that these runs cannot vary.
+
+The image names of this dataset contain spaces, and the check that the runs of sections 16 to 18 used the same files split each list at spaces, so it compared names and not image contents. Before these runs every listed image and label (1,247 each) was compared with the bytes of the dataset zip, in the same folder, and all matched.
+
+## 20. Whether the convergence verdict calls for more epochs
+
+`NOT_MET` at the end of a finished run reads as "train longer", and the report said so. All 130 recorded 30-epoch runs checked beforehand (african-wildlife, KITTI and VOC) are `NOT_MET`, so the verdict had not yet told two setups apart. To test it, yolo11n was trained for 30, 60, 120 and 240 epochs on all 1,027 african-wildlife train images and on the 1,002-image VOC scaling split, seeds 200–211, with early stopping off and everything else as in sections 13 and 16: 96 runs. Up to three ran at once on the GPU, after three known runs trained that way came out identical to the same runs trained alone. The gain of a step is the best mAP50-95 at twice the epochs less the best at the shorter length, per seed. The criteria were fixed before training: a step helps if the 90% interval of its mean gain lies above 1pp and gives little if it lies below; if at least half of the runs are `NOT_MET` where doubling gives little, the verdict does not say that a longer schedule helps.
+
+| Step | Gain, 90% interval | Kind | `NOT_MET` |
+|---|---|---|---|
+| african-wildlife, 30 to 60 epochs | +1.11pp (0.71 to 1.50) | unclear | 12 of 12 |
+| african-wildlife, 60 to 120 | +0.73pp (0.42 to 1.03) | unclear | 12 of 12 |
+| african-wildlife, 120 to 240 | −0.02pp (−0.39 to 0.35) | little | 8 of 12 |
+| VOC, 30 to 60 | −2.24pp (−2.70 to −1.77) | little | 12 of 12 |
+| VOC, 60 to 120 | −0.65pp (−1.06 to −0.25) | little | 12 of 12 |
+| VOC, 120 to 240 | −0.10pp (−0.35 to 0.16) | little | 12 of 12 |
+
+Where doubling gives little, 44 of 48 runs (92%) are `NOT_MET`, so the verdict does not say that a longer schedule helps. The second registered question, whether `MET` rules out a gain, could not be tested: no step lies above 1pp. Recorded without an expectation: judged without their last 10 epochs, 12, 12, 11, 12, 9 and 9 of the 12 runs of each step (in the order of the table) are `NOT_MET`, so leaving those epochs out does not repair the verdict; at 240 epochs 10 of 12 and 12 of 12 are `NOT_MET`.
+
+What triggers it was looked at afterwards and was not registered. Ultralytics stops mosaic augmentation 10 epochs before the end, which is also where the rule's window starts. In the longer schedules accuracy drops there and recovers inside the window, and this rise alone gives `NOT_MET`, without beating the earlier best by more than the rule's 0.2pp: 3 of the 12 such verdicts on african-wildlife at 60 epochs and all of them at 120 and 240; on VOC 10 of 12 at 60 epochs and all at 120 and 240. At 30 epochs all 24 runs set a new best in the window as the schedule ends, 23 of them by more than 0.2pp, on VOC too, where 60 epochs score lower. So removing the mosaic effect alone would not turn the verdict into advice. Which part of the end of a schedule lifts accuracy, the falling learning rate or the images without mosaic, was not separated.
+
+A shorter window does not leave the recovery out. With `window` 5, 40 of the 72 runs of 60, 120 and 240 epochs are `NOT_MET`, 30 of them without beating the earlier best by more than 0.2pp, although mosaic had stopped 5 epochs before the window. The report therefore names the end of mosaic as a possible cause when the window starts less than 10 epochs after it. The runs end 10 epochs after mosaic stops, so how long the recovery lasts beyond that is not known.
+
+The report no longer advises more epochs on `NOT_MET` or on a best at the last epoch. It names the end of the schedule as a possible cause and says to compare with a longer schedule. How the verdict is computed is unchanged; a better rule was not looked for on these runs and would need its own.
+
+This does not show that longer schedules do not help: on african-wildlife they gain up to 120 epochs, by about 1pp or less a step. It covers one model, one image size and two datasets of about 1,000 images, and new runs from the start, not a run continued from its last checkpoint. The 12 runs of a step share a setup, so the shares describe six setups, not 72 independent trials.
+
+## 21. Whether a longer schedule changes the gain behind D*
+
+Every check of D* above used 30-epoch runs, while a user may train the final model longer. D* is read from the gain per doubling between two data scales, so it changes only if a longer schedule moves the two by different amounts. To test it, yolo11n was trained for 30 and 60 epochs on 256, 513 and 1,027 african-wildlife images (48 seeds, 300–347) and on 1,002 and 2,004 VOC images (24 seeds, 300–323), early stopping off and everything else as in section 20: 384 runs. Each seed has its own nested image draw, the same at both lengths. The criteria and the analysis were fixed before training: on each dataset, the change of the gain between the top two scales is small if its 90% interval lies within ±0.5pp, half the default epsilon, and otherwise depends on the schedule if its 95% interval excludes 0. A first draft with 12 seeds was dropped because a true change of 0 would have stayed undetermined in about 91% of simulated cases.
+
+| Gain per doubling | 30 epochs | 60 epochs | Change, 90% interval | Verdict |
+|---|---|---|---|---|
+| african-wildlife, 513 to 1,027 images | 3.64pp | 3.50pp | −0.14pp (−0.44 to 0.16) | small |
+| VOC, 1,002 to 2,004 images | 2.55pp | 2.72pp | +0.18pp (−0.17 to 0.52) | undetermined |
+
+Together this is undetermined: VOC misses the limit by 0.02pp, and the limit was not moved. As registered, nothing in the report or the guide changes because of these runs. The expectation for VOC, that the smaller set loses more from the longer schedule and the gain rises, is not confirmed.
+
+Recorded without an expectation: 60 epochs moved the best value by about the same at every scale, up on african-wildlife (+1.02, +0.99 and +0.85pp from the smallest scale to the largest) and down on VOC (−1.77 and −1.60pp). The gain from 256 to 513 images changed by −0.04pp (−0.47 to 0.39). At the default epsilon all seeds together say "> 513" and "> 1,002" at both lengths. At epsilon 0.25 to 5pp, separate seed pairs and triples of the 30-epoch runs make 560 statements with the pooled interval used when this was registered; the gain of all seeds contradicts 10 of them at 30 epochs and 9 at 60. With the wider interval of section 18 they make 490, contradicted 8 and 7 times. On african-wildlife the smaller scales again vary more: 1.04, 1.14 and 0.59pp at 30 epochs, 1.03, 0.92 and 0.58pp at 60.
+
+This does not show that the schedule never matters: on VOC a change of about 0.5pp stays open. The gains are 2.5 to 3.6pp, so a change of that size could not have turned a statement at the default epsilon, and no setup near epsilon was tested. It covers one model, one image size and twice the epochs, not four times. The 1,027 african-wildlife images are the same for every seed.
+
+Designing this showed a mistake in the guide, which is corrected whatever the verdict: for unconverged runs it suggested repeating the smallest and the largest scale with a longer schedule, but D* is read from the largest scale and the largest one at most half of it.
+
+## 22. "< Dmax" at the default epsilon
+
+At the default epsilon of 1pp the "< Dmax" statement had never occurred in the recorded runs (section 18), so it had not been checked there. This tests it on a doubling that the statement does not see: when the runs up to 5,011 images say "< 5,011", does going to 10,022 gain less than 1pp?
+
+A pilot looked for a setting with a small enough gain: `freeze` 10, 22 and 23 on 1,252, 2,505 and 5,011 VOC2007 images, seeds 400–402, 27 runs. The rule fixed before it took a setting whose larger gain was at most 0.7pp per doubling, or else the smallest one below 1pp. None qualified.
+
+| Pilot, gain per doubling | 1,252 to 2,505 images | 2,505 to 5,011 images |
+|---|---|---|
+| `freeze=10` | 2.27pp | 1.51pp |
+| `freeze=22` | 1.30pp | 1.22pp |
+| `freeze=23` | 1.11pp | 0.54pp |
+
+The last gain of `freeze=23` was the first below 1pp, but VOC2007 has no larger scale to hold out. A second design therefore added VOC2012 (16,551 images in all) and held out 10,022 images, with `freeze=23` because of that result. Its criteria and scripts were fixed before training. Because the setting was picked after seeing its gain, a gate came first: three seeds (500–502, not used again) had to gain at most 0.8pp from 2,505 to 5,011 images. They gained 0.785pp, a narrow pass. The validation is 24 new seeds (510–533) at four scales, 96 runs, each seed with its own nested draw.
+
+| Images | Mean mAP50-95 (seed SD) | Gain per doubling from the row above, 90% interval |
+|---|---|---|
+| 1,252 | 57.50% (0.20pp) | |
+| 2,505 | 58.41% (0.26pp) | 0.91pp (0.81 to 1.01) |
+| 5,011 | 59.13% (0.26pp) | 0.72pp (0.60 to 0.84) |
+| 10,022, held out | 59.66% (0.18pp) | 0.53pp (0.46 to 0.60) |
+
+The 24 seeds at the first three scales say "< 5,011", and the held-out interval lies below 1pp: the statement holds. The rule was not changed.
+
+Few repeats rarely say anything at this gain. Of 26 separate groups of two, three and four seeds, 4 say "< 5,011" at 1pp and 22 say nothing. At epsilon 0.25 to 3pp the same groups make 192 "<" statements, none contradicted by the held-out gain, and 18 ">" statements, none contradicted by the gain of all seeds from 2,505 to 5,011 images. The groups share one setup, so these counts are not independent evidence.
+
+The design has a gap that was found after the runs: it read the rule directly, while the report asks for at least four data scales by default (`min_sizes`) and answers `insufficient_scales` on these three. So the rule was checked, not a report on these runs. With a made-up fourth scale of 626 images, 1.2 or 2pp below the 1,252-image mean, the 24 seeds still say "< 5,011" while its SD is at most 1.0pp, and nothing at 1.3pp; this was not fixed in advance.
+
+This is one model, one dataset and a setup where only the Detect head trains, which is not how most models are trained. It shows one case in which the gain kept shrinking, not that it always does (section 19 has one where it grew on a shared draw).
+
+## 23. The wider interval on new runs
+
+The wider of the two intervals behind D* (section 18) was chosen on runs already seen. This asks, on new runs of ordinary training, whether it misses the true gain in at most the 10% of cases its level allows, and what it costs. That it does better than the two-scale interval is not a finding: it has the same centre and contains it, so it can never miss more.
+
+The runs are yolo11n without frozen layers on VOC2007 and VOC2012 (16,551 images), 48 new seeds (600–647) at five scales, 240 runs, each seed with its own nested draw. The criteria, the scripts and the rule's file were fixed before training. The rule reads the first four scales, as many as the report needs; 10,022 images are held out.
+
+| Images | Mean mAP50-95 (seed SD) | Gain per doubling from the row above, 90% interval |
+|---|---|---|
+| 626 | 44.57% (0.83pp) | |
+| 1,252 | 47.20% (0.68pp) | 2.63pp (2.40 to 2.86) |
+| 2,505 | 49.77% (0.59pp) | 2.57pp (2.37 to 2.78) |
+| 5,011 | 52.68% (0.53pp) | 2.91pp (2.76 to 3.06) |
+| 10,022, held out | 55.67% (0.47pp) | 2.98pp (2.80 to 3.16) |
+
+Every pair and every triple of the seeds was read. The true gain is taken as the mean gain of all 48 seeds from 2,505 to 5,011 images. Groups share seeds, so the 90% intervals below come from the 48 seeds, not from the number of groups.
+
+| | 2 seeds, 1,128 groups | 3 seeds, 17,296 groups |
+|---|---|---|
+| Wider interval misses the true gain | 2.5% (0.6 to 4.4) | 2.4% (0.5 to 4.3) |
+| Two-scale interval misses it | 8.5% (4.9 to 12.1) | 6.1% (3.2 to 9.0) |
+| Statements at epsilon 0.25 to 5pp, as a share of those with the two-scale interval | 84.6% (79.0 to 90.1) | 91.4% (87.5 to 95.3) |
+| Wrong statements among them, wider and two-scale (counted as in section 18) | 18 and 59 | 136 and 468 |
+| Groups with a statement at 1pp, wider and two-scale | 66% and 73% | 98.8% and 99.4% |
+
+| Criterion, fixed before training | Outcome |
+|---|---|
+| Validity: the upper bound of the misses is at most 10% for pairs and triples | Holds |
+| Cost: the lower bound of the share of statements is at least 85% | Undetermined for pairs, acceptable for triples |
+
+The rule stays as it is. At 1pp every statement is "> 2,505", as all 48 seeds say, and the held-out doubling agrees. The full report says the same for 13 of 24 separate pairs, with nothing for the other 11, and for all 16 separate triples.
+
+The interval misses far less than 10%, so here it is wider than it needs to be. The two-scale interval was not shown to miss too often either, so these runs show that the wider one is safe, not that it was needed. The spread fell with more data, as in the earlier runs; the case the wider interval was made for, small scales that vary less than the top two, did not occur. In the simulations made before training such a case was the hardest to settle.
+
+Six runs of five seeds score highest in their first epoch, probably from the COCO starting weights. The report flags all six and keeps them. Without those seeds the wider interval misses 2.9% of pairs and 2.5% of triples, a check not fixed in advance.
+
+The gain grew although every seed had its own images. Per seed, the gain per doubling from 2,505 to 10,022 images is 0.35pp above that from 626 to 2,505 (90% 0.18 to 0.51; 33 of 48 seeds), a comparison not fixed in advance. So a shared draw, the cause found in section 19, is not the only possible one; what caused it here was not tested. It contradicts no statement at 1pp, all of which are "> 2,505", but "< Dmax" assumes that the gain shrinks, and new images for each seed do not guarantee that.
+
+The report draws no saturation curve on separate groups of these runs (section 25 reads every pair). The fit is `unstable_fit` for all 24 separate pairs, all 16 separate triples and all 48 seeds, and for all 48 seeds also with the 10,022-image runs, so the saturation bar, A∞ and the held-out prediction are missing. With all seeds of each, 4 of the 7 recorded sets of ordinary training on at least 4 scales have no curve: yolo11s and yolov8n on VOC2007, KITTI, and this one.
+
+A first version of the table counted 67, 145 and 515 wrong statements, against the mean gain of all seeds instead of its 90% interval.
+
+This is one model, one dataset, one image size and 30 epochs. The gain did not come near 1pp by 10,022 images, so it says nothing about "< Dmax" in ordinary training.
+
+## 24. YOLO datasets read as Ultralytics reads them
+
+A review compared the data profile with what Ultralytics 8.4.226 itself reads, by running its own path, file and label functions on the same directories. Sixteen layouts that differ only in how the dataset is written showed these errors, none of which the tests or the earlier sections had caught:
+
+| Layout | What the report did |
+|---|---|
+| Images that are symlinks inside the project, with their labels beside the links | Counted no labels and warned that they were missing. The split hash left the labels out, so after every val label was replaced a baseline was still compared as `SAME_CONDITIONS` |
+| Train images in HEIC, AVIF or JP2, deleted since, or linked from outside the project | Left them out without a word: runs on up to 200 images were read as up to 100, and D* as "< 100" for "< 200" |
+| A directory linked below a split | Counted none of its images |
+| The `validation` key instead of `val` | Reported no val split, and no leak when train and val shared an image |
+| `train: ../train/images`, as Roboflow exports it | Refused the dataset |
+| `nc` without `names`; one image file as a split | Refused the dataset |
+| A label line written more than once; two classes with one name | Counted every line; counted both classes as one |
+
+After the change the layouts give Ultralytics' counts, except a label value within 1% outside [0, 1], which stays a format error. On 300 random datasets that mix these layouts with plain ones, the images, labels, empty and invalid label files of train and val and the instances per class equal Ultralytics' in all 300. The split hash is unchanged on the 36 of them that have no links and had one before. A file that cannot be read is now counted as unreadable, leaves the split without a hash, and makes a scaling run `unreadable_run`.
+
+The layouts are in `tests/test_dataset_layouts.py` with the counts Ultralytics gave; the random datasets and the script that compared them are not kept. The comparison used one release on macOS and box and polygon labels, not pose labels. The image formats differ between releases: 8.2.0 to 8.4.0 read pfm and 8.4.226 does not, avif, heif and jp2 are read by 8.4.226 and not by 8.4.0, and heic by 8.3.40 and not by 8.3.0. The profile counts all of them, so a run whose release skipped such images is read at a larger scale than it was trained on.
+
+## 25. What the saturation curve predicts, against runs it did not see
+
+D* is no longer read from the fitted curve, but the report still takes three things from it: the gain from doubling the data, the ceiling A∞, and the images a target needs. The runs of section 23 test them without new training. A curve fitted on 626 to 5,011 images predicts the gain up to 10,022, and 48 runs were trained there.
+
+The criteria and the script were fixed before any curve was read, but the runs were known: the gain did not shrink, which the curve assumes, so it was expected to predict too little. The groups are all 1,128 pairs and 1,128 triples drawn at random. Only groups for which the report draws the bar count, since a user sees no others.
+
+| | 2 seeds | 3 seeds |
+|---|---|---|
+| Groups with a curve | 61 of 1,128 (5.4%) | 45 of 1,128 (4.0%) |
+| Doubling interval (90%) misses the measured 2.98pp | 61 of 61 | 45 of 45 |
+| Error of the doubling gain, median | −1.22pp | −1.08pp |
+| A∞, median, and the median width of its interval | 61.6%, 27.5pp | 64.4%, 29.1pp |
+| A∞ interval below the accuracy measured at 10,022 images | 0 | 0 |
+| Range of images needed for that accuracy: given, and holding 10,022 | 25, 1 | 27, 0 |
+
+| Criterion, fixed before the curves were read | Outcome |
+|---|---|
+| Doubling: at most 10% of the intervals miss the measured gain | Not checkable |
+| Ceiling: at most 5% of the A∞ intervals lie below the accuracy measured at 10,022 images | Not checkable |
+
+Both needed at least 100 groups with a curve for pairs and for triples, and neither has them. That limit was not moved, and the report was not changed.
+
+- **The refusal works here.** The report gives no curve for about 95% of the groups, nor for all 48 seeds together, and on these runs no curve is the right answer.
+- **The curves that pass it are wrong about doubling.** Every interval lies wholly below the 90% interval of the measured gain. In simulations with a constant gain the few curves shown failed in the same way: only groups that look bent by chance get one.
+- **A∞ is neither refuted nor supported.** Its intervals are too wide to say much.
+
+Checks made afterwards, deciding nothing: separate code shows a curve for 633 of all 17,296 triples, and all 633 intervals lie below the measured gain, so triples missed the limit because only 1,128 were drawn. The groups are far from independent: a simple search finds only 7 pairs and 5 triples with a curve that share no seed.
+
+Even a pass would have said little. In simulations the doubling interval missed 10 to 18% of the time where the curve was exactly right and bent enough to be shown for most groups, and the ceiling criterion held in every case, also where the curve was wrong. This is one model, one dataset and one doubling.
+
+## 26. The seed limit when `seed_sd` comes from a few runs
+
+A gap beyond 2√2 × `seed_sd` was shown as improved or worsened. That limit holds about 95% of normal noise only if `seed_sd` is the true standard deviation, and users estimate it from a few runs; the guide did not say how many. How often do two runs of one setup that differ only in the seed lie further apart than the limit, when `seed_sd` comes from k other runs of that setup?
+
+The data are 692 recorded runs in the 30 setups above whose runs differ only in the seed (10 to 80 each; VOC, KITTI and african-wildlife, all yolo11n). For each setup and k, 20,000 random draws take k runs for `seed_sd` and two others as baseline and current run. Setups count equally, and the intervals resample the setups. Criteria and script were fixed before any rate was counted. For normal noise the rates follow from the t distribution, so the failure with 2 and 3 runs was expected; whether recorded runs follow it, from how many runs the limit is usable, and whether a t limit repairs it were open.
+
+| Runs behind `seed_sd` | Normal noise | Beyond 2√2 × `seed_sd` | Verdict | Beyond √2·t(0.975, k − 1) × `seed_sd` |
+|---|---|---|---|---|
+| 2 | 29.5% | 29.6% (28.8–30.4) | Not usable | 5.2% (4.3–6.3) |
+| 3 | 18.4% | 18.8% (17.8–19.9) | Not usable | 5.1% (4.4–5.9) |
+| 4 | 13.9% | 14.4% (13.4–15.6) | Not usable | 5.0% (4.4–5.7) |
+| 5 | 11.6% | 12.2% (11.2–13.3) | Not usable | 5.2% (4.5–6.0) |
+| 6 | 10.2% | 10.6% (9.7–11.6) | Undetermined | 5.3% (4.5–6.1) |
+| 8 | 8.6% | 8.9% (8.0–10.0) | Usable | 5.5% (4.6–6.6) |
+| 10 (18 setups) | 7.7% | 8.7% (7.5–10.2) | Undetermined | 6.0% (5.0–7.2) |
+
+| Criterion, fixed before the rates were counted | Outcome |
+|---|---|
+| Limit usable with k runs: the upper bound is at most 10%; not usable: the lower bound is above it | As in the table. No smallest number of runs was shown, since 10 is undetermined |
+| Normal noise, k = 2, 3 and 5: the interval lies within 25% of the computed rate | Agrees |
+| t limit, k = 2, 3 and 5: the upper bound is at most 8% | Holds |
+
+The t limit costs sensitivity. How often a true gain, in multiples of the setup's standard deviation, lies beyond the limit (2√2 × `seed_sd` / t limit):
+
+| True gain | 2 runs | 3 runs | 5 runs | 8 runs |
+|---|---|---|---|---|
+| 2 SD | 47 / 9% | 39 / 13% | 32 / 17% | 29 / 20% |
+| 3 SD | 64 / 13% | 58 / 22% | 55 / 33% | 53 / 40% |
+| 4 SD | 78 / 17% | 77 / 33% | 77 / 52% | 77 / 65% |
+| 6 SD | 95 / 25% | 97 / 58% | 99 / 89% | 99 / 98% |
+
+**Two setups.** The ranking compares setups that may state different numbers of runs, which the count above does not cover. Two rules were compared, with the choice fixed beforehand: pooled degrees of freedom (Welch–Satterthwaite) unless normal noise exceeds that limit in more than 8% of cases for some combination of 2, 3, 5 and 10 runs and standard deviations 1 to 10 times apart, otherwise the smaller number of runs. Pooling reached 11.8% (10 and 2 runs), so the smaller number is used: at most 4.9% on normal noise and 3.1% on pairs of different recorded setups with their means removed. It is wider than needed when both numbers are small, 0.7% with 2 runs each.
+
+Reports now use the t limit when `seed_sd_runs` states the number, and otherwise say that `seed_sd` was taken as exact. Checks made afterwards, deciding nothing: a separate count through the tool's own function gives 29.6, 18.6, 12.3 and 8.9% for 2, 3, 5 and 8 runs, and resampling 8 families of setups in place of 30 setups keeps the picture. If the baseline is itself one of the k runs, 2√2 × `seed_sd` is exceeded a little less often: 27.2, 15.7 and 9.4% for 2, 3 and 5.
 
 ## Partial IoU evidence from real logs
 
@@ -531,15 +832,22 @@ Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a re
 - **Ultralytics classification runs** (section 10). The detection metrics, convergence, training bar, and data profile of a run with `task: classify` now give that as their reason instead of a missing column or a missing dataset YAML.
 - **Ultralytics segment, pose, and OBB runs** (section 11). The report names the run's task and what its box metrics are. The overfitting rule and the lowest validation loss sum every loss term the run logged. Polygon and corner labels are read by their bounding box, as Ultralytics reads them, so dota8 corners just outside the image no longer make a label file malformed; box lines need exactly 4 values, and pose lines the declared keypoints. Runs of tasks without box metrics are refused like classification runs.
 - **Saturation, D*** (sections 15 and 16). The report showed the fitted D* as a number, or as a bound outside the supported range, with a bootstrap interval that more seeds contradicted. D* is now read from the measured gain over the largest doubling: "> Dh" when its 90% interval lies above epsilon, "< Dmax" when below, `UNKNOWN` (`undetermined_d_star`) otherwise. It is given when the curve is `unstable_fit`, and the fitted D*, its interval, and the images to reach it are no longer shown. The curve still gives A∞, the holdout, and the saturation bar's accuracy values.
+- **Saturation, review of the D* change** (sections 14 to 16). The bootstrap drew in the order the runs were listed, so listing the ten VOC seeds by scale instead of by seed turned the ten-seed holdout from "not run" into a 90% coverage. It now draws in order of scale and value. Point estimates are unchanged; the intervals recorded in these sections were drawn in file order. In the fixed order: the PRD §12.2 pair gives D* 3,120–25,302 and A∞ 53.0–60.8%; the ten seeds of section 14 give A∞ 57.5–84.2% and a holdout (error +0.01pp, coverage 90%); in section 15, 18 of the 19 development pairs leave the range, and of the new pairs 28 of 45 have an estimate, 22 leave the range, 17 of 28 (61%) contain 65,713, the 6 inside the range all exclude it, 24 contain 11,751, and seeds 10–19 give D* 4,946–110,790 and A∞ 54.8–66.6%; in section 16 the twenty-seed reference is 10,028–330,440, and the wildlife report as it was would give no estimate for 21 pairs, "> 4,108" for 21 and the same 3 points, below the ten-seed interval of 7,230–84,338. No expectation's outcome changes. The same review led to: refusing two runs at one scale with byte-identical `results.csv` files and treating seeds `0` and `"0"` as one; reading the scaling runs' box type as the training analysis does, so an obb log under `task: detect` is not ranked as axis-aligned; holding a regression gap verdict that float32 sums could change; comparing ranking differences rounded past float noise; allowing `seed_sd` up to √½, the largest sample standard deviation of values in [0, 1]; and the D* consistency check and epsilon boundary of section 16.
+- **Saturation, spread of the measured gain** (sections 17 and 18). The interval behind D* took its spread from the two scales of the largest doubling, and one seed pair whose runs agreed by chance said "< 513" before gaining 1.96pp over the next doubling. The spread was then pooled over every scale with at least 2 runs, and the "< Dmax" statement says that it holds if the gain per doubling does not grow again. A review showed that the pooled interval is too narrow when the small scales vary less than the top two, so the wider of the pooled and the two-scale interval is now used.
+- **Saturation, repeats** (section 19). The guide and the PRD asked for repeats that differ in seed or subset. They now recommend changing both below the full dataset, because an interval from repeats on the same images does not cover the choice of images.
+- **Convergence, more epochs** (section 20). `not_converged` told the reader to continue training or increase epochs, and the training bar that accuracy may still rise. Of 48 runs where twice the epochs gained little or lost accuracy, 44 got that advice. Both now say that the verdict, or a best at the last epoch, does not mean more epochs help, and the check is a longer schedule compared by its best value.
+- **Saturation, which scales to train longer** (section 21). For unconverged runs the guide suggested repeating the smallest and the largest scale with a longer schedule. It now names the two scales D* is read from. This follows from how D* is computed, not from the runs of section 21.
+- **YOLO datasets** (section 24). The profile, the split hash and the data scale of scaling runs read a dataset as Ultralytics does, and files that cannot be read are reported instead of left out.
+- **Seed limit** (section 26). Baselines and deployment settings can state `seed_sd_runs`, and the limit then widens with the t quantile for that number. The report shows the limit for every gap with a `seed_sd` and says when `seed_sd` was taken as exact.
 - **`performance_degradation`, possible causes.** The causes named only overfitting and a late schedule change. On real logs, almost every drop before the end of training recovered. The first cause is now a temporary dip that later evaluations may recover from, which is likely if training had not finished. The check starts by asking whether training had finished.
 
 ## What this does not show
 
 - **Overfitting after a mid-training peak, beyond VOC and yolo11n.** Section 7 has 15 runs whose best epoch is after epoch 10, 5 recovery episodes, and 14 lasting declines, all on VOC with one learning rate; 7 use yolo11n and 8 yolo11s, and only 1 recovery episode is from yolo11s: four runs set up to find more gave none. Of the 10 lasting declines checked on the train split, only 4 also meet criterion 3 (train accuracy still rising). The rule reads losses, not train-split accuracy, so it cannot tell overfitting from other late declines, and it does not fire when the best epoch is within the first 10.
-- **That the convergence rules can tell a stall from slow improvement.** See sections 2 and 9. On VOC, 12% of `MET` cuts still rose more than 0.2pp over the next 20 epochs and 48% of `NOT_MET` cuts did not, near the bound set in advance. A converged verdict says only that the metric did not improve by delta in the window under the schedule so far. Section 9 used one dataset, yolo11n and yolo11s (4 of the first 18 runs), and runs without a step in the learning rate. In the new runs the note and its absence split by setting (`default` and `noaug` against `lr0=0.0003`), so no difference within one setting was seen, and the cuts of one run overlap: 223 cuts from 6 runs are not 223 independent trials. The note is a caution; deciding whether to keep training would need its own validation.
-- **The regression cause.** The halving-count rule was checked on simulated normal errors and six new linear regressions (section 5); one of the six (ccard) disagrees with a heavy-tail reference, near the level, and the report says so. A recorded RMSE, MAE or quantile is assumed to be within half a unit of its last significant digit or 10⁻⁹ of its value (10⁻⁵ when the record cannot all hold at 10⁻⁹), and the sums within that floating-point error: a value computed in float32 over very many samples, or truncated instead of rounded, can be further off. A value whose trailing zeros were dropped (1.0 for 1.000) is read as coarser than it is and can hold a verdict, and RMSE and MAE rounded to 2 decimals on errors near 1 hold almost every partial list, which the sums avoid. A recorded zero is assumed to be rounded like the coarsest nonzero value of its group; a record whose values are all 0, with no sums or listed errors, gets no cause. Listed errors are taken as exact, and digits past the 12th significant one are not read, so a `relation_gap` equal to RMSE − MAE to 12 digits is judged on those 12. Subnormal values (below about 2 × 10⁻³⁰⁸) are not handled. A conversion of units by a factor other than a power of ten adds digits the value never had. Its benchmark assumes independent zero-mean normal errors with equal variance: heteroscedastic or skewed errors can concentrate without faulty samples, and a heavy tail spread over many samples needs more than the 20 errors a record can list (`insufficient_evidence`). The 5% level, 1,000 draws, and the 500-sample cap were set without a test of their own. The records have no unit for the target.
+- **That the convergence rules can tell a stall from slow improvement.** See sections 2 and 9. On VOC, 12% of `MET` cuts still rose more than 0.2pp over the next 20 epochs and 48% of `NOT_MET` cuts did not, near the bound set in advance. A converged verdict says only that the metric did not improve by delta in the window under the schedule so far. Section 9 used one dataset, yolo11n and yolo11s (4 of the first 18 runs), and runs without a step in the learning rate. In the new runs the note and its absence split by setting (`default` and `noaug` against `lr0=0.0003`), so no difference within one setting was seen, and the cuts of one run overlap: 223 cuts from 6 runs are not 223 independent trials. The note is a caution, not a rule for whether to keep training. For whether to train again with a longer schedule, section 20 finds that `NOT_MET` is no guide; whether `MET` is one was not tested.
+- **The regression cause.** The halving-count rule was checked on simulated normal errors and six new linear regressions (section 5); one of the six (ccard) disagrees with a heavy-tail reference, near the level, and the report says so. A recorded RMSE, MAE or quantile is assumed to be within half a unit of its last significant digit or 10⁻⁹ of its value (10⁻⁵ when the record cannot all hold at 10⁻⁹), and the sums within that floating-point error: a value computed in float32 over very many samples, or truncated instead of rounded, can be further off. A value whose trailing zeros were dropped (1.0 for 1.000) is read as coarser than it is and can hold a verdict, and RMSE and MAE rounded to 2 decimals on errors near 1 hold almost every partial list, which the sums avoid. A recorded zero is assumed to be rounded like the coarsest nonzero value of its group; a record whose values are all 0, with no sums or listed errors, gets no cause. Sums that fit a float64 reading are also read as float32 sums (up to count × 2⁻²⁴ of each value, at most 10⁻⁵), and a gap verdict that reading could change is held. Listed errors are taken as exact, and digits past the 12th significant one are not read, so a `relation_gap` equal to RMSE − MAE to 12 digits is judged on those 12. Subnormal values (below about 2 × 10⁻³⁰⁸) are not handled. A conversion of units by a factor other than a power of ten adds digits the value never had. Its benchmark assumes independent zero-mean normal errors with equal variance: heteroscedastic or skewed errors can concentrate without faulty samples, and a heavy tail spread over many samples needs more than the 20 errors a record can list (`insufficient_evidence`). The 5% level, 1,000 draws, and the 500-sample cap were set without a test of their own. The records have no unit for the target.
 - **Classification with Ultralytics.** A classification project is recognised from `task: classify` and refused with that reason (section 10), but its accuracy is read only through `evaluations.json`: the report's convergence check and training bar support box metrics only. Segment, pose, and OBB runs (section 11) are read by their box metrics, shown on a 4-image run and a held-out run of each. In those runs summing every loss term never moved the lowest validation loss or an overfitting verdict, so its effect on a verdict is not shown, and a pose run that logs zero validation losses at an epoch gets its lowest validation loss there. Semantic and depth runs are shown only in tests. Label values within 1% outside [0, 1] make a label file malformed in the profile, while Ultralytics 8.4 trains on it; a file mixing box and polygon lines is judged line by line, while Ultralytics 8.4 drops it.
 - **COCO with all its images.** Section 6 hashes the 5,000 val images, from the file cache, and finds duplicates copied between splits of val images. An independent sha256 of all 118,287 train and 5,000 val images found no byte-identical pair between the official splits, and 12 groups of identical files (26 files) within train. The report could not be compared with it: a project with `coco` in inspector.yaml but no training run file went down the Ultralytics path, which ignored `coco`, so the report had no data profile. That is fixed (`coco` is now profiled when no run file is found), and section 6 shows the report on all of those images agreeing with the independent hash. Time from a cold disk was not measured. Only byte-identical files count as duplicates. `category_mismatch` and `class_absent` were shown on the official files with one category renamed or removed. LVIS has a natural mismatch (168 of 1,203 v1 categories, 400 of 1,230 in v0.5, have train instances and none in val), but its train files exceed the 512 MiB limit and its v1 images have no `file_name`, so the report refuses them (section 6). No natural `category_mismatch` was found.
-- **Saturation.** The holdout is checked on one dataset and one model: VOC2007 with yolo11n, holding out one scale. The same runs with yolo11s and yolov8n (section 8) and yolo11n on KITTI (section 12) gave no estimate (`unstable_fit`), so its accuracy on other models and data is unknown. A four-scale fit of one seed can give an interval far narrower than its error: three of the four one-seed holdouts that fitted missed (sections 8 and 14). On ten seeds of the yolo11n setup the estimate is given for 19 of 45 seed pairs, with A∞ from 54.2% to 66.2%, and the ten seeds together put A∞ at 64.6%, above the PRD pair's interval (section 14); a corrected interval fixed in advance could not be checked and was not adopted. Ten more seeds (section 15) give a D* of 11,751 against 65,713, two-seed D* from 2,416 to 43,247 images, and two-seed intervals inside the supported range that exclude both; on these five scales the fitted D* is not determined. In both it declined rather than give a curve; it was not seen to give a wrong one. D* is now read from the measured doubling gain (section 16): validated on one more dataset, where every seed pair agreed with ten seeds, but only in the "beyond the data" direction and with a gain four times epsilon, so a statement near epsilon or that D* is below the data has not been checked on real runs. These are evidence that it declines a fit that does not hold, not that its predictions are accurate on other data.
+- **Saturation.** The holdout is checked on one dataset and one model: VOC2007 with yolo11n, holding out one scale. The same runs with yolo11s and yolov8n (section 8) and yolo11n on KITTI (section 12) and on VOC2007 with VOC2012 (section 23) gave no curve (`unstable_fit`), so its accuracy on other models and data is unknown. A four-scale fit of one seed can give an interval far narrower than its error: three of the four one-seed holdouts that fitted missed (sections 8 and 14). On ten seeds of the yolo11n setup the estimate is given for 19 of 45 seed pairs, with A∞ from 54.2% to 66.2%, and the ten seeds together put A∞ at 64.6%, above the PRD pair's interval (section 14); a corrected interval fixed in advance could not be checked and was not adopted. Ten more seeds (section 15) give a D* of 11,751 against 65,713, two-seed D* from 2,416 to 43,247 images, and two-seed intervals inside the supported range that exclude both; on these five scales the fitted D* is not determined. In both it declined rather than give a curve; it was not seen to give a wrong one. D* is now read from the measured doubling gain (section 16): validated on one more dataset, where every seed pair agreed with ten seeds in the "beyond the data" direction, with a gain four times epsilon. The "below the data" direction was checked only with layers frozen and an epsilon of 2 or 3pp against a measured gain of 1.37pp (section 17), and at the default epsilon one of 45 seed pairs said D* is below the data when the next doubling gained more than epsilon: with two runs per scale, a spread that is small by chance made the interval too narrow. The spread was then pooled over every repeated scale (section 18), which made 6 wrong statements instead of 9 on 100 new runs, by a small margin and mostly by being more cautious. The wider of the two intervals is now used, which makes 3; that choice was made on runs already seen, and on 240 new runs of one setup the interval missed the gain of all seeds in about 2.5% of pairs and triples (section 23). It was not tested on real runs whose small scales vary less than the top two. It does not address the assumption that gains shrink. When every seed shares one nested sequence of subsets, the gain can appear to grow with more data: with only the Detect head training it went from 1.17 to 1.66pp per doubling over sixty seeds, and with new images for each seed it shrank (section 19), though in ordinary training it grew with new images too (section 23), so "< Dmax" from repeats on one draw can be wrong however many seeds agree. Changing the images removes that cause in one setup; whether gains grow for other reasons elsewhere was not tested. At the default epsilon the "< Dmax" statement was checked in one setup, yolo11n on VOC with only the Detect head training, where 24 seeds said it and the held-out doubling gained less than epsilon (section 22); that check read the rule on three scales, fewer than the report accepts, and most groups of two to four seeds said nothing. It was not seen in ordinary training, where every recorded gain over the largest doubling was above epsilon. These are evidence that it declines a fit that does not hold, not that its predictions are accurate on other data. On the 240 runs of section 23 it declined about 95% of pairs and triples, and every curve it did give predicted too small a gain from the next doubling (section 25). All of this used 30-epoch runs, except section 21, where 60 epochs changed the gain by less than 0.5pp on one dataset and the other stayed undetermined; both gains were well above epsilon.
 - **Comparison across frameworks.** Detectron2 and MMDetection both compute box AP with pycocotools, but their logs name different evaluator packages, so their values are `NOT_COMPARABLE`. This refuses a comparison that may be valid; it never shows a gap that is not.
-- **Run-to-run noise.** Over ten seeds of one setup the best mAP50-95 varied with a standard deviation of 0.73pp on VOC (1,002 images) and 0.36pp on KITTI (1,197 images), and 28 of 45 VOC seed pairs differ by more than the default 0.5pp tolerance (section 13). A baseline gap or degradation of that size can come from the seed alone; the report says so only when the baseline states `seed_sd`, which it cannot measure itself. Repeats of one seed were identical on MPS and CUDA. The VOC setup on CUDA (another device and torch version) gave the same spread as on MPS and a mean within the seed noise, and the same seed gave alike but not identical runs on the two devices (section 13). Other setups, data sizes and sources of variation were not measured.
+- **Run-to-run noise.** Over ten seeds of one setup the best mAP50-95 varied with a standard deviation of 0.73pp on VOC (1,002 images) and 0.36pp on KITTI (1,197 images), and 28 of 45 VOC seed pairs differ by more than the default 0.5pp tolerance (section 13). A baseline gap or degradation of that size can come from the seed alone; the report says so only when the baseline states `seed_sd`, which it cannot measure itself. Repeats of one seed were identical on MPS and CUDA. The VOC setup on CUDA (another device and torch version) gave the same spread as on MPS and a mean within the seed noise, and the same seed gave alike but not identical runs on the two devices (section 13). Section 26 covers 30 setups, all yolo11n on three datasets, with gains simulated by adding a constant. Its setups share seeds and images, so its intervals can be too narrow, and it names no smallest number of runs for `seed_sd`. Other models and sources of variation were not measured.

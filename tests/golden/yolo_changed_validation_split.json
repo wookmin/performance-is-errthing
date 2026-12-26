@@ -230,6 +230,10 @@
             "window": 10
           },
           "overfitting_suspected": false,
+          "schedule_end_effects": [
+            "learning_rate",
+            "mosaic"
+          ],
           "slope_per_epoch": 0.0,
           "starts_from_weights": true,
           "val_loss_min_epoch": 30,
@@ -447,7 +451,7 @@
       }
     }
   },
-  "schema_version": "0.12.0",
+  "schema_version": "0.14.0",
   "tool": {
     "name": "performance-is-errthing",
     "version": "<tool-version>"

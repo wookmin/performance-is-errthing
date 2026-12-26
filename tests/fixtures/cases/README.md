@@ -44,6 +44,34 @@ The `results.csv` of the ten runs measured for PRD §12.2: PASCAL VOC2007 trainv
 
 `n{64,128,256,513,1027}_s{0..9}.csv`: `results.csv` of yolo11n pretrained on nested subsets of the Ultralytics african-wildlife train split (`african-wildlife.zip`, Ultralytics assets v0.0.0, sha256 00597c2a…): the 1,027 train images sorted and shuffled with `random.Random(0)`, the first 64 / 128 / 256 / 513 / 1,027, validated on all 220 val images, imgsz 320, batch 16, workers 2, 30 epochs, seeds 0 to 9, on an NVIDIA RTX 5060 Ti (CUDA). Made on 2026-12-21 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 16. Only the logs are kept; no images.
 
+## African wildlife with frozen layers (`wildlife_pilot/`, `wildlife_f23/`)
+
+The subsets, val images, model and arguments of `wildlife/`, with `freeze` added, on the same GPU. `wildlife_pilot/f{10,22,23}_n{64,128,256,513,1027}_s{0,1}.csv`: freeze 10, 22 and 23, seeds 0 and 1, the pilot that chose the setting. `wildlife_f23/n{64,128,256,513,1027}_s{10..19}.csv`: freeze 23 (only the Detect head trains), seeds 10 to 19, the validation runs. The lists matched those of `wildlife/` before training; image contents were not compared, because the check split the file names at their spaces (section 19). Made on 2026-12-21 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 17. Only the logs are kept; no images.
+
+## African wildlife with frozen layers, pooled-spread validation (`wildlife_pooled/`)
+
+`f22_n{64,128,256,513,1027}_s{10..19}.csv` and `f23_n{64,128,256,513,1027}_s{20..29}.csv`: the setup of `wildlife_f23/` with freeze 22 on seeds 10 to 19 and freeze 23 on seeds 20 to 29, on the same GPU. The lists matched those of `wildlife/` before training; image contents were not compared, because the check split the file names at their spaces (section 19). Made on 2026-12-22 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 18. Only the logs are kept; no images.
+
+## African wildlife with frozen layers, image draws (`wildlife_draws/`)
+
+The setup of `wildlife_f23/` (freeze 23, the same GPU) with seeds 100 to 159, five runs per seed: `fixed_n{256,513}_s{seed}.csv` on the 256 and 513 images of `wildlife/`; `own_n{256,513}_s{seed}.csv` on the first 256 and 513 of the 1,027 train images, sorted and shuffled with `random.Random(seed)`; `full_n1027_s{seed}.csv` on all 1,027. Every listed image and label matched the bytes of `african-wildlife.zip` before training. Made on 2026-12-22 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 19. Only the logs are kept; no images.
+
+## Schedule lengths on CUDA (`epochs/`)
+
+`{aw,voc}_e{30,60,120,240}_s{200..211}.csv`: `results.csv` of yolo11n pretrained, trained for 30, 60, 120 or 240 epochs with early stopping off (`patience=0`), imgsz 320, batch 16, workers 2, on an NVIDIA RTX 5060 Ti (CUDA), up to three runs at once. `aw`: the 1,027 train and 220 val images of `wildlife/`. `voc`: the 1,002-image split and `val_1000` of `voc/`. The image lists and the weights are those of the earlier runs, by sha256. Made on 2026-12-22 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 20. Only the logs are kept; no images.
+
+## Schedule length and data scale on CUDA (`length/`)
+
+`aw_n{256,513,1027}_e{30,60}_s{300..347}.csv` and `voc_n{1002,2004}_e{30,60}_s{300..323}.csv`: the model, arguments, val images and GPU of `epochs/`, for 30 or 60 epochs. Each seed trains on its own nested draw: the 1,027 african-wildlife train images of `wildlife/`, or the 5,011 VOC images of `voc/`, sorted and shuffled with `random.Random(seed)`, the first 256 and 513 or 1,002 and 2,004; `n1027` is all of them. Made on 2026-12-23 and 24 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 21. Only the logs are kept; no images.
+
+## VOC2007 and VOC2012 with only the Detect head training (`plateau/`)
+
+The model, val images, GPU and arguments of `length/` (yolo11n, `val_1000`, 30 epochs), with frozen layers and a new nested draw per seed. `pilot_f{10,22,23}_n{1252,2505,5011}_s{400..402}.csv` draw from the 5,011 VOC2007 trainval images, with `freeze` 10, 22 or 23. `gate_n{2505,5011}_s{500..502}.csv` and `n{1252,2505,5011,10022}_s{510..533}.csv` have `freeze=23` and draw from those and the 11,540 images of VOC2012 `Main/{train,val}.txt`, sorted together and shuffled with `random.Random(seed)`. The VOC2012 labels are converted as Ultralytics' `VOC.yaml` does, without objects marked difficult. Made on 2026-12-24 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 22. Only the logs are kept; no images.
+
+## VOC2007 and VOC2012 without frozen layers (`wider/`)
+
+`n{626,1252,2505,5011,10022}_s{600..647}.csv`: the model, val images, GPU, arguments and image pool of `plateau/`, without frozen layers. Each seed trains on its own nested draw from the 16,551 images, sorted and shuffled with `random.Random(seed)`. Made on 2026-12-24 and 25 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 23. Only the logs are kept; no images.
+
 ## KITTI scaling (`kitti/`)
 
 `p{20,40,60,80,100}_s{0,1}.csv`: `results.csv` of yolo11n pretrained on nested subsets of the Ultralytics KITTI train split (`kitti.zip`, Ultralytics assets v0.0.0): 20 / 40 / 60 / 80 / 100% of 5,985 images shuffled with seed 0 (1,197 to 5,985), validated on all 1,496 val images, imgsz 640, batch 16, 30 epochs, seeds 0 and 1. Made on 2026-12-17 with Ultralytics 8.4.226 on Linux with an NVIDIA RTX 5060 Ti, for `docs/validation/real-cases.md` section 12. Only the logs are kept; no images.

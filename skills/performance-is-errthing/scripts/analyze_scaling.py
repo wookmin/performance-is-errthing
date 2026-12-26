@@ -3,20 +3,30 @@ args.yaml, counts its training images, and checks that the runs are comparable b
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
 
-from analyze_dataset import DatasetRefused, train_split
+from analyze_dataset import UNREADABLE, DatasetRefused, train_split
 from analyze_training import (
     ACCURACY_COLUMNS,
-    BOX_TYPES,
     CONVERGENCE_DEFAULTS,
     accuracy_range_error,
+    box_type_of,
     is_converged,
     read_results_csv,
 )
-from common import ConfigError, contained_file, load_yaml, schema_errors, sha256_lines, unknown
+from common import (
+    ConfigError,
+    configuration_file,
+    contained_file,
+    exceeds,
+    load_yaml,
+    schema_errors,
+    sha256_lines,
+    unknown,
+)
 from scaling_fit import (
     ScalingAnalysis,
     ScalingRun,
@@ -26,7 +36,13 @@ from scaling_fit import (
     canonical,
     peaked_early,
 )
-from scan_project import starts_from_weights, task_of_args, task_refusal
+from scan_project import (
+    evaluation_split_issue,
+    starts_from_weights,
+    task_of_args,
+    task_refusal,
+    trained_input_sizes,
+)
 
 SCALING_FILE = "scaling_runs.yaml"
 DEFAULTS = {"epsilon": 0.01, "min_sizes": 4, "max_extrapolation": 4, "decline_tolerance": 0.005}
@@ -53,11 +69,9 @@ COMPARED_FIELDS = frozenset({
 
 
 def _load_config(root: Path, relative: str) -> dict[str, Any] | None:
-    path = root / relative
-    if not path.exists() and not path.is_symlink():
+    path = configuration_file(root, relative)
+    if path is None:
         return None
-    if not contained_file(path, root):
-        raise ConfigError(f"{relative} resolves outside the project or to a protected file; it was not read")
     try:
         content = load_yaml(path)
     except ValueError as error:
@@ -84,7 +98,7 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
     try:
         rows = read_results_csv(csv_path)
         args = load_yaml(args_path)
-    except ValueError as error:
+    except (ValueError, OSError) as error:
         raise ScalingUnavailable("unreadable_run", f"{results}: {error}") from error
     if range_error := accuracy_range_error(rows):
         raise ScalingUnavailable("unreadable_run", f"{results}: {range_error}")
@@ -92,6 +106,11 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
         raise ScalingUnavailable("unreadable_run", f"args.yaml for {results} has no data entry")
     if refusal := task_refusal(task_of_args(args)):
         raise ScalingUnavailable("unreadable_run", f"{results}: {refusal}, so it has no box metrics for a saturation curve")
+    evaluator = entry.get("evaluator")
+    version = evaluator["version"] if evaluator and evaluator["package"] == "ultralytics" else None
+    if issue := evaluation_split_issue(args, version):
+        raise ScalingUnavailable("incomparable_runs", f"{results}: {issue}, so its split_hash does not say which images "
+                                 "were evaluated")
     scored = [(value, index) for index, row in enumerate(rows) if (value := row.get(column)) is not None]
     if not scored:
         raise ScalingUnavailable("unreadable_run", f"{results} has no {column} values")
@@ -101,7 +120,6 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
         raise ScalingUnavailable("unreadable_run", f"the seed in args.yaml for {results} is not an integer or string")
     images, subset = count_train_images(root, args, results)
     conditions = {k: v for k, v in args.items() if k not in IDENTITY_FIELDS | OUTPUT_FIELDS}
-    evaluator = entry.get("evaluator")
     return ScalingRun(results=results, images=images, subset=subset, seed=seed, value=value,
                       best_epoch=_epoch(rows, best), last_epoch=_epoch(rows, scored[-1][1]),
                       split_hash=entry["split_hash"],
@@ -111,12 +129,18 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
                       early_peak=peaked_early(_epoch(rows, _last_near_best(scored, value, convergence["delta"])),
                                               _epoch(rows, scored[-1][1]), convergence["window"]),
                       from_scratch=starts_from_weights(args) is False, logged_epoch=_epoch(rows, len(rows) - 1),
-                      box_type=BOX_TYPES.get(str(task_of_args(args))))
+                      box_type=box_type_of(task_of_args(args), rows), digest=_rows_digest(rows),
+                      input_sizes=frozenset(trained_input_sizes(args.get("imgsz"))))
+
+
+def _rows_digest(rows: list[dict[str, float | None]]) -> str:
+    """What results.csv records, without the wall-clock time, which a copy or a re-run can change."""
+    return sha256_lines(json.dumps(sorted((k, v) for k, v in row.items() if k != "time")) for row in rows)
 
 
 def _last_near_best(scored: list[tuple[float, int]], best: float, delta: float) -> int:
-    """The last row index whose value is within delta of the best (rounded to 6 places)."""
-    return max(index for v, index in scored if round(best - v, 6) <= delta)
+    """The last row index whose value is within delta of the best."""
+    return max(index for v, index in scored if not exceeds(best, v, delta))
 
 
 def _epoch(rows: list[dict[str, float | None]], index: int) -> int:
@@ -133,13 +157,28 @@ def count_train_images(root: Path, args: dict[str, Any], results: str) -> tuple[
         split = train_split(root, data_yaml)
     except DatasetRefused as refusal:
         raise ScalingUnavailable("unreadable_run", f"{results}: {refusal}") from refusal
-    fraction = args.get("fraction", 1.0)
-    fraction = float(fraction) if isinstance(fraction, (int, float)) and 0 < fraction <= 1 else 1.0
-    images = round(len(split.images) * fraction)
-    if images < 1:
+    if split.unreadable:
+        raise ScalingUnavailable("unreadable_run", f"{split.unreadable} train image(s) of {results} cannot be read "
+                                 f"({UNREADABLE}), so its data scale is unknown")
+    if not split.images:
         raise ScalingUnavailable("unreadable_run", f"the train split of {results} has no images")
-    listed = sorted(p.relative_to(root.resolve()).as_posix() for p in split.images)
-    return images, sha256_lines([*listed, f"fraction={fraction}"])
+    used = split.images[:_images_used(args.get("fraction"), len(split.images), results)]
+    files = sorted({p.resolve().relative_to(root.resolve()).as_posix() for p in used})
+    return len(files), sha256_lines(files)
+
+
+def _images_used(fraction: Any, available: int, results: str) -> int:
+    """How many images of the sorted train split Ultralytics trains on: fraction is a ratio, a count above 1, or a
+    [train, val, test] list of these, and 1 means all."""
+    train = fraction[0] if isinstance(fraction, list) and fraction else fraction
+    if train is None:
+        return available
+    if isinstance(train, int) and not isinstance(train, bool) and train > 1:
+        return min(train, available)
+    if isinstance(train, bool) or not isinstance(train, (int, float)) or not 0 < train <= 1:
+        raise ScalingUnavailable("unreadable_run", f"the fraction in args.yaml for {results} is not a ratio above 0 and "
+                                 "up to 1, a count above 1, or a list that starts with one")
+    return max(1, round(available * train))
 
 
 def _unrecognized(fields: set[Any]) -> str:
@@ -173,12 +212,17 @@ def _check_comparable(runs: list[ScalingRun]) -> None:
     if differing:
         raise ScalingUnavailable("incomparable_runs", f"training conditions differ: {', '.join(differing)}")
     seen: dict[tuple[str, str], str] = {}
+    copies: dict[tuple[int, str], str] = {}
     for run in runs:
-        key = (run.subset, repr(run.seed))
+        key, copy = (run.subset, str(run.seed)), (run.images, run.digest or run.results)
         if key in seen:
             raise ScalingUnavailable(
                 "incomparable_runs", f"{seen[key]} and {run.results} use the same training subset and seed")
-        seen[key] = run.results
+        if copy in copies:
+            raise ScalingUnavailable(
+                "incomparable_runs", f"{copies[copy]} and {run.results} have identical results.csv values (time aside) "
+                "at one data scale, so they are one run, not two repeats")
+        seen[key], copies[copy] = run.results, run.results
 
 
 def analyze_scaling(root: Path, relative: str = SCALING_FILE,

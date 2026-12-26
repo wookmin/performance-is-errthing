@@ -118,6 +118,23 @@ class TestBaselineComparison:
         assert metric["gap_pp"] is None
         assert "evaluator" in metric["reason"]
 
+    @pytest.mark.parametrize(("imgsz", "baseline", "recorded"), [
+        (620, 640, 620), (640, 620, 640), (620, 610, 620), ([640, 640], 640, 640), ([480, 620], 640, 620)])
+    def test_sizes_that_training_turns_into_the_same_one_are_compared(self, make_project, imgsz: object, baseline: int,
+                                                                      recorded: int) -> None:
+        """Ultralytics takes the largest of a list and raises it to a multiple of 32; args.yaml keeps what was asked."""
+        metric = _accuracy(_with_args(make_project(), imgsz=imgsz), baselines=[_baseline(imgsz=baseline)])["box_map50_95"]
+        assert (metric["comparability"], metric["gap_pp"]) == ("SAME_CONDITIONS", pytest.approx(-3.2))
+        assert metric["provenance"]["conditions"]["imgsz"] == recorded
+
+    @pytest.mark.parametrize(("imgsz", "comparability"), [(608, "NOT_COMPARABLE"), (641, "NOT_COMPARABLE"),
+                                                          ("large", "PARTIAL"), (True, "PARTIAL")])
+    def test_a_size_trained_as_another_or_unreadable_is_not_compared(self, make_project, imgsz: object,
+                                                                     comparability: str) -> None:
+        metric = _accuracy(_with_args(make_project(), imgsz=imgsz), baselines=[_baseline()])["box_map50_95"]
+        assert (metric["comparability"], metric["gap_pp"]) == (comparability, None)
+        assert "imgsz" in metric["reason"]
+
     def test_different_imgsz_is_not_comparable(self, make_project) -> None:
         metric = _accuracy(make_project(), baselines=[_baseline(imgsz=320)])["box_map50_95"]
         assert metric["comparability"] == "NOT_COMPARABLE"
@@ -132,6 +149,40 @@ class TestBaselineComparison:
         del baseline["evaluation"]["split_hash"]
         metric = _accuracy(make_project(), baselines=[baseline])["box_map50_95"]
         assert metric["comparability"] == "PARTIAL"
+
+    @pytest.mark.parametrize("fraction", [[1.0, 0.1], [0.5, 50], [1.0, 0.1, 1.0]])
+    def test_a_run_validated_on_part_of_its_split_is_partial(self, make_project, fraction: list) -> None:
+        metric = _accuracy(_with_args(make_project(), fraction=fraction), baselines=[_baseline()])["box_map50_95"]
+        assert (metric["comparability"], metric["gap_pp"]) == ("PARTIAL", None)
+        assert "part of its evaluation split" in metric["reason"]
+
+    @pytest.mark.parametrize("args", [
+        {"fraction": 0.5}, {"fraction": 50}, {"fraction": [0.5]}, {"fraction": [0.5, 1.0]}, {"fraction": [0.5, 1, 0.0]},
+        {"split": "val"}])
+    def test_a_fraction_that_keeps_every_validation_image_is_compared(self, make_project, args: dict) -> None:
+        metric = _accuracy(_with_args(make_project(), **args), baselines=[_baseline()])["box_map50_95"]
+        assert metric["comparability"] == "SAME_CONDITIONS"
+
+    @pytest.mark.parametrize(("split", "shown"), [("test", "test"), ("train", "train"), ("minival", None)])
+    def test_a_run_validated_on_another_split_is_labelled_and_partial(self, make_project, split: str,
+                                                                      shown: str | None) -> None:
+        root = _with_version(_with_args(make_project(), split=split), "8.4.226")
+        baseline = _baseline(evaluator={"package": "ultralytics", "version": "8.4.226"})
+        metric = _accuracy(root, baselines=[baseline])["box_map50_95"]
+        assert metric["provenance"]["target"].get("split") == shown
+        assert (metric["comparability"], metric["gap_pp"]) == ("PARTIAL", None)
+        assert "the run was validated on a split other than val" in metric["reason"]
+
+    def test_a_version_that_trained_without_split_was_validated_on_val(self, make_project) -> None:
+        metric = _accuracy(_with_args(make_project(), split="test"), baselines=[_baseline()])["box_map50_95"]
+        assert metric["provenance"]["target"]["split"] == "val"
+        assert (metric["comparability"], metric["gap_pp"]) == ("SAME_CONDITIONS", pytest.approx(-3.2))
+
+    def test_split_is_not_settled_for_an_unknown_version(self, make_project) -> None:
+        root = _with_args(make_project(lockfile=None), split="test")
+        metric = _accuracy(root, baselines=[_baseline()])["box_map50_95"]
+        assert "split" not in metric["provenance"]["target"]
+        assert "may have been validated on a split other than val" in metric["reason"]
 
     def test_unknown_project_evaluator_is_partial(self, make_project) -> None:
         metric = _accuracy(make_project(lockfile=None), baselines=[_baseline()])["box_map50_95"]
@@ -148,6 +199,18 @@ def _with_task(root: Path, task: str | None) -> Path:
     args_yaml = root / "runs" / "detect" / "train" / "args.yaml"
     args = {k: v for k, v in yaml.safe_load(args_yaml.read_text()).items() if k != "task"}
     args_yaml.write_text(yaml.safe_dump({**args, "task": task} if task else args))
+    return root
+
+
+def _with_args(root: Path, **values: object) -> Path:
+    args_yaml = root / "runs" / "detect" / "train" / "args.yaml"
+    args_yaml.write_text(yaml.safe_dump({**yaml.safe_load(args_yaml.read_text()), **values}))
+    return root
+
+
+def _with_version(root: Path, version: str) -> Path:
+    lock = root / "uv.lock"
+    lock.write_text(lock.read_text().replace("8.3.40", version))
     return root
 
 
@@ -219,20 +282,27 @@ class TestBoxType:
 class TestSeedSpread:
     """seed_sd on an accuracy baseline: a gap within 2√2·seed_sd may come from the seed alone."""
 
-    def _metric(self, make_project, below: float, seed_sd: float | None) -> dict:
+    def _metric(self, make_project, below: float, seed_sd: float | None, runs: int | None = None) -> dict:
         root = make_project()
         value = _accuracy(root)["box_map50_95"]["value"]
         baseline = _baseline()
         baseline["value"] = round(value - below, 6)
         if seed_sd is not None:
             baseline["seed_sd"] = seed_sd
+        if runs is not None:
+            baseline["seed_sd_runs"] = runs
         return _accuracy(root, baselines=[baseline])["box_map50_95"]
 
     def test_a_gap_within_the_seed_spread_says_so(self, make_project) -> None:
         metric = self._metric(make_project, 0.01, 0.0073)
         assert metric["comparability"] == "SAME_CONDITIONS"
-        assert metric["seed_spread"] == {"sd_pp": 0.73, "limit_pp": 2.0648, "within": True}
-        assert metric["baseline"]["seed_sd"] == 0.0073
+        assert metric["seed_spread"] == {"sd_pp": 0.73, "sd_runs": None, "limit_pp": 2.0648, "within": True}
+        assert metric["baseline"]["seed_sd"] == 0.0073 and "seed_sd_runs" not in metric["baseline"]
+
+    def test_the_runs_behind_seed_sd_widen_the_limit(self, make_project) -> None:
+        metric = self._metric(make_project, 0.03, 0.0073, runs=3)
+        assert metric["seed_spread"] == {"sd_pp": 0.73, "sd_runs": 3, "limit_pp": 4.442, "within": True}
+        assert metric["baseline"]["seed_sd_runs"] == 3
 
     def test_a_gap_beyond_the_seed_spread_says_so(self, make_project) -> None:
         assert self._metric(make_project, 0.03, 0.0073)["seed_spread"]["within"] is False
@@ -256,6 +326,23 @@ class TestConvergence:
         metric = convergence_metric(self._rows(values), "box_map50_95", self.PARAMS, "runs/results.csv")
         assert metric["value"] == "MET"
         assert metric["provenance"]["conditions"]["max_improvement"] == pytest.approx(0.0)
+
+    def test_a_rise_just_above_delta_is_above_it(self) -> None:
+        """0.20004pp over a window of 50, which 6 decimal places would round to delta."""
+        values = [0.5] * 20 + [0.49] * 25 + [0.492] * 24 + [0.49201]
+        metric = convergence_metric(self._rows(values), "box_map50_95", {**self.PARAMS, "window": 50}, "r.csv")
+        assert metric["value"] == "NOT_MET"
+        assert metric["provenance"]["conditions"]["window_rise"] == 0.0020004
+
+    @pytest.mark.parametrize(("low", "high"), [(0.500, 0.502), (0.448, 0.450), (0.1, 0.102)])
+    def test_a_change_of_exactly_delta_is_not_above_it(self, low: float, high: float) -> None:
+        metric = convergence_metric(self._rows([low] * 15 + [high] * 5), "box_map50_95", self.PARAMS, "r.csv")
+        assert metric["value"] == "MET"
+
+    def test_a_later_value_just_outside_delta_is_not_near_the_best(self) -> None:
+        values = [0.1] * 10 + [0.5] + [0.4] * 9 + [0.4979996] + [0.4] * 5
+        metric = convergence_metric(self._rows(values), "box_map50_95", self.PARAMS, "r.csv")
+        assert metric["provenance"]["conditions"]["last_near_best_epoch"] == 11
 
     def test_rising_curve_is_not_met(self) -> None:
         metric = convergence_metric(self._rows(rising_curve()), "box_map50_95", self.PARAMS, "runs/results.csv")
@@ -396,6 +483,11 @@ class TestRuntimeCompatibility:
         metric = runtime_compatibility_metric(scan_project(root))
         assert metric["value"]["ultralytics_supported_range"] == "UNSUPPORTED"
         assert metric["value"]["torch_meets_ultralytics_minimum"] == "UNVERIFIED"
+
+    def test_a_version_too_long_to_be_one_is_unknown(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        (root / "requirements.txt").write_text(f"ultralytics==8.4.{'9' * 5000}\n")
+        assert runtime_compatibility_metric(scan_project(root))["status"] == "UNKNOWN"
 
 
 class TestThroughput:
