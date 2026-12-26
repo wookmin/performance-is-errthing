@@ -233,7 +233,7 @@ class TestFilesThatCannotBeRead:
         _standard(tmp_path)
         for name, other in (("a", "b"), ("b", "a")):
             (tmp_path / "images/train" / name).mkdir()
-            (tmp_path / "images/train" / name / "next").symlink_to(Path("..") / other)
+            (tmp_path / "images/train" / name / "next").symlink_to(Path("..") / other, target_is_directory=True)
         (tmp_path / "images/train/up").symlink_to(Path(".."))
         profile = analyze_dataset(tmp_path, _write(tmp_path)).profile
         assert profile is not None and "unreadable_images" not in profile["splits"]["train"]
