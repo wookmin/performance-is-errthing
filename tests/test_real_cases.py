@@ -48,6 +48,7 @@ from real_cases import (
 from regression_evidence import error_cause as _error_cause
 from regression_evidence import normal_p as _normal_p
 from run_inspection import inspect_project
+from saturation import saturation_progress
 from scaling_fit import (
     ScalingRun,
     ScalingUnavailable,
@@ -1445,6 +1446,29 @@ class TestWiderIntervalOnNewRuns:
         first = {(run.images, run.seed) for run in wider_runs if run.best_epoch == 1}
         assert first == {(626, 607), (1252, 616), (1252, 623), (1252, 634), (2505, 623), (2505, 626)}
         assert {(run.images, run.seed) for run in wider_runs if run.early_peak} == first
+
+
+class TestWhatTheCurvePredicts:
+    """The saturation curve of the runs up to 5,011 images against the 10,022-image runs, with criteria fixed before the
+    curves were read (docs/validation/real-cases.md, section 25). The pairs share no seed and are among the 61 of 1,128 for
+    which the report shows a curve."""
+
+    @pytest.mark.parametrize(("pair", "gain", "ceiling"), [
+        ((602, 617), 2.0, 64.5), ((603, 624), 1.83, 65.0), ((618, 642), 1.91, 62.0), ((621, 622), 1.44, 57.7),
+        ((627, 631), 2.36, 75.9), ((632, 636), 1.81, 62.8)])
+    def test_a_curve_that_is_shown_predicts_too_little(self, wider_runs: list[ScalingRun], pair: tuple[int, int],
+                                                       gain: float, ceiling: float) -> None:
+        value = {(run.images, run.seed): run.value for run in wider_runs}
+        _, measured, _ = _mean_interval([100 * (value[10022, s] - value[5011, s]) for s in WIDER_SEEDS])
+        reached = statistics.fmean(value[10022, s] for s in WIDER_SEEDS)
+        config = {**SCALING_DEFAULTS, "metric_id": "box_map50_95", "source": "scaling_runs.yaml"}
+        report = _estimate(config, [run for run in wider_runs if run.seed in pair and run.images < 10022])
+        observed = {"source": "results.csv", "images": 5011, "value": statistics.fmean(value[5011, s] for s in pair)}
+        bar = saturation_progress(report, observed, None, [])
+        assert round(bar["doubling_gain_pp"]["value"], 2) == gain
+        assert bar["doubling_gain_pp"]["interval"]["upper"] < measured == 2.8
+        assert round(100 * bar["asymptote"]["value"], 1) == ceiling
+        assert bar["asymptote"]["interval"]["upper"] > reached
 
 
 class TestTaskRuns:
