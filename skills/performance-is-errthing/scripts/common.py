@@ -348,30 +348,16 @@ def _describe_error(error: Any) -> str:
         return f"must satisfy {keyword} {json.dumps(expected)}"
     if keyword == "additionalProperties":
         return "contains properties that are not allowed here"
+    if keyword == "dependentRequired":
+        return "; ".join(f"{name} requires {', '.join(needed)}" for name, needed in expected.items()
+                         if name in error.instance and any(n not in error.instance for n in needed))
     return f"fails the '{keyword}' constraint"
-
-
-SEED_SPREAD_FACTOR = 2 * 2 ** 0.5
 
 
 def within(first: float, second: float, limit: float) -> bool:
     """Whether two values differ by at most limit, computed on the decimals as written, so a change of unit does not
     change the answer."""
     return abs(exact_decimal(first) - exact_decimal(second)) <= exact_decimal(limit)
-
-
-def seed_spread(first: float, second: float, sd: float) -> tuple[float, bool]:
-    """The difference two single runs of one setup can show from the seed alone, when one run varies between seeds
-    with standard deviation sd (their difference varies with √2·sd; twice that holds about 95% of normal noise), and
-    whether two values lie within it of each other."""
-    limit = SEED_SPREAD_FACTOR * sd
-    return limit, within(first, second, limit)
-
-
-def pair_seed_limit(sd_a: float, sd_b: float) -> float:
-    """How far apart two single runs can be from the seed alone when they vary between seeds with standard deviations
-    sd_a and sd_b: twice the standard deviation of their difference, 2·√(sd_a² + sd_b²) (2√2·sd when equal)."""
-    return 2 * math.hypot(sd_a, sd_b)
 
 
 def decimals(value: float, digits: int) -> str:

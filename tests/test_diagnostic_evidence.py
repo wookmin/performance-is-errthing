@@ -422,7 +422,7 @@ class TestRefusals:
         (_regression({"abs_error": {"count": 10, "quantiles": {**QUANTILES, "p90": 0.1}}}), "nondecreasing"),
         (_regression(_errors(largest=[{"sample": "s", "abs_error": 46.0}])), "max"),
         (_regression(_errors(largest=[{"sample": "s", "abs_error": 34.0}])), "is not its max"),
-        (_regression({"abs_error": {"count": 10, "quantiles": QUANTILES, "sum_abs_error": 20.0}}), "dependentRequired"),
+        (_regression({"abs_error": {"count": 10, "quantiles": QUANTILES, "sum_abs_error": 20.0}}), "sum_abs_error requires sum_squared_error"),
         (_classification(_classes(("a", 0, 0.5), ("b", 0, 0.5))), "no samples"),
         (_classification({"confusion_matrix": {"labels": ["a", "a"], "counts": [[1, 0], [0, 1]]}}), "duplicate"),
         (_detection(_ap([70.0, 45.0], [0.5, 0.75])), "[0, 1]"),

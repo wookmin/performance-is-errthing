@@ -206,6 +206,22 @@ class TestObservations:
         report = _inspect(root)
         assert ("gap_within_seed_spread_box_map50_95" in _observation_ids(report)) is noted
         assert ("within the seed spread" in render_markdown(report)) is noted
+        assert ("beyond the seed spread" in render_markdown(report)) is not noted
+
+    @pytest.mark.parametrize(("runs", "said"), [
+        (3, "(6.1 × that, with seed_sd from 3 runs)"),
+        (None, "(2.8 × that, with seed_sd taken as exact, seed_sd_runs not stated)")])
+    def test_the_note_says_what_the_limit_rests_on(self, make_project, runs: int | None, said: str) -> None:
+        root = make_project()
+        _same_conditions_baseline(root)
+        config_path = root / "inspector.yaml"
+        config = yaml.safe_load(config_path.read_text())
+        config["baselines"][0] |= {"seed_sd": 0.2} | ({"seed_sd_runs": runs} if runs else {})
+        config_path.write_text(yaml.safe_dump(config))
+        report = _inspect(root)
+        assert schema_errors("report.schema.json", report) == []
+        note = next(o for o in report["observations"] if o["id"] == "gap_within_seed_spread_box_map50_95")
+        assert said in note["fact"]
 
     def test_a_run_without_accuracy_still_has_its_recorded_split_compared(self, make_project) -> None:
         root = make_project()

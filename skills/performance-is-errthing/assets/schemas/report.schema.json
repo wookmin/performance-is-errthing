@@ -343,13 +343,14 @@
               "difference": { "type": "number" },
               "difference_unit": { "enum": ["pp", "ms", "fps", "GiB", "unitless"] },
               "within_seed_spread": { "type": ["boolean", "null"], "description": "Whether the difference from the best is within seed_limit, so it may come from the seed alone. null for a best setting, or when it or a best setting states no seed_sd." },
-              "seed_limit": { "type": ["number", "null"], "minimum": 0, "description": "2·√(seed_sd² + best's seed_sd²) in difference_unit: how far two single runs can be apart from the seed alone." }
+              "seed_limit": { "type": ["number", "null"], "minimum": 0, "description": "2·√(seed_sd² + best's seed_sd²) in difference_unit: how far two single runs can be apart from the seed alone. With seed_sd_runs, t(0.975, runs − 1) for the smaller stated number replaces the 2 when it is larger." }
             }
           }
         },
         "best": { "type": "array", "minItems": 1, "items": { "type": "string" } },
         "order_established": { "type": ["boolean", "null"], "description": "false when a setting below the best is within the seed spread of it; null when that cannot be told because a needed seed_sd is not stated; true otherwise. Absent in reports before seed_sd could be stated for a setting." },
-        "unstated_seed_sd": { "type": "integer", "minimum": 0, "description": "How many ranked settings state no seed_sd." }
+        "unstated_seed_sd": { "type": "integer", "minimum": 0, "description": "How many ranked settings state no seed_sd." },
+        "unstated_seed_sd_runs": { "type": "integer", "minimum": 0, "description": "How many ranked settings state seed_sd without seed_sd_runs, so that it is taken as exact." }
       }
     },
     "saturation_ranking": {
@@ -652,10 +653,10 @@
         "reasons": { "type": "array", "items": { "type": "string" } },
         "seed_spread": {
           "type": "object",
-          "description": "Two single runs of the baseline's setup can differ by up to limit from the seed alone: 2√2 × the baseline's seed_sd. within says whether the gap lies inside it. In gap_unit; present only under SAME_CONDITIONS with a baseline seed_sd.",
+          "description": "Two single runs of the baseline's setup can differ by up to limit from the seed alone: 2√2 × the baseline's seed_sd, or √2·t(0.975, sd_runs − 1) × it when that is larger. sd_runs is the baseline's seed_sd_runs, null when it states none and seed_sd is taken as exact. within says whether the gap lies inside it. In gap_unit; present only under SAME_CONDITIONS with a baseline seed_sd.",
           "required": ["sd", "limit", "within"],
           "additionalProperties": false,
-          "properties": { "sd": { "type": "number", "minimum": 0 }, "limit": { "type": "number", "minimum": 0 }, "within": { "type": "boolean" } }
+          "properties": { "sd": { "type": "number", "minimum": 0 }, "sd_runs": { "type": ["integer", "null"], "minimum": 2 }, "limit": { "type": "number", "minimum": 0 }, "within": { "type": "boolean" } }
         }
       },
       "if": { "properties": { "comparability": { "const": "SAME_CONDITIONS" } } },
@@ -677,7 +678,8 @@
         "dataset": { "$ref": "evaluations.schema.json#/$defs/dataset" },
         "conditions": { "$ref": "evaluations.schema.json#/$defs/conditions" },
         "source": { "$ref": "evaluations.schema.json#/$defs/source" },
-        "seed_sd": { "type": "number", "minimum": 0, "description": "The baseline's seed_sd in the metric's unit." }
+        "seed_sd": { "type": "number", "minimum": 0, "description": "The baseline's seed_sd in the metric's unit." },
+        "seed_sd_runs": { "type": "integer", "minimum": 2, "description": "How many runs seed_sd was estimated from, as stated." }
       }
     },
     "unavailable": {
@@ -818,7 +820,8 @@
         "source": { "type": "string", "minLength": 1 },
         "evaluation": { "$ref": "#/$defs/accuracy_evaluation" },
         "conditions": { "$ref": "#/$defs/throughput_conditions" },
-        "seed_sd": { "type": "number", "minimum": 0, "description": "As stated in inspector.yaml: how much one run of the baseline's setup varies between seeds, in [0, 0.7071]." }
+        "seed_sd": { "type": "number", "minimum": 0, "description": "As stated in inspector.yaml: how much one run of the baseline's setup varies between seeds, in [0, 0.7071]." },
+        "seed_sd_runs": { "type": "integer", "minimum": 2, "description": "How many runs seed_sd was estimated from, as stated." }
       }
     },
     "uncertainty": {
@@ -854,10 +857,10 @@
         "raw_scale": { "enum": ["fraction", "percent", null] },
         "seed_spread": {
           "type": "object",
-          "description": "Two single runs of the baseline's setup can differ by up to limit from the seed alone: 2√2 × the baseline's seed_sd. within says whether the gap lies inside it. Present only under SAME_CONDITIONS with a baseline seed_sd.",
+          "description": "Two single runs of the baseline's setup can differ by up to limit from the seed alone: 2√2 × the baseline's seed_sd, or √2·t(0.975, sd_runs − 1) × it when that is larger. sd_runs is the baseline's seed_sd_runs, null when it states none and seed_sd is taken as exact. within says whether the gap lies inside it. Present only under SAME_CONDITIONS with a baseline seed_sd.",
           "required": ["sd_pp", "limit_pp", "within"],
           "additionalProperties": false,
-          "properties": { "sd_pp": { "type": "number", "minimum": 0 }, "limit_pp": { "type": "number", "minimum": 0 }, "within": { "type": "boolean" } }
+          "properties": { "sd_pp": { "type": "number", "minimum": 0 }, "sd_runs": { "type": ["integer", "null"], "minimum": 2 }, "limit_pp": { "type": "number", "minimum": 0 }, "within": { "type": "boolean" } }
         }
       },
       "allOf": [

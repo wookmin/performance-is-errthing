@@ -9,6 +9,7 @@ import functools
 import itertools
 import json
 import math
+import random
 import shutil
 import statistics
 from collections import Counter
@@ -62,6 +63,7 @@ from scaling_fit import (
     percentile_interval,
 )
 from scaling_fit import _gain as _gain_between
+from seed_noise import SeedSd, seed_spread
 from student_t import t_quantile
 
 NOW = datetime(2026, 12, 8, tzinfo=timezone.utc)
@@ -1469,6 +1471,56 @@ class TestWhatTheCurvePredicts:
         assert bar["doubling_gain_pp"]["interval"]["upper"] < measured == 2.8
         assert round(100 * bar["asymptote"]["value"], 1) == ceiling
         assert bar["asymptote"]["interval"]["upper"] > reached
+
+
+def _seed_only_setups() -> list[list[str]]:
+    """30 setups whose recorded runs differ in the seed alone, as the files of each (section 26)."""
+    ten, up = range(10), range(10, 20)
+    setups = [[f"{data}/p20_s{s}" for s in (0, 1)] + [f"noise/{data}_p20_s{s}" for s in range(2, 10)]
+              for data in ("voc", "kitti")]
+    setups.append([f"noise/voc_p20_cuda_s{s}" for s in ten] + [f"dstar/p20_s{s}" for s in up])
+    setups += [[f"calib/p{share}_s{s}" for s in ten] + [f"dstar/p{share}_s{s}" for s in up] for share in (40, 60, 80, 100)]
+    for images in (64, 128, 256, 513, 1027):
+        more = {256: "fixed_n256", 513: "fixed_n513", 1027: "full_n1027"}.get(images)
+        setups += [[f"wildlife/n{images}_s{s}" for s in ten],
+                   [f"wildlife_pooled/f22_n{images}_s{s}" for s in up],
+                   [*(f"wildlife_f23/n{images}_s{s}" for s in up),
+                    *(f"wildlife_pooled/f23_n{images}_s{s}" for s in range(20, 30)),
+                    *(f"wildlife_draws/{more}_s{s}" for s in range(100, 160) if more)]]
+    for epochs in (30, 60, 120, 240):
+        setups += [[f"epochs/voc_e{epochs}_s{s}" for s in range(200, 212)],
+                   [*(f"epochs/aw_e{epochs}_s{s}" for s in range(200, 212)),
+                    *(f"length/aw_n1027_e{epochs}_s{s}" for s in range(300, 348) if epochs <= 60)]]
+    return setups
+
+
+@pytest.fixture(scope="module")
+def seed_only_values() -> list[list[float]]:
+    values = [[_best_pp(CASES / f"{file}.csv") for file in files] for files in _seed_only_setups()]
+    assert len(values) == 30 and sum(map(len, values)) == 692
+    return values
+
+
+class TestTheSeedLimitWithFewRuns:
+    """Section 26: two runs that differ in the seed alone against a limit from the seed_sd of other runs of their setup.
+    The recorded rates come from 20,000 draws per setup; these draw fewer, so they are held to one point."""
+
+    DRAWS = 1000
+
+    @pytest.mark.parametrize(("runs", "exact", "stated"), [(2, 29.6, 5.2), (3, 18.8, 5.1), (5, 12.2, 5.2)])
+    def test_the_stated_number_of_runs_brings_the_limit_back_to_what_it_promises(
+            self, seed_only_values: list[list[float]], runs: int, exact: float, stated: float) -> None:
+        rng = random.Random(runs)
+        beyond = Counter[str]()
+        for setup in seed_only_values:
+            for _ in range(self.DRAWS):
+                *others, baseline, current = rng.sample(setup, runs + 2)
+                sd = statistics.stdev(others)
+                beyond["exact"] += not seed_spread(current, baseline, SeedSd(sd))[1]
+                beyond["stated"] += not seed_spread(current, baseline, SeedSd(sd, runs))[1]
+        draws = len(seed_only_values) * self.DRAWS
+        assert 100 * beyond["exact"] / draws == pytest.approx(exact, abs=1.0)
+        assert 100 * beyond["stated"] / draws == pytest.approx(stated, abs=1.0)
 
 
 class TestTaskRuns:

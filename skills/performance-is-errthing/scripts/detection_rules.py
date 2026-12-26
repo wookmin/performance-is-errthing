@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from common import early_best_note, exceeds, observation, pp
+from seed_noise import seed_basis, seed_multiplier
 
 IMBALANCE_RATIO = 10
 LISTED_PATHS = 3
@@ -292,7 +293,9 @@ def _comparison_observations(metrics: list[dict[str, Any]]) -> list[dict[str, An
                 f"gap_within_seed_spread_{item['metric_id']}", "INFO",
                 (f"The {item['metric_id']} gap ({item['gap_pp']:+.2f}pp) is within the seed spread the baseline states: "
                  f"one run varies by {spread['sd_pp']:.2f}pp between seeds, so two single runs of the same setup "
-                 f"can differ by up to about {spread['limit_pp']:.2f}pp (2√2 × that) from the seed alone."),
+                 f"can differ by up to about {spread['limit_pp']:.2f}pp "
+                 f"({2 ** 0.5 * seed_multiplier(spread['sd_runs']):.1f} × that, with {seed_basis(spread['sd_runs'])}) "
+                 "from the seed alone."),
                 ["the two runs differ only in seed, or in a change too small to show above that spread"],
                 "train both setups with several seeds and compare their means",
                 [item["metric_id"]],

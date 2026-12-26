@@ -231,14 +231,40 @@ class TestSeedSpread:
     def test_a_gap_within_the_seed_spread_says_so(self, tmp_path: Path) -> None:
         comparison = self._comparison(tmp_path, seed_sd=0.007)
         assert comparison["gap"] == pytest.approx(1.6)
-        assert comparison["seed_spread"] == {"sd": 0.7, "limit": 1.9799, "within": True}
+        assert comparison["seed_spread"] == {"sd": 0.7, "sd_runs": None, "limit": 1.9799, "within": True}
+
+    def test_the_runs_behind_seed_sd_widen_the_limit(self, tmp_path: Path) -> None:
+        # √2 · t(0.975, 2) · 0.2pp = 1.2170pp
+        root = _write(tmp_path, [_record()], [_baseline(seed_sd=0.002, seed_sd_runs=3)])
+        section = analyze_evaluations(root)
+        assert _metric(section)["comparisons"][0]["seed_spread"] == {"sd": 0.2, "sd_runs": 3, "limit": 1.217, "within": False}
+        assert section["baselines"][0]["seed_sd_runs"] == 3
+        assert schema_errors("report.schema.json", _inspect(root)) == []
+
+    def test_a_few_runs_can_put_a_gap_within_the_limit(self, tmp_path: Path) -> None:
+        assert self._comparison(tmp_path / "a", seed_sd=0.002)["seed_spread"]["within"] is False
+        assert self._comparison(tmp_path / "b", seed_sd=0.002, seed_sd_runs=2)["seed_spread"]["within"] is True
+
+    @pytest.mark.parametrize("baseline", [{"seed_sd": 0.002, "seed_sd_runs": 1}, {"seed_sd": 0.002, "seed_sd_runs": 2.5},
+                                          {"seed_sd": 0.002, "seed_sd_runs": 1001}])
+    def test_a_number_of_runs_that_gives_no_standard_deviation_is_refused(self, tmp_path: Path, baseline: dict) -> None:
+        with pytest.raises(ConfigError, match="seed_sd_runs"):
+            analyze_evaluations(_write(tmp_path, [_record()], [_baseline(**baseline)]))
+
+    def test_seed_sd_runs_without_seed_sd_is_refused_by_name(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigError, match="seed_sd_runs requires seed_sd"):
+            analyze_evaluations(_write(tmp_path, [_record()], [_baseline(seed_sd_runs=3)]))
+
+    def test_a_whole_number_written_as_a_float_is_read_as_one(self, tmp_path: Path) -> None:
+        assert repr(self._comparison(tmp_path, seed_sd=0.002, seed_sd_runs=3.0)["seed_spread"]["sd_runs"]) == "3"
 
     def test_a_gap_beyond_the_seed_spread_says_so(self, tmp_path: Path) -> None:
-        assert self._comparison(tmp_path, seed_sd=0.002)["seed_spread"] == {"sd": 0.2, "limit": 0.5657, "within": False}
+        assert self._comparison(tmp_path, seed_sd=0.002)["seed_spread"] == {
+            "sd": 0.2, "sd_runs": None, "limit": 0.5657, "within": False}
 
     def test_seed_sd_takes_the_baselines_scale(self, tmp_path: Path) -> None:
         comparison = self._comparison(tmp_path, raw_value=89.7, raw_scale="percent", seed_sd=0.7)
-        assert comparison["seed_spread"] == {"sd": 0.7, "limit": 1.9799, "within": True}
+        assert comparison["seed_spread"] == {"sd": 0.7, "sd_runs": None, "limit": 1.9799, "within": True}
 
     @pytest.mark.parametrize("factor", [1, 1e-6, 1e-11])
     def test_the_unit_of_a_regression_metric_does_not_change_the_comparison(self, tmp_path: Path, factor: float) -> None:
@@ -279,17 +305,20 @@ class TestSeedSpread:
     def test_the_report_shows_the_seed_spread(self, tmp_path: Path) -> None:
         report = _inspect(_write(tmp_path, [_record()], [_baseline(seed_sd=0.007)]))
         assert schema_errors("report.schema.json", report) == []
-        assert "within the seed spread (±1.98pp)" in render_markdown(report)
+        assert "within the seed spread (±1.98pp; seed_sd taken as exact" in render_markdown(report)
 
-    @pytest.mark.parametrize(("seed_sd", "shown"), [
-        (0.007, "gap +1.6pp, within the seed spread (±1.98pp)"),
-        (0.002, "gap +1.6pp (improved)"),
+    @pytest.mark.parametrize(("stated", "shown"), [
+        ({"seed_sd": 0.007}, "gap +1.6pp, within the seed spread (±1.98pp; seed_sd taken as exact, seed_sd_runs not stated)"),
+        ({"seed_sd": 0.007, "seed_sd_runs": 3}, "gap +1.6pp, within the seed spread (±4.26pp; seed_sd from 3 runs)"),
+        ({"seed_sd": 0.002}, ("gap +1.6pp (improved), beyond the seed spread (±0.57pp; seed_sd taken as exact, "
+                              "seed_sd_runs not stated)")),
+        ({"seed_sd": 0.002, "seed_sd_runs": 3}, ("gap +1.6pp (improved), beyond the seed spread (±1.22pp; seed_sd from "
+                                                 "3 runs)")),
     ])
-    def test_a_gap_within_the_seed_spread_is_not_called_a_change(self, tmp_path: Path, seed_sd: float,
-                                                                 shown: str) -> None:
-        markdown = render_markdown(_inspect(_write(tmp_path, [_record()], [_baseline(seed_sd=seed_sd)])))
+    def test_the_report_names_the_limit_and_what_it_rests_on(self, tmp_path: Path, stated: dict, shown: str) -> None:
+        markdown = render_markdown(_inspect(_write(tmp_path, [_record()], [_baseline(**stated)])))
         assert shown in markdown
-        assert ("(improved)" in markdown) is (seed_sd == 0.002)
+        assert ("(improved)" in markdown) is (stated["seed_sd"] == 0.002)
 
 
 class TestSteps:

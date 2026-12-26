@@ -282,20 +282,27 @@ class TestBoxType:
 class TestSeedSpread:
     """seed_sd on an accuracy baseline: a gap within 2√2·seed_sd may come from the seed alone."""
 
-    def _metric(self, make_project, below: float, seed_sd: float | None) -> dict:
+    def _metric(self, make_project, below: float, seed_sd: float | None, runs: int | None = None) -> dict:
         root = make_project()
         value = _accuracy(root)["box_map50_95"]["value"]
         baseline = _baseline()
         baseline["value"] = round(value - below, 6)
         if seed_sd is not None:
             baseline["seed_sd"] = seed_sd
+        if runs is not None:
+            baseline["seed_sd_runs"] = runs
         return _accuracy(root, baselines=[baseline])["box_map50_95"]
 
     def test_a_gap_within_the_seed_spread_says_so(self, make_project) -> None:
         metric = self._metric(make_project, 0.01, 0.0073)
         assert metric["comparability"] == "SAME_CONDITIONS"
-        assert metric["seed_spread"] == {"sd_pp": 0.73, "limit_pp": 2.0648, "within": True}
-        assert metric["baseline"]["seed_sd"] == 0.0073
+        assert metric["seed_spread"] == {"sd_pp": 0.73, "sd_runs": None, "limit_pp": 2.0648, "within": True}
+        assert metric["baseline"]["seed_sd"] == 0.0073 and "seed_sd_runs" not in metric["baseline"]
+
+    def test_the_runs_behind_seed_sd_widen_the_limit(self, make_project) -> None:
+        metric = self._metric(make_project, 0.03, 0.0073, runs=3)
+        assert metric["seed_spread"] == {"sd_pp": 0.73, "sd_runs": 3, "limit_pp": 4.442, "within": True}
+        assert metric["baseline"]["seed_sd_runs"] == 3
 
     def test_a_gap_beyond_the_seed_spread_says_so(self, make_project) -> None:
         assert self._metric(make_project, 0.03, 0.0073)["seed_spread"]["within"] is False

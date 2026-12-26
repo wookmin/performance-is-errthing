@@ -80,8 +80,15 @@
                 "type": "number",
                 "minimum": 0,
                 "description": "How much one run of this setup's accuracy varies between seeds: the standard deviation of the accuracy metric over runs that differ only in seed, in the scale of the accuracy record's raw_value; for a ratio metric at most 0.7071 (70.71 with raw_scale percent), and at most 1e12. A setup whose difference from the best is within 2·√(seed_sd² + best's seed_sd²) leaves the measured order not established."
+              },
+              "seed_sd_runs": {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 1000,
+                "description": "How many runs seed_sd was estimated from. A standard deviation from a few runs is itself uncertain, so the limit takes t(0.975, runs − 1) in place of 2 (12.7 for 2 runs, 4.3 for 3, 2.8 for 5), never less than 2. Without it seed_sd is taken as exact, and the report says so. When two settings state different numbers, the smaller one counts."
               }
-            }
+            },
+            "dependentRequired": {"seed_sd_runs": ["seed_sd"]}
           }
         }
       }
@@ -341,8 +348,15 @@
           "type": "number",
           "minimum": 0,
           "description": "How much one run of the baseline's setup varies between seeds: the standard deviation of the metric over runs that differ only in seed, in the scale of raw_value; for a ratio metric at most 0.7071 (70.71 with raw_scale percent), and at most 1e12. A gap within 2√2 × seed_sd is noted as possibly coming from the seed alone."
+        },
+        "seed_sd_runs": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 1000,
+          "description": "How many runs seed_sd was estimated from. A standard deviation from a few runs is itself uncertain, so the limit takes t(0.975, runs − 1) in place of 2 (12.7 for 2 runs, 4.3 for 3, 2.8 for 5), never less than 2. Without it seed_sd is taken as exact, and the report says so."
         }
-      }
+      },
+      "dependentRequired": {"seed_sd_runs": ["seed_sd"]}
     }
   }
 }

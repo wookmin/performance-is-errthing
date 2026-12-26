@@ -417,6 +417,14 @@ class TestConfigSchema:
         config["baselines"][0]["seed_sd"] = seed_sd
         assert (_errors(CONFIG, config) == []) is accepted
 
+    @pytest.mark.parametrize(("stated", "accepted"), [
+        ({"seed_sd": 0.01, "seed_sd_runs": 2}, True), ({"seed_sd": 0.01, "seed_sd_runs": 1}, False),
+        ({"seed_sd": 0.01, "seed_sd_runs": True}, False), ({"seed_sd_runs": 3}, False)])
+    def test_baseline_seed_sd_runs_needs_seed_sd_and_two_runs(self, stated: dict, accepted: bool) -> None:
+        config = copy.deepcopy(self.VALID)
+        config["baselines"][0] |= stated
+        assert (_errors(CONFIG, config) == []) is accepted
+
     def test_baseline_requires_evaluator_version(self) -> None:
         config = copy.deepcopy(self.VALID)
         del config["baselines"][0]["evaluation"]["evaluator"]["version"]

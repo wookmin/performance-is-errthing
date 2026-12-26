@@ -16,9 +16,9 @@ from common import (
     exact_difference,
     load_json,
     schema_errors,
-    seed_spread,
 )
 from metric_definitions import HIGHER, NON_NEGATIVE_METRICS, STANDARD_DEFINITIONS
+from seed_noise import SeedSd, seed_spread, stated_runs
 
 EVALUATIONS_FILE = "evaluations.json"
 EVALUATIONS_INPUTS = [
@@ -203,9 +203,10 @@ def compare(
     result = {**result, "comparability": "SAME_CONDITIONS", "gap": gap, "gap_unit": GAP_UNITS[definition["unit"]],
               "change": _change(difference, definition["direction"])}
     if baseline.get("seed_sd") is not None:
-        limit, within = seed_spread(value, baseline["value"], baseline["seed_sd"])
+        seed = SeedSd(baseline["seed_sd"], stated_runs(baseline))
+        limit, within = seed_spread(value, baseline["value"], seed)
         shown = (lambda v: round(100 * v, 4)) if ratio else float
-        result["seed_spread"] = {"sd": shown(baseline["seed_sd"]), "limit": shown(limit), "within": within}
+        result["seed_spread"] = {"sd": shown(seed.sd), "sd_runs": seed.runs, "limit": shown(limit), "within": within}
     return result
 
 
@@ -265,6 +266,7 @@ def _baseline(baseline: dict[str, Any], definitions: dict[str, Any]) -> dict[str
         "source": baseline["source"],
         **({"seed_sd": seed_sd_in_unit(baseline["seed_sd"], baseline.get("raw_scale"), unit)}
            if "seed_sd" in baseline else {}),
+        **({"seed_sd_runs": stated_runs(baseline)} if "seed_sd_runs" in baseline else {}),
     }
 
 

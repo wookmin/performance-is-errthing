@@ -22,7 +22,7 @@ GOLDEN = Path(__file__).parent / "golden"
 FIXTURES = Path(__file__).parent / "fixtures" / "reports"
 NOW = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
 ENGINE_MODULES = ["common.py", "evaluations.py", "environment_best.py", "saturation.py", "scaling_fit.py",
-                  "generate_report.py"]
+                  "seed_noise.py", "generate_report.py"]
 FRAMEWORK_NAMES = ["ultralytics", "results.csv", "box_map"]
 
 

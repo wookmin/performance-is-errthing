@@ -9,7 +9,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from common import exact_decimal, exceeds, metric, relpath, seed_spread, unknown
+from common import exact_decimal, exceeds, metric, relpath, unknown
 from scan_project import (
     ProjectScan,
     TrainingRun,
@@ -18,6 +18,7 @@ from scan_project import (
     trained_input_sizes,
     validated_split,
 )
+from seed_noise import SeedSd, seed_spread, stated_runs
 
 ACCURACY_COLUMNS = {
     "box_map50_95": "metrics/mAP50-95(B)",
@@ -205,6 +206,8 @@ def _baseline_record(baseline: dict[str, Any]) -> dict[str, Any]:
     record: dict[str, Any] = {"value": baseline["value"], "source": baseline["source"]}
     if "seed_sd" in baseline:
         record["seed_sd"] = baseline["seed_sd"]
+    if "seed_sd_runs" in baseline:
+        record["seed_sd_runs"] = stated_runs(baseline)
     evaluation = baseline["evaluation"]
     if evaluation.get("split_hash"):
         record["evaluation"] = {
@@ -250,8 +253,9 @@ def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]]) -> d
         "reason": "; ".join(issues) or None,
     }
     if same and "seed_sd" in baseline:
-        limit, within = seed_spread(result["value"], baseline["value"], baseline["seed_sd"])
-        compared_result["seed_spread"] = {"sd_pp": round(100 * baseline["seed_sd"], 4),
+        seed = SeedSd(baseline["seed_sd"], stated_runs(baseline))
+        limit, within = seed_spread(result["value"], baseline["value"], seed)
+        compared_result["seed_spread"] = {"sd_pp": round(100 * seed.sd, 4), "sd_runs": seed.runs,
                                           "limit_pp": round(100 * limit, 4), "within": within}
     return compared_result
 

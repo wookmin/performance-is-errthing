@@ -86,7 +86,8 @@
             "within_seed_spread": null
           }
         ],
-        "unstated_seed_sd": 2
+        "unstated_seed_sd": 2,
+        "unstated_seed_sd_runs": 0
       },
       "saturation_point": {
         "reason": "2 eligible setting(s) have no scaling_runs"
