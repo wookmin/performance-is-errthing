@@ -13,42 +13,42 @@
     },
     {
       "description": "Reports from 0.3.0 on always carry the progress and evaluations sections; 0.2.0 reports predate them.",
-      "if": { "properties": { "schema_version": { "enum": ["0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0"] } } },
+      "if": { "properties": { "schema_version": { "enum": ["0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.14.0"] } } },
       "then": { "required": ["progress", "evaluations"] }
     },
     {
       "description": "Reports from 0.4.0 on always carry the saturation bar (PRD §9.3); 0.3.0 reports predate it.",
-      "if": { "properties": { "schema_version": { "enum": ["0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0"] } } },
+      "if": { "properties": { "schema_version": { "enum": ["0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.14.0"] } } },
       "then": { "properties": { "progress": { "required": ["saturation"] } } }
     },
     {
       "description": "Reports from 0.5.0 on always carry the environment_best section (PRD §9.9); 0.4.0 reports predate it.",
-      "if": { "properties": { "schema_version": { "enum": ["0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0"] } } },
+      "if": { "properties": { "schema_version": { "enum": ["0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.14.0"] } } },
       "then": { "required": ["environment_best"] }
     },
     {
       "description": "From 0.6.0 every metric carries its definition and raw value (PRD §10.4, §10.8); earlier reports predate them.",
-      "if": { "properties": { "schema_version": { "enum": ["0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0"] } } },
+      "if": { "properties": { "schema_version": { "enum": ["0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.14.0"] } } },
       "then": { "properties": { "metrics": { "items": { "required": ["definition", "raw_value", "raw_scale"] } } } }
     },
     {
       "description": "From 0.7.0 the report names the framework whose run it analyzed (PRD §10.9, stage 5); earlier reports predate it.",
-      "if": { "properties": { "schema_version": { "enum": ["0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0"] } } },
+      "if": { "properties": { "schema_version": { "enum": ["0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.14.0"] } } },
       "then": { "required": ["framework"] }
     },
     {
       "description": "From 0.8.0 an evaluations section with records always carries its diagnostic results (PRD §10.12); earlier reports predate them.",
-      "if": { "properties": { "schema_version": { "enum": ["0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0"] }, "evaluations": { "required": ["records"] } }, "required": ["evaluations"] },
+      "if": { "properties": { "schema_version": { "enum": ["0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.14.0"] }, "evaluations": { "required": ["records"] } }, "required": ["evaluations"] },
       "then": { "properties": { "evaluations": { "required": ["diagnostics"] } } }
     },
     {
       "description": "From 0.9.0 the framework section says how the analyzed run was chosen; earlier reports predate it.",
-      "if": { "properties": { "schema_version": { "enum": ["0.9.0", "0.10.0", "0.11.0", "0.12.0"] } }, "required": ["framework"] },
+      "if": { "properties": { "schema_version": { "enum": ["0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.14.0"] } }, "required": ["framework"] },
       "then": { "properties": { "framework": { "required": ["selected_by"] } } }
     },
     {
       "description": "From 0.10.0 every evaluation record lists its diagnostic evidence and every diagnostic result carries evidence and cause (PRD §10.14); earlier reports predate them.",
-      "if": { "properties": { "schema_version": { "enum": ["0.10.0", "0.11.0", "0.12.0"] }, "evaluations": { "required": ["records"] } }, "required": ["evaluations"] },
+      "if": { "properties": { "schema_version": { "enum": ["0.10.0", "0.11.0", "0.12.0", "0.14.0"] }, "evaluations": { "required": ["records"] } }, "required": ["evaluations"] },
       "then": {
         "properties": {
           "evaluations": {
@@ -62,12 +62,12 @@
     },
     {
       "description": "From 0.10.0 a data profile names its format (YOLO or COCO); earlier reports predate it.",
-      "if": { "properties": { "schema_version": { "enum": ["0.10.0", "0.11.0", "0.12.0"] }, "data_profile": { "type": "object" } }, "required": ["data_profile"] },
+      "if": { "properties": { "schema_version": { "enum": ["0.10.0", "0.11.0", "0.12.0", "0.14.0"] }, "data_profile": { "type": "object" } }, "required": ["data_profile"] },
       "then": { "properties": { "data_profile": { "required": ["format"] } } }
     }
   ],
   "properties": {
-    "schema_version": { "enum": ["0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0"] },
+    "schema_version": { "enum": ["0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.14.0"] },
     "framework": {
       "type": "object",
       "description": "The input adapter whose run was analyzed: the run named by --run or by run in inspector.yaml, else the most recently modified run file. Run files of other frameworks are counted in detected but not analyzed.",
@@ -90,6 +90,12 @@
         "selected_by": {
           "enum": ["command_line", "inspector_yaml", "newest_modified", "none"],
           "description": "How the analyzed run was chosen: --run, run in inspector.yaml, the most recently modified run file, or none found."
+        },
+        "unreadable_paths": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Project-relative directories and run logs that could not be read while looking for the newest run, so a run there is not counted and may be newer than the analyzed one. Absent when there are none or the run was named by the user."
         },
         "task": {
           "enum": ["detect", "segment", "pose", "obb", "classify", "semantic", "depth"],
@@ -337,13 +343,14 @@
               "difference": { "type": "number" },
               "difference_unit": { "enum": ["pp", "ms", "fps", "GiB", "unitless"] },
               "within_seed_spread": { "type": ["boolean", "null"], "description": "Whether the difference from the best is within seed_limit, so it may come from the seed alone. null for a best setting, or when it or a best setting states no seed_sd." },
-              "seed_limit": { "type": ["number", "null"], "minimum": 0, "description": "2·√(seed_sd² + best's seed_sd²) in difference_unit: how far two single runs can be apart from the seed alone." }
+              "seed_limit": { "type": ["number", "null"], "minimum": 0, "description": "2·√(seed_sd² + best's seed_sd²) in difference_unit: how far two single runs can be apart from the seed alone. With seed_sd_runs, t(0.975, runs − 1) for the smaller stated number replaces the 2 when it is larger." }
             }
           }
         },
         "best": { "type": "array", "minItems": 1, "items": { "type": "string" } },
         "order_established": { "type": ["boolean", "null"], "description": "false when a setting below the best is within the seed spread of it; null when that cannot be told because a needed seed_sd is not stated; true otherwise. Absent in reports before seed_sd could be stated for a setting." },
-        "unstated_seed_sd": { "type": "integer", "minimum": 0, "description": "How many ranked settings state no seed_sd." }
+        "unstated_seed_sd": { "type": "integer", "minimum": 0, "description": "How many ranked settings state no seed_sd." },
+        "unstated_seed_sd_runs": { "type": "integer", "minimum": 0, "description": "How many ranked settings state seed_sd without seed_sd_runs, so that it is taken as exact." }
       }
     },
     "saturation_ranking": {
@@ -646,10 +653,10 @@
         "reasons": { "type": "array", "items": { "type": "string" } },
         "seed_spread": {
           "type": "object",
-          "description": "Two single runs of the baseline's setup can differ by up to limit from the seed alone: 2√2 × the baseline's seed_sd. within says whether the gap lies inside it. In gap_unit; present only under SAME_CONDITIONS with a baseline seed_sd.",
+          "description": "Two single runs of the baseline's setup can differ by up to limit from the seed alone: 2√2 × the baseline's seed_sd, or √2·t(0.975, sd_runs − 1) × it when that is larger. sd_runs is the baseline's seed_sd_runs, null when it states none and seed_sd is taken as exact. within says whether the gap lies inside it. In gap_unit; present only under SAME_CONDITIONS with a baseline seed_sd.",
           "required": ["sd", "limit", "within"],
           "additionalProperties": false,
-          "properties": { "sd": { "type": "number", "minimum": 0 }, "limit": { "type": "number", "minimum": 0 }, "within": { "type": "boolean" } }
+          "properties": { "sd": { "type": "number", "minimum": 0 }, "sd_runs": { "type": ["integer", "null"], "minimum": 2 }, "limit": { "type": "number", "minimum": 0 }, "within": { "type": "boolean" } }
         }
       },
       "if": { "properties": { "comparability": { "const": "SAME_CONDITIONS" } } },
@@ -671,7 +678,8 @@
         "dataset": { "$ref": "evaluations.schema.json#/$defs/dataset" },
         "conditions": { "$ref": "evaluations.schema.json#/$defs/conditions" },
         "source": { "$ref": "evaluations.schema.json#/$defs/source" },
-        "seed_sd": { "type": "number", "minimum": 0, "description": "The baseline's seed_sd in the metric's unit." }
+        "seed_sd": { "type": "number", "minimum": 0, "description": "The baseline's seed_sd in the metric's unit." },
+        "seed_sd_runs": { "type": "integer", "minimum": 2, "description": "How many runs seed_sd was estimated from, as stated." }
       }
     },
     "unavailable": {
@@ -812,7 +820,8 @@
         "source": { "type": "string", "minLength": 1 },
         "evaluation": { "$ref": "#/$defs/accuracy_evaluation" },
         "conditions": { "$ref": "#/$defs/throughput_conditions" },
-        "seed_sd": { "type": "number", "minimum": 0, "description": "As stated in inspector.yaml: how much one run of the baseline's setup varies between seeds, in [0, 0.7071]." }
+        "seed_sd": { "type": "number", "minimum": 0, "description": "As stated in inspector.yaml: how much one run of the baseline's setup varies between seeds, in [0, 0.7071]." },
+        "seed_sd_runs": { "type": "integer", "minimum": 2, "description": "How many runs seed_sd was estimated from, as stated." }
       }
     },
     "uncertainty": {
@@ -848,10 +857,10 @@
         "raw_scale": { "enum": ["fraction", "percent", null] },
         "seed_spread": {
           "type": "object",
-          "description": "Two single runs of the baseline's setup can differ by up to limit from the seed alone: 2√2 × the baseline's seed_sd. within says whether the gap lies inside it. Present only under SAME_CONDITIONS with a baseline seed_sd.",
+          "description": "Two single runs of the baseline's setup can differ by up to limit from the seed alone: 2√2 × the baseline's seed_sd, or √2·t(0.975, sd_runs − 1) × it when that is larger. sd_runs is the baseline's seed_sd_runs, null when it states none and seed_sd is taken as exact. within says whether the gap lies inside it. Present only under SAME_CONDITIONS with a baseline seed_sd.",
           "required": ["sd_pp", "limit_pp", "within"],
           "additionalProperties": false,
-          "properties": { "sd_pp": { "type": "number", "minimum": 0 }, "limit_pp": { "type": "number", "minimum": 0 }, "within": { "type": "boolean" } }
+          "properties": { "sd_pp": { "type": "number", "minimum": 0 }, "sd_runs": { "type": ["integer", "null"], "minimum": 2 }, "limit_pp": { "type": "number", "minimum": 0 }, "within": { "type": "boolean" } }
         }
       },
       "allOf": [
@@ -1324,7 +1333,7 @@
         "unreadable_images": {
           "type": "integer",
           "minimum": 1,
-          "description": "Images, or linked directories, of the split that are missing, outside the project, or protected. They are left out of every other count. Absent when there are none."
+          "description": "Images and directories of the split that are missing, outside the project, protected, or without read permission. They are left out of every other count. Absent when there are none."
         },
         "unreadable_labels": {
           "type": "integer",

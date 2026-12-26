@@ -332,6 +332,11 @@ class TestRefusals:
         report = _report(_project(tmp_path))
         assert report["data_profile"] is None and "could not be read" in report["data_profile_unavailable"]["reason"]
 
+    def test_image_directory_that_cannot_be_reached_leaves_the_report(self, tmp_path: Path, deny) -> None:
+        root = _project(tmp_path)
+        deny(root / "data", 0o600)
+        assert _report(root)["data_profile_unavailable"]["reason"] == "the train image directory could not be read"
+
     def test_oversize_annotation_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         import coco_dataset
         monkeypatch.setattr(coco_dataset, "MAX_ANNOTATION_BYTES", 10)
@@ -368,7 +373,7 @@ class TestWithoutConfiguration:
         assert _report(make_project())["data_profile"]["format"] == "yolo"
 
     def test_schema_version_is_0_10_0(self, tmp_path: Path) -> None:
-        assert _report(_project(tmp_path))["schema_version"] == "0.12.0"
+        assert _report(_project(tmp_path))["schema_version"] == "0.14.0"
 
 
 class TestWithoutRunFile:

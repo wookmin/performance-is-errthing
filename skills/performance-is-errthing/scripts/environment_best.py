@@ -6,11 +6,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, exact_decimal, exact_difference, pair_seed_limit, within
+from common import ConfigError, contained_file, exact_decimal, exact_difference, within
 from evaluations import EVALUATIONS_FILE, GAP_UNITS, check_seed_sd, seed_sd_in_unit
 from metric_definitions import HIGHER
 from saturation import saturation_point
 from scaling_fit import ScalingAnalysis, d_star_value
+from seed_noise import SeedSd, pair_seed_limit, stated_runs
 
 ScalingReader = Callable[[Path, str], ScalingAnalysis]
 SETUP_INDEPENDENT = {"device", "batch_size", "includes_pre_post"}
@@ -170,13 +171,14 @@ def _setting(root: Path, setting: dict[str, Any], deployment: dict[str, Any], ra
     }
 
 
-def _seed_sds(deployment: dict[str, Any], raw: dict[str, Any], unit: str) -> dict[str, float | None]:
+def _seed_sds(deployment: dict[str, Any], raw: dict[str, Any], unit: str) -> dict[str, SeedSd | None]:
     """Each setting's seed_sd in the accuracy metric's unit, or None when it states none."""
-    sds: dict[str, float | None] = {}
+    sds: dict[str, SeedSd | None] = {}
     for setting in deployment["settings"]:
         accuracy = _metric_out(raw[setting["accuracy"]], deployment["accuracy_metric"]) or {}
         sd = setting.get("seed_sd")
-        sds[setting["setting_id"]] = None if sd is None else seed_sd_in_unit(sd, accuracy.get("raw_scale"), unit)
+        sds[setting["setting_id"]] = None if sd is None else SeedSd(
+            seed_sd_in_unit(sd, accuracy.get("raw_scale"), unit), stated_runs(setting))
     return sds
 
 
@@ -184,7 +186,7 @@ def _ties(setting: dict[str, Any], best: float) -> bool:
     return exact_decimal(setting["accuracy"]["value"]) == exact_decimal(best)
 
 
-def _seed_spread(ordered: list[dict[str, Any]], best: float, seed_sds: dict[str, float | None],
+def _seed_spread(ordered: list[dict[str, Any]], best: float, seed_sds: dict[str, SeedSd | None],
                  scale: float) -> tuple[list[dict[str, Any]], bool | None]:
     """For each setting below the best, whether its difference could come from the seed alone, and whether the order
     is established: not when one could, unknown when a seed_sd needed to tell is missing."""
@@ -206,7 +208,7 @@ def _seed_spread(ordered: list[dict[str, Any]], best: float, seed_sds: dict[str,
 
 
 def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], definition: dict[str, Any],
-                      seed_sds: dict[str, float | None]) -> dict[str, Any]:
+                      seed_sds: dict[str, SeedSd | None]) -> dict[str, Any]:
     if not eligible:
         return {"reason": "no setting meets every constraint with a measured accuracy"}
     keys = {s["setting_id"]: raw[s["accuracy"]["evaluation_id"]] for s in eligible}
@@ -227,6 +229,7 @@ def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], defin
     best = ordered[0]["accuracy"]["value"]
     scale = 100 if definition["unit"] == "ratio" else 1
     spread, established = _seed_spread(ordered, best, seed_sds, scale)
+    stated = [seed for s in ordered if (seed := seed_sds[s["setting_id"]]) is not None]
     return {
         "ranked": [{"setting_id": s["setting_id"], "value": s["accuracy"]["value"],
                     "difference": exact_difference(scale * s["accuracy"]["value"], scale * best),
@@ -234,7 +237,8 @@ def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], defin
                    for s, seed in zip(ordered, spread)],
         "best": [s["setting_id"] for s in ordered if _ties(s, best)],
         "order_established": established,
-        "unstated_seed_sd": sum(seed_sds[s["setting_id"]] is None for s in ordered),
+        "unstated_seed_sd": len(ordered) - len(stated),
+        "unstated_seed_sd_runs": sum(seed.runs is None for seed in stated),
     }
 
 

@@ -120,6 +120,15 @@ class TestPackageVersion:
             "version_source": "package_metadata",
         }
 
+    @pytest.mark.parametrize("venv", [".venv", "venv", "env"])
+    def test_windows_venv_metadata(self, make_project, venv: str) -> None:
+        root = make_project(lockfile=None)
+        meta = root / venv / "Lib/site-packages/ultralytics-8.3.1.dist-info/METADATA"
+        meta.parent.mkdir(parents=True)
+        meta.write_text("Metadata-Version: 2.1\nName: ultralytics\nVersion: 8.3.1\n")
+        found = resolve_package_version(root, "ultralytics")
+        assert (found["version"], found["version_source"]) == ("8.3.1", "package_metadata")
+
     def test_missing_everywhere_is_unknown(self, make_project) -> None:
         root = make_project(lockfile=None)
         assert resolve_package_version(root, "ultralytics")["version_source"] == "UNKNOWN"

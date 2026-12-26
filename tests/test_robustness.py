@@ -11,13 +11,15 @@ from typing import ClassVar
 import pytest
 import yaml
 from analyze_dataset import analyze_dataset
+from analyze_scaling import analyze_scaling
 from analyze_training import convergence_metric, read_results_csv
 from common import ConfigError, contained_file, load_yaml, schema_errors
 from conftest import SECRET_VALUE, FakeRunner
+from evaluations import load_evaluations
 from generate_report import render_markdown
 from profile_hardware import training_device
 from run_inspection import inspect_project, main
-from scan_project import resolve_package_version, scan_project
+from scan_project import load_config, resolve_package_version, scan_project
 
 NOW = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
 
@@ -81,6 +83,22 @@ class TestContainment:
         assert not (root / "report.json").exists()
         assert "inside the project" in capsys.readouterr().err
 
+    @pytest.mark.parametrize("inside", ["report.json", "new/folder/report.json"])
+    def test_output_inside_project_in_another_case_is_rejected(self, make_project, capsys, inside: str) -> None:
+        root = make_project()
+        other_case = root.with_name(root.name.upper())
+        if not other_case.exists():
+            pytest.skip("the file system tells names apart by case")
+        assert main(["--project", str(root), "--output", str(other_case / inside), "--gpu-samples", "1"]) == 2
+        assert not (root / inside).exists() and not (root / "new").exists()
+        assert "inside the project" in capsys.readouterr().err
+
+    def test_output_next_to_the_project_is_written(self, make_project, capsys) -> None:
+        root = make_project()
+        output = root.with_name(f"{root.name}-reports") / "report.json"
+        assert main(["--project", str(root), "--output", str(output), "--gpu-samples", "1"]) == 0
+        assert output.is_file()
+
     def test_unrecognized_device_string_is_not_echoed(self) -> None:
         device = training_device({"device": "/home/someone/secret"}, {"version": 1})
         assert "secret" not in json.dumps(device)
@@ -98,6 +116,41 @@ class TestMalformedConfig:
         root = make_project(inspector_config={"version": 1, "leakage": {"session_pattern": pattern}})
         with pytest.raises(ConfigError, match="session_pattern"):
             scan_project(root)
+
+
+class TestConfigurationWithoutPermission:
+    """A configuration file the user wrote is never taken for a missing one because it cannot be read."""
+
+    FILES = pytest.mark.parametrize(("name", "load"), [
+        ("inspector.yaml", load_config), ("evaluations.json", load_evaluations), ("scaling_runs.yaml", analyze_scaling),
+    ])
+
+    @FILES
+    def test_a_file_whose_status_is_denied_is_refused(self, tmp_path: Path, deny, name: str, load) -> None:
+        (tmp_path / name).write_text("{}")
+        deny(tmp_path, 0o600)
+        with pytest.raises(ConfigError, match=f"{name} could not be read"):
+            load(tmp_path)
+
+    @FILES
+    def test_a_file_whose_content_is_denied_is_refused(self, tmp_path: Path, deny, name: str, load) -> None:
+        (tmp_path / name).write_text("{}")
+        deny(tmp_path / name)
+        with pytest.raises(ConfigError, match=f"{name} could not be read"):
+            load(tmp_path)
+
+    def test_the_command_prints_the_reason_instead_of_a_traceback(self, make_project, deny, capsys) -> None:
+        root = make_project(inspector_config={"version": 1})
+        deny(root, 0o600)
+        assert main(["--project", str(root), "--gpu-samples", "1"]) == 2
+        captured = capsys.readouterr()
+        assert captured.err.startswith("error: inspector.yaml") and captured.out == ""
+
+    def test_a_project_that_cannot_be_reached_is_named(self, make_project, deny, capsys) -> None:
+        root = make_project()
+        deny(root.parent, 0o600)
+        assert main(["--project", str(root), "--gpu-samples", "1"]) == 2
+        assert capsys.readouterr().err == f"error: {root} could not be read\n"
 
 
 class TestMalformedProjectFiles:
@@ -467,6 +520,34 @@ def test_jsonschema_without_registry_support_exits_with_install_hint(monkeypatch
     monkeypatch.setitem(sys.modules, "jsonschema", legacy)
     with pytest.raises(SystemExit, match=r"jsonschema>=4\.18"):
         schema_errors("inspector-config.schema.json", {})
+
+
+UNCONSTRUCTIBLE = {
+    "bool": "!!bool secret-value", "empty int": '!!int ""', "int": "!!int secret-value", "empty float": '!!float ""',
+    "timestamp": "!!timestamp secret-value", "date": "2026-13-45", "sexagesimal": "1" + ":00" * 200 + ".0",
+}
+
+
+class TestYamlValuesThatCannotBeBuilt:
+    """YAML whose syntax is valid and whose tagged value is not: PyYAML raises whatever its constructor hits."""
+
+    @pytest.mark.parametrize("value", UNCONSTRUCTIBLE.values(), ids=UNCONSTRUCTIBLE.keys())
+    def test_the_file_is_refused_without_repeating_the_value(self, tmp_path: Path, value: str) -> None:
+        path = tmp_path / "inspector.yaml"
+        path.write_text(f"version: {value}\n")
+        with pytest.raises(ValueError) as error:
+            load_yaml(path)
+        assert str(error.value) == "inspector.yaml is not valid YAML"
+
+    def test_the_command_names_inspector_yaml(self, make_project, capsys) -> None:
+        root = make_project()
+        (root / "inspector.yaml").write_text("version: !!bool foo\n")
+        assert main(["--project", str(root), "--gpu-samples", "1"]) == 2
+        assert capsys.readouterr().err == "error: inspector.yaml: inspector.yaml is not valid YAML\n"
+
+    def test_a_dataset_yaml_makes_the_profile_unavailable(self, make_project) -> None:
+        root = make_project(data_yaml_text='train: images/train\nval: images/val\nnames: !!int ""\n')
+        assert _inspect(root)["data_profile_unavailable"]["reason"] == "data.yaml is not valid YAML"
 
 
 @pytest.mark.parametrize("text", ["epsilon: .inf\n", "limits: [-.inf]\n", "value: .nan\n"])

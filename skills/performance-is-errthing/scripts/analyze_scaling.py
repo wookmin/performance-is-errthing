@@ -17,7 +17,16 @@ from analyze_training import (
     is_converged,
     read_results_csv,
 )
-from common import ConfigError, contained_file, exceeds, load_yaml, schema_errors, sha256_lines, unknown
+from common import (
+    ConfigError,
+    configuration_file,
+    contained_file,
+    exceeds,
+    load_yaml,
+    schema_errors,
+    sha256_lines,
+    unknown,
+)
 from scaling_fit import (
     ScalingAnalysis,
     ScalingRun,
@@ -60,11 +69,9 @@ COMPARED_FIELDS = frozenset({
 
 
 def _load_config(root: Path, relative: str) -> dict[str, Any] | None:
-    path = root / relative
-    if not path.exists() and not path.is_symlink():
+    path = configuration_file(root, relative)
+    if path is None:
         return None
-    if not contained_file(path, root):
-        raise ConfigError(f"{relative} resolves outside the project or to a protected file; it was not read")
     try:
         content = load_yaml(path)
     except ValueError as error:

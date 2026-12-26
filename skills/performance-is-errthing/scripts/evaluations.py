@@ -9,8 +9,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, exact_difference, load_json, schema_errors, seed_spread
+from common import (
+    ConfigError,
+    configuration_file,
+    contained_file,
+    exact_difference,
+    load_json,
+    schema_errors,
+)
 from metric_definitions import HIGHER, NON_NEGATIVE_METRICS, STANDARD_DEFINITIONS
+from seed_noise import SeedSd, seed_spread, stated_runs
 
 EVALUATIONS_FILE = "evaluations.json"
 EVALUATIONS_INPUTS = [
@@ -26,11 +34,9 @@ DIAGNOSTICS_INPUT = "the inputs a diagnostic rule needs (see diagnostics in eval
 
 
 def _load(root: Path) -> dict[str, Any] | None:
-    path = root / EVALUATIONS_FILE
-    if not path.exists() and not path.is_symlink():
+    path = configuration_file(root, EVALUATIONS_FILE)
+    if path is None:
         return None
-    if not contained_file(path, root):
-        raise ConfigError(f"{EVALUATIONS_FILE} resolves outside the project or to a protected file; it was not read")
     try:
         content = load_json(path)
     except ValueError as error:
@@ -197,9 +203,10 @@ def compare(
     result = {**result, "comparability": "SAME_CONDITIONS", "gap": gap, "gap_unit": GAP_UNITS[definition["unit"]],
               "change": _change(difference, definition["direction"])}
     if baseline.get("seed_sd") is not None:
-        limit, within = seed_spread(value, baseline["value"], baseline["seed_sd"])
+        seed = SeedSd(baseline["seed_sd"], stated_runs(baseline))
+        limit, within = seed_spread(value, baseline["value"], seed)
         shown = (lambda v: round(100 * v, 4)) if ratio else float
-        result["seed_spread"] = {"sd": shown(baseline["seed_sd"]), "limit": shown(limit), "within": within}
+        result["seed_spread"] = {"sd": shown(seed.sd), "sd_runs": seed.runs, "limit": shown(limit), "within": within}
     return result
 
 
@@ -259,6 +266,7 @@ def _baseline(baseline: dict[str, Any], definitions: dict[str, Any]) -> dict[str
         "source": baseline["source"],
         **({"seed_sd": seed_sd_in_unit(baseline["seed_sd"], baseline.get("raw_scale"), unit)}
            if "seed_sd" in baseline else {}),
+        **({"seed_sd_runs": stated_runs(baseline)} if "seed_sd_runs" in baseline else {}),
     }
 
 

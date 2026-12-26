@@ -6,7 +6,7 @@
 |---|---|
 | 문서 버전 | 0.4.0 |
 | 대상 릴리스 | v0.13과 그 뒤의 미배포 변경 |
-| 최종 수정 | 2026-12-24 |
+| 최종 수정 | 2026-12-25 |
 | 상태 | Draft |
 
 ## 목차
@@ -99,20 +99,24 @@ performance-is-errthing은 Claude Code Skill 형태의 읽기 전용 진단 도�
 | v0.6 | 기존 YOLO 분석을 Ultralytics 어댑터로 분리하고 `metrics`에 지표 정의를 통합 ([10.9](#109-구현-단계)의 3단계, breaking) |
 | v0.7 | Detectron2·MMDetection 3.x 학습 로그 어댑터와 프레임워크 감지 ([10.11](#1011-지원-프레임워크-v07), 5단계의 첫 연동) |
 | v0.8 | 평가 기록 진단 규칙: 성능 저하, 수렴, train/val 격차, 지표 관계 관찰 ([10.12](#1012-평가-기록-진단-규칙-v08), 6단계의 첫 범위) |
+| v0.9 | Detectron2·MMDetection 로그의 모든 평가를 평가 기록으로 추가, `record_evaluation.py`, `inspector.yaml`의 `run`과 `--run`으로 분석할 실행 지정 ([10.11](#1011-지원-프레임워크-v07)) |
 | v0.10 | COCO 데이터 검사: 이미지·주석 연결, 클래스 분포, 잘못된 상자, split 간 중복 ([10.13](#1013-coco-데이터-검사-v010)). 클래스별 F1·혼동행렬·IoU별 AP·오차 분포를 진단 근거로 받아 지표 관계의 원인 제시 ([10.14](#1014-진단-근거-v010)) |
-| 향후 | MMDetection 2.x 로그, 분류 데이터 검사 ([10.9](#109-구현-단계)), 자세 추정(Pose), Raspberry Pi·Hailo 등 엣지 장치별 검증, 연구 근거 데이터베이스 확장 |
+| v0.12 | 최고점보다 낮게 끝난 실행을 알리는 `below_best_epoch` 경고, 학습 막대의 마지막 epoch 표시 ([9.2](#92-학습-막대)) |
+| v0.13 | 최고점 주변 epoch와 마지막 epoch를 비교하는 `overfitting_suspected` 규칙 ([6.6](#66-학습-수렴-판정)) |
+| 미배포 | 측정한 두 배 향상으로 읽은 $D^*$의 경계 ([8.7](#87-측정한-두-배-향상으로-읽는-d)), Ultralytics segment·pose·OBB 실행의 박스 지표, 기준값과 배포 설정의 `seed_sd`와 `seed_sd_runs` |
+| 향후 | MMDetection 2.x 로그, 분류 데이터 검사 ([10.9](#109-구현-단계)), 마스크·키포인트 지표, Raspberry Pi·Hailo 등 엣지 장치별 검증, 연구 근거 데이터베이스 확장 |
 
 v0.1 리포트는 연구 데이터베이스와 포화 규모 추정 없이 완결되어야 한다(MUST).
 
 ### 3.2 지원 환경
 
-| 항목 | v0.2 지원 (v0.1과 동일, v0.3의 실행 환경은 [9.7](#97-실행-환경)) |
+| 항목 | 지원 |
 |---|---|
-| 작업 유형 | Object Detection |
-| 프레임워크 | `ultralytics` 8.x (YOLOv8, YOLO11) |
-| 데이터 형식 | YOLO 형식 (`data.yaml` + `labels/*.txt`) |
-| 운영체제 | Linux |
-| 하드웨어 조회 | CPU, NVIDIA GPU |
+| 작업 유형 | 객체 탐지, Ultralytics segment·pose·OBB 실행의 박스 지표. 탐지·분류·회귀 모델은 `evaluations.json`으로 지원 ([10](#10-범용-평가-계약-v03부터)) |
+| 프레임워크 | `ultralytics` 8.x (YOLOv8, YOLO11): 전체 분석. Detectron2, MMDetection 3.x: 학습 로그 ([10.11](#1011-지원-프레임워크-v07)) |
+| 데이터 형식 | YOLO 형식 (`data.yaml` + `labels/*.txt`). `inspector.yaml`에 지정한 COCO 주석 JSON ([10.13](#1013-coco-데이터-검사-v010)) |
+| 운영체제 | Linux, macOS, Windows ([9.7](#97-실행-환경)) |
+| 하드웨어 조회 | CPU와 RAM, Linux와 Windows의 NVIDIA GPU |
 
 `ultralytics` 8.x는 지원 범위를 나타낼 뿐이며, 지표 비교에는 정확한 평가기 버전을 사용한다([6.4](#64-평가기-버전) 참조).
 
@@ -132,7 +136,7 @@ v0.1 리포트는 연구 데이터베이스와 포화 규모 추정 없이 완�
 | 잠금 파일 및 패키지 메타데이터 | 평가기 버전 ([6.4](#64-평가기-버전) 참조) |
 | `inspector.yaml` (선택) | 사용자 설정: 기본 지표, 장치 지정, 정확도 기준값, 처리속도 측정값과 기준값, 수렴·누수 점검 매개변수 ([스키마](../skills/performance-is-errthing/assets/schemas/inspector-config.schema.json)) |
 
-모델 가중치 파일(`.pt`, `.onnx` 등)은 존재 여부와 크기만 기록하며, 로딩해서는 안 된다(MUST NOT).
+모델 가중치 파일(`.pt`, `.onnx` 등)은 로딩해서는 안 된다(MUST NOT). 리포트는 이 파일을 읽지 않으며, `record_evaluation.py`는 지정한 체크포인트의 이름과 sha256만 기록한다.
 
 ### 4.2 시스템 조회
 
@@ -140,9 +144,9 @@ Skill은 다음 허용 목록에 포함된 명령과 경로만 사용해야 한�
 
 | 명령 / 경로 | 용도 |
 |---|---|
-| `nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv` | GPU 사양 |
-| `nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv` | GPU 활동률 및 메모리 사용량 |
-| `lscpu`, `/proc/cpuinfo`, `/proc/meminfo`, `/etc/os-release` | CPU, RAM, OS |
+| `nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,noheader,nounits` | GPU 사양 |
+| `nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader,nounits` | GPU 활동률 및 메모리 사용량 |
+| `lscpu`, `/proc/meminfo`, `/etc/os-release` | CPU, RAM, OS |
 | `nvcc --version` | CUDA 툴킷 버전 |
 | `sysctl -n machdep.cpu.brand_string`, `sysctl -n hw.memsize`, `sysctl -n hw.ncpu`, `sysctl -n hw.physicalcpu` | macOS의 CPU(Apple 칩 이름 포함), RAM, 스레드·코어 수 (v0.3) |
 | 운영체제 조회: macOS 버전, Windows 버전, Windows 프로세서 이름(레지스트리 `HARDWARE\DESCRIPTION\System\CentralProcessor\0`의 `ProcessorNameString`), Windows 전체 메모리(`GlobalMemoryStatusEx`), CPU 스레드 수 | 셸이나 외부 명령 없이 Python 표준 라이브러리로 읽는다 (v0.3) |
@@ -179,8 +183,9 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 - 숨김 파일(예: `.env`), 프로젝트의 숨김 디렉터리 아래 파일(예: `.aws/`, `.kube/`, `.ssh/`), 일반적인 자격증명 파일(개인 키, `credentials.json` 등)로 해석되는 파일은 프로젝트 내부 심볼릭 링크를 거치더라도 읽지 않으며, 이미지 목록 파일도 마찬가지다. 예외는 프로젝트 `.venv/` 아래 패키지 `METADATA`뿐이다. 검증 오류 메시지는 위반한 규칙만 설명하며 입력값을 출력하지 않는다.
 - 이미지 목록 파일에서 `./`로 시작하는 항목은 목록 파일의 디렉터리를 기준으로, 그 밖의 상대 경로는 데이터셋 루트를 기준으로 해석한다.
 - YOLO 데이터셋은 Ultralytics가 학습할 때 읽는 대로 읽는다(MUST). 심볼릭 링크인 이미지의 라벨은 링크 쪽 경로에서 찾고, split 아래 링크된 디렉터리도 따라가며, 숨김 이름은 건너뛴다. `val`이 없으면 `validation` 키를 val로 읽고, 없는 경로의 앞에 붙은 `../`는 떼며(Roboflow 내보내기), `names` 없이 `nc`만 있으면 `class_0`부터 이름을 붙이고, 같은 라벨 줄은 한 번만 센다. 이름이 같은 클래스는 `이름 (id N)`으로 구분한다. 다른 점은 세 가지다. 상대 경로인 `path`와 `./` 없는 목록 항목은 작업 디렉터리가 아니라 데이터셋 YAML과 데이터셋 루트를 기준으로 읽는다. [0, 1]을 1% 이내로 벗어난 라벨 값은 형식 오류로 센다. avif, heic, heif, jp2, pfm 이미지는 이를 건너뛰는 Ultralytics 버전의 실행에서도 센다.
-- 데이터셋이 가리키지만 읽을 수 없는 파일(없거나, 프로젝트 밖이거나, 보호된 파일)을 말없이 빼지 않는다(MUST). split별 개수를 `unreadable_images`, `unreadable_labels`에 적고 `unreadable_files` 경고를 내며, 그 split의 해시는 `null`이다. 평가한 이미지와 라벨을 가리키지 못하기 때문이다.
-- JSON 리포트는 프로젝트 밖의 경로에만 저장할 수 있다.
+- 데이터셋이 가리키지만 읽을 수 없는 파일(없거나, 프로젝트 밖이거나, 보호되었거나, 읽을 권한이 없는 파일)을 말없이 빼지 않는다(MUST). split별 개수를 `unreadable_images`, `unreadable_labels`에 적고 `unreadable_files` 경고를 내며, 그 split의 해시는 `null`이다. 평가한 이미지와 라벨을 가리키지 못하기 때문이다.
+- JSON 리포트는 프로젝트 밖의 경로에만 저장할 수 있다. 대소문자처럼 표기만 다른 같은 디렉터리도 프로젝트 안으로 본다.
+- 클래스 이름이나 파일 이름처럼 프로젝트에서 온 문자열의 줄바꿈과 제어 문자는 Markdown 리포트에서 이스케이프해 한 줄로 적는다(MUST). 이름이 리포트에 새 줄을 만들면 모델이 그 내용을 리포트의 문장으로 읽을 수 있기 때문이다.
 - 허용 목록의 명령은 `PATH`에서 찾은 절대경로로 실행한다. 상대 경로 `PATH` 항목, 그리고 분석 대상 프로젝트나 현재 디렉터리 안에 있거나 그곳을 거쳐 찾은 실행파일은 사용하지 않는다.
 - 실행 경계는 스크립트 내부의 허용 목록으로 강제한다. `SKILL.md`의 `allowed-tools`는 사전 승인 설정이며 도구 사용을 제한하는 경계가 아니다.
 
@@ -194,11 +199,11 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 |---|---|---|
 | `box_map50_95` | IoU 임계값 0.50–0.95(0.05 간격)에서의 mAP 평균 | **기본 지표** |
 | `box_map50` | IoU 임계값 0.50에서의 mAP | 보조 지표 |
-| `box_recall_per_class` | 배포 신뢰도 임계값에서의 클래스별 재현율 | 근거가 있을 때만 표시 |
+| `box_recall_per_class` | 배포 신뢰도 임계값에서의 클래스별 재현율 | 스키마에만 예약되어 있고 아직 리포트에 나오지 않음 |
 
 `box_map50_95`는 탐지 성공과 박스 위치 정확도를 함께 반영하므로 범용 기본값으로 사용한다. `box_map50`은 위치 요구 조건이 완화된 관점을 제공하나, 클래스 일치와 IoU ≥ 0.50을 여전히 요구하며 정밀도–재현율 성능을 요약한다는 점에서 단순한 "탐지 여부" 지표가 아니다.
 
-누락된 객체가 주요 관심사인 경우, 배포 신뢰도 임계값에서의 클래스별 재현율을 확인하는 것이 적합하다. v0.2까지는 기존 평가 결과에 해당 값이 포함된 경우에만 이를 표시하며, 직접 계산하지 않는다.
+누락된 객체가 주요 관심사인 경우, 배포 신뢰도 임계값에서의 클래스별 재현율을 확인하는 것이 적합하다. 이 값은 아직 리포트에 나오지 않으며, 스키마에 `box_recall_per_class`로 예약되어 있다.
 
 ### 6.2 정확도 지표 규칙
 
@@ -224,7 +229,7 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 
 처리속도 기준값은 장치, 입력 크기, 정밀도(FP32/FP16/INT8), batch 크기, 전·후처리 포함 여부가 모두 일치해야 한다.
 
-같은 조건에서의 차이도 seed에서 생길 수 있다. VOC 설정 하나에서 seed 10개의 표준편차는 0.73pp였다(real-cases.md 13절). `inspector.yaml`의 정확도 기준값과 `evaluations.json`의 기준값은 `seed_sd`를 적을 수 있다(MAY). seed만 다른 run들에서 그 설정의 지표가 갖는 표준편차이며, `inspector.yaml`에서는 [0, 0.7071](값이 [0, 1]이면 표본 표준편차는 √½을 넘을 수 없다. 0과 1의 두 run이 그 값이다), `evaluations.json`에서는 `raw_value`의 척도로 적되 비율 지표는 0.7071(`raw_scale`이 `percent`면 70.71) 이하, 모든 지표는 10¹² 이하다. 두 단일 run의 차이는 표준편차가 √2·`seed_sd`이므로, `SAME_CONDITIONS` 차이가 2√2·`seed_sd`(정규 노이즈의 약 95%) 안이면 `seed_spread`에 `within: true`로 기록하고, 학습 run의 정확도 지표에는 그 차이가 seed만으로 생길 수 있다는 INFO 관찰을 내고, `evaluations` 표에서는 그 차이를 개선이나 악화로 부르지 않는다. 차이, `change`, 비교 가능성은 그대로다. `seed_sd`가 없으면 seed에 대해 아무것도 말하지 않는다. 이 한도는 기준값과 현재 값이 각각 run 하나라고 가정한다. 기준값이 seed n개의 평균이면 필요보다 넓다(2·`seed_sd`·√(1 + 1/n)이면 된다). `seed_sd`는 seed만 다룬다. VOC 설정 하나에서 장치와 torch 버전을 바꿔도(MPS에서 CUDA로) 흩어짐은 같았고 평균 차이는 seed 노이즈 안이었다. 같은 seed는 두 장치에서 같지는 않지만 비슷한 run을 냈으므로(상관 0.76), 장치가 다른 같은 seed의 두 run에는 한도가 필요보다 넓다. 다른 설정과 버전은 재지 않았다(real-cases.md 13절).
+같은 조건에서의 차이도 seed에서 생길 수 있다. VOC 설정 하나에서 seed 10개의 표준편차는 0.73pp였다(real-cases.md 13절). `inspector.yaml`의 정확도 기준값과 `evaluations.json`의 기준값은 `seed_sd`를 적을 수 있다(MAY). seed만 다른 run들에서 그 설정의 지표가 갖는 표준편차이며, `inspector.yaml`에서는 [0, 0.7071](값이 [0, 1]이면 표본 표준편차는 √½을 넘을 수 없다. 0과 1의 두 run이 그 값이다), `evaluations.json`에서는 `raw_value`의 척도로 적되 비율 지표는 0.7071(`raw_scale`이 `percent`면 70.71) 이하, 모든 지표는 10¹² 이하다. 두 단일 run의 차이는 표준편차가 √2·`seed_sd`이므로, `SAME_CONDITIONS` 차이가 2√2·`seed_sd`(정규 노이즈의 약 95%) 안이면 `seed_spread`에 `within: true`로 기록하고, 학습 run의 정확도 지표에는 그 차이가 seed만으로 생길 수 있다는 INFO 관찰을 내고, `evaluations` 표에서는 그 차이를 개선이나 악화로 부르지 않는다. 차이, `change`, 비교 가능성은 그대로다. `seed_sd`가 없으면 seed에 대해 아무것도 말하지 않는다. `seed_sd`를 추정한 run 수는 `seed_sd_runs`(2~1000의 정수)에 적을 수 있다(MAY). `seed_sd` 없이 적으면 거부한다. 적으면 배수 2 대신 max(2, t(0.975, `seed_sd_runs` − 1))을 써서 한도가 넓어진다(run 2개면 18.0·`seed_sd`, 3개면 6.1, 5개면 3.9). 적지 않으면 `seed_sd`를 정확한 값으로 보고 배수 2를 쓰며, 보고서는 차이가 한도 안이든 밖이든 한도와 그 근거(run 수, 또는 정확한 값으로 보았다는 것)를 적는다(MUST). 기록된 run에서 배수 2의 한도를 seed만으로 넘은 비율은 `seed_sd`가 run 2, 3, 5개에서 나왔을 때 30, 19, 12%였고, run 수를 적으면 셋 다 5%였다(real-cases.md 26절). 이 한도는 기준값과 현재 값이 각각 run 하나라고 가정한다. 기준값이 seed n개의 평균이면 필요보다 넓다(배수에 `seed_sd`·√(1 + 1/n)을 곱하면 된다). `seed_sd`는 seed만 다룬다. VOC 설정 하나에서 장치와 torch 버전을 바꿔도(MPS에서 CUDA로) 흩어짐은 같았고 평균 차이는 seed 노이즈 안이었다. 같은 seed는 두 장치에서 같지는 않지만 비슷한 run을 냈으므로(상관 0.76), 장치가 다른 같은 seed의 두 run에는 한도가 필요보다 넓다. 다른 설정과 버전은 재지 않았다(real-cases.md 13절).
 
 `evaluations.json`의 지연·처리속도 표준 지표(`latency_p50`, `latency_p95`, `throughput`)는 `input_size`, `batch_size`, `precision`, `device`, `includes_pre_post`를 필수 조건으로 가진다. 입력 규격이나 측정 범위(전·후처리 포함 여부)를 모르는 값은 같은 조건으로 비교하지 않는다. 이미지가 아닌 모델은 `input_size`에 입력 규격(예: 시퀀스 길이, 특성 수)을 적는다.
 
@@ -248,13 +253,13 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 | 지표 | `metric_id` | 단위 | 허용 상태 | 표시 방식 | 계산 조건 | `UNKNOWN` 조건 |
 |---|---|---|---|---|---|---|
 | Model Performance | `box_map50_95`, `box_map50` | ratio | MEASURED, BENCHMARK, UNKNOWN | 값, 기준값, `gap_pp` | `results.csv`에 해당 열 존재 | 로그 또는 열 누락, 파일 손상 |
-| Per-class Recall | `box_recall_per_class` | ratio_by_class | MEASURED, UNKNOWN | 클래스별 재현율과 신뢰도 임계값 | 기존 평가 결과에 포함 | 근거 없음 |
+| Per-class Recall | `box_recall_per_class` | ratio_by_class | MEASURED, UNKNOWN | 클래스별 재현율과 신뢰도 임계값 | 아직 구현하지 않음 | — |
 | Training Convergence | `training_convergence` | state (`MET` / `NOT_MET`) | MEASURED, UNKNOWN | 충족 / 미충족 / 판단 불가(`UNKNOWN`) | epoch 수 ≥ `min_epochs` | epoch 부족, 로그 손상 |
 | Data Sufficiency | `data_sufficiency` | images | ESTIMATED, UNKNOWN | 측정한 두 배 향상으로 읽은 $D^*$의 경계 `> N` / `< N`, 정해지지 않으면 `UNKNOWN` ([8.7](#87-측정한-두-배-향상으로-읽는-d)) | `scaling_runs.yaml`의 비교 가능한 다중 규모 실험 ([8](#8-데이터-포화-규모-추정-v02)) | [8.5](#85-거절-조건)의 거절 조건 (v0.1에서는 항상 `UNKNOWN`) |
 | Memory Utilization | `gpu_memory_used` | GiB | MEASURED, UNKNOWN | 사용량과 측정 시각. 용량은 장치 정보에 기록 | GPU 조회 가능 | 장치 접근 불가 |
 | Compute Activity | `gpu_compute_activity` | ratio | MEASURED, UNKNOWN | `utilization.gpu`, 샘플 횟수 및 간격 | GPU 조회 가능 | 장치 접근 불가 |
 | Throughput | `throughput` | fps | MEASURED, BENCHMARK, UNKNOWN | 현재 fps, 기준 fps, `gap_fps` | [6.3](#63-비교-가능-조건)의 처리속도 조건 충족 | 조건 불일치 또는 미기재 |
-| Runtime Compatibility | `runtime_compatibility` | state_by_check | MEASURED, UNKNOWN | 확인 항목별 `SUPPORTED` / `UNSUPPORTED` / `UNVERIFIED` | 선언된 버전 간 대조 | 연산자 수준 호환성은 v0.2까지 항상 `UNVERIFIED` |
+| Runtime Compatibility | `runtime_compatibility` | state_by_check | MEASURED, UNKNOWN | 확인 항목별 `SUPPORTED` / `UNSUPPORTED` / `UNVERIFIED` | 선언된 버전 간 대조 | 연산자 수준 호환성은 항상 `UNVERIFIED` |
 
 데이터 프로파일(split별 개수, 클래스 분포, 라벨 오류)은 지표가 아니며 리포트의 `data_profile` 섹션에 기록한다. split 간 중복은 `leakage_findings`에 기록한다([6.7](#67-데이터-누수-점검)).
 
@@ -287,7 +292,7 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 |---|---|---|
 | 완전 중복 | split 간 이미지 바이트 해시 비교 | `ERROR` |
 | 세션 중복 의심 | 파일명 패턴 기반 휴리스틱 (예: 같은 촬영 세션 접두사가 train과 val에 모두 존재). 기본 패턴은 공통 접두사 오탐을 막기 위해 서로 다른 세션이 2개 이상일 때만 판정하고, 사용자가 지정한 `session_pattern`은 겹침이 하나라도 있으면 보고한다 | `WARNING` |
-| 근접 중복 | perceptual hash | v0.2 |
+| 근접 중복 | perceptual hash | 아직 구현하지 않음 |
 
 ---
 
@@ -637,7 +642,7 @@ box_map50_95 포화 막대 · yolo11n 320 · 데이터를 두 배로 늘려도 +
 | 측정 정확도 (기본) | 후보 전체의 정확도 기록이 같은 평가기 패키지·정확한 버전과 `split_hash`를 가지고, 같은 `conditions.box_type`을 가진다(기준값처럼 적지 않으면 `axis_aligned`이므로 obb 기록은 `oriented`를 적어야 한다) | 정확도 순위, 최선과의 차이(지표 단위), "측정한 설정 중 최선". 최선과의 차이가 seed 범위 안인 설정이 있으면 순서가 확정되지 않았다고 표시하고, 그 확인에 필요한 `seed_sd`가 없으면 seed 노이즈를 확인하지 않았다고 표시. 값은 적힌 그대로의 십진수(유효숫자 12자리)로 비교하므로 단위가 순서를 바꾸지 않는다 |
 | 포화 지점 성능 | 모든 후보에 `scaling_runs`가 있고, 모두 `ESTIMATED`이며, 같은 지표·$\epsilon$·평가기 버전·`split_hash`·박스 종류(args.yaml의 task와 results.csv의 task 전용 열로 정하며, 둘이 어긋나면 알 수 없음으로 둔다)를 가진다. 추정에 쓴 모든 실행의 박스 종류가 하나로 알려져야 하고, 그 설정의 정확도 기록과도 같아야 한다. 실행이 학습한 입력 크기도 정확도 기록의 `conditions.input_size`와 같아야 한다(MUST). args.yaml의 `imgsz`는 학습이 고치기 전의 값이므로, 목록이면 가장 큰 값을 쓰고 그 값과 32의 배수로 올린 값을 모두 같은 크기로 본다 | $A(D^*)$ 순위와 구간. 최선의 구간과 겹치는 후보가 있으면 순서가 확정되지 않았다고 표시 |
 
-- 설정은 `seed_sd`를 적을 수 있다(MAY). seed만 다른 run들에서 그 설정의 정확도가 갖는 표준편차이며, 정확도 기록의 `raw_value` 척도로 적고 기준값의 `seed_sd`와 같은 범위로 제한한다([6.3](#63-비교-가능-조건)). 표준편차가 $s_a$와 $s_b$인 두 단일 run의 차이는 표준편차가 $\sqrt{s_a^2 + s_b^2}$이므로, 최선과의 차이가 $2\sqrt{s_a^2 + s_b^2}$(둘이 같으면 2√2·`seed_sd`, 정규 노이즈의 약 95%) 안인 설정은 `within_seed_spread`로 표시하고 `order_established`는 `false`다. 그 안인 설정은 없지만 확인에 필요한 설정이 `seed_sd`를 적지 않았으면 `null`, 그 밖에는 `true`다. 순위와 `best`는 그대로다. VOC 설정 하나에서 seed 10개가 0.73pp 흩어졌으므로(real-cases.md 13절) 측정한 차이가 1pp에 못 미치면 그 차이만으로 설정을 고를 수 없다.
+- 설정은 `seed_sd`를 적을 수 있다(MAY). seed만 다른 run들에서 그 설정의 정확도가 갖는 표준편차이며, 정확도 기록의 `raw_value` 척도로 적고 기준값의 `seed_sd`와 같은 범위로 제한한다([6.3](#63-비교-가능-조건)). 표준편차가 $s_a$와 $s_b$인 두 단일 run의 차이는 표준편차가 $\sqrt{s_a^2 + s_b^2}$이므로, 최선과의 차이가 $2\sqrt{s_a^2 + s_b^2}$(둘이 같으면 2√2·`seed_sd`, 정규 노이즈의 약 95%) 안인 설정은 `within_seed_spread`로 표시하고 `order_established`는 `false`다. 그 안인 설정은 없지만 확인에 필요한 설정이 `seed_sd`를 적지 않았으면 `null`, 그 밖에는 `true`다. 설정도 `seed_sd_runs`를 적을 수 있고, 배수는 기준값과 같되 두 설정 중 적은 run 수를 쓴다. 자유도를 합치면(Welch–Satterthwaite) run 수가 다를 때 정규 노이즈의 최대 11.8%가 한도를 넘기 때문이다(real-cases.md 26절). `seed_sd`만 적은 설정의 수는 `unstated_seed_sd_runs`에 남기고 보고서에 밝힌다. 순위와 `best`는 그대로다. VOC 설정 하나에서 seed 10개가 0.73pp 흩어졌으므로(real-cases.md 13절) 측정한 차이가 1pp에 못 미치면 그 차이만으로 설정을 고를 수 없다.
 - 곡선의 $D^*$가 지원 범위 밖인 추정은 포화 지점 순위에서 `UNKNOWN`으로 다룬다. 범위 밖의 $A(D^*)$는 외삽값이기 때문이다. 반복한 규모들의 향상이 서로 엇갈리는 추정도 같다([8.5](#85-거절-조건)). $D^*$가 정해지지 않은 다른 추정은 곡선으로 순위에 들어간다.
 - 입력 크기는 `scaling_runs`가 다른 설정의 실험인지 가려내는 데 쓴다. 640으로 학습하고 320으로 배포하는 설정처럼 정확도를 학습과 다른 크기로 잰 설정도 포화 순위에서 빠진다. 640으로 잰 곡선의 $A(D^*)$는 320에서의 정확도가 아니기 때문이며, 측정 정확도 순위에는 그대로 들어간다. 모델은 대조하지 않는다. 평가 기록의 `model.id`는 자유 문자열이라 args.yaml의 `model`과 같은 모델인지 알 수 없으므로 사용자가 맞춰 적어야 한다. 포화 추정끼리는 같은 `split_hash`와 평가기를 요구하지만 정확도 기록과는 요구하지 않는다. 정확도를 장치에서 다른 평가기로 잴 수 있기 때문이며, 그래서 두 순위의 값은 서로 비교하지 않는다.
 - 조건을 만족하지 않으면 그 기준의 순위는 `UNKNOWN`과 사유를 낸다. 입력 크기 등 설정 자체의 차이는 비교 대상이므로 순위 조건에 포함하지 않는다.
@@ -785,7 +790,7 @@ v0.3에서 구현하는 2·4단계의 기준은 [12.3](#123-v03)에 있다. 이�
 | 범주 | 기준 |
 |---|---|
 | 회귀 | 3단계 후에도 v0.2 골든 fixture의 지표 값, 상태, 비교 가능성, 사유가 v0.2와 같다. 달라지는 것은 스키마 버전과 [10.4](#104-지표-정의와-단위)에서 추가된 필드뿐이다. |
-| 분리 | 공통 엔진 모듈(`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`)에 `ultralytics`, `results.csv`, `box_map` 문자열이 없고 어댑터·태스크 규칙 모듈을 import하지 않음을 테스트로 확인한다. 지표 정의와 태스크 기본 지표는 `metric_definitions`, 탐지 관찰 규칙은 `detection_rules`, YOLO 실행 해석은 `ultralytics_adapter`·`scan_project`·`analyze_training`·`analyze_scaling`, Detectron2·MMDetection 로그 해석과 프레임워크 감지는 `framework_logs`, 평가 기록 진단 규칙은 `evaluation_rules`, 진단 근거 해석은 `diagnostic_evidence`가 맡는다. |
+| 분리 | 공통 엔진 모듈(`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `seed_noise`, `generate_report`)에 `ultralytics`, `results.csv`, `box_map` 문자열이 없고 `metric_definitions` 외의 어댑터·태스크 규칙 모듈을 import하지 않음을 테스트로 확인한다. 지표 정의와 태스크 기본 지표는 `metric_definitions`, 탐지 관찰 규칙은 `detection_rules`, YOLO 실행과 데이터셋 해석은 `ultralytics_adapter`·`scan_project`·`analyze_training`·`analyze_scaling`·`analyze_dataset`, COCO 데이터셋 검사는 `coco_dataset`, Detectron2·MMDetection 로그 해석과 프레임워크 감지는 `framework_logs`, 평가 기록 진단 규칙은 `evaluation_rules`, 진단 근거 해석은 `diagnostic_evidence`와 `regression_evidence`가 맡는다. |
 | 포화 추정 범위 | `rmse` 등 검증되지 않은 지표로 포화 추정을 요청하면 `UNKNOWN`과 사유를 반환한다. |
 | 커버리지 | 테스트 커버리지 80% 이상 |
 
@@ -798,7 +803,7 @@ v0.3에서 구현하는 2·4단계의 기준은 [12.3](#123-v03)에 있다. 이�
 | Detectron2 | `metrics.json` (JSONWriter, 한 줄에 JSON 하나, 첫 줄에 `iteration`) | `bbox/AP` → `box_map50_95`, `bbox/AP50` → `box_map50` | `percent` (COCOEvaluator가 0–100으로 보고) | 각 줄의 `iteration` (`iteration` 단위) |
 | MMDetection 3.x | `vis_data/scalars.json` (MMEngine LocalVisBackend, 한 줄에 JSON 하나) | `coco/bbox_mAP` → `box_map50_95`, `coco/bbox_mAP_50` → `box_map50` | `fraction` (CocoMetric이 0–1로 보고) | 평가 순번 (`evaluation_index` 단위) |
 
-- **프레임워크 선택.** `--run` 또는 `inspector.yaml`의 `run`(프로젝트 상대 경로의 실행 파일이나 그 파일을 담은 디렉터리)으로 분석할 실행을 지정할 수 있고, 명령줄이 우선한다. 파일을 옮기거나 지우지 않는다. 지정한 경로가 없거나, 프로젝트 밖이거나, 보호 파일이거나, 실행 파일이 아니거나, 디렉터리에 실행 파일이 둘 이상이거나, 디렉터리 안의 실행 파일 이름이 프로젝트 밖이나 보호 파일을 가리키면(내용을 읽기 전에 확인) 거절하며(종료 코드 2) 가장 최근 실행으로 대신하지 않는다(MUST NOT). 지정하지 않으면 프로젝트에서 찾은 실행 파일(`results.csv`, `metrics.json`, `vis_data/scalars.json`) 중 가장 최근에 수정된 파일의 프레임워크를 분석한다. 선택 방식은 리포트의 `framework.selected_by`(0.9.0부터)에 남기고, 여러 실행 중 최근 수정 시각으로 고른 경우에만 그 사실을 관찰로 알린다. 다른 프레임워크의 파일 수는 리포트의 `framework.detected`에 남기며 분석하지 않는다. 아무것도 없으면 `framework.name`은 `null`이고(0.11.0부터, 이전에는 Ultralytics로 표시) Ultralytics 기준으로 필요한 입력을 안내한다. Ultralytics 실행의 task는 `args.yaml`에서 읽어 `framework.task`에 남긴다. box 지표는 detect, segment, pose, obb 실행에서 읽고, segment·pose·obb는 그 값이 실행의 어떤 지표인지 `framework.task_note`에 밝히며 mask와 keypoint 지표는 읽지 않는다. 다른 task(classify, semantic, depth, 또는 Ultralytics가 정의하지 않은 task)의 실행은 box 지표, 수렴, 학습 막대, 데이터 프로파일을 내지 않고 task를 사유로 든다. Ultralytics가 정의하지 않은 task 이름은 리포트에 옮기지 않는다.
+- **프레임워크 선택.** `--run` 또는 `inspector.yaml`의 `run`(프로젝트 상대 경로의 실행 파일이나 그 파일을 담은 디렉터리)으로 분석할 실행을 지정할 수 있고, 명령줄이 우선한다. 파일을 옮기거나 지우지 않는다. 지정한 경로가 없거나, 프로젝트 밖이거나, 보호 파일이거나, 실행 파일이 아니거나, 디렉터리에 실행 파일이 둘 이상이거나, 디렉터리 안의 실행 파일 이름이 프로젝트 밖이나 보호 파일을 가리키면(내용을 읽기 전에 확인) 거절하며(종료 코드 2) 가장 최근 실행으로 대신하지 않는다(MUST NOT). 지정하지 않으면 프로젝트에서 찾은 실행 파일(`results.csv`, `metrics.json`, `vis_data/scalars.json`) 중 가장 최근에 수정된 파일의 프레임워크를 분석한다. 선택 방식은 리포트의 `framework.selected_by`(0.9.0부터)에 남기고, 여러 실행 중 최근 수정 시각으로 고른 경우에만 그 사실을 관찰로 알린다. 찾는 중에 읽을 수 없는 디렉터리나 로그가 있으면 `framework.unreadable_paths`(0.14.0부터)와 `run_search_incomplete` 경고로 알리며, 고른 실행을 가장 최근 실행이라고 하지 않는다(MUST NOT). 다른 프레임워크의 파일 수는 리포트의 `framework.detected`에 남기며 분석하지 않는다. 아무것도 없으면 `framework.name`은 `null`이고(0.11.0부터, 이전에는 Ultralytics로 표시) Ultralytics 기준으로 필요한 입력을 안내한다. Ultralytics 실행의 task는 `args.yaml`에서 읽어 `framework.task`에 남긴다. box 지표는 detect, segment, pose, obb 실행에서 읽고, segment·pose·obb는 그 값이 실행의 어떤 지표인지 `framework.task_note`에 밝히며 mask와 keypoint 지표는 읽지 않는다. 다른 task(classify, semantic, depth, 또는 Ultralytics가 정의하지 않은 task)의 실행은 box 지표, 수렴, 학습 막대, 데이터 프로파일을 내지 않고 task를 사유로 든다. Ultralytics가 정의하지 않은 task 이름은 리포트에 옮기지 않는다.
 - **표시 지표.** 선택한 프레임워크의 지표와 GPU 지표만 보인다. Detectron2·MMDetection 프로젝트에는 `data_sufficiency`, `throughput`, `runtime_compatibility`를 나열하지 않는다.
 - **값.** 마지막 평가 줄의 값을 쓰고, 원본 값과 척도를 함께 보존한다([10.4](#104-지표-정의와-단위)). 로그가 줄 중간에서 끝나면 그 줄만 건너뛰고 `log_cut_off` 경고를 낸다. 그 밖에 JSON이 아닌 줄이 있으면 로그 전체를 거절한다. 원본 척도로 [0, 1] 밖이거나(MMDetection의 −1 포함) 유한한 수가 아니면 `UNKNOWN`과 사유를 낸다. 로그의 평가 줄은 모두 평가 기록으로 `evaluations` 섹션에 추가되어 진단 규칙([10.12](#1012-평가-기록-진단-규칙-v08))이 시점 계열로 읽고, `evaluations.json`의 기준값과도 비교할 수 있다. 마지막 평가는 `{framework}-final`, 그 이전 평가는 `{framework}-line-<줄 번호>`이며 이 `evaluation_id`들은 예약되어 사용자가 쓸 수 없다. 평가 줄이 500개를 넘으면 마지막 500개만 기록하고 기록의 `source.method`에 그 사실을 남긴다. Markdown은 이전 평가를 한 표로 줄여 보인다.
 - **평가 시점.** MMEngine은 검증 결과의 `step`을 러너 설정에 따라 epoch 또는 iteration으로 기록하지만, 그 설정은 로그에 남지 않는다. 따라서 `step`을 epoch로 간주하지 않고 평가 순번으로 기록한다([10.5](#105-평가-시점)). 같은 이유로 epoch 기준인 학습 수렴 판정과 학습 막대는 두 프레임워크 모두 `UNKNOWN`과 사유를 낸다.
@@ -926,13 +931,17 @@ coco:
 ### 11.2 구성
 
 1. **System Profile** — 장치 역할별 사양과 출처
-2. **지표 표** — 값, 상태, 비교 가능성, 출처
-3. **평가 기록** — `evaluations.json`의 평가 기록별 값, 출처, 지원 수준, 기준값 비교 (v0.3, [10.7](#107-입력-evaluationsjson과-실행-경계))
-4. **학습 진척 막대** — 첫 epoch → 최고 epoch 막대와 그리지 못한 막대의 필요 입력 (v0.3, [9.2](#92-학습-막대)), 포화 막대와 데이터 추가 효과 (v0.4, [9.3](#93-포화-막대-v04)·[9.4](#94-데이터-추가-효과-v04))
-5. **데이터 프로파일** — split 구성, 클래스 분포, 누수 점검 결과
-6. **학습 요약** — 학습 곡선과 수렴 판정
-7. **병목 분석** — 관측 사실 → 가능한 원인 → 확인 실험 → 예상 효과(근거가 있는 경우에만) 순서로 기술
-8. **미계산 항목** — `UNKNOWN` 항목과 계산에 필요한 입력
+2. **지표(Metrics)** — 값, 상태, 비교 가능성, 출처
+3. **평가 기록(Evaluations)** — `evaluations.json`의 평가 기록별 값, 출처, 지원 수준, 기준값 비교 (v0.3, [10.7](#107-입력-evaluationsjson과-실행-경계))
+4. **학습 진척 막대(Training Progress)** — 첫 epoch → 최고 epoch 막대, 그리지 못하면 필요한 입력 (v0.3, [9.2](#92-학습-막대))
+5. **포화 막대(Saturation Bar)** — 포화 막대와 데이터 추가 효과, 그리지 못하면 필요한 입력 (v0.4, [9.3](#93-포화-막대-v04)·[9.4](#94-데이터-추가-효과-v04))
+6. **환경 최선(Environment Best)** — 배포 장치 제약에 비춰 본 설정과 순위 (v0.5, [9.9](#99-환경-최선-v05))
+7. **데이터 프로파일(Data Profile)** — split 구성, 클래스 분포, 누수 점검 결과
+8. **학습(Training)** — 수렴 판정
+9. **데이터 포화(Data Saturation)** — $D^*$, 적합한 곡선, holdout. `scaling_runs.yaml`이 있을 때만 표시 ([8.6](#86-출력))
+10. **관찰(Observations)** — 관측 사실 → 가능한 원인 → 확인 방법 순서로 기술하며, 예상 효과는 쓰지 않음
+11. **미계산 항목(Not Computed)** — `UNKNOWN` 항목과 계산에 필요한 입력
+12. **참고(Notes)** — [6.5](#65-전체-지표)에서 요구하는 문구
 
 ---
 
@@ -1012,7 +1021,7 @@ coco:
 | 범주 | 기준 |
 |---|---|
 | 제약 판정 | 배포 장치에서 측정한 값만 제약 판정에 쓰이며, 다른 장치의 측정이나 측정 없음은 `unmeasured`로 순위에서 빠진다. 한계값과 같은 값은 통과한다. |
-| 측정 정확도 순위 | 제약을 통과한 설정만 정확도 순으로 나열되고, 최선과의 차이가 지표 단위로 표시된다. `rmse`처럼 낮을수록 좋은 지표는 낮은 값이 최선이다. 최선과의 차이가 seed 범위 안인 설정이 있으면 순서가 확정되지 않았다고, `seed_sd`가 없으면 seed 노이즈를 확인하지 않았다고 표시된다. |
+| 측정 정확도 순위 | 제약을 통과한 설정만 정확도 순으로 나열되고, 최선과의 차이가 지표 단위로 표시된다. `rmse`처럼 낮을수록 좋은 지표는 낮은 값이 최선이다. 최선과의 차이가 seed 범위 안인 설정이 있으면 순서가 확정되지 않았다고, `seed_sd`가 없으면 seed 노이즈를 확인하지 않았다고, `seed_sd_runs`가 없으면 `seed_sd`를 정확한 값으로 보았다고 표시된다. |
 | 비교 조건 | 후보 중 하나라도 평가기 버전이나 `split_hash`가 다르면 측정 정확도 순위는 `UNKNOWN`과 사유를 낸다. |
 | 포화 순위 | 모든 후보에 포화 추정이 있을 때만 $A(D^*)$ 순위가 나오며, 최선과 구간이 겹치는 후보가 있으면 순서가 확정되지 않았다고 표시된다. 하나라도 없거나, 실행의 입력 크기가 정확도 기록과 다르거나, 규모 쌍의 향상이 엇갈리면 `UNKNOWN`과 사유를 낸다. |
 | 분리 | 측정 정확도 순위와 포화 순위가 하나의 순위나 점수로 합쳐지지 않는다. |
@@ -1044,6 +1053,7 @@ coco:
 | 모든 반복 규모의 흩어짐 | african-wildlife yolo11n 100회(`freeze=22` seed 10–19, `freeze=23` seed 20–29) | 틀린 진술 6건(이전 규칙 9건), 진술 수 3,739건(이전의 85.8%). 틀린 진술은 모두 $\epsilon$ 1.5pp의 `< 513`이며, 다음 두 배에서 향상이 커진 탓이다. 학습 전에 기대를 고정했다. 지금 쓰는 넓은 쪽 구간으로는 틀린 진술 3건, 진술 3,598건(82.5%)이며, 이 비교는 미리 정하지 않았다(real-cases.md 18절) |
 | 이미지 묶음과 향상의 커짐 | african-wildlife yolo11n 300회(`freeze=23`, seed 100–159) | 향상의 커짐은 공유한 묶음에서 +0.48pp(0.27–0.70), seed마다 새로 뽑으면 −0.26pp(−0.50–−0.01), 차이 0.74pp(0.43–1.05). 묶음이 한 원인이므로 이미지도 바꾸는 반복을 권장한다. 학습 전에 기준을 고정했다(real-cases.md 19절) |
 | run 간 노이즈 | VOC와 KITTI 설정마다 seed 10개 | best mAP50-95 표준편차 0.73pp(VOC, 1,002장)와 0.36pp(KITTI). 같은 장치에서 같은 seed를 반복하면 같은 run이 나온다. VOC 설정을 CUDA에서 돌리면 0.67pp이고 평균은 0.28pp 높아 seed 노이즈 안이며, 같은 seed는 비슷한 run을 낸다(상관 0.76). seed 간 차이는 `SAME_CONDITIONS`로 보고되므로 기준값에 `seed_sd`를 적을 수 있다(real-cases.md 13절) |
+| 적은 run에서 구한 `seed_sd` | seed만 다른 설정 30개, 기록된 run 692개(yolo11n, 데이터셋 3개) | 배수 2의 한도를 seed만으로 넘은 비율은 run 2, 3, 5개에서 29.6, 18.8, 12.2%로 정규 노이즈의 계산과 맞고 쓸 수 없음. 8개는 8.9%로 쓸 수 있음, 6개와 10개는 미정이라 필요한 최소 run 수는 정하지 못함. t 배수를 쓰면 5.0~6.0%. 이에 따라 `seed_sd_runs`를 추가(real-cases.md 26절) |
 | 수렴 판정과 더 긴 학습 | yolo11n 96회(african-wildlife 1,027장과 VOC 1,002장, 30·60·120·240 epoch, seed 12개) | epoch를 두 배로 늘려도 1pp 넘게 오르지 않은 네 구간에서 48개 중 44개가 미충족. VOC 30→60 epoch는 12개 모두 미충족인데 2.24pp(1.77–2.70) 떨어졌다. 확실히 1pp 넘게 오른 구간이 없어 충족 판정은 시험하지 못했다. 학습 전에 기준을 고정했다(real-cases.md 20절) |
 | 학습 길이와 D* | yolo11n 384회(african-wildlife 256–1,027장, seed 48개. VOC 1,002·2,004장, seed 24개. 30·60 epoch, seed마다 이미지를 새로 추출) | 판단 불가. 두 배당 향상의 변화는 african-wildlife −0.14pp(−0.44–0.16)로 미리 정한 ±0.5pp 안이고, VOC는 +0.18pp(−0.17–0.52)로 조금 벗어난다. 기본 $\epsilon$에서 진술은 두 길이에서 같다. 학습 전에 기준을 고정했다(real-cases.md 21절) |
 | 기본 $\epsilon$의 D* < D_max | VOC2007+2012 yolo11n, Detect head만 학습(`freeze=23`), 96회(1,252–10,022장, seed 510–533, seed마다 이미지를 새로 추출) | 5,011장까지 seed 24개가 1pp에서 `< 5,011`이고, 남겨 둔 5,011→10,022장 향상은 0.53pp(0.46–0.60)로 진술이 맞았다. seed 2–4개 묶음 26개 중 22개는 진술이 없다. 규칙을 세 규모에 직접 적용했으며, 보고서는 기본으로 네 규모가 필요하다. 학습 전에 기준을 고정했다(real-cases.md 22절) |
@@ -1058,7 +1068,7 @@ coco:
 - `overfitting_suspected`는 train split 정확도가 아니라 loss를 읽으며, VOC에서만 확인했다. yolo11s의 오탐 근거는 회복 사례 1건뿐이다(7절).
 - 회귀의 원인 규칙은 독립·평균 0·등분산 정규분포 오차를 기준으로 하며, 모의실험과 선형 회귀 기록에서만 확인했다(5절).
 - COCO 검사는 바이트가 같은 중복만 찾는다. LVIS처럼 512 MiB를 넘거나 `file_name`이 없는 주석은 거절한다(6절).
-- 포화 곡선의 홀드아웃은 데이터셋 하나와 모델 하나(VOC, yolo11n)에서만 확인했다. yolo11s, yolov8n, KITTI에서는 곡선이 적합되지 않는다(8, 12절). $D^*$의 검증 범위는 [8.7](#87-측정한-두-배-향상으로-읽는-d)에 있다.
+- 포화 곡선의 홀드아웃은 데이터셋 하나와 모델 하나(VOC, yolo11n)에서만 확인했다. yolo11s, yolov8n, KITTI에서는 곡선이 적합되지 않는다(8, 12절). VOC2007+2012 일반 학습에서는 seed 2개·3개 묶음의 약 5%에서만 곡선이 나왔고, 나온 곡선은 모두 다음 두 배의 향상을 실제보다 작게 예측했다(25절). $D^*$의 검증 범위는 [8.7](#87-측정한-두-배-향상으로-읽는-d)에 있다.
 
 ### 12.7 설치부터 리포트까지
 
@@ -1091,6 +1101,7 @@ coco:
 | 막대 표기 | **결정**: 포화 막대는 0–100% 축에 관측값을 채우고, $A(D^*)$와 $A_\infty$는 표식으로 표시한다. 데이터량 상태와 정확도 차이는 따로 표시한다 ([9.3](#93-포화-막대-v04)) |
 | 기본 $\epsilon$에서 `< D_max` 진술의 검증 | 일부 확인. Detect head만 학습한 설정 하나에서 맞았다(real-cases.md 22절). 일반 학습에서는 향상이 두 배당 1pp보다 작은 데이터가 필요하다. VOC에서는 10,022장까지도 2.98pp였다(23절) ([8.7](#87-측정한-두-배-향상으로-읽는-d)) |
 | 넓은 쪽 구간 규칙의 검증 | 일부 확인. 기준을 미리 고정한 새 실행에서 정확성을 통과했다(real-cases.md 23절). seed 2개일 때의 비용은 미정이고, 작은 규모가 위 두 규모보다 덜 흔들리는 실제 실행에서는 확인하지 않았다 ([8.7](#87-측정한-두-배-향상으로-읽는-d)) |
+| 곡선의 두 배 효과 표시 | 미결정. 5,011장까지로 적합해 10,022장과 비교했다. 곡선이 나온 seed 2개 묶음 61개와 3개 묶음 45개의 구간이 모두 실측 2.98pp를 놓쳤으나, 미리 정한 최소 100개에 못 미쳐 판정은 불가다(real-cases.md 25절). 실측 향상(`doubling_gain`)이 이미 리포트에 있으므로 곡선의 값을 뺄지 정해야 한다 ([9.4](#94-데이터-추가-효과-v04)) |
 | 포화 곡선을 낼 수 있는 빈도 | 미결정. 규모가 4개 이상인 일반 학습 기록 7종 중 4종은 모든 seed를 써도 곡선이 없어(`unstable_fit`) 포화 막대, $A_\infty$, 홀드아웃 예측이 빠진다(real-cases.md 23절). 목표 비율을 정하지 않았다 ([8.5](#85-거절-조건)) |
 | `decline_tolerance` 기본값의 실측 기반 조정 | 미결정. v0.4는 0.005 |
 | 환경 최선 순위 기준 | **결정**: 측정 정확도 순위를 기본으로, 모든 후보에 포화 추정이 있을 때만 포화 지점 성능 순위를 따로 표시한다. 둘을 섞지 않는다 ([9.9.3](#993-순위)) |

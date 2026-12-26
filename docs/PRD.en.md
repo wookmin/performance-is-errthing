@@ -6,7 +6,7 @@
 |---|---|
 | Document version | 0.4.0 |
 | Target release | v0.13 and the unreleased changes after it |
-| Last updated | 2026-12-24 |
+| Last updated | 2026-12-25 |
 | Status | Draft |
 
 ## Contents
@@ -99,20 +99,24 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 | v0.6 | Separate the YOLO analysis into an Ultralytics adapter and unify metric definitions into `metrics` (stage 3 in [10.9](#109-implementation-stages), breaking) |
 | v0.7 | Detectron2 and MMDetection 3.x training-log adapters and framework detection ([10.11](#1011-supported-frameworks-v07), the first stage-5 integration) |
 | v0.8 | Diagnostic rules for evaluation records: degradation, convergence, train/val gap, and metric-relation observations ([10.12](#1012-diagnostic-rules-for-evaluation-records-v08), the first stage-6 scope) |
+| v0.9 | Every evaluation of a Detectron2 or MMDetection log as a record, `record_evaluation.py`, and naming the run to analyze with `run` in `inspector.yaml` or `--run` ([10.11](#1011-supported-frameworks-v07)) |
 | v0.10 | COCO data checks: image-annotation links, class distribution, invalid boxes, and duplicates across splits ([10.13](#1013-coco-data-checks-v010)). Per-class F1, confusion matrices, AP by IoU, and error distributions as diagnostic evidence for the causes of metric relations ([10.14](#1014-diagnostic-evidence-v010)) |
-| Future | MMDetection 2.x logs, classification data checks ([10.9](#109-implementation-stages)), pose estimation, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
+| v0.12 | The `below_best_epoch` warning for runs that end below their best, and the last epoch on the training bar ([9.2](#92-training-bar)) |
+| v0.13 | The `overfitting_suspected` rule that compares the epochs around the best with the last ones ([6.6](#66-training-convergence)) |
+| Unreleased | $D^*$ as a bound read from the measured doubling gain ([8.7](#87-d-from-the-measured-doubling-gain)), box metrics of Ultralytics segment, pose, and OBB runs, and `seed_sd` with `seed_sd_runs` for baselines and deployment settings |
+| Future | MMDetection 2.x logs, classification data checks ([10.9](#109-implementation-stages)), mask and keypoint metrics, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
 
 The v0.1 report MUST be complete without the research database or saturation estimation.
 
 ### 3.2 Supported Environment
 
-| Item | v0.2 support (same as v0.1; v0.3 execution environments in [9.7](#97-execution-environments)) |
+| Item | Support |
 |---|---|
-| Task | Object Detection |
-| Framework | `ultralytics` 8.x (YOLOv8, YOLO11) |
-| Data format | YOLO format (`data.yaml` + `labels/*.txt`) |
-| Operating system | Linux |
-| Hardware queries | CPU, NVIDIA GPU |
+| Task | Object detection, and the box metrics of Ultralytics segment, pose, and OBB runs. Any detection, classification, or regression model through `evaluations.json` ([10](#10-general-evaluation-contract-from-v03)) |
+| Framework | `ultralytics` 8.x (YOLOv8, YOLO11): full analysis. Detectron2 and MMDetection 3.x: training logs ([10.11](#1011-supported-frameworks-v07)) |
+| Data format | YOLO format (`data.yaml` + `labels/*.txt`). COCO annotation JSON named in `inspector.yaml` ([10.13](#1013-coco-data-checks-v010)) |
+| Operating system | Linux, macOS, Windows ([9.7](#97-execution-environments)) |
+| Hardware queries | CPU and RAM; NVIDIA GPU on Linux and Windows |
 
 `ultralytics` 8.x defines the supported range only. Metric comparisons use the exact evaluator version (see [6.4](#64-evaluator-version)).
 
@@ -132,7 +136,7 @@ The v0.1 report MUST be complete without the research database or saturation est
 | Lock files and package metadata | Evaluator version (see [6.4](#64-evaluator-version)) |
 | `inspector.yaml` (optional) | User configuration: primary metric, device assignments, accuracy baselines, throughput measurements and baselines, convergence and leakage-check parameters ([schema](../skills/performance-is-errthing/assets/schemas/inspector-config.schema.json)) |
 
-For model weight files (`.pt`, `.onnx`, etc.), only existence and size are recorded. They MUST NOT be loaded.
+Model weight files (`.pt`, `.onnx`, etc.) MUST NOT be loaded. The report does not read them; `record_evaluation.py` records the name and sha256 of the checkpoint it is given.
 
 ### 4.2 System Queries
 
@@ -140,9 +144,9 @@ The Skill MUST use only the commands and paths in the following allowlist.
 
 | Command / path | Purpose |
 |---|---|
-| `nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv` | GPU specifications |
-| `nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv` | GPU activity and memory usage |
-| `lscpu`, `/proc/cpuinfo`, `/proc/meminfo`, `/etc/os-release` | CPU, RAM, OS |
+| `nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,noheader,nounits` | GPU specifications |
+| `nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader,nounits` | GPU activity and memory usage |
+| `lscpu`, `/proc/meminfo`, `/etc/os-release` | CPU, RAM, OS |
 | `nvcc --version` | CUDA toolkit version |
 | `sysctl -n machdep.cpu.brand_string`, `sysctl -n hw.memsize`, `sysctl -n hw.ncpu`, `sysctl -n hw.physicalcpu` | CPU (including the Apple chip name), RAM, and thread and core counts on macOS (v0.3) |
 | Operating system queries: macOS version, Windows version, Windows processor name (`ProcessorNameString` under the registry key `HARDWARE\DESCRIPTION\System\CentralProcessor\0`), Windows total memory (`GlobalMemoryStatusEx`), CPU thread count | Read with the Python standard library, without a shell or external command (v0.3) |
@@ -179,8 +183,9 @@ The Skill MUST:
 - Never read a file that resolves to a hidden file (e.g. `.env`), a file under a hidden directory of the project (e.g. `.aws/`, `.kube/`, `.ssh/`), or a common credential file (private keys, `credentials.json`, etc.), even through a symlink inside the project; this includes image list files. The only exception is package `METADATA` under the project's `.venv/`. Validation errors describe the violated rule and never echo input values.
 - In image list files, entries starting with `./` are resolved against the list file's directory; other relative entries against the dataset root.
 - Read a YOLO dataset as Ultralytics reads it for training (MUST): the label of an image that is a symlink is found from the link's path, linked directories below a split are followed, and hidden names are skipped. Without `val`, the `validation` key is the val split; a leading `../` is dropped from a path that does not exist (Roboflow exports); `nc` without `names` names the classes from `class_0`; and a repeated label line counts once. Classes that share a name are told apart as `name (id N)`. It differs in three ways: a relative `path`, and a list entry without `./`, are resolved from the dataset YAML and the dataset root, not from the working directory; a label value up to 1% outside [0, 1] is a format error; and avif, heic, heif, jp2 and pfm images are counted also for runs of Ultralytics releases that skip them.
-- Never leave out silently a file that the dataset points to and that cannot be read: missing, outside the project, or protected (MUST). The counts per split are recorded in `unreadable_images` and `unreadable_labels` with an `unreadable_files` warning, and the split's hash is `null`, because it would not say which images and labels were evaluated.
-- Save the JSON report only to a path outside the project.
+- Never leave out silently a file that the dataset points to and that cannot be read: missing, outside the project, protected, or without read permission (MUST). The counts per split are recorded in `unreadable_images` and `unreadable_labels` with an `unreadable_files` warning, and the split's hash is `null`, because it would not say which images and labels were evaluated.
+- Save the JSON report only to a path outside the project. The same directory spelled differently, such as in another case, is inside it.
+- Write out line breaks and control characters in strings from the project, such as class and file names, so that each stays on one line of the Markdown report (MUST). A model could read a line added by a name as part of the report.
 - Run allowlisted commands by the absolute path found on `PATH`. Never use relative `PATH` entries, or executables inside the analyzed project or the current directory or reached through them.
 - Enforce the execution boundary with allowlists inside the scripts. `allowed-tools` in `SKILL.md` grants pre-approval; it does not restrict tool use.
 
@@ -194,11 +199,11 @@ The Skill MUST:
 |---|---|---|
 | `box_map50_95` | mAP averaged over IoU thresholds 0.50–0.95 (step 0.05) | **Primary** |
 | `box_map50` | mAP at IoU threshold 0.50 | Secondary |
-| `box_recall_per_class` | Per-class recall at the deployed confidence threshold | Shown only when evidence exists |
+| `box_recall_per_class` | Per-class recall at the deployed confidence threshold | Reserved in the schema; not reported yet |
 
 `box_map50_95` reflects both detection and box localization, which makes it a suitable general-purpose default. `box_map50` offers a view under a more lenient localization requirement. It is not simply a "was the object detected" metric: it still requires a matching class and IoU ≥ 0.50, and it summarizes precision–recall performance.
 
-When missed objects are the main concern, per-class recall at the deployed confidence threshold is the appropriate measure. Through v0.2, the tool reports this value only when existing evaluation results include it, and does not compute it.
+When missed objects are the main concern, per-class recall at the deployed confidence threshold is the appropriate measure. The tool does not report this value yet; `box_recall_per_class` is reserved for it in the schema.
 
 ### 6.2 Accuracy Metric Rules
 
@@ -224,7 +229,7 @@ Comparison against an accuracy baseline requires all of the following to match. 
 
 Throughput baselines require matching device, input size, precision (FP32/FP16/INT8), batch size, and inclusion or exclusion of pre- and post-processing.
 
-A gap under the same conditions can still come from the seed: on one VOC setup ten seeds varied with a standard deviation of 0.73pp (real-cases.md section 13). An accuracy baseline in `inspector.yaml` or a baseline in `evaluations.json` MAY state `seed_sd`, the standard deviation of the metric over runs of its setup that differ only in seed (in `inspector.yaml` in [0, 0.7071], since the sample standard deviation of values in [0, 1] cannot exceed √½, reached by two runs at 0 and 1; in `evaluations.json` in the scale of `raw_value`, at most 0.7071 for a ratio metric (70.71 with `raw_scale` `percent`) and at most 10¹²). Two single runs then differ with a standard deviation of √2·`seed_sd`, so a `SAME_CONDITIONS` gap within 2√2·`seed_sd` (about 95% of normal noise) is recorded as `seed_spread` with `within: true`, for an accuracy metric of the training run an INFO observation says the gap may come from the seed alone, and the evaluations table does not call the gap improved or worsened. The gap, `change` and comparability are unchanged. Without `seed_sd`, nothing is said about seeds. The limit assumes the baseline and the current value are each one run: for a baseline that is a mean over n seeds it is wider than needed (2·`seed_sd`·√(1 + 1/n) would do). `seed_sd` covers the seed alone. On one VOC setup a change of device and torch version (MPS to CUDA) gave the same spread and a mean within the seed noise, and the same seed gave alike but not identical runs (correlation 0.76), so for two runs of one seed on different devices the limit is wider than needed; other setups and versions were not measured (real-cases.md section 13).
+A gap under the same conditions can still come from the seed: on one VOC setup ten seeds varied with a standard deviation of 0.73pp (real-cases.md section 13). An accuracy baseline in `inspector.yaml` or a baseline in `evaluations.json` MAY state `seed_sd`, the standard deviation of the metric over runs of its setup that differ only in seed (in `inspector.yaml` in [0, 0.7071], since the sample standard deviation of values in [0, 1] cannot exceed √½, reached by two runs at 0 and 1; in `evaluations.json` in the scale of `raw_value`, at most 0.7071 for a ratio metric (70.71 with `raw_scale` `percent`) and at most 10¹²). Two single runs then differ with a standard deviation of √2·`seed_sd`, so a `SAME_CONDITIONS` gap within 2√2·`seed_sd` (about 95% of normal noise) is recorded as `seed_spread` with `within: true`, for an accuracy metric of the training run an INFO observation says the gap may come from the seed alone, and the evaluations table does not call the gap improved or worsened. The gap, `change` and comparability are unchanged. Without `seed_sd`, nothing is said about seeds. `seed_sd_runs` (an integer from 2 to 1000) MAY state how many runs `seed_sd` was estimated from; without `seed_sd` it is refused. The multiplier 2 then becomes max(2, t(0.975, `seed_sd_runs` − 1)), which widens the limit (18.0·`seed_sd` for 2 runs, 6.1 for 3, 3.9 for 5). When it is absent, `seed_sd` is taken as exact and the multiplier stays 2. The report MUST show the limit and what it rests on (the number of runs, or that `seed_sd` was taken as exact), whether the gap is within it or beyond it. On recorded runs the seed alone exceeded the limit with multiplier 2 in 30, 19 and 12% of cases with `seed_sd` from 2, 3 and 5 runs, and in 5% for all three with the number stated (real-cases.md section 26). The limit assumes the baseline and the current value are each one run: for a baseline that is a mean over n seeds it is wider than needed (the multiplier times `seed_sd`·√(1 + 1/n) would do). `seed_sd` covers the seed alone. On one VOC setup a change of device and torch version (MPS to CUDA) gave the same spread and a mean within the seed noise, and the same seed gave alike but not identical runs (correlation 0.76), so for two runs of one seed on different devices the limit is wider than needed; other setups and versions were not measured (real-cases.md section 13).
 
 In `evaluations.json`, the standard latency and throughput metrics (`latency_p50`, `latency_p95`, `throughput`) require `input_size`, `batch_size`, `precision`, `device`, and `includes_pre_post`. A value whose input specification or measurement scope (pre- and post-processing included or not) is unknown is never compared as same-condition. For a model that does not take images, `input_size` holds its input specification, such as a sequence length or feature count.
 
@@ -248,13 +253,13 @@ A report may contain only the `metric_id`s below. The allowed unit, values, and 
 | Metric | `metric_id` | Unit | Allowed statuses | Presentation | Computed when | `UNKNOWN` when |
 |---|---|---|---|---|---|---|
 | Model Performance | `box_map50_95`, `box_map50` | ratio | MEASURED, BENCHMARK, UNKNOWN | Value, baseline, `gap_pp` | The column exists in `results.csv` | Log or column missing, file corrupted |
-| Per-class Recall | `box_recall_per_class` | ratio_by_class | MEASURED, UNKNOWN | Recall per class with the confidence threshold | Included in existing evaluation results | No evidence |
+| Per-class Recall | `box_recall_per_class` | ratio_by_class | MEASURED, UNKNOWN | Recall per class with the confidence threshold | Not implemented yet | — |
 | Training Convergence | `training_convergence` | state (`MET` / `NOT_MET`) | MEASURED, UNKNOWN | Met / Not met / Undetermined (`UNKNOWN`) | Epoch count ≥ `min_epochs` | Too few epochs, corrupted log |
 | Data Sufficiency | `data_sufficiency` | images | ESTIMATED, UNKNOWN | $D^*$ as a bound `> N` / `< N` read from the measured doubling gain, `UNKNOWN` when undetermined ([8.7](#87-d-from-the-measured-doubling-gain)) | Comparable multi-scale runs in `scaling_runs.yaml` ([8](#8-data-saturation-estimation-v02)) | Refusal conditions in [8.5](#85-refusal-conditions) (always `UNKNOWN` in v0.1) |
 | Memory Utilization | `gpu_memory_used` | GiB | MEASURED, UNKNOWN | Used memory and timestamp; capacity is recorded in the device profile | GPU query available | Device inaccessible |
 | Compute Activity | `gpu_compute_activity` | ratio | MEASURED, UNKNOWN | `utilization.gpu`, sample count and interval | GPU query available | Device inaccessible |
 | Throughput | `throughput` | fps | MEASURED, BENCHMARK, UNKNOWN | Current fps, baseline fps, `gap_fps` | Throughput conditions in [6.3](#63-comparability-conditions) are met | Conditions mismatched or not stated |
-| Runtime Compatibility | `runtime_compatibility` | state_by_check | MEASURED, UNKNOWN | `SUPPORTED` / `UNSUPPORTED` / `UNVERIFIED` per check | Declared versions cross-checked | Operator-level compatibility is always `UNVERIFIED` through v0.2 |
+| Runtime Compatibility | `runtime_compatibility` | state_by_check | MEASURED, UNKNOWN | `SUPPORTED` / `UNSUPPORTED` / `UNVERIFIED` per check | Declared versions cross-checked | Operator-level compatibility is always `UNVERIFIED` |
 
 The data profile (counts per split, class distribution, label errors) is not a metric; it is recorded in the report's `data_profile` section. Cross-split duplicates are recorded in `leakage_findings` ([6.7](#67-data-leakage-checks)).
 
@@ -287,7 +292,7 @@ Convergence is evaluated on the primary metric. Parameters can be changed in `in
 |---|---|---|
 | Exact duplicates | Compare image byte hashes across splits | `ERROR` |
 | Suspected session overlap | Filename-pattern heuristic (e.g. the same capture-session prefix appears in both train and val). With the default pattern, at least two distinct sessions are required to avoid matching a shared prefix; a user-specified `session_pattern` reports any overlap | `WARNING` |
-| Near duplicates | Perceptual hashing | v0.2 |
+| Near duplicates | Perceptual hashing | Not implemented yet |
 
 ---
 
@@ -637,7 +642,7 @@ The two bases are ranked separately and MUST NOT be merged into one ranking.
 | Measured accuracy (default) | Every candidate's accuracy record has the same evaluator package, exact version, and `split_hash`, and the same `conditions.box_type` (absent means `axis_aligned`, as for a baseline, so an obb record must state `oriented`) | The accuracy ranking, the difference from the best in the metric's unit, and "best among measured setups". A setup within the seed spread of the best leaves the order not established; without the `seed_sd` that check needs, the order is reported as not checked against seed noise. Values are compared as the decimals they were written as (12 significant digits), so the unit does not change the order |
 | Saturation-point performance | Every candidate has `scaling_runs`, every estimate is `ESTIMATED`, and all share the metric, $\epsilon$, evaluator version, `split_hash`, and box type (from args.yaml's task and the task-only columns of results.csv; unknown when they disagree). Every run behind an estimate must have that one known box type, and it must match the setup's accuracy record. The input size the runs were trained at must also equal the accuracy record's `conditions.input_size` (MUST). args.yaml's `imgsz` is the value before training adjusts it, so the largest of a list is taken, and both that value and the multiple of 32 it is raised to count as the size | The $A(D^*)$ ranking with intervals. If a candidate's interval overlaps the best one's, the order is reported as not established |
 
-- A setting MAY state `seed_sd`, the standard deviation of its accuracy over runs that differ only in seed, in the scale of its accuracy record's `raw_value`, bounded like a baseline's ([6.3](#63-comparability-conditions)). Two single runs with standard deviations $s_a$ and $s_b$ differ with standard deviation $\sqrt{s_a^2 + s_b^2}$, so a setting whose difference from the best is within $2\sqrt{s_a^2 + s_b^2}$ (2√2·`seed_sd` when both are equal, about 95% of normal noise) is marked `within_seed_spread`, and `order_established` is `false`. When no setting is within it but one needed for the check states no `seed_sd`, `order_established` is `null`; otherwise `true`. The ranking and `best` are unchanged; on one VOC setup ten seeds varied by 0.73pp (real-cases.md section 13), so a measured difference of a few tenths of a point does not by itself pick a setup.
+- A setting MAY state `seed_sd`, the standard deviation of its accuracy over runs that differ only in seed, in the scale of its accuracy record's `raw_value`, bounded like a baseline's ([6.3](#63-comparability-conditions)). Two single runs with standard deviations $s_a$ and $s_b$ differ with standard deviation $\sqrt{s_a^2 + s_b^2}$, so a setting whose difference from the best is within $2\sqrt{s_a^2 + s_b^2}$ (2√2·`seed_sd` when both are equal, about 95% of normal noise) is marked `within_seed_spread`, and `order_established` is `false`. When no setting is within it but one needed for the check states no `seed_sd`, `order_established` is `null`; otherwise `true`. A setting MAY state `seed_sd_runs` too; the multiplier is a baseline's, with the smaller number of the two settings. Pooling the degrees of freedom (Welch–Satterthwaite) lets up to 11.8% of normal noise beyond the limit when the numbers differ (real-cases.md section 26). `unstated_seed_sd_runs` counts the settings that state `seed_sd` alone, and the report says so. The ranking and `best` are unchanged; on one VOC setup ten seeds varied by 0.73pp (real-cases.md section 13), so a measured difference of a few tenths of a point does not by itself pick a setup.
 - An estimate whose fitted $D^*$ lies outside the supported range is `UNKNOWN` for the saturation-point ranking, because $A(D^*)$ there is an extrapolation. The same holds for an estimate whose repeated scales contradict each other ([8.5](#85-refusal-conditions)). Other estimates without a determined $D^*$ are ranked by their curve.
 - The input size is used to tell whether `scaling_runs` belong to another setup. A setup whose accuracy was measured at another size than it was trained at, such as one trained at 640 and deployed at 320, is also left out of the saturation-point ranking, because the $A(D^*)$ of a curve measured at 640 is not the accuracy at 320; it stays in the measured-accuracy ranking. The model is not checked: an evaluation record's `model.id` is free text, so whether it is the `model` of args.yaml cannot be told, and the user must give matching runs. The saturation estimates must share a `split_hash` and evaluator with each other but not with the accuracy records, since accuracy may be measured on the device with another evaluator; the values of the two rankings are therefore not compared with each other.
 - If a basis's condition is not met, its ranking is `UNKNOWN` with the reason. Differences in the setup itself, such as input size, are what is being compared and are not part of the condition.
@@ -785,7 +790,7 @@ The criteria for stages 2 and 4, delivered in v0.3, are in [12.3](#123-v03). The
 | Category | Criterion |
 |---|---|
 | Regression | After stage 3, metric values, statuses, comparability, and reasons for the v0.2 golden fixtures still match v0.2. Only the schema version and the fields added in [10.4](#104-metric-definitions-and-units) differ. |
-| Separation | A test confirms that the shared engine modules (`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `generate_report`) contain no `ultralytics`, `results.csv`, or `box_map` strings and import no adapter or task-rule module. Metric definitions and task defaults live in `metric_definitions`, detection observations in `detection_rules`, YOLO run interpretation in `ultralytics_adapter`, `scan_project`, `analyze_training`, and `analyze_scaling`, Detectron2 and MMDetection log reading and framework detection in `framework_logs`, diagnostic rules for evaluation records in `evaluation_rules`, and diagnostic evidence in `diagnostic_evidence`. |
+| Separation | A test confirms that the shared engine modules (`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `seed_noise`, `generate_report`) contain no `ultralytics`, `results.csv`, or `box_map` strings and import no adapter or task-rule module other than `metric_definitions`. Metric definitions and task defaults live in `metric_definitions`, detection observations in `detection_rules`, YOLO run and dataset interpretation in `ultralytics_adapter`, `scan_project`, `analyze_training`, `analyze_scaling`, and `analyze_dataset`, COCO dataset checks in `coco_dataset`, Detectron2 and MMDetection log reading and framework detection in `framework_logs`, diagnostic rules for evaluation records in `evaluation_rules`, and diagnostic evidence in `diagnostic_evidence` and `regression_evidence`. |
 | Saturation scope | A saturation estimate requested for an unvalidated metric such as `rmse` returns `UNKNOWN` with a reason. |
 | Coverage | Test coverage of 80% or more |
 
@@ -798,7 +803,7 @@ The first stage-5 integration reads Detectron2 and MMDetection 3.x training logs
 | Detectron2 | `metrics.json` (JSONWriter, one JSON object per line, `iteration` on the first line) | `bbox/AP` → `box_map50_95`, `bbox/AP50` → `box_map50` | `percent` (COCOEvaluator reports 0–100) | Each line's `iteration` (unit `iteration`) |
 | MMDetection 3.x | `vis_data/scalars.json` (MMEngine LocalVisBackend, one JSON object per line) | `coco/bbox_mAP` → `box_map50_95`, `coco/bbox_mAP_50` → `box_map50` | `fraction` (CocoMetric reports 0–1) | The evaluation's position (unit `evaluation_index`) |
 
-- **Framework choice.** `--run` or `run` in `inspector.yaml` (a project-relative run file, or the directory holding one) names the run to analyze; the command line takes precedence. Nothing is moved or deleted. A choice that is missing, outside the project, a protected file, not a run file, a directory with more than one run file, or a directory whose run file name points outside the project or to a protected file (checked before it is read) is refused (exit code 2) and MUST NOT be replaced by the newest run. Without a choice, of the run files found in the project (`results.csv`, `metrics.json`, `vis_data/scalars.json`), the most recently modified one decides the framework. The report records how the run was chosen in `framework.selected_by` (from 0.9.0), and an observation notes it only when the newest of several runs was chosen. Counts of the other frameworks' files are kept in the report's `framework.detected` and not analyzed. With none found, `framework.name` is `null` (from 0.11.0; earlier reports showed Ultralytics) and the report lists the Ultralytics inputs it needs. An Ultralytics run's task from `args.yaml` is recorded in `framework.task`. Box metrics are read for detect, segment, pose, and obb runs; for segment, pose, and obb, `framework.task_note` says which of the run's metrics they are, and mask and keypoint metrics are not read. A run of another task (classify, semantic, depth, or one Ultralytics does not define) gets no box metrics, convergence, training bar, or data profile, with its task as the reason; a task Ultralytics does not define is not repeated in the report.
+- **Framework choice.** `--run` or `run` in `inspector.yaml` (a project-relative run file, or the directory holding one) names the run to analyze; the command line takes precedence. Nothing is moved or deleted. A choice that is missing, outside the project, a protected file, not a run file, a directory with more than one run file, or a directory whose run file name points outside the project or to a protected file (checked before it is read) is refused (exit code 2) and MUST NOT be replaced by the newest run. Without a choice, of the run files found in the project (`results.csv`, `metrics.json`, `vis_data/scalars.json`), the most recently modified one decides the framework. The report records how the run was chosen in `framework.selected_by` (from 0.9.0), and an observation notes it only when the newest of several runs was chosen. Directories and logs that cannot be read during the search are recorded in `framework.unreadable_paths` (from 0.14.0) with a `run_search_incomplete` warning, and the chosen run MUST NOT be called the newest. Counts of the other frameworks' files are kept in the report's `framework.detected` and not analyzed. With none found, `framework.name` is `null` (from 0.11.0; earlier reports showed Ultralytics) and the report lists the Ultralytics inputs it needs. An Ultralytics run's task from `args.yaml` is recorded in `framework.task`. Box metrics are read for detect, segment, pose, and obb runs; for segment, pose, and obb, `framework.task_note` says which of the run's metrics they are, and mask and keypoint metrics are not read. A run of another task (classify, semantic, depth, or one Ultralytics does not define) gets no box metrics, convergence, training bar, or data profile, with its task as the reason; a task Ultralytics does not define is not repeated in the report.
 - **Metrics shown.** Only the chosen framework's metrics and the GPU metrics. Detectron2 and MMDetection projects do not list `data_sufficiency`, `throughput`, or `runtime_compatibility`.
 - **Values.** The last evaluation line is used, and the raw value and scale are kept ([10.4](#104-metric-definitions-and-units)). When the log ends inside a line, only that line is skipped, with a `log_cut_off` warning; any other line that is not JSON refuses the whole log. A value outside [0, 1] on the raw scale (including MMDetection's −1) or a non-finite value is `UNKNOWN` with a reason. Every evaluation line of the log is also added to the `evaluations` section as a record, so the diagnostic rules ([10.12](#1012-diagnostic-rules-for-evaluation-records-v08)) read it as a series and baselines in `evaluations.json` can be compared with it. The last evaluation is `{framework}-final` and earlier ones are `{framework}-line-<line number>`; these `evaluation_id`s are reserved. A log with more than 500 evaluation lines keeps its last 500, and the records' `source.method` says so. The Markdown shows earlier evaluations in one table.
 - **Evaluation point.** MMEngine logs a validation result's `step` as an epoch or an iteration depending on a runner setting that the log does not record. The step is therefore not taken as an epoch; the evaluation's position is recorded instead ([10.5](#105-evaluation-points)). For the same reason, the epoch-based convergence check and training bar are `UNKNOWN` with a reason for both frameworks.
@@ -926,13 +931,17 @@ To support a cause for `metric_relation`, an evaluation record may carry breakdo
 ### 11.2 Structure
 
 1. **System Profile** — specifications and sources for each device role
-2. **Metrics Table** — value, status, comparability, source
-3. **Evaluation Records** — each `evaluations.json` record's values, sources, support levels, and baseline comparisons (v0.3, [10.7](#107-evaluationsjson-input-and-the-execution-boundary))
-4. **Training Progress** — the first-epoch-to-best-epoch bar, and the inputs needed for any bar not drawn (v0.3, [9.2](#92-training-bar)), plus the saturation bar and the effect of more data (v0.4, [9.3](#93-saturation-bar-v04), [9.4](#94-effect-of-more-data-v04))
-5. **Data Profile** — split composition, class distribution, leakage check results
-6. **Training Summary** — training curves and convergence judgment
-7. **Bottleneck Analysis** — written in the order: observed facts → possible causes → verification experiments → expected effect (only when evidence exists)
-8. **Uncomputed Items** — `UNKNOWN` items and the inputs required to compute them
+2. **Metrics** — value, status, comparability, source
+3. **Evaluations** — each `evaluations.json` record's values, sources, support levels, and baseline comparisons (v0.3, [10.7](#107-evaluationsjson-input-and-the-execution-boundary))
+4. **Training Progress** — the first-epoch-to-best-epoch bar, or the inputs needed to draw it (v0.3, [9.2](#92-training-bar))
+5. **Saturation Bar** — the saturation bar and the effect of more data, or the inputs needed to draw it (v0.4, [9.3](#93-saturation-bar-v04), [9.4](#94-effect-of-more-data-v04))
+6. **Environment Best** — the setups checked against the deployment device's constraints, and the rankings (v0.5, [9.9](#99-best-result-for-this-environment-v05))
+7. **Data Profile** — split composition, class distribution, leakage check results
+8. **Training** — convergence judgment
+9. **Data Saturation** — $D^*$, the fitted curve, and the holdout, only with `scaling_runs.yaml` ([8.6](#86-output))
+10. **Observations** — written in the order: observed facts → possible causes → how to verify. No expected effect is given
+11. **Not Computed** — `UNKNOWN` items and the inputs required to compute them
+12. **Notes** — the notes required by [6.5](#65-metric-summary)
 
 ---
 
@@ -1012,7 +1021,7 @@ Limits: in 6 of the 10 runs the best epoch was the last, and by the convergence 
 | Category | Criterion |
 |---|---|
 | Constraint checks | Only values measured on the deployment device are used. Measurements on another device, or none, are `unmeasured` and are left out of the ranking. A value equal to the limit passes. |
-| Measured accuracy ranking | Only setups that pass every constraint are listed by accuracy, with the difference from the best in the metric's unit. For lower-is-better metrics such as `rmse`, the lowest value is best. A setup within the seed spread of the best makes the order reported as not established, and a missing `seed_sd` makes it reported as not checked against seed noise. |
+| Measured accuracy ranking | Only setups that pass every constraint are listed by accuracy, with the difference from the best in the metric's unit. For lower-is-better metrics such as `rmse`, the lowest value is best. A setup within the seed spread of the best makes the order reported as not established, and a missing `seed_sd` makes it reported as not checked against seed noise, and a missing `seed_sd_runs` as taking `seed_sd` as exact. |
 | Comparability | If any candidate's evaluator version or `split_hash` differs, the measured accuracy ranking is `UNKNOWN` with the reason. |
 | Saturation ranking | The $A(D^*)$ ranking appears only when every candidate has a saturation estimate. A candidate whose interval overlaps the best one's makes the order reported as not established. If any estimate is missing, its runs have another input size than the accuracy record, or its pairs of scales contradict each other, the ranking is `UNKNOWN` with the reason. |
 | Separation | The measured accuracy ranking and the saturation ranking are never merged into one ranking or score. |
@@ -1044,6 +1053,7 @@ The diagnostic rules, the leakage and comparison checks, and the saturation esti
 | Spread over every repeated scale | 100 african-wildlife yolo11n runs (`freeze=22` seeds 10–19, `freeze=23` seeds 20–29) | 6 wrong statements (9 before) and 3,739 statements (85.8% of before). Every wrong one is `< 513` at $\epsilon$ 1.5pp, where the gain grew over the next doubling. Expectations fixed before training. The wider interval now used makes 3 wrong statements and 3,598 statements (82.5%); that comparison was not fixed in advance (real-cases.md section 18) |
 | Image draw and the growing gain | 300 african-wildlife yolo11n runs (`freeze=23`, seeds 100–159) | The gain per doubling grows by 0.48pp (0.27 to 0.70) on the shared draw and by −0.26pp (−0.50 to −0.01) with a new draw per seed; difference 0.74pp (0.43 to 1.05). The draw is a cause, so repeats should change the images too. Criteria fixed before training (real-cases.md section 19) |
 | Run-to-run noise | 10 seeds each of a VOC and a KITTI setup | Best mAP50-95 standard deviation 0.73pp (VOC, 1,002 images) and 0.36pp (KITTI); one seed repeated on the same device gives the same run; the VOC setup on CUDA gives 0.67pp and a mean 0.28pp higher, within the seed noise, and the same seed alike runs (correlation 0.76); a seed-to-seed gap is reported as `SAME_CONDITIONS`, so a baseline can state `seed_sd` (real-cases.md section 13) |
+| `seed_sd` from a few runs | 30 setups whose runs differ only in seed, 692 recorded runs (yolo11n, three datasets) | The seed alone exceeds the limit with multiplier 2 in 29.6, 18.8 and 12.2% of cases with 2, 3 and 5 runs, as computed for normal noise: not usable. 8 runs give 8.9%, usable; 6 and 10 are undetermined, so no smallest number was shown. With the t multiplier it is 5.0 to 6.0%. `seed_sd_runs` was added for this (real-cases.md section 26) |
 | The convergence verdict and longer schedules | 96 yolo11n runs (1,027 african-wildlife and 1,002 VOC images; 30, 60, 120 and 240 epochs; 12 seeds) | On the four steps where twice the epochs did not gain more than 1pp, 44 of 48 runs are not met. On VOC from 30 to 60 epochs all 12 are, and accuracy falls by 2.24pp (1.77 to 2.70). No step clearly gained more than 1pp, so a met verdict was not tested. Criteria fixed before training (real-cases.md section 20) |
 | Schedule length and D* | 384 yolo11n runs (african-wildlife 256–1,027 images, 48 seeds; VOC 1,002 and 2,004, 24 seeds; 30 and 60 epochs, a new draw per seed) | Undetermined. The gain per doubling changes by −0.14pp (−0.44 to 0.16) on african-wildlife, within the ±0.5pp fixed in advance, and by +0.18pp (−0.17 to 0.52) on VOC, just outside it. At the default $\epsilon$ the statement is the same at both lengths. Criteria fixed before training (real-cases.md section 21) |
 | D* < D_max at the default $\epsilon$ | 96 VOC2007+2012 yolo11n runs with only the Detect head training (`freeze=23`; 1,252 to 10,022 images, seeds 510–533, a new draw per seed) | Up to 5,011 images the 24 seeds say `< 5,011` at 1pp, and the held-out 5,011→10,022 gain is 0.53pp (0.46 to 0.60), so the statement holds. Of 26 groups of two to four seeds, 22 say nothing. The rule was applied directly to three scales; the report needs four by default. Criteria fixed before training (real-cases.md section 22) |
@@ -1058,7 +1068,7 @@ The limits that matter when reading a report:
 - `overfitting_suspected` reads losses, not train-split accuracy, and is shown on VOC only. For yolo11s the evidence on false alarms is one recovery episode (section 7).
 - The regression cause is judged against independent zero-mean normal errors with equal variance, and is shown only on simulations and linear-regression records (section 5).
 - The COCO checks find byte-identical duplicates only. Annotations over 512 MiB or without `file_name`, such as LVIS, are refused (section 6).
-- The holdout of the saturation curve is checked on one dataset and one model (VOC, yolo11n). On yolo11s, yolov8n, and KITTI no curve is fitted (sections 8 and 12). What was validated for $D^*$ is in [8.7](#87-d-from-the-measured-doubling-gain).
+- The holdout of the saturation curve is checked on one dataset and one model (VOC, yolo11n). On yolo11s, yolov8n, and KITTI no curve is fitted (sections 8 and 12). In ordinary training on VOC2007 and VOC2012 about 5% of groups of two or three seeds get a curve, and every one of those predicted a smaller gain from the next doubling than was measured (section 25). What was validated for $D^*$ is in [8.7](#87-d-from-the-measured-doubling-gain).
 
 ### 12.7 From Installation to Report
 
@@ -1091,6 +1101,7 @@ That check found a defect that appears only where `nvidia-smi` answers. `--gpu-i
 | Bar labels | **Decided**: the saturation bar fills the 0–100% axis up to the observed value, with $A(D^*)$ and $A_\infty$ as marks; the data-size status and the accuracy gap are shown separately ([9.3](#93-saturation-bar-v04)) |
 | Validation of the `< D_max` statement at the default $\epsilon$ | Partly checked. It held in one setup with only the Detect head training (real-cases.md section 22). Ordinary training needs data whose gain per doubling is below 1pp; on VOC it was still 2.98pp by 10,022 images (section 23) ([8.7](#87-d-from-the-measured-doubling-gain)) |
 | Validation of the wider-interval rule | Partly checked. It passed on validity on new runs with the criteria fixed in advance (real-cases.md section 23). Its cost with two seeds is undetermined, and it was not checked on real runs whose small scales vary less than the top two ([8.7](#87-d-from-the-measured-doubling-gain)) |
+| Showing the curve's doubling effect | Open. Fitted up to 5,011 images and compared with 10,022, the intervals of all 61 groups of two seeds and 45 of three that got a curve missed the measured 2.98pp, but the criteria needed 100 groups of each size, so the outcome is not checkable (real-cases.md section 25). The measured gain (`doubling_gain`) is already in the report; whether to drop the curve's value is to be decided ([9.4](#94-effect-of-more-data-v04)) |
 | How often a saturation curve can be given | Open. Of 7 recorded sets of ordinary training on at least 4 scales, 4 have no curve even with all seeds (`unstable_fit`), so the saturation bar, $A_\infty$ and the holdout prediction are missing (real-cases.md section 23). No target share is set ([8.5](#85-refusal-conditions)) |
 | Empirical tuning of the `decline_tolerance` default | Open. 0.005 in v0.4 |
 | Ranking basis for the environment best | **Decided**: rank by measured accuracy by default, and show a separate saturation-point ranking only when every candidate has a saturation estimate. The two are never merged ([9.9.3](#993-ranking)) |

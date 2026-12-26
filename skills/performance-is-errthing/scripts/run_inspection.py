@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
 import sys
 import time
 from collections.abc import Callable
@@ -22,7 +23,7 @@ from typing import Any
 
 from analyze_dataset import DatasetAnalysis
 from coco_dataset import COCO_INPUT, analyze_coco
-from common import ConfigError, is_within, schema_errors
+from common import ConfigError, is_within, relpath, schema_errors, status_denied
 from detection_rules import DATA_PROFILE_INPUTS, REQUIRED_INPUTS, detection_observations, run_observations
 from environment_best import analyze_environment
 from evaluation_rules import apply_rules
@@ -59,6 +60,11 @@ class AdapterOutput:
     run_observations: list[dict[str, Any]]
     profile_of_run: bool = True
     recorded_split: str | None = None
+
+
+def _unreadable_paths(root: Path, selection: Selection) -> dict[str, list[str]]:
+    paths = [relpath(path, root) for path in selection.unreadable]
+    return {"unreadable_paths": paths} if paths else {}
 
 
 def _framework(selection: Selection, source: str | None) -> dict[str, Any]:
@@ -180,8 +186,9 @@ def inspect_project(
     metrics = [{**m, "definition": REPORT_DEFINITIONS[m["metric_id"]]}
                for m in (*adapter.leading_metrics, memory, activity, *adapter.trailing_metrics)]
     devices = [analysis_host(runner, reader, system=system), *adapter.devices]
-    runs = {"count": sum(selection.detected.values()), "selected": adapter.framework["source"],
-            "selected_by": selection.selected_by}
+    framework = {**adapter.framework, **_unreadable_paths(adapter.root, selection)}
+    runs = {"count": sum(selection.detected.values()), "selected": framework["source"],
+            "selected_by": selection.selected_by, "unreadable": framework.get("unreadable_paths", [])}
     observations = (
         run_observations(runs)
         + adapter.run_observations
@@ -192,7 +199,7 @@ def inspect_project(
     )
     return build_report(
         config=adapter.config,
-        framework=adapter.framework,
+        framework=framework,
         devices=devices,
         metrics=metrics,
         data_profile=adapter.data_profile,
@@ -222,6 +229,25 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _is_same_directory(first: Path, second: Path) -> bool:
+    try:
+        return os.path.samefile(first, second)
+    except (OSError, ValueError):
+        return False
+
+
+def _writes_into(output: Path, project: Path) -> bool:
+    """True if the output would be written inside the project. Directories are compared as the file system knows them,
+    since macOS and Windows open one directory under names that differ in case."""
+    if is_within(output, project):
+        return True
+    try:
+        parents = output.resolve().parents
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return any(_is_same_directory(parent, project) for parent in parents)
+
+
 def _use_utf8_stdout() -> None:
     """Print the report as UTF-8 even when the console uses a legacy encoding, such as cp1252 on Windows."""
     encoding = (getattr(sys.stdout, "encoding", None) or "").lower().replace("-", "")
@@ -231,10 +257,13 @@ def _use_utf8_stdout() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    if status_denied(args.project):
+        print(f"error: {args.project} could not be read", file=sys.stderr)
+        return 2
     if not args.project.is_dir():
         print(f"error: {args.project} is not a directory", file=sys.stderr)
         return 2
-    if args.output and is_within(args.output, args.project):
+    if args.output and _writes_into(args.output, args.project):
         print("error: --output must not point inside the project; this tool never writes into it", file=sys.stderr)
         return 2
     if args.gpu_samples < 1 or args.gpu_interval < 0:

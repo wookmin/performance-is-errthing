@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -15,6 +16,7 @@ from common import (
     observation,
     pp,
 )
+from seed_noise import seed_basis
 
 NOTES = (
     (
@@ -157,13 +159,18 @@ def _format_value(value: Any, unit: str) -> str:
     return str(value)
 
 
+def _seed_note(spread: dict[str, Any], limit: str) -> str:
+    return (f", {'within' if spread['within'] else 'beyond'} the seed spread "
+            f"(±{limit}; {seed_basis(spread.get('sd_runs'))})")
+
+
 def _comparison(item: dict[str, Any]) -> str:
     current = _format_value(item["value"], item["unit"])
     if item["gap_pp"] is not None:
         baseline = _format_value(item["baseline"]["value"], "ratio")
         spread = item.get("seed_spread")
-        within = f", within the seed spread (±{spread['limit_pp']:.2f}pp)" if spread and spread["within"] else ""
-        return f"current {current}, baseline {baseline}, gap {_signed(item['gap_pp'])}pp{within}"
+        noise = _seed_note(spread, f"{spread['limit_pp']:.2f}pp") if spread else ""
+        return f"current {current}, baseline {baseline}, gap {_signed(item['gap_pp'])}pp{noise}"
     if item["gap_fps"] is not None:
         baseline = _format_value(item["baseline"]["value"], "fps")
         return f"current {current}, baseline {baseline}, gap {_signed(item['gap_fps'])} fps"
@@ -389,12 +396,12 @@ def _evaluation_value(metric: dict[str, Any], comparison: dict[str, Any] | None)
         return current
     baseline = _measured(comparison["baseline_value"], unit)
     spread = comparison.get("seed_spread")
-    within = ""
-    if spread and spread["within"]:
+    noise = ""
+    if spread:
         unit_text = {"pp": "pp", "unitless": ""}.get(comparison["gap_unit"], f" {comparison['gap_unit']}")
         limit = f"{spread['limit']:.2f}pp" if unit_text == "pp" else f"{spread['limit']:g}{unit_text}"
-        within = f", within the seed spread (±{limit})"
-    return f"current {current}, baseline {baseline}, gap {_gap(comparison, bool(within))}{within}"
+        noise = _seed_note(spread, limit)
+    return f"current {current}, baseline {baseline}, gap {_gap(comparison, bool(spread and spread['within']))}{noise}"
 
 
 def _evaluation_source(source: dict[str, Any]) -> str:
@@ -621,6 +628,10 @@ def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
     elif ranking["order_established"] is None:
         rows.append(f"- The order is not checked against seed noise: {ranking['unstated_seed_sd']} setting(s) state "
                     "no seed_sd, and a small difference may come from the seed alone.")
+    assumed = ranking.get("unstated_seed_sd_runs", 0)
+    if assumed and any(entry.get("seed_limit") is not None for entry in ranking["ranked"]):
+        rows.append(f"- The seed spread takes seed_sd as exact for {assumed} setting(s) that state no seed_sd_runs; "
+                    "when it comes from a few runs, the seed alone can explain a larger difference.")
     return rows
 
 
@@ -688,12 +699,23 @@ def _framework_rows(framework: dict[str, Any] | None) -> list[str]:
     if not framework:
         return []
     how = SELECTED_BY.get(framework.get("selected_by", ""))
+    if framework.get("unreadable_paths") and framework.get("selected_by") == "newest_modified":
+        how = "the most recently modified of the run files that could be read"
     source = f" (`{framework['source']}`{', ' + how if how else ''})" if framework["source"] else ""
     others = [f"{count} {name}" for name, count in framework["detected"].items()
               if name != framework["name"] and count]
     also = f"; also found: {', '.join(others)} run file(s), not analyzed" if others else ""
     note = f" {framework['task_note']}" if framework.get("task_note") else ""
     return [f"Framework: {framework['label']}{source}{also}.{note}", ""]
+
+
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def _on_one_line(line: str) -> str:
+    """The line with line breaks and other control characters written out, so that a name from the project, such as a
+    class or file name, cannot start a line of its own and read as part of the report."""
+    return CONTROL_CHARACTERS.sub(lambda match: match.group().encode("unicode_escape").decode("ascii"), line)
 
 
 def render_markdown(report: dict[str, Any]) -> str:
@@ -722,4 +744,4 @@ def render_markdown(report: dict[str, Any]) -> str:
     ]
     lines += [f"- `{u['metric_id']}`: {u['reason']}. Needs: {'; '.join(u['required_inputs'])}" for u in report["uncomputed"]]
     lines += ["", "## Notes", ""] + [f"- {note}" for note in report["notes"]]
-    return "\n".join(lines) + "\n"
+    return "\n".join(_on_one_line(line) for line in lines) + "\n"

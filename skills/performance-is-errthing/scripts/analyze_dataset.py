@@ -15,7 +15,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from common import contained_file, is_sensitive, is_within, load_yaml, read_text, relpath, sha256_file, sha256_lines
+from common import (
+    contained_file,
+    is_readable,
+    is_sensitive,
+    is_within,
+    load_yaml,
+    read_text,
+    relpath,
+    sha256_file,
+    sha256_lines,
+    status_denied,
+)
 
 # Every format an Ultralytics release from 8.2 on reads; some releases skip avif, heic, heif, jp2 or pfm.
 IMAGE_SUFFIXES = {".avif", ".bmp", ".dng", ".heic", ".heif", ".jp2", ".jpeg", ".jpg", ".mpo", ".pfm", ".png", ".tif",
@@ -29,7 +40,7 @@ MAX_CLASSES = 100_000
 POLYGON_MIN_FIELDS = 6  # Ultralytics reads a label line with more fields than this as a polygon (segment, obb)
 
 
-UNREADABLE = "missing, outside the project, or protected"
+UNREADABLE = "missing, outside the project, protected, or without read permission"
 
 
 class DatasetRefused(Exception):
@@ -47,7 +58,8 @@ class DatasetAnalysis:
 @dataclass(frozen=True)
 class Split:
     """A split's images by the path they are reached at, since a linked image has its label beside the link.
-    unreadable counts the images, and linked directories, that are missing, outside the project, or protected."""
+    unreadable counts the images and directories that are missing, outside the project, protected, or without read
+    permission."""
 
     name: str
     base: Path
@@ -110,8 +122,8 @@ def _is_image(path: Path) -> bool:
 
 def _images_in(directory: Path, root: Path) -> tuple[list[Path], int]:
     """The image paths below directory, as Ultralytics finds them: hidden names are skipped and linked directories are
-    followed, except one that leads back to a directory it is in. Also counts the directories that cannot be listed;
-    one outside the project or protected never is."""
+    followed, except one that leads back to a directory it is in. Also counts the directories that cannot be listed or
+    whose entries cannot be told apart; one outside the project or protected is never listed."""
     images: list[Path] = []
     unlisted = walked = 0
     stack: list[tuple[Path, frozenset[Path]]] = [(directory, frozenset())]
@@ -132,6 +144,7 @@ def _images_in(directory: Path, root: Path) -> tuple[list[Path], int]:
             continue
         paths = [current / name for name in names if not name.startswith(".")]
         directories = {path for path in paths if os.path.isdir(path)}
+        unlisted += any(status_denied(path) for path in paths if path not in directories and not _is_image(path))
         stack.extend((path, above | {real}) for path in directories)
         images += [path for path in paths if path not in directories and _is_image(path)]
     return images, unlisted
@@ -156,7 +169,7 @@ def _images_from_list(list_file: Path, base: Path) -> list[Path]:
 def _split_path(base: Path, entry: Any) -> Path:
     """The path of a split. Ultralytics drops a leading ../ when nothing exists there, as in Roboflow's exports."""
     path = base / str(entry)
-    if isinstance(entry, str) and entry.startswith("../") and not os.path.exists(path):
+    if isinstance(entry, str) and entry.startswith("../") and not (os.path.exists(path) or status_denied(path)):
         return base / entry[3:]
     return path
 
@@ -177,11 +190,15 @@ def _resolve_split(root: Path, base: Path, name: str, entry: Any, source: str) -
         if not is_within(path, root):
             raise DatasetRefused(f"{name} split path in {source} is outside the project root")
         path = path.resolve()
+        if status_denied(path):
+            raise DatasetRefused(f"{name} split path in {source} could not be read")
         if path.is_dir():
             found, unlisted = _images_in(path, root)
             images += found
             unreadable += unlisted
         elif path.suffix == ".txt" and contained_file(path, root):
+            if not is_readable(path):
+                raise DatasetRefused(f"{name} split path in {source} could not be read")
             images += _images_from_list(path, base)
         elif _is_image(path) and contained_file(path, root):
             images.append(path)
@@ -191,7 +208,7 @@ def _resolve_split(root: Path, base: Path, name: str, entry: Any, source: str) -
             raise DatasetRefused(f"{name} split path in {source} does not exist")
         if len(images) > MAX_IMAGES:
             raise DatasetRefused(f"{name} split has more than {MAX_IMAGES} images")
-    readable = [path for path in images if contained_file(path, root)]
+    readable = [path for path in images if contained_file(path, root) and is_readable(path)]
     unreadable += len(set(images) - set(readable))
     return Split(name=name, base=base, images=_unique_images(readable), unreadable=unreadable)
 
@@ -254,6 +271,8 @@ class _UnreadableLabel(Exception):
 def _read_label(image: Path, root: Path) -> str | None:
     """The text of an image's label file, or None if it has none. Raises _UnreadableLabel."""
     label = _label_path(image)
+    if status_denied(label):
+        raise _UnreadableLabel
     if not os.path.isfile(label):
         return None
     if not contained_file(label, root):
