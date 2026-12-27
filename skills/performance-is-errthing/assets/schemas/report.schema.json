@@ -1130,7 +1130,7 @@
         "epsilon": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
         "decline_tolerance": { "type": "number", "minimum": 0, "maximum": 1 },
         "decline": {
-          "description": "The first scale whose mean accuracy fell below a smaller scale's best mean by more than the tolerance (PRD §9.5).",
+          "description": "The first scale whose mean accuracy fell below a smaller scale's best mean by more than the tolerance; see judged for whether it counts as a decline (PRD §9.5).",
           "oneOf": [
             {
               "type": "object",
@@ -1140,7 +1140,11 @@
                 "images": { "type": "integer", "minimum": 1 },
                 "reference_images": { "type": "integer", "minimum": 1 },
                 "drop_pp": { "type": "number", "exclusiveMinimum": 0 },
-                "tolerance_pp": { "type": "number", "minimum": 0 }
+                "tolerance_pp": { "type": "number", "minimum": 0 },
+                "judged": {
+                  "description": "false when no data scale has repeated runs, so that the seed alone may explain the drop. Absent in reports before 0.14.0, which called every drop a decline.",
+                  "type": "boolean"
+                }
               }
             },
             { "type": "null" }

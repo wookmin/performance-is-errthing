@@ -55,6 +55,7 @@ from scaling_fit import (
     ScalingUnavailable,
     _base_details,
     _contradiction,
+    _decline,
     _doubling_gain,
     _estimate,
     _holdout,
@@ -607,7 +608,8 @@ class TestSaturationOnTwoModels:
         assert _gain(details) == (2004, 5011, 3.2718, 1.9324, 4.6112)  # D* > 2,004
         seed0 = _scaling("voc_11s", (0,))
         assert seed0["reason_code"] == "non_monotonic_scaling"
-        assert seed0["decline"] == {"images": 2004, "reference_images": 1002, "drop_pp": 1.7, "tolerance_pp": 0.5}
+        assert seed0["decline"] == {"images": 2004, "reference_images": 1002, "drop_pp": 1.7, "tolerance_pp": 0.5,
+                                    "judged": False}
 
 
 class TestSaturationWithYolov8n:
@@ -1521,6 +1523,31 @@ class TestTheSeedLimitWithFewRuns:
         draws = len(seed_only_values) * self.DRAWS
         assert 100 * beyond["exact"] / draws == pytest.approx(exact, abs=1.0)
         assert 100 * beyond["stated"] / draws == pytest.approx(stated, abs=1.0)
+
+
+class TestADeclineThatIsOnlyTheSeed:
+    """Section 27: runs of one setup dealt to four made-up data scales, so that nothing declines. The recorded rates come
+    from 49 setups and 20,000 draws each; these use the 30 whose runs differ in the seed only, and fewer draws."""
+
+    DRAWS = 300
+
+    @staticmethod
+    def _run(seed: int, images: int, value: float) -> ScalingRun:
+        return ScalingRun(results=f"r{seed}", images=images, subset=str(images), seed=seed, value=value, best_epoch=1,
+                          last_epoch=1, split_hash="", evaluator=None, missing=(), conditions={})
+
+    @pytest.mark.parametrize(("runs", "dropped", "judged"), [(1, 76.2, False), (2, 20.4, True)])
+    def test_without_repeats_the_drop_is_not_judged(self, seed_only_values: list[list[float]], runs: int, dropped: float,
+                                                    judged: bool) -> None:
+        rng, found = random.Random(runs), []
+        for setup in seed_only_values:
+            for _ in range(self.DRAWS):
+                values = rng.sample(setup, 4 * runs)
+                dealt = [self._run(i, 100 * 2 ** (i % 4), value / 100) for i, value in enumerate(values)]
+                found.append(_decline(dealt, SCALING_DEFAULTS["decline_tolerance"]))
+        drops = [decline for decline in found if decline]
+        assert 100 * len(drops) / len(found) == pytest.approx(dropped, abs=2.0)
+        assert all(decline["judged"] is judged for decline in drops)
 
 
 class TestTaskRuns:

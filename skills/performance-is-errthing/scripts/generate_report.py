@@ -47,21 +47,29 @@ def scaling_observations(scaling: dict[str, Any] | None) -> list[dict[str, Any]]
         early_cause = [prefix + ("is an early high that training lowered, not what its data teaches at the end"
                                  if all(r in scratch for r in at_reference) else
                                  "may come from the starting weights rather than what its data teaches")]
+    fact = (f"Mean {scaling['metric_id']} at {decline['images']} training images is {decline['drop_pp']:.2f}pp below the "
+            f"{decline['reference_images']}-image scale, more than the {decline['tolerance_pp']:.2f}pp tolerance. "
+            "The saturation curve was not fitted. This is measured only at the listed scales and says nothing about "
+            "scales that were not run.")
+    causes = [
+        "label errors in the added images",
+        "the added images differ in distribution from the validation set",
+        "too little training for the larger data size (same epochs, more images per epoch)",
+        "sample-wise double descent near the scale where model capacity and data size meet",
+    ]
+    labels = f"inspect the labels of images added between {decline['reference_images']} and {decline['images']}"
+    if not decline.get("judged", True):
+        return [observation(
+            "data_scale_drop_unjudged", "INFO",
+            f"{fact} Whether accuracy really declines is not judged: no data scale has repeated runs.",
+            [*early_cause, "the seed or the choice of images alone, which can move one run by more than the tolerance", *causes],
+            (f"run every data scale at least 3 times with other seeds and subsets; if the drop stays, {labels} and check "
+             "whether the best epoch is the last epoch"),
+            ["data_sufficiency"],
+        )]
     return [observation(
-        "data_scale_decline", "WARNING",
-        (f"Mean {scaling['metric_id']} at {decline['images']} training images is {decline['drop_pp']:.2f}pp below the "
-         f"{decline['reference_images']}-image scale, more than the {decline['tolerance_pp']:.2f}pp tolerance. "
-         "The saturation curve was not fitted. This is measured only at the listed scales and says nothing about "
-         "scales that were not run."),
-        [
-            *early_cause,
-            "label errors in the added images",
-            "the added images differ in distribution from the validation set",
-            "too little training for the larger data size (same epochs, more images per epoch)",
-            "sample-wise double descent near the scale where model capacity and data size meet",
-        ],
-        (f"inspect the labels of images added between {decline['reference_images']} and {decline['images']}, "
-         "repeat that scale with another seed or subset, and check whether its best epoch is the last epoch"),
+        "data_scale_decline", "WARNING", fact, [*early_cause, *causes],
+        f"{labels}, repeat that scale with another seed or subset, and check whether its best epoch is the last epoch",
         ["data_sufficiency"],
     )]
 

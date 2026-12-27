@@ -11,7 +11,7 @@ import yaml
 from analyze_scaling import analyze_scaling
 from common import ConfigError, schema_errors
 from conftest import FakeRunner
-from generate_report import render_markdown
+from generate_report import render_markdown, scaling_observations
 from run_inspection import inspect_project
 from scaling_fit import fit_power_law
 
@@ -706,7 +706,22 @@ class TestDecline:
         assert decline["images"] == 120 and decline["reference_images"] == 80
         assert decline["drop_pp"] == pytest.approx(2.0, abs=1e-3)
         assert decline["tolerance_pp"] == pytest.approx(0.5)
+        assert decline["judged"] is False
+        assert "no data scale has repeated runs" in analysis.metric["reason"]
         assert analysis.details["fit"] is None
+
+    @pytest.mark.parametrize("repeated", [SIZES, SIZES[:1]], ids=["every_scale", "one_scale"])
+    def test_a_drop_with_repeated_runs_is_judged(self, scaling_project, repeated: tuple[int, ...]) -> None:
+        project = self._with_value_at(scaling_project(), 120, power_law(80) - 0.02)
+        for scale in repeated:
+            project.add_run(scale, seed=1, value=power_law(80) - 0.021 if scale == 120 else power_law(scale) + 0.001)
+        project.write_config()
+        report = _inspect(project.root)
+        assert schema_errors("report.schema.json", report) == []
+        assert report["data_scaling"]["decline"]["judged"] is True
+        assert "no data scale has repeated runs" not in render_markdown(report)
+        ids = {o["id"] for o in report["observations"]}
+        assert "data_scale_decline" in ids and "data_scale_drop_unjudged" not in ids
 
     def test_wobble_within_tolerance_is_not_a_decline(self, scaling_project) -> None:
         project = self._with_value_at(scaling_project(), 120, power_law(80) - 0.003)
@@ -812,7 +827,7 @@ class TestDecline:
         report = _inspect(project.root)
         assert schema_errors("report.schema.json", report) == []
         assert early in report["data_scaling"]["from_scratch_runs"]
-        observation = next(o for o in report["observations"] if o["id"] == "data_scale_decline")
+        observation = next(o for o in report["observations"] if o["id"] == "data_scale_drop_unjudged")
         assert "an early high that training lowered" in observation["possible_causes"][0]
         markdown = render_markdown(report)
         assert f"{early} started without loaded weights" in markdown
@@ -824,7 +839,7 @@ class TestDecline:
         project.write_config()
         report = _inspect(project.root)
         assert schema_errors("report.schema.json", report) == []
-        observation = next(o for o in report["observations"] if o["id"] == "data_scale_decline")
+        observation = next(o for o in report["observations"] if o["id"] == "data_scale_drop_unjudged")
         assert observation["possible_causes"][0].startswith(
             "at 40 images, the best epoch is within the first convergence window")
         assert observation["possible_causes"][0].endswith("may come from the starting weights rather than what its data "
@@ -834,15 +849,26 @@ class TestDecline:
                 f"again: {early}.") in markdown
         assert "evaluate the starting weights on the same split before training (epoch 0)" in markdown
 
-    def test_report_records_the_decline_observation(self, scaling_project) -> None:
+    def test_a_drop_without_repeats_is_reported_as_not_judged(self, scaling_project) -> None:
         project = self._with_value_at(scaling_project(), 120, power_law(80) - 0.02)
         project.write_config()
         report = inspect_project(project.root, runner=FakeRunner({}), reader=lambda _: None, sleep=lambda _: None,
                                  system="Linux")
         assert schema_errors("report.schema.json", report) == []
-        observation = next(o for o in report["observations"] if o["id"] == "data_scale_decline")
-        assert observation["severity"] == "WARNING"
+        observation = next(o for o in report["observations"] if o["id"] == "data_scale_drop_unjudged")
+        assert observation["severity"] == "INFO"
         assert "120" in observation["fact"] and "80" in observation["fact"]
+        assert "not judged" in observation["fact"] and "seed" in observation["possible_causes"][0]
+        assert observation["verification"].startswith("run every data scale at least 3 times")
+        assert all(o["id"] != "data_scale_decline" for o in report["observations"])
         assert any("double descent" in cause for cause in observation["possible_causes"])
         assert "first convergence window" not in " ".join(observation["possible_causes"])
         assert "non_monotonic_scaling" in render_markdown(report)
+
+    def test_a_decline_of_an_older_report_still_validates(self, scaling_project) -> None:
+        project = self._with_value_at(scaling_project(), 120, power_law(80) - 0.02)
+        project.write_config()
+        report = _inspect(project.root)
+        del report["data_scaling"]["decline"]["judged"]
+        assert schema_errors("report.schema.json", report) == []
+        assert [o["id"] for o in scaling_observations(report["data_scaling"])] == ["data_scale_decline"]

@@ -152,7 +152,8 @@ def canonical(value: Any) -> Any:
 
 def _decline(runs: list[ScalingRun], configured: float) -> dict[str, Any] | None:
     """The first data scale whose mean accuracy falls below the best mean of the smaller scales by more than the
-    tolerance: the configured value, or twice the pooled spread of repeats when every scale has repeats."""
+    tolerance: the configured value, or twice the pooled spread of repeats when every scale has repeats. It is not judged
+    when no scale has repeats, since the seed alone may explain it."""
     by_scale: dict[int, list[float]] = {}
     for run in runs:
         by_scale.setdefault(run.images, []).append(run.value)
@@ -165,7 +166,7 @@ def _decline(runs: list[ScalingRun], configured: float) -> dict[str, Any] | None
         mean = statistics.fmean(by_scale[images])
         if best is not None and mean < best[0] - tolerance:
             return {"images": images, "reference_images": best[1], "drop_pp": round(100 * (best[0] - mean), 4),
-                    "tolerance_pp": round(100 * tolerance, 4)}
+                    "tolerance_pp": round(100 * tolerance, 4), "judged": bool(_repeated_scales(by_scale))}
         if best is None or mean > best[0]:
             best = (mean, images)
     return None
@@ -287,10 +288,11 @@ def _estimate(config: dict[str, Any], runs: list[ScalingRun]) -> ScalingAnalysis
             "insufficient_scales", f"{distinct} distinct data scales, at least {config['min_sizes']} required")
     decline = _decline(runs, config["decline_tolerance"])
     if decline is not None:
+        unjudged = "" if decline["judged"] else "no data scale has repeated runs, so the seed alone may explain it; "
         raise ScalingUnavailable(
             "non_monotonic_scaling",
             f"mean accuracy at {decline['images']} images is {decline['drop_pp']}pp below the {decline['reference_images']}-image "
-            f"scale (tolerance {decline['tolerance_pp']}pp); a curve that never decreases cannot be fitted",
+            f"scale (tolerance {decline['tolerance_pp']}pp); {unjudged}a curve that never decreases cannot be fitted",
             details={"decline": decline})
     epsilon = config["epsilon"]
     value, statement, gain = measured_d_star(runs, epsilon)

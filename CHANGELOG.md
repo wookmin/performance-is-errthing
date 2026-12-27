@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- A drop between data scales is no longer called a decline when no scale has repeated runs. The observation is `data_scale_drop_unjudged` (`INFO`) in place of `data_scale_decline`, `data_scaling.decline` has a new field `judged`, and the report names the seed as a possible cause and asks for at least 3 runs at every scale. The curve is still not fitted, and the reason code stays `non_monotonic_scaling`. On recorded runs of one setup dealt to made-up scales, one run per scale gave a decline in 73 to 84% of groups. The rule for repeated runs is unchanged: an alternative missed a criterion fixed in advance (real cases, section 27).
 - The Data Saturation section of the Markdown report lists the mean and the range of the runs at each data size. Without them, replies had given the most recent run's accuracy as the result of the largest size (75.9% where the two runs average 76.18% and the best is 76.45%).
 - `SKILL.md` has Claude paste the whole report for a general diagnosis, and for a specific question answer first and paste only the parts the answer rests on. It had asked for the whole report every time, which none of the seven recorded eval replies did.
 - The interpretation guide says to state a D* of `> N` with the report's N: two of three replies had put it above the largest size, 1,027 images, where the report says above 513.
