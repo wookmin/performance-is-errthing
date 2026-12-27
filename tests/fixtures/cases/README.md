@@ -72,6 +72,10 @@ The model, val images, GPU and arguments of `length/` (yolo11n, `val_1000`, 30 e
 
 `n{626,1252,2505,5011,10022}_s{600..647}.csv`: the model, val images, GPU, arguments and image pool of `plateau/`, without frozen layers. Each seed trains on its own nested draw from the 16,551 images, sorted and shuffled with `random.Random(seed)`. Made on 2026-12-24 and 25 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 23. Only the logs are kept; no images.
 
+## Small data scales (`decline/`)
+
+`aw_n{64,128,256,513,1027}_s{700..747}.csv`, `voc_n*_s{700..731}.csv` and `kitti_n*_s{700..729}.csv`: the model, GPU and arguments of `length/` at 30 epochs (imgsz 320, also for KITTI). Each seed trains on its own nested draw, sorted and shuffled with `random.Random(seed)`, from the 1,027 african-wildlife train images of `wildlife/`, the 5,011 VOC images of `voc/` or the 5,985 KITTI train images of `kitti/`, with their val images. `aw_n1027` is all of them. Made on 2026-12-27 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 28. Only the logs are kept; no images.
+
 ## KITTI scaling (`kitti/`)
 
 `p{20,40,60,80,100}_s{0,1}.csv`: `results.csv` of yolo11n pretrained on nested subsets of the Ultralytics KITTI train split (`kitti.zip`, Ultralytics assets v0.0.0): 20 / 40 / 60 / 80 / 100% of 5,985 images shuffled with seed 0 (1,197 to 5,985), validated on all 1,496 val images, imgsz 640, batch 16, 30 epochs, seeds 0 and 1. Made on 2026-12-17 with Ultralytics 8.4.226 on Linux with an NVIDIA RTX 5060 Ti, for `docs/validation/real-cases.md` section 12. Only the logs are kept; no images.

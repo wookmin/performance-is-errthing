@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import math
+import statistics
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from conftest import FakeRunner
 from generate_report import render_markdown, scaling_observations
 from run_inspection import inspect_project
 from scaling_fit import fit_power_law
+from student_t import t_quantile
 
 SPLIT_HASH = "sha256:" + "a" * 64
 OTHER_HASH = "sha256:" + "b" * 64
@@ -466,9 +468,7 @@ class TestRefusals:
         assert "100%" in result.details["fit_unavailable"]
 
     def test_accuracy_falling_with_more_data_is_a_decline_not_a_fit(self, scaling_project) -> None:
-        project = scaling_project()
-        for size in SIZES:
-            project.add_run(size, value=0.7 - size / 1000)
+        project = _repeated(scaling_project(), lambda size: 0.7 - size / 1000)
         self._assert_unknown(project.analyze(), "non_monotonic_scaling")
 
     def test_flat_accuracy_gives_d_star_without_a_curve(self, scaling_project) -> None:
@@ -697,31 +697,121 @@ class TestDecline:
             project.add_run(scale, value=value if scale == size else None)
         return project
 
-    def test_drop_at_an_intermediate_scale_is_refused(self, scaling_project) -> None:
-        project = self._with_value_at(scaling_project(), 120, power_law(80) - 0.02)
-        analysis = project.analyze()
+    def _repeated_with_drop(self, project: ScalingProject, drop: float, spread: float = 0.002,
+                            single: tuple[int, ...] = ()) -> ScalingProject:
+        """Two runs at every scale but those in single; the 120-image mean is `drop` below the 80-image one."""
+        for scale in SIZES:
+            base = power_law(80) - drop if scale == 120 else power_law(scale)
+            for seed, offset in ((0, 0.0),) if scale in single else ((0, -spread / 2), (1, spread / 2)):
+                project.add_run(scale, seed=seed, value=base + offset)
+        return project
+
+    def test_a_drop_beyond_the_limit_is_a_decline(self, scaling_project) -> None:
+        analysis = self._repeated_with_drop(scaling_project(), 0.02).analyze()
         assert analysis.metric["status"] == "UNKNOWN"
         assert analysis.details["reason_code"] == "non_monotonic_scaling"
-        decline = analysis.details["decline"]
-        assert decline["images"] == 120 and decline["reference_images"] == 80
-        assert decline["drop_pp"] == pytest.approx(2.0, abs=1e-3)
-        assert decline["tolerance_pp"] == pytest.approx(0.5)
-        assert decline["judged"] is False
-        assert "no data scale has repeated runs" in analysis.metric["reason"]
-        assert analysis.details["fit"] is None
+        assert analysis.details["decline"] == {"images": 120, "reference_images": 80, "drop_pp": pytest.approx(2.0, abs=1e-3),
+                                               "tolerance_pp": pytest.approx(100 * self._limit(0.002), abs=1e-3),
+                                               "verdict": "decline"}
+        assert analysis.details["fit"] is None and analysis.details["doubling_gain"] is None
 
-    @pytest.mark.parametrize("repeated", [SIZES, SIZES[:1]], ids=["every_scale", "one_scale"])
-    def test_a_drop_with_repeated_runs_is_judged(self, scaling_project, repeated: tuple[int, ...]) -> None:
-        project = self._with_value_at(scaling_project(), 120, power_law(80) - 0.02)
-        for scale in repeated:
-            project.add_run(scale, seed=1, value=power_law(80) - 0.021 if scale == 120 else power_law(scale) + 0.001)
+    @staticmethod
+    def _limit(spread: float) -> float:
+        """Two runs at each of five scales: ten pairs, five degrees of freedom, and every scale with the same spread."""
+        return max(0.005, t_quantile(1 - 0.05 / 10, 5) * spread / 2 ** 0.5)
+
+    @pytest.mark.parametrize("drop, verdict", [(0.004, None), (0.04, "within_spread"), (0.07, "decline")])
+    def test_the_spread_of_the_repeats_widens_the_limit(self, scaling_project, drop: float, verdict: str | None) -> None:
+        details = self._repeated_with_drop(scaling_project(), drop, spread=0.02).analyze().details
+        assert (details["decline"] or {}).get("verdict") == verdict
+        assert (details["reason_code"] == "non_monotonic_scaling") is (verdict == "decline")
+        if verdict:
+            assert details["decline"]["tolerance_pp"] == pytest.approx(100 * self._limit(0.02), abs=1e-3)
+
+    @pytest.mark.parametrize("wide", [80, 120, 200])
+    def test_a_scale_that_varies_more_than_the_others_gets_a_wider_limit(self, scaling_project, wide: int) -> None:
+        project = scaling_project()
+        for scale in SIZES:
+            base, half = power_law(80) - 0.1 if scale == 120 else power_law(scale), 0.02 if scale == wide else 0.002
+            project.add_run(scale, seed=0, value=base - half)
+            project.add_run(scale, seed=1, value=base + half)
+        own, others = 2 * 0.02 ** 2, 2 * 0.002 ** 2
+        pooled = (own + 4 * others) / 5
+        error = (pooled if wide == 200 else (own + pooled) / 2) ** 0.5
+        assert project.analyze().details["decline"]["tolerance_pp"] == pytest.approx(
+            100 * t_quantile(1 - 0.05 / 10, 5) * error, abs=1e-3)
+
+    def test_a_drop_within_the_spread_leaves_d_star_and_the_curve_alone(self, scaling_project) -> None:
+        project = self._repeated_with_drop(scaling_project(), 0.007, spread=0.004)
         project.write_config()
         report = _inspect(project.root)
         assert schema_errors("report.schema.json", report) == []
-        assert report["data_scaling"]["decline"]["judged"] is True
-        assert "no data scale has repeated runs" not in render_markdown(report)
+        scaling = report["data_scaling"]
+        assert scaling["decline"]["verdict"] == "within_spread" and scaling["doubling_gain"] is not None
+        assert "unjudged_drop" not in (scaling["fit_unavailable"] or "")
+        observation = next(o for o in report["observations"] if o["id"] == "data_scale_drop_within_spread")
+        assert observation["severity"] == "INFO" and "the seed" in observation["possible_causes"][0]
+        assert "0.70pp" in observation["fact"] and "1.14pp" in observation["fact"]
+        assert all(o["id"] not in ("data_scale_decline", "data_scale_drop_unjudged") for o in report["observations"])
+
+    def test_a_drop_within_the_spread_changes_no_result(self, scaling_project) -> None:
+        project = _repeated(scaling_project(), lambda size: power_law(160) - 0.008 if size == 200 else power_law(size), 0.008)
+        shown, ignored = project.analyze(epsilon=0.02), project.analyze(epsilon=0.02, decline_tolerance=0.5)
+        assert shown.details["decline"]["verdict"] == "within_spread" and ignored.details["decline"] is None
+        assert shown.metric["status"] == "ESTIMATED" and shown.details["fit"] is not None and shown.curve is not None
+        assert shown.metric == ignored.metric
+        setting = {"decline": None, "decline_tolerance": None}
+        assert {**shown.details, **setting} == {**ignored.details, **setting}
+
+    def test_a_drop_that_is_not_judged_outranks_one_within_the_spread(self, scaling_project) -> None:
+        project = scaling_project()
+        for scale, value in zip(SIZES, (0.5, 0.6, 0.593, 0.55, 0.62)):
+            project.add_run(scale, seed=0, value=value - 0.002)
+            if scale != 160:
+                project.add_run(scale, seed=1, value=value + 0.002)
+        details = project.analyze().details
+        assert (details["decline"]["verdict"], details["decline"]["images"]) == ("not_judged", 160)
+        assert details["fit"] is None and details["fit_unavailable"].startswith("unjudged_drop: ")
+
+    def test_scales_with_more_runs_weigh_more_in_the_pooled_spread(self, scaling_project) -> None:
+        offsets = {40: (-0.01, 0, 0.01, 0.02, -0.02), 80: (-0.001, 0.001), 120: (-0.002, 0, 0.002), 160: (-0.003, 0.003),
+                   200: (-0.001, 0, 0.001)}
+        project = scaling_project()
+        for scale, moved in offsets.items():
+            for seed, offset in enumerate(moved):
+                project.add_run(scale, seed=seed, value=(power_law(80) - 0.1 if scale == 120 else power_law(scale)) + offset)
+        dof = sum(len(moved) - 1 for moved in offsets.values())
+        pooled = sum((len(moved) - 1) * statistics.variance(moved) for moved in offsets.values()) / dof
+        assert project.analyze().details["decline"]["tolerance_pp"] == pytest.approx(
+            100 * t_quantile(1 - 0.05 / 10, dof) * (pooled * (1 / 2 + 1 / 3)) ** 0.5, abs=1e-3)
+
+    def test_equal_means_are_not_a_drop_with_a_tolerance_of_zero(self, scaling_project) -> None:
+        project = scaling_project()
+        for scale, value, seeds in ((40, 0.1, 3), (80, 0.1, 2), (120, 0.2, 2), (160, 0.3, 2)):
+            for seed in range(seeds):
+                project.add_run(scale, seed=seed, curve=[value - seed / 100, value])
+        assert project.analyze(decline_tolerance=0).details["decline"] is None
+
+    def test_a_drop_at_a_scale_run_once_is_not_judged_but_d_star_is_read(self, scaling_project) -> None:
+        project = self._repeated_with_drop(scaling_project(), 0.02, single=(120,))
+        project.write_config()
+        report = _inspect(project.root)
+        assert schema_errors("report.schema.json", report) == []
+        scaling = report["data_scaling"]
+        assert scaling["decline"]["verdict"] == "not_judged" and scaling["decline"]["tolerance_pp"] == pytest.approx(0.5)
+        assert scaling["doubling_gain"]["from_images"] == 80 and scaling["doubling_gain"]["to_images"] == 200
+        assert scaling["fit"] is None and scaling["fit_unavailable"].startswith("unjudged_drop: ")
         ids = {o["id"] for o in report["observations"]}
-        assert "data_scale_decline" in ids and "data_scale_drop_unjudged" not in ids
+        assert "data_scale_drop_unjudged" in ids and "data_scale_decline" not in ids
+
+    def test_a_decline_between_repeated_scales_outranks_a_drop_that_is_not_judged(self, scaling_project) -> None:
+        project = scaling_project()
+        for scale, value in zip(SIZES, (0.5, 0.45, 0.6, 0.55, 0.62)):
+            project.add_run(scale, seed=0, value=value)
+            if scale != 80:
+                project.add_run(scale, seed=1, value=value + 0.001)
+        decline = project.analyze().details["decline"]
+        assert (decline["verdict"], decline["images"], decline["reference_images"]) == ("decline", 160, 120)
 
     def test_wobble_within_tolerance_is_not_a_decline(self, scaling_project) -> None:
         project = self._with_value_at(scaling_project(), 120, power_law(80) - 0.003)
@@ -732,27 +822,6 @@ class TestDecline:
     def test_tolerance_is_configurable(self, scaling_project) -> None:
         project = self._with_value_at(scaling_project(), 120, power_law(80) - 0.02)
         assert project.analyze(decline_tolerance=0.03).details["decline"] is None
-
-    @pytest.mark.parametrize("drop, declined", [(0.015, False), (0.04, True)])
-    def test_repeats_widen_the_tolerance_to_twice_their_spread(self, scaling_project, drop: float, declined: bool) -> None:
-        project = scaling_project()
-        for scale in SIZES:
-            base = power_law(80) - drop if scale == 120 else power_law(scale)
-            project.add_run(scale, seed=0, value=base + 0.01)
-            project.add_run(scale, seed=1, value=base - 0.01)
-        analysis = project.analyze()
-        assert (analysis.details["reason_code"] == "non_monotonic_scaling") is declined
-        if declined:
-            assert analysis.details["decline"]["tolerance_pp"] == pytest.approx(200 * (0.02 / 2 ** 0.5), abs=1e-3)
-
-    def test_scale_without_repeats_uses_the_configured_tolerance(self, scaling_project) -> None:
-        project = scaling_project()
-        for scale in SIZES:
-            base = power_law(80) - 0.015 if scale == 120 else power_law(scale)
-            project.add_run(scale, seed=0, value=base + 0.01)
-            if scale != 200:
-                project.add_run(scale, seed=1, value=base - 0.01)
-        assert project.analyze().details["decline"]["tolerance_pp"] == pytest.approx(0.5)
 
     def _early_peak_at_40(self, project: ScalingProject, args: dict | None = None) -> str:
         """The smallest scale scores highest at epoch 1 of 30, above the next scale, then falls."""
@@ -765,7 +834,7 @@ class TestDecline:
         project = scaling_project()
         early = self._early_peak_at_40(project)
         analysis = project.analyze()
-        assert analysis.details["reason_code"] == "non_monotonic_scaling"
+        assert analysis.details["decline"]["verdict"] == "not_judged"
         assert analysis.details["early_peak_runs"] == [early]
 
     def test_runs_that_peak_later_or_stop_within_the_window_are_not_named(self, scaling_project) -> None:
@@ -863,12 +932,21 @@ class TestDecline:
         assert all(o["id"] != "data_scale_decline" for o in report["observations"])
         assert any("double descent" in cause for cause in observation["possible_causes"])
         assert "first convergence window" not in " ".join(observation["possible_causes"])
+        markdown = render_markdown(report)
+        assert "undetermined_d_star" in markdown and "- Fit: not available (unjudged_drop: " in markdown
+
+    def test_a_decline_is_a_warning(self, scaling_project) -> None:
+        project = self._repeated_with_drop(scaling_project(), 0.02)
+        project.write_config()
+        report = _inspect(project.root)
+        observation = next(o for o in report["observations"] if o["id"] == "data_scale_decline")
+        assert observation["severity"] == "WARNING" and "label errors" in observation["possible_causes"][0]
         assert "non_monotonic_scaling" in render_markdown(report)
 
     def test_a_decline_of_an_older_report_still_validates(self, scaling_project) -> None:
         project = self._with_value_at(scaling_project(), 120, power_law(80) - 0.02)
         project.write_config()
         report = _inspect(project.root)
-        del report["data_scaling"]["decline"]["judged"]
+        del report["data_scaling"]["decline"]["verdict"]
         assert schema_errors("report.schema.json", report) == []
         assert [o["id"] for o in scaling_observations(report["data_scaling"])] == ["data_scale_decline"]

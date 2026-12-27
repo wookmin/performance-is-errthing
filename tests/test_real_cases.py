@@ -607,9 +607,9 @@ class TestSaturationOnTwoModels:
         assert details["reason_code"] is None and details["fit_unavailable"].startswith("unstable_fit: ")
         assert _gain(details) == (2004, 5011, 3.2718, 1.9324, 4.6112)  # D* > 2,004
         seed0 = _scaling("voc_11s", (0,))
-        assert seed0["reason_code"] == "non_monotonic_scaling"
+        assert seed0["reason_code"] == "undetermined_d_star" and seed0["fit_unavailable"].startswith("unjudged_drop: ")
         assert seed0["decline"] == {"images": 2004, "reference_images": 1002, "drop_pp": 1.7, "tolerance_pp": 0.5,
-                                    "judged": False}
+                                    "verdict": "not_judged"}
 
 
 class TestSaturationWithYolov8n:
@@ -1536,18 +1536,53 @@ class TestADeclineThatIsOnlyTheSeed:
         return ScalingRun(results=f"r{seed}", images=images, subset=str(images), seed=seed, value=value, best_epoch=1,
                           last_epoch=1, split_hash="", evaluator=None, missing=(), conditions={})
 
-    @pytest.mark.parametrize(("runs", "dropped", "judged"), [(1, 76.2, False), (2, 20.4, True)])
-    def test_without_repeats_the_drop_is_not_judged(self, seed_only_values: list[list[float]], runs: int, dropped: float,
-                                                    judged: bool) -> None:
-        rng, found = random.Random(runs), []
+    @pytest.mark.parametrize(("runs", "dropped", "declined"), [(1, 76.2, 0.0), (2, 63.9, 2.2)])
+    def test_the_seed_alone_rarely_gives_a_decline(self, seed_only_values: list[list[float]], runs: int, dropped: float,
+                                                   declined: float) -> None:
+        rng, found = random.Random(runs), Counter[str]()
         for setup in seed_only_values:
             for _ in range(self.DRAWS):
                 values = rng.sample(setup, 4 * runs)
                 dealt = [self._run(i, 100 * 2 ** (i % 4), value / 100) for i, value in enumerate(values)]
-                found.append(_decline(dealt, SCALING_DEFAULTS["decline_tolerance"]))
-        drops = [decline for decline in found if decline]
-        assert 100 * len(drops) / len(found) == pytest.approx(dropped, abs=2.0)
-        assert all(decline["judged"] is judged for decline in drops)
+                found[(_decline(dealt, SCALING_DEFAULTS["decline_tolerance"]) or {}).get("verdict", "none")] += 1
+        draws = len(seed_only_values) * self.DRAWS
+        assert 100 * (draws - found["none"]) / draws == pytest.approx(dropped, abs=2.0)
+        assert 100 * found["decline"] / draws == pytest.approx(declined, abs=1.0)
+        assert (found["not_judged"] > 0) is (runs == 1)
+
+
+@pytest.fixture(scope="module")
+def flattened_scales() -> dict[str, list[list[float]]]:
+    """The runs of section 28 by dataset and data scale, as distances from the mean of their scale in pp."""
+    found = {}
+    for data, seeds in {"aw": range(700, 748), "voc": range(700, 732), "kitti": range(700, 730)}.items():
+        scales = [[_best_pp(CASES / f"decline/{data}_n{n}_s{s}.csv") for s in seeds] for n in (64, 128, 256, 513, 1027)]
+        found[data] = [[value - statistics.fmean(scale) for value in scale] for scale in scales]
+    return found
+
+
+class TestTheDeclineLimitOnNewRuns:
+    """Section 28: groups of runs with the same seeds at every scale, the scales moved to one mean, and the largest lowered
+    by 3pp to show what is seen. The recorded rates come from more draws of another kind; these are a plain recount."""
+
+    DRAWS = 400
+
+    @pytest.mark.parametrize(("scales", "runs", "false", "seen"), [(4, 2, 2.2, 46.5), (5, 2, 2.4, 42.3), (4, 3, 1.4, 88.1),
+                                                                   (5, 3, 1.9, 73.8)])
+    def test_false_declines_are_rare_and_two_runs_miss_half_of_the_drops(
+            self, flattened_scales: dict[str, list[list[float]]], scales: int, runs: int, false: float, seen: float) -> None:
+        rng, declined = random.Random(scales * runs), Counter[float]()
+        for family in flattened_scales.values():
+            for _ in range(self.DRAWS):
+                picked = rng.sample(range(len(family[0])), runs)
+                for drop in (0.0, 3.0):
+                    group = [TestADeclineThatIsOnlyTheSeed._run(i, 100 * 2 ** k, (50 + values[i] - drop * (k == scales - 1)) / 100)
+                             for k, values in enumerate(family[-scales:]) for i in picked]
+                    decline = _decline(group, SCALING_DEFAULTS["decline_tolerance"])
+                    declined[drop] += decline is not None and decline["verdict"] == "decline"
+        draws = len(flattened_scales) * self.DRAWS
+        assert 100 * declined[0.0] / draws == pytest.approx(false, abs=1.5)
+        assert 100 * declined[3.0] / draws == pytest.approx(seen, abs=4.0)
 
 
 class TestTaskRuns:

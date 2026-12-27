@@ -214,7 +214,7 @@ The Saturation Bar places the current run on the same curve. It shows accuracy a
 - Data: current 80 images · D* > 80 images, below D* · doubling the data on the curve: +6.5pp (6.4–6.7pp)
 ```
 
-The saturation point is where doubling the data gains less than `epsilon`. It is not a maximum. If accuracy falls at a larger scale, the curve is not fitted and the drop is reported instead, as a decline only if some scale has repeated runs. If the gains of repeated scales contradict each other, the bar is not drawn.
+The saturation point is where doubling the data gains less than `epsilon`. It is not a maximum. If accuracy falls at a larger scale by more than the spread of repeated runs allows, the decline is reported and no curve is fitted. A smaller drop is shown as possibly the seed alone. So is any drop to or from a scale with a single run; no curve is fitted then, but D* is still read from the repeated scales. If the gains of repeated scales contradict each other, the bar is not drawn.
 
 ### Evaluation records
 

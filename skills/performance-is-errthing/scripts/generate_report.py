@@ -47,30 +47,40 @@ def scaling_observations(scaling: dict[str, Any] | None) -> list[dict[str, Any]]
         early_cause = [prefix + ("is an early high that training lowered, not what its data teaches at the end"
                                  if all(r in scratch for r in at_reference) else
                                  "may come from the starting weights rather than what its data teaches")]
-    fact = (f"Mean {scaling['metric_id']} at {decline['images']} training images is {decline['drop_pp']:.2f}pp below the "
-            f"{decline['reference_images']}-image scale, more than the {decline['tolerance_pp']:.2f}pp tolerance. "
-            "The saturation curve was not fitted. This is measured only at the listed scales and says nothing about "
-            "scales that were not run.")
+    verdict = decline.get("verdict", "decline")
+    drop = (f"Mean {scaling['metric_id']} at {decline['images']} training images is {decline['drop_pp']:.2f}pp below the "
+            f"{decline['reference_images']}-image scale")
+    measured = "This is measured only at the listed scales and says nothing about scales that were not run."
     causes = [
         "label errors in the added images",
         "the added images differ in distribution from the validation set",
         "too little training for the larger data size (same epochs, more images per epoch)",
         "sample-wise double descent near the scale where model capacity and data size meet",
     ]
-    labels = f"inspect the labels of images added between {decline['reference_images']} and {decline['images']}"
-    if not decline.get("judged", True):
+    labels = f"inspect the labels of images added between {reference} and {decline['images']}"
+    if verdict == "decline":
         return [observation(
-            "data_scale_drop_unjudged", "INFO",
-            f"{fact} Whether accuracy really declines is not judged: no data scale has repeated runs.",
-            [*early_cause, "the seed or the choice of images alone, which can move one run by more than the tolerance", *causes],
-            (f"run every data scale at least 3 times with other seeds and subsets; if the drop stays, {labels} and check "
-             "whether the best epoch is the last epoch"),
+            "data_scale_decline", "WARNING",
+            f"{drop}, more than the {decline['tolerance_pp']:.2f}pp limit. The saturation curve was not fitted. {measured}",
+            [*early_cause, *causes],
+            f"{labels}, repeat that scale with another seed or subset, and check whether its best epoch is the last epoch",
             ["data_sufficiency"],
         )]
+    noise = "the seed or the choice of images alone"
+    repeat = f"run every data scale at least 3 times with other seeds and subsets; if the drop stays, {labels}"
+    if verdict == "within_spread":
+        return [observation(
+            "data_scale_drop_within_spread", "INFO",
+            (f"{drop}, within the {decline['tolerance_pp']:.2f}pp limit that the spread of the repeats sets. It is not "
+             f"counted as a decline, and a decline of this size is not ruled out. {measured}"),
+            [*early_cause, noise, *causes], repeat, ["data_sufficiency"],
+        )]
     return [observation(
-        "data_scale_decline", "WARNING", fact, [*early_cause, *causes],
-        f"{labels}, repeat that scale with another seed or subset, and check whether its best epoch is the last epoch",
-        ["data_sufficiency"],
+        "data_scale_drop_unjudged", "INFO",
+        (f"{drop}, more than {decline['tolerance_pp']:.2f}pp. Whether accuracy really declines is not judged: at least one of "
+         f"the two scales has a single run. The saturation curve was not fitted. {measured}"),
+        [*early_cause, f"{noise}, which can move one run by more than that", *causes],
+        f"{repeat} and check whether the best epoch is the last epoch", ["data_sufficiency"],
     )]
 
 

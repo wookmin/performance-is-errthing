@@ -22,6 +22,8 @@ REFINE_STEPS = 60
 BOOTSTRAP_SAMPLES = 400
 BOOTSTRAP_SEED = 0
 INTERVAL_LEVEL = 0.9
+DECLINE_LEVEL = 0.05
+DROP_VERDICTS = ("decline", "not_judged", "within_spread")
 MAX_BOOTSTRAP_FAILURES = 0.2
 MAX_ACCURACY = 1.0
 ACCURACY_TOLERANCE = 1e-9
@@ -150,26 +152,40 @@ def canonical(value: Any) -> Any:
     return repr(value)
 
 
-def _decline(runs: list[ScalingRun], configured: float) -> dict[str, Any] | None:
-    """The first data scale whose mean accuracy falls below the best mean of the smaller scales by more than the
-    tolerance: the configured value, or twice the pooled spread of repeats when every scale has repeats. It is not judged
-    when no scale has repeats, since the seed alone may explain it."""
-    by_scale: dict[int, list[float]] = {}
-    for run in runs:
-        by_scale.setdefault(run.images, []).append(run.value)
-    tolerance = configured
-    if all(len(values) >= 2 for values in by_scale.values()):
-        variances = [statistics.variance(values) for values in by_scale.values()]
-        tolerance = max(configured, 2 * math.sqrt(sum(variances) / len(variances)))
-    best: tuple[float, int] | None = None
-    for images in sorted(by_scale):
-        mean = statistics.fmean(by_scale[images])
-        if best is not None and mean < best[0] - tolerance:
-            return {"images": images, "reference_images": best[1], "drop_pp": round(100 * (best[0] - mean), 4),
-                    "tolerance_pp": round(100 * tolerance, 4), "judged": bool(_repeated_scales(by_scale))}
-        if best is None or mean > best[0]:
-            best = (mean, images)
-    return None
+def _decline(runs: list[ScalingRun], floor: float) -> dict[str, Any] | None:
+    """The drop of more than floor from a smaller data scale to a larger one that says most, or None: a decline beyond the
+    limit of its two scales, else a drop that is not judged because one of them has a single run, else one within the
+    limit. Of equals, the first larger scale and its largest drop."""
+    by_scale = _by_scale(runs)
+    means = {images: statistics.fmean(values) for images, values in by_scale.items()}
+    limits = _drop_limits(by_scale)
+    found = []
+    for small, large in itertools.combinations(sorted(by_scale), 2):
+        drop, limit = means[small] - means[large], max(floor, limits.get((small, large), floor))
+        if round(100 * drop, PP_DIGITS) <= round(100 * floor, PP_DIGITS):
+            continue
+        verdict = "not_judged" if (small, large) not in limits else "decline" if drop > limit else "within_spread"
+        found.append((DROP_VERDICTS.index(verdict), large, -drop, small, limit))
+    if not found:
+        return None
+    rank, large, negative_drop, small, limit = min(found)
+    return {"images": large, "reference_images": small, "drop_pp": round(-100 * negative_drop, PP_DIGITS),
+            "tolerance_pp": round(100 * limit, PP_DIGITS), "verdict": DROP_VERDICTS[rank]}
+
+
+def _drop_limits(by_scale: dict[int, list[float]]) -> dict[tuple[int, int], float]:
+    """The drop that the seed alone exceeds in at most DECLINE_LEVEL of cases over all pairs of repeated scales: a one-sided t
+    limit divided among the pairs, with the pooled spread, or a scale's own where that is wider."""
+    repeated = _repeated_scales(by_scale)
+    pairs = list(itertools.combinations(repeated, 2))
+    if not pairs:
+        return {}
+    variances = {images: statistics.variance(by_scale[images]) for images in repeated}
+    dof = sum(len(by_scale[images]) - 1 for images in repeated)
+    pooled = sum((len(by_scale[images]) - 1) * variances[images] for images in repeated) / dof
+    quantile = t_quantile(1 - DECLINE_LEVEL / len(pairs), dof)
+    errors = {images: max(pooled, variances[images]) / len(by_scale[images]) for images in repeated}
+    return {(small, large): quantile * math.sqrt(errors[small] + errors[large]) for small, large in pairs}
 
 
 def _residual_scale(points: Sequence[tuple[float, float]], fit: PowerLaw) -> list[float]:
@@ -287,12 +303,10 @@ def _estimate(config: dict[str, Any], runs: list[ScalingRun]) -> ScalingAnalysis
         raise ScalingUnavailable(
             "insufficient_scales", f"{distinct} distinct data scales, at least {config['min_sizes']} required")
     decline = _decline(runs, config["decline_tolerance"])
-    if decline is not None:
-        unjudged = "" if decline["judged"] else "no data scale has repeated runs, so the seed alone may explain it; "
+    if decline is not None and decline["verdict"] == "decline":
         raise ScalingUnavailable(
             "non_monotonic_scaling",
-            f"mean accuracy at {decline['images']} images is {decline['drop_pp']}pp below the {decline['reference_images']}-image "
-            f"scale (tolerance {decline['tolerance_pp']}pp); {unjudged}a curve that never decreases cannot be fitted",
+            f"{_drop_text(decline)} (limit {decline['tolerance_pp']}pp); a curve that never decreases cannot be fitted",
             details={"decline": decline})
     epsilon = config["epsilon"]
     value, statement, gain = measured_d_star(runs, epsilon)
@@ -306,10 +320,13 @@ def _estimate(config: dict[str, Any], runs: list[ScalingRun]) -> ScalingAnalysis
             "conditions": {"metric_id": config["metric_id"], "epsilon": epsilon, "runs": len(runs)},
         },
     )
-    details.update({"doubling_gain": gain, "reason_code": "undetermined_d_star" if value is None else None})
+    details.update({"decline": decline, "doubling_gain": gain,
+                    "reason_code": "undetermined_d_star" if value is None else None})
     contradiction = _contradiction(_by_scale(runs), round(100 * epsilon, PP_DIGITS))
     points = [(float(r.images), r.value) for r in runs]
-    curve, unavailable = _curve(points)
+    curve, unavailable = _curve(points) if decline is None or decline["verdict"] == "within_spread" else (None, (
+        f"unjudged_drop: {_drop_text(decline)}; one of the two scales has a single run, so the seed alone may explain it, "
+        "and a curve that never decreases is not fitted"))
     if curve is None:
         details.update({"fit_unavailable": unavailable, "holdout_unavailable": "the saturation curve was not fitted"})
         return ScalingAnalysis(metric=result, details=details, contradiction=contradiction)
@@ -327,6 +344,11 @@ def _estimate(config: dict[str, Any], runs: list[ScalingRun]) -> ScalingAnalysis
     })
     return ScalingAnalysis(metric=result, details=details, contradiction=contradiction,
                            curve=ScalingFit(fit=fit, fits=fits, noise=noise, runs=runs, config=config))
+
+
+def _drop_text(decline: dict[str, Any]) -> str:
+    return (f"mean accuracy at {decline['images']} images is {decline['drop_pp']}pp below the "
+            f"{decline['reference_images']}-image scale")
 
 
 def _curve(points: list[tuple[float, float]]) -> tuple[tuple[PowerLaw, list[PowerLaw], list[float]] | None, str | None]:
