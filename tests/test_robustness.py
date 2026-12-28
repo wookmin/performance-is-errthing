@@ -116,7 +116,7 @@ class TestNamesThatAreNotUtf8:
         try:
             with open(os.path.join(images, b"\xc7\xd1.jpg"), "wb") as handle:
                 handle.write(b"x")
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             pytest.skip("the file system takes only UTF-8 names")
         after = analyze_dataset(root, root / "data.yaml").profile
         assert after["splits"]["val"]["images"] == before["splits"]["val"]["images"] + 1
