@@ -769,7 +769,7 @@ The criteria and the script were fixed before any curve was read, but the runs w
 | Doubling: at most 10% of the intervals miss the measured gain | Not checkable |
 | Ceiling: at most 5% of the A∞ intervals lie below the accuracy measured at 10,022 images | Not checkable |
 
-Both needed at least 100 groups with a curve for pairs and for triples, and neither has them. That limit was not moved, and this test did not change the report. On 2026-12-28 the doubling gain of the curve was taken out of it as a product decision, since every interval had missed; the measured gain stays.
+Both needed at least 100 groups with a curve for pairs and for triples, and neither has them. That limit was not moved, and this test did not change the report. On 2026-12-28 the curve's doubling gain and the images a target needs were taken out of it as product decisions: every doubling interval had missed, and one of 52 ranges of images held the actual number. The measured gain stays.
 
 - **The refusal works here.** The report gives no curve for about 95% of the groups, nor for all 48 seeds together, and on these runs no curve is the right answer.
 - **The curves that pass it are wrong about doubling.** Every interval lies wholly below the 90% interval of the measured gain. In simulations with a constant gain the few curves shown failed in the same way: only groups that look bent by chance get one.

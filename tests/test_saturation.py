@@ -13,7 +13,7 @@ from generate_report import BAR_WIDTH, render_markdown, saturation_bar
 from run_inspection import inspect_project
 from saturation import _data_status, saturation_point, saturation_progress
 from scaling_fit import PowerLaw, ScalingFit
-from test_analyze_scaling import A_COEF, A_INF, B_EXP, EVALUATOR, SIZES, SPLIT_HASH, ScalingProject, power_law
+from test_analyze_scaling import A_INF, B_EXP, EVALUATOR, SIZES, SPLIT_HASH, ScalingProject, power_law
 
 NOW = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
 EPSILON = 0.05
@@ -129,29 +129,22 @@ class TestDataEffects:
         data = next(line for line in section.splitlines() if line.startswith("- Data: current 120 images"))
         assert "doubling the data on the curve" not in data
 
-    def test_target_below_the_asymptote_interval_gives_the_data_needed(self, tmp_path: Path) -> None:
-        target = _saturation(_project(tmp_path, target_value=0.45))["target"]
-        assert target["relation"] == "below_asymptote_interval"
-        assert target["images_needed"]["value"] == round((A_COEF / (A_INF - 0.45)) ** (1 / B_EXP))
-
-    def test_data_needed_beyond_the_observed_range_is_a_bound(self, tmp_path: Path) -> None:
-        target = _saturation(_project(tmp_path, target_value=0.55))["target"]
-        assert target["relation"] == "below_asymptote_interval"
-        assert target["images_needed"]["value"] == {"greater_than": 800}
-
-    def test_target_inside_the_asymptote_interval_is_undetermined(self, tmp_path: Path) -> None:
-        saturation = _saturation(_project(tmp_path, target_value=0.6))
-        target = saturation["target"]
-        assert target["relation"] == "within_asymptote_interval"
-        assert (target["images_needed"] is not None) is (saturation["asymptote"]["value"] > 0.6)
-        if target["images_needed"]:
-            assert target["images_needed"]["interval"] is None
-
-    def test_target_above_the_asymptote_interval(self, tmp_path: Path) -> None:
-        target = _saturation(_project(tmp_path, target_value=0.65))["target"]
-        assert target["relation"] == "above_asymptote_interval"
-        assert target["images_needed"] is None
-        assert target["asymptote_interval"]["upper"] == pytest.approx(A_INF, abs=1e-4)
+    @pytest.mark.parametrize("value, relation, text", [
+        (0.45, "below_asymptote_interval", "the curve predicts reaching it by adding data. How many images that takes is not known."),
+        (0.6, "within_asymptote_interval", "the current experiments cannot tell whether adding data reaches it"),
+        (0.65, "above_asymptote_interval", "Changing the model or input size changes the curve itself."),
+    ])
+    def test_a_target_is_placed_against_the_asymptote_without_an_image_count(
+        self, tmp_path: Path, value: float, relation: str, text: str
+    ) -> None:
+        """One of the 52 image ranges the curve gave for the VOC runs held the images it took (real-cases.md, section 25)."""
+        report = _report(_project(tmp_path, target_value=value))
+        saturation = report["progress"]["saturation"]
+        assert saturation["target"] == {"value": value, "relation": relation,
+                                        "asymptote_interval": saturation["asymptote"]["interval"]}
+        assert saturation["asymptote"]["interval"]["upper"] == pytest.approx(A_INF, abs=1e-4)
+        row = next(line for line in render_markdown(report).splitlines() if line.startswith("- Target "))
+        assert row.endswith(text) and "training images" not in row
 
 
 class TestUnavailable:

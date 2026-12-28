@@ -53,7 +53,7 @@ first epoch 36.8% → best 46.0% (epoch 2 of 3, +9.2pp) → last 45.9% (epoch 3,
 - Accuracy: saturation point 42.9% (42.3–43.8%)
 - Data: D* > 80 images
 - A∞ 60.0% (58.3–62.3%) is approached only with unlimited data; the saturation point lies below it and is not a maximum.
-- Target 55.0%: below the A∞ interval (58.3–62.3%); the curve predicts reaching it with about 1,600 training images (1,178–> 2,000 (beyond the observed range))
+- Target 55.0%: below the A∞ interval (58.3–62.3%); the curve predicts reaching it by adding data. How many images that takes is not known.
 
 ## Environment Best
 

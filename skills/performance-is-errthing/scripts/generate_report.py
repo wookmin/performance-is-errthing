@@ -539,24 +539,12 @@ def _percent_range(interval: dict[str, Any]) -> str:
     return f"{interval['lower'] * 100:.1f}–{interval['upper'] * 100:.1f}%"
 
 
-def _image_count(value: Any) -> str:
-    if isinstance(value, dict):
-        return f"> {value['greater_than']:,} (beyond the observed range)"
-    return f"{value:,}"
-
-
 def _d_star_text(value: Any) -> str:
     if value is None:
         return "undetermined by the runs (see Data Saturation)"
     if isinstance(value, dict):
         return f"> {value['greater_than']:,} images" if "greater_than" in value else f"< {value['less_than']:,} images"
     return f"about {value:,} images"
-
-
-def _image_range(interval: dict[str, Any] | None) -> str:
-    if interval is None:
-        return ""
-    return f" ({_image_count(interval['lower'])}–{_image_count(interval['upper'])})"
 
 
 DATA_STATUS = {
@@ -568,15 +556,13 @@ DATA_STATUS = {
 
 
 def _target_row(target: dict[str, Any]) -> str:
-    value, bounds, needed = _percent(target["value"]), target["asymptote_interval"], target["images_needed"]
+    value, bounds = _percent(target["value"]), target["asymptote_interval"]
     if target["relation"] == "below_asymptote_interval":
-        return (f"- Target {value}: below the A∞ interval ({_percent_range(bounds)}); the curve predicts reaching it with "
-                f"about {_image_count(needed['value'])} training images{_image_range(needed['interval'])}")
+        return (f"- Target {value}: below the A∞ interval ({_percent_range(bounds)}); the curve predicts reaching it by "
+                "adding data. How many images that takes is not known.")
     if target["relation"] == "within_asymptote_interval":
-        row = (f"- Target {value}: inside the A∞ interval ({_percent_range(bounds)}); the current experiments cannot "
-               "tell whether adding data reaches it")
-        return row + (f"; on the point estimate it needs about {_image_count(needed['value'])} training images"
-                      if needed else "")
+        return (f"- Target {value}: inside the A∞ interval ({_percent_range(bounds)}); the current experiments cannot "
+                "tell whether adding data reaches it")
     return (f"- Target {value}: above the A∞ interval (upper {_percent(bounds['upper'])}); reaching it is not predicted "
             "by adding data alone with the current fit. Changing the model or input size changes the curve itself.")
 

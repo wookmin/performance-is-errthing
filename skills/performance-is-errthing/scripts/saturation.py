@@ -1,27 +1,10 @@
-"""Saturation bar and the data a target needs (PRD §9.3, §9.4), derived from the fitted scaling curve."""
+"""Saturation bar and where a target lies against the asymptote (PRD §9.3, §9.4), derived from the fitted scaling curve."""
 
 from __future__ import annotations
 
-import math
 from typing import Any
 
 from scaling_fit import PowerLaw, ScalingAnalysis, ScalingFit, percentile_interval, rounded
-
-EXTRAPOLATION_CLIP = 10.0
-
-
-def _power(base: float, exponent: float) -> float:
-    try:
-        return base ** exponent
-    except OverflowError:
-        return math.inf
-
-
-def _images(value: float, cap: float) -> Any:
-    """An image count, or a lower bound when it lies beyond the supported extrapolation range."""
-    if not math.isfinite(value) or value > cap:
-        return {"greater_than": round(cap)}
-    return round(value)
 
 
 def _data_status(images: int, d_star: Any) -> str:
@@ -51,32 +34,13 @@ def _observed_effects(curve: ScalingFit, observed: dict[str, Any], scaling: Scal
     }
 
 
-def _images_for(target: float, a_inf: float, a: float, b: float) -> float:
-    return _power(a / (a_inf - target), 1 / b) if a_inf > target else math.inf
-
-
-def _target(curve: ScalingFit, cap: float, asymptote: dict[str, Any]) -> dict[str, Any] | None:
-    target = curve.config.get("target_value")
+def _target(target: float | None, asymptote: dict[str, Any]) -> dict[str, Any] | None:
     if target is None:
         return None
-    fit, bounds = curve.fit, asymptote["interval"]
-    point = _images_for(target, fit.a_inf, fit.a, fit.b)
-    needed: dict[str, Any] | None
-    if target < bounds["lower"]:
-        samples = [min(_images_for(target, f.a_inf, f.a, f.b), EXTRAPOLATION_CLIP * cap) for f in curve.fits]
-        spread = percentile_interval(samples)
-        relation, needed = "below_asymptote_interval", {
-            "value": _images(point, cap),
-            "interval": {"level": spread["level"], "lower": _images(spread["lower"], cap),
-                         "upper": _images(spread["upper"], cap)},
-        }
-    elif target <= bounds["upper"]:
-        relation = "within_asymptote_interval"
-        above = asymptote["value"] > target
-        needed = {"value": _images(point, cap), "interval": None} if above and math.isfinite(point) else None
-    else:
-        relation, needed = "above_asymptote_interval", None
-    return {"value": target, "relation": relation, "asymptote_interval": bounds, "images_needed": needed}
+    bounds = asymptote["interval"]
+    relation = ("below_asymptote_interval" if target < bounds["lower"]
+                else "within_asymptote_interval" if target <= bounds["upper"] else "above_asymptote_interval")
+    return {"value": target, "relation": relation, "asymptote_interval": bounds}
 
 
 def saturation_point(curve: ScalingFit) -> tuple[float, dict[str, float]]:
@@ -137,5 +101,5 @@ def saturation_progress(scaling: ScalingAnalysis, observed: dict[str, Any] | Non
         },
         "asymptote": asymptote,
         **(empty if observed is None else _observed_effects(curve, observed, scaling, saturation_value, smallest, cap)),
-        "target": _target(curve, cap, asymptote),
+        "target": _target(config.get("target_value"), asymptote),
     }

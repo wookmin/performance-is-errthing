@@ -420,7 +420,7 @@
     },
     "saturation_progress": {
       "type": "object",
-      "description": "Values behind the saturation bar (PRD §9.3, §9.4). The data-size status and the accuracy gap are separate judgments and are never combined. The saturation point is not a maximum: the asymptote lies above it by epsilon / (1 − 2^−b). saturation.images is D* as data_sufficiency gives it, read from the runs. Image counts read from the curve outside the supported range are bounds, not counts. When the curve's D* is below the smallest observed scale, the saturation value is the curve at that scale.",
+      "description": "Values behind the saturation bar (PRD §9.3, §9.4). The data-size status and the accuracy gap are separate judgments and are never combined. The saturation point is not a maximum: the asymptote lies above it by epsilon / (1 − 2^−b). saturation.images is D* as data_sufficiency gives it, read from the runs. When the curve's D* is below the smallest observed scale, the saturation value is the curve at that scale.",
       "required": ["metric_id", "epsilon", "model", "imgsz", "observed", "observed_unavailable", "saturation", "asymptote",
                    "curve_at_observed", "accuracy_gap_pp", "data_status",
                    "below_scaling_curve", "target"],
@@ -478,13 +478,14 @@
           "oneOf": [
             {
               "type": "object",
-              "required": ["value", "relation", "asymptote_interval", "images_needed"],
+              "required": ["value", "relation", "asymptote_interval"],
               "additionalProperties": false,
               "properties": {
                 "value": { "$ref": "#/$defs/ratio" },
                 "relation": { "enum": ["below_asymptote_interval", "within_asymptote_interval", "above_asymptote_interval"] },
                 "asymptote_interval": { "$ref": "#/$defs/value_interval" },
                 "images_needed": {
+                  "description": "Only in reports before 0.14.0: the images the target needs as the curve predicted them, a bound outside the supported range. Of 52 such ranges checked against real runs one held the actual number.",
                   "oneOf": [
                     {
                       "type": "object",

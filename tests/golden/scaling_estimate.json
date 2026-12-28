@@ -560,16 +560,6 @@
           "lower": 0.58278,
           "upper": 0.623476
         },
-        "images_needed": {
-          "interval": {
-            "level": 0.9,
-            "lower": 1178,
-            "upper": {
-              "greater_than": 2000
-            }
-          },
-          "value": 1600
-        },
         "relation": "below_asymptote_interval",
         "value": 0.55
       }
