@@ -149,7 +149,7 @@ Command-line options:
 | `--gpu-samples N` | `3` | Number of `nvidia-smi` samples |
 | `--gpu-interval SECONDS` | `1.0` | Seconds between GPU samples |
 
-Exit codes: `0` success, `2` arguments or configuration that are invalid or cannot be read, `3` internal schema validation failure.
+Exit codes: `0` success, `2` arguments or configuration that are invalid or cannot be read, or an `--output` that cannot be written (the report is still printed), `3` internal schema validation failure.
 
 ## What it reports
 

@@ -120,6 +120,26 @@ def _is_image(path: Path) -> bool:
     return path.suffix.lower() in IMAGE_SUFFIXES
 
 
+def _is_directory(entry: os.DirEntry[str]) -> bool | None:
+    """Whether an entry is a directory or leads to one, or None when there is no permission to tell. The listing itself
+    gives the type of an entry that is not a link, also when its status is denied."""
+    try:
+        return entry.is_dir()
+    except PermissionError:
+        return None
+    except OSError:
+        return False
+
+
+def _visible_entries(directory: Path) -> dict[Path, bool | None] | None:
+    """The entries of a directory without a hidden name, and whether each is a directory. None if it cannot be listed."""
+    try:
+        with os.scandir(directory) as entries:
+            return {directory / e.name: _is_directory(e) for e in entries if not e.name.startswith(".")}
+    except OSError:
+        return None
+
+
 def _images_in(directory: Path, root: Path) -> tuple[list[Path], int]:
     """The image paths below directory, as Ultralytics finds them: hidden names are skipped and linked directories are
     followed, except one that leads back to a directory it is in. Also counts the directories that cannot be listed or
@@ -135,18 +155,13 @@ def _images_in(directory: Path, root: Path) -> tuple[list[Path], int]:
         walked += 1
         if walked > MAX_DIRECTORIES or len(images) > MAX_IMAGES:
             raise DatasetRefused(f"{directory.name} holds more than {MAX_DIRECTORIES} directories or {MAX_IMAGES} images")
-        try:
-            names = os.listdir(current) if real == root or not is_sensitive(real, root) else None
-        except OSError:
-            names = None
-        if names is None:
+        entries = _visible_entries(current) if real == root or not is_sensitive(real, root) else None
+        if entries is None:
             unlisted += 1
             continue
-        paths = [current / name for name in names if not name.startswith(".")]
-        directories = {path for path in paths if os.path.isdir(path)}
-        unlisted += any(status_denied(path) for path in paths if path not in directories and not _is_image(path))
-        stack.extend((path, above | {real}) for path in directories)
-        images += [path for path in paths if path not in directories and _is_image(path)]
+        unlisted += any(kind is None and not _is_image(path) for path, kind in entries.items())
+        stack.extend((path, above | {real}) for path, kind in entries.items() if kind)
+        images += [path for path, kind in entries.items() if not kind and _is_image(path)]
     return images, unlisted
 
 

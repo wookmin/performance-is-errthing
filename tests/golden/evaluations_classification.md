@@ -51,7 +51,7 @@ Training bar not drawn: no results.csv from a training run found in the project.
 
 ## Saturation Bar
 
-Saturation bar not drawn: no scaling_runs.yaml with runs at several data scales. Needs: a scaling_runs.yaml listing training runs at 4 or more distinct data scales (one more for holdout validation); two or more repeats per scale with a different seed or data subset (recommended); for every run: its results.csv and args.yaml, the validation split hash recorded right after training, and the exact evaluator version
+Saturation bar not drawn: no scaling_runs.yaml with runs at several data scales. Needs: a scaling_runs.yaml listing training runs at 4 or more distinct data scales (one more for holdout validation); three or more repeats per scale with a different seed or data subset (recommended; D* needs at least two); for every run: its results.csv and args.yaml, the validation split hash recorded right after training, and the exact evaluator version
 
 ## Environment Best
 

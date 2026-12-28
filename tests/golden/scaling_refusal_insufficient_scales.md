@@ -42,7 +42,7 @@ first epoch 33.4% → best 41.7% (epoch 2 of 3, +8.3pp) → last 41.6% (epoch 3,
 
 ## Saturation Bar
 
-Saturation bar not drawn: insufficient_scales: 3 distinct data scales, at least 4 required. Needs: a scaling_runs.yaml listing training runs at 4 or more distinct data scales (one more for holdout validation); two or more repeats per scale with a different seed or data subset (recommended); for every run: its results.csv and args.yaml, the validation split hash recorded right after training, and the exact evaluator version
+Saturation bar not drawn: insufficient_scales: 3 distinct data scales, at least 4 required. Needs: a scaling_runs.yaml listing training runs at 4 or more distinct data scales (one more for holdout validation); three or more repeats per scale with a different seed or data subset (recommended; D* needs at least two); for every run: its results.csv and args.yaml, the validation split hash recorded right after training, and the exact evaluator version
 
 ## Environment Best
 

@@ -248,6 +248,16 @@ def _writes_into(output: Path, project: Path) -> bool:
     return any(_is_same_directory(parent, project) for parent in parents)
 
 
+def _write_report(output: Path, serialized: str) -> str | None:
+    """Write the JSON report. Returns the reason when it cannot be written."""
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(serialized + "\n", encoding="utf-8")
+    except OSError as error:
+        return error.strerror or type(error).__name__
+    return None
+
+
 def _use_utf8_stdout() -> None:
     """Print the report as UTF-8 even when the console uses a legacy encoding, such as cp1252 on Windows."""
     encoding = (getattr(sys.stdout, "encoding", None) or "").lower().replace("-", "")
@@ -282,11 +292,12 @@ def main(argv: list[str] | None = None) -> int:
         return 3
 
     serialized = json.dumps(report, indent=2, ensure_ascii=False)
-    if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(serialized + "\n", encoding="utf-8")
+    problem = _write_report(args.output, serialized) if args.output else None
     _use_utf8_stdout()
     print(serialized if args.json else render_markdown(report))
+    if problem:
+        print(f"error: --output {args.output} could not be written: {problem}", file=sys.stderr)
+        return 2
     return 0
 
 

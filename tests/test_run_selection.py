@@ -97,6 +97,51 @@ class TestUnreadablePaths:
         assert report["framework"]["unreadable_paths"] == [D2_LOG]
         assert self._incomplete(report) is not None
 
+    @pytest.mark.parametrize("name", [".env", "notes.txt", "deploy.yaml", "scalars.json"])
+    @pytest.mark.parametrize("directory", [".", "runs/detect", "runs/detect/train"])
+    def test_a_denied_file_that_holds_no_run_changes_nothing(self, make_project, deny_status, directory: str,
+                                                             name: str) -> None:
+        root = make_project(lockfile=None)
+        dataset = yaml.safe_load((root / "data.yaml").read_text())
+        (root / "data.yaml").unlink()
+        (root / "datasets/data.yaml").write_text(yaml.safe_dump({**dataset, "path": "robot"}))
+        (root / directory / name).write_text("not for the report")
+        expected = _report(root)
+        deny_status(root / directory / name)
+        assert expected["framework"]["source"] == "runs/detect/train/results.csv"
+        assert expected["data_profile"] is not None
+        assert _report(root) == expected
+
+    def test_a_denied_run_file_is_named_and_the_search_goes_on(self, make_project, deny_status) -> None:
+        root = _with_older_run(make_project())
+        deny_status(root / "runs/detect/train/results.csv")
+        shutil.copytree(root / "runs/detect/older", root / "runs/detect/train/nested")
+        report = _report(root)
+        assert report["framework"]["source"] in (OLDER, "runs/detect/train/nested/results.csv")
+        assert report["framework"]["detected"]["ultralytics"] == 2
+        assert report["framework"]["unreadable_paths"] == ["runs/detect/train/results.csv"]
+        assert self._incomplete(report) is not None
+
+    @pytest.mark.parametrize("log", [D2_LOG, f"{MM_RUN}/vis_data/scalars.json"])
+    def test_a_denied_log_is_named(self, make_project, deny_status, log: str) -> None:
+        root = make_project()
+        (root / log).parent.mkdir(parents=True)
+        (root / log).write_text("{}")
+        deny_status(root / log)
+        assert _report(root)["framework"]["unreadable_paths"] == [log]
+
+    @pytest.mark.parametrize("name", ["data.yaml", "robot.yaml"])
+    def test_a_denied_dataset_yaml_is_the_reason_the_profile_is_missing(self, make_project, deny_status,
+                                                                       name: str) -> None:
+        root = make_project()
+        (root / "data.yaml").rename(root / name)
+        args = root / "runs/detect/train/args.yaml"
+        args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "data": name}))
+        deny_status(root / name)
+        report = _report(root)
+        assert report["framework"]["source"] == "runs/detect/train/results.csv"
+        assert report["data_profile_unavailable"]["reason"] == f"{name} could not be read"
+
     def test_a_project_whose_only_run_is_closed_says_so(self, make_project, deny) -> None:
         root = make_project()
         deny(root / "runs")

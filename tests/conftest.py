@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import errno
 import os
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -165,6 +166,32 @@ def deny() -> Iterator[Callable[..., None]]:
     yield apply
     for path, mode in reversed(changed):
         path.chmod(mode)
+
+
+@pytest.fixture
+def deny_status(monkeypatch: pytest.MonkeyPatch) -> Callable[[Path], None]:
+    """Deny the status of single files until the test ends, as a sandbox can: their directory still lists them."""
+    denied: set[str] = set()
+
+    def is_denied(path: object) -> bool:
+        return isinstance(path, (str, os.PathLike)) and os.fspath(path) in denied
+
+    def refusing(original: Callable) -> Callable:
+        def call(path: object, *args: object, **kwargs: object) -> object:
+            if is_denied(path):
+                raise PermissionError(errno.EPERM, "Operation not permitted", str(path))
+            return original(path, *args, **kwargs)
+        return call
+
+    def failing(original: Callable) -> Callable:
+        return lambda path: not is_denied(path) and original(path)
+
+    for owner in (Path, os):
+        for name in ("stat", "lstat"):
+            monkeypatch.setattr(owner, name, refusing(getattr(owner, name)))
+    for name in ("exists", "isdir", "isfile"):
+        monkeypatch.setattr(os.path, name, failing(getattr(os.path, name)))
+    return lambda path: denied.add(str(path))
 
 
 class FakeRunner:

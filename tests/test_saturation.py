@@ -220,7 +220,8 @@ class TestRendering:
         assert "box_map50_95" in section and "yolo11n.pt" in section and "320" in section
         assert "+12.9pp" in section and "+5.3pp" in section
         assert "Accuracy:" in section and "Data:" in section
-        assert "D* undetermined by the runs" in section and "not placed against D*" in section
+        assert "D* undetermined by the runs (see Data Saturation)" in section and "\n## Data Saturation\n" in markdown
+        assert "not placed against D*" in section
         assert "images to the saturation point" not in section
         assert "A∞ (reference)" in section
 

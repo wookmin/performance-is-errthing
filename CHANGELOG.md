@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - A drop between data scales is a decline only when it exceeds what the seed alone would cause. The limit follows from the spread and number of the repeats and the number of scales compared, and is never below `decline_tolerance`; it was the larger of that and twice the spread. Drops get one of three observations, and `data_scaling.decline` a new field `verdict`: `data_scale_decline` (`WARNING`, as before, without D* and the curve), `data_scale_drop_within_spread` (`INFO`, both given as usual), and `data_scale_drop_unjudged` (`INFO`, one of the two scales has a single run: no curve, but D* is still read from the repeated scales). On 1,436 recorded runs the old rule called a decline from the seed alone in 73 to 84% of groups with one run per scale and 18 to 28% with two (real cases, section 27). On 550 new runs, with criteria fixed before training, the new one does so in about 3%, and finds a 3pp drop in 76 to 88% of groups with 3 runs per scale but only 43 to 47% with 2 (section 28).
+- The inputs asked for a saturation estimate recommend three or more runs per data scale, as the decline observations and the configuration guide do; they had said two. With two runs per scale, more than half of the 3pp drops stay within the limit (real cases, section 28).
 - The Data Saturation section of the Markdown report lists the mean and the range of the runs at each data size. Without them, replies had given the most recent run's accuracy as the result of the largest size (75.9% where the two runs average 76.18% and the best is 76.45%).
 - `SKILL.md` has Claude paste the whole report for a general diagnosis, and for a specific question answer first and paste only the parts the answer rests on. It had asked for the whole report every time, which none of the seven recorded eval replies did.
 - The interpretation guide says to state a D* of `> N` with the report's N: two of three replies had put it above the largest size, 1,027 images, where the report says above 513.
@@ -82,8 +83,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
-- A run directory, or a Detectron2 or MMDetection log, that may not be read is no longer skipped without notice while an older run is called the most recently modified one. `framework.unreadable_paths` and a `run_search_incomplete` warning name it, unless the run was chosen with `--run` or `run`.
+- A run directory or run file that may not be read is no longer skipped without notice while an older run is called the most recently modified one. `framework.unreadable_paths` and a `run_search_incomplete` warning name it, unless the run was chosen with `--run` or `run`. A dataset YAML that a sandbox blocks is named as the reason the data profile is missing.
 - `--output` refuses a path into the project that is spelled in another case. On macOS, `casedir/report.json` was written into the project `CaseDir`.
+- An `--output` that cannot be written no longer ends in a Python traceback that loses the finished report. The report is printed, then the reason, with exit code 2.
+- A `|` in a file name or device label no longer splits a cell of the Markdown tables, which had put values under the wrong headings.
+- The saturation bar refers to the Data Saturation section by its name; it had said "Data Scaling".
 - Line breaks and other control characters in class, file and other names are written out (`\n`) in the Markdown report. A class name with line breaks could add its own headings and text to the report.
 - `record_evaluation.py --split-path` leaves out `.DS_Store`, `Thumbs.db` and `desktop.ini`. Opening the folder in Finder changed `split_hash` and could make a comparison `NOT_COMPARABLE`. A hash recorded with such a file in the folder no longer matches; record the evaluation again.
 - A YAML file with a tagged or date value that cannot be built, such as `!!int ""` or `2026-13-45`, is reported as not valid YAML. It had ended in a Python traceback or repeated the value.

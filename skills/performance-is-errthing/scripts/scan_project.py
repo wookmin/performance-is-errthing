@@ -23,11 +23,13 @@ from common import (
     load_yaml,
     read_text,
     schema_errors,
+    status_denied,
 )
 
 PRUNED_DIRS = {"node_modules", "__pycache__", "venv", "env", "site-packages", "images", "labels", "weights"}
 MAX_DEPTH = 6
 MAX_CANDIDATE_YAML_BYTES = 64_000
+DATASET_YAML_NAMES = {"data.yaml", "dataset.yaml"}
 
 ARGS_ALLOWLIST = (
     "task", "mode", "model", "data", "epochs", "batch", "imgsz", "device", "seed", "optimizer",
@@ -67,24 +69,16 @@ class ProjectScan:
     run_count: int = 0
 
 
-def _entries_denied(directory: Path, names: list[str]) -> bool:
-    """True if a directory lists its files but does not let their status be read, as without search permission."""
-    if not names:
-        return False
-    try:
-        (directory / names[0]).lstat()
-    except OSError as error:
-        return isinstance(error, PermissionError)
-    return False
-
-
-def walk_project(root: Path, on_unreadable: Callable[[Path], None] = lambda _: None) -> Iterator[tuple[Path, list[str]]]:
-    """Directories under root with their contained files, skipping hidden, pruned, and too-deep directories.
-    on_unreadable is given each directory that would be searched and cannot be read."""
+def walk_project(
+    root: Path, on_unreadable: Callable[[Path], None] = lambda _: None
+) -> Iterator[tuple[Path, list[str], list[str]]]:
+    """Directories under root, skipping hidden, pruned, and too-deep ones, each with its contained files and with the
+    files whose status is denied, so that one file a sandbox blocks does not hide the others. on_unreadable is given
+    each directory that would be searched and cannot be read."""
     root_depth = len(root.parts)
     for current, dirs, files in os.walk(root, onerror=lambda error: on_unreadable(Path(error.filename))):
         current_path = Path(current)
-        if _entries_denied(current_path, files):
+        if not os.access(current_path, os.X_OK):
             on_unreadable(current_path)
             dirs.clear()
             continue
@@ -93,7 +87,9 @@ def walk_project(root: Path, on_unreadable: Callable[[Path], None] = lambda _: N
             d for d in dirs
             if not d.startswith(".") and d not in PRUNED_DIRS and depth < MAX_DEPTH
         )
-        yield current_path, sorted(f for f in files if contained_file(current_path / f, root))
+        contained = {f for f in files if contained_file(current_path / f, root)}
+        denied = [f for f in files if f not in contained and status_denied(current_path / f)]
+        yield current_path, sorted(contained), sorted(denied)
 
 
 def _sanitize_args(raw: dict[str, Any]) -> dict[str, Any]:
@@ -189,7 +185,9 @@ def task_inputs(task: str | None) -> tuple[str, str] | None:
     return (CLASSIFY_INPUT, CLASSIFY_DATA_INPUT) if task == "classify" else (BOX_TASK_RUN, BOX_TASK_DATA_INPUT)
 
 
-def _choose_data_yaml(run: TrainingRun | None, yaml_files: list[Path]) -> tuple[Path | None, str | None]:
+def _choose_data_yaml(
+    run: TrainingRun | None, yaml_files: list[Path], denied: list[str]
+) -> tuple[Path | None, str | None]:
     task = run_task(run)
     if task == "classify":
         return None, (f"{CLASSIFY_REASON}: its data is a folder of class directories, and the profile reads only "
@@ -204,7 +202,7 @@ def _choose_data_yaml(run: TrainingRun | None, yaml_files: list[Path]) -> tuple[
         verdict = _is_dataset_yaml(path)
         if verdict:
             candidates.append(path)
-        elif verdict is None and path.name in {"data.yaml", "dataset.yaml"}:
+        elif verdict is None and path.name in DATASET_YAML_NAMES:
             corrupted.append(path)
     if len(candidates) == 1:
         return candidates[0], None
@@ -212,6 +210,10 @@ def _choose_data_yaml(run: TrainingRun | None, yaml_files: list[Path]) -> tuple[
         return None, f"{len(candidates)} candidate dataset YAML files found; set the run's data path to disambiguate"
     if corrupted:
         return None, f"{corrupted[0].name} could not be parsed"
+    expected = {*DATASET_YAML_NAMES, run.args.get("data") if run else None}
+    closed = next((name for name in denied if name in expected), None)
+    if closed:
+        return None, f"{closed} could not be read"
     return None, "no dataset YAML with train, val and names keys found"
 
 
@@ -325,8 +327,9 @@ def scan_project(root: Path, results_csv: Path | None = None, read_data_yaml: bo
     root = Path(root).resolve()
     config, config_path = load_config(root)
 
-    results, yaml_files = [], []
-    for directory, files in walk_project(root):
+    results, yaml_files, all_denied = [], [], []
+    for directory, files, denied in walk_project(root):
+        all_denied += denied
         if "results.csv" in files:
             results.append(directory / "results.csv")
         yaml_files += [directory / f for f in files if f.endswith((".yaml", ".yml")) and f != "args.yaml"]
@@ -334,7 +337,7 @@ def scan_project(root: Path, results_csv: Path | None = None, read_data_yaml: bo
 
     latest = results_csv or max(results, key=lambda p: (p.stat().st_mtime, str(p)), default=None)
     run = _load_run(root, latest) if latest else None
-    data_yaml, reason = _choose_data_yaml(run, yaml_files) if read_data_yaml else (None, COCO_CHOSEN)
+    data_yaml, reason = _choose_data_yaml(run, yaml_files, all_denied) if read_data_yaml else (None, COCO_CHOSEN)
 
     evaluator, evaluator_file = find_package_version(root, "ultralytics")
     torch_version, torch_file = find_package_version(root, "torch")

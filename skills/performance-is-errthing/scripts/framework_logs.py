@@ -90,6 +90,10 @@ def _is_named_as_log(path: Path, log: LogFormat) -> bool:
     return path.name == log.file_name and (log.parent is None or path.parent.name == log.parent)
 
 
+def _is_named_as_any_log(path: Path) -> bool:
+    return any(_is_named_as_log(path, log) for log in FORMATS.values())
+
+
 def _is_log(path: Path, log: LogFormat) -> bool:
     if not _is_named_as_log(path, log):
         return False
@@ -136,17 +140,19 @@ def _chosen_file(root: Path, run: str, label: str) -> Path:
 def detect_framework(root: Path, run: str | None = None, selected_by: str = INSPECTOR_YAML) -> Selection:
     """The run named by the user, else the framework whose newest run file is the most recent. Ultralytics when
     no run file is found. A named run that cannot be used raises ConfigError; the newest run never replaces it.
-    Without a named run, unreadable lists the directories and logs that could not be read, as the newest run may be
+    Without a named run, unreadable lists the directories and run files that could not be read, as the newest run may be
     there."""
     root = Path(root).resolve()
     candidates: dict[str, list[Path]] = {ULTRALYTICS: [], DETECTRON2: [], MMDETECTION: []}
     unreadable: list[Path] = []
-    for directory, files in walk_project(root, unreadable.append):
+    for directory, files, denied in walk_project(root, unreadable.append):
+        unreadable += [path for path in (directory / name for name in denied)
+                       if path.name == "results.csv" or _is_named_as_any_log(path)]
         for name in files:
             path = directory / name
             if name == "results.csv":
                 candidates[ULTRALYTICS].append(path)
-            elif any(_is_named_as_log(path, log) for log in FORMATS.values()) and not is_readable(path):
+            elif _is_named_as_any_log(path) and not is_readable(path):
                 unreadable.append(path)
             for name_, log in FORMATS.items():
                 if _is_log(path, log):

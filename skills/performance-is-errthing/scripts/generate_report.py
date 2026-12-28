@@ -196,6 +196,14 @@ def _comparison(item: dict[str, Any]) -> str:
     return current
 
 
+ESCAPED_PIPE = "\\|"
+
+
+def _table_row(*cells: Any) -> str:
+    """A Markdown table row. A | in a cell, as in a file name or a device label, is escaped: it would start another cell."""
+    return f"| {' | '.join(str(cell).replace('|', ESCAPED_PIPE) for cell in cells)} |"
+
+
 def _device_rows(devices: list[dict[str, Any]]) -> list[str]:
     rows = ["| Role | Source | Details |", "|---|---|---|"]
     for device in devices:
@@ -208,7 +216,7 @@ def _device_rows(devices: list[dict[str, Any]]) -> list[str]:
             details = "; ".join(p for p in parts if p)
         else:
             details = device.get("label") or device.get("reason", "")
-        rows.append(f"| {device['role']} | {device['source']} | {details} |")
+        rows.append(_table_row(device["role"], device["source"], details))
     return rows
 
 
@@ -216,9 +224,7 @@ def _metric_rows(metrics: list[dict[str, Any]]) -> list[str]:
     rows = ["| Metric | Value | Status | Comparability | Source |", "|---|---|---|---|---|"]
     for item in metrics:
         source = item["provenance"]["source"] if item["provenance"] else (item["reason"] or "")
-        rows.append(
-            f"| {item['metric_id']} | {_comparison(item)} | {item['status']} | {item['comparability']} | {source} |"
-        )
+        rows.append(_table_row(item["metric_id"], _comparison(item), item["status"], item["comparability"], source))
     return rows
 
 
@@ -456,8 +462,8 @@ def _evaluation_record_rows(record: dict[str, Any]) -> list[str]:
         for comparison in metric["comparisons"] or [None]:
             baseline = comparison["baseline_id"] if comparison else "—"
             comparability = comparison["comparability"] if comparison else "N/A"
-            rows.append(f"| {metric['metric_id']} | {_evaluation_value(metric, comparison)} | {metric['status']} | "
-                        f"{metric['support_level']} | {baseline} | {comparability} |")
+            rows.append(_table_row(metric["metric_id"], _evaluation_value(metric, comparison), metric["status"],
+                                   metric["support_level"], baseline, comparability))
             if comparison and comparison["reasons"]:
                 notes.append(f"- `{metric['metric_id']}` vs `{baseline}`: {'; '.join(comparison['reasons'])}")
         if metric["reason"]:
@@ -473,8 +479,8 @@ def _earlier_rows(records: list[dict[str, Any]]) -> list[str]:
     for record in records:
         values = " · ".join(f"{m['metric_id']} {_evaluation_value(m, None)}" for m in record["metrics"])
         levels = ", ".join(dict.fromkeys(m["support_level"] for m in record["metrics"]))
-        rows.append(f"| `{record['evaluation_id']}` | {record['step']['unit']} {record['step']['value']} | "
-                    f"{values} | {levels} |")
+        rows.append(_table_row(f"`{record['evaluation_id']}`", f"{record['step']['unit']} {record['step']['value']}",
+                               values, levels))
     return [*rows, ""]
 
 
@@ -541,7 +547,7 @@ def _image_count(value: Any) -> str:
 
 def _d_star_text(value: Any) -> str:
     if value is None:
-        return "undetermined by the runs (see Data Scaling)"
+        return "undetermined by the runs (see Data Saturation)"
     if isinstance(value, dict):
         return f"> {value['greater_than']:,} images" if "greater_than" in value else f"< {value['less_than']:,} images"
     return f"about {value:,} images"
@@ -684,18 +690,17 @@ def _environment_rows(environment: dict[str, Any]) -> list[str]:
     units = {c["metric_id"]: c["unit"] for c in environment["constraints"]}
     accuracy_unit = environment["accuracy_unit"]
     constraints = ", ".join(_constraint_text(c, c["unit"]) for c in environment["constraints"]) or "none"
-    header = " | ".join(["Setting", environment["accuracy_metric"], *units, "Status"])
     rows = [
         f"Deployment device: {environment['device']} · constraints: {constraints}",
         "",
-        f"| {header} |",
+        _table_row("Setting", environment["accuracy_metric"], *units, "Status"),
         "|" + "---|" * (3 + len(units)),
     ]
     for setting in environment["settings"]:
         cells = [f"`{setting['setting_id']}`", _environment_value(setting["accuracy"]["value"], accuracy_unit)]
         cells += [f"{_environment_value(c['value'], units[c['metric_id']])} {c['status']}" for c in setting["constraints"]]
         cells.append("eligible" if setting["eligible"] else f"not ranked: {setting['reason']}")
-        rows.append("| " + " | ".join(cells) + " |")
+        rows.append(_table_row(*cells))
     rankings = environment["rankings"]
     return [*rows, "", *_measured_ranking_rows(rankings["measured_accuracy"], accuracy_unit), "",
             *_saturation_ranking_rows(rankings["saturation_point"])]

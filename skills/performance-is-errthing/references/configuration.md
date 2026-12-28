@@ -107,7 +107,7 @@ run: runs/detect/train3                       # YOLO run directory (its results.
 - `--run PATH` on the command line takes precedence over `run` in `inspector.yaml`. A relative `--run` path is also read from the project root.
 - Nothing is moved or deleted. A choice that is missing, outside the project, a protected file, or not a run file is refused (exit code 2). The newest run is never used in its place.
 - The report's Framework line says how the run was chosen; the JSON has it in `framework.selected_by`. The "multiple runs" observation appears only when the newest run was chosen for you.
-- A directory or run log that may not be read is listed in `framework.unreadable_paths` with a `run_search_incomplete` warning, since the newest run may be there. Naming the run makes the search, and the warning, unnecessary.
+- A directory or run file that may not be read is listed in `framework.unreadable_paths` with a `run_search_incomplete` warning, since the newest run may be there. Another blocked file, such as `.env`, does not affect the search. Naming the run makes the search, and the warning, unnecessary.
 
 ## Detectron2 and MMDetection projects
 

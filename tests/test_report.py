@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -411,6 +412,35 @@ class TestNamesAreData:
         assert "\n## Verdict" not in render_markdown(report)
 
 
+class TestTables:
+    """A | in a name must not start another cell, or the row shows values under the wrong headings."""
+
+    @staticmethod
+    def _assert_rows_match_their_header(markdown: str) -> None:
+        columns = 0
+        for line in markdown.splitlines():
+            cells = len(re.findall(r"(?<!\\)\|", line)) if line.startswith("|") else 0
+            assert not (columns and cells) or cells == columns, line
+            columns = cells
+
+    def test_a_device_label(self, make_project) -> None:
+        config = {"version": 1, "devices": {"deployment_device": {"label": "RPi 5 | Hailo-8L"}}}
+        report = _inspect(make_project(inspector_config=config))
+        markdown = render_markdown(report)
+        assert "RPi 5 \\| Hailo-8L" in markdown
+        assert report["devices"][2]["label"] == "RPi 5 | Hailo-8L"
+        self._assert_rows_match_their_header(markdown)
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows file names cannot hold a pipe")
+    def test_a_run_folder(self, make_project) -> None:
+        root = make_project()
+        (root / "runs/detect/train").rename(root / "runs/detect/yolo|v2")
+        markdown = render_markdown(_inspect(root))
+        assert "| runs/detect/yolo\\|v2/results.csv |" in markdown
+        assert "(`runs/detect/yolo|v2/results.csv`" in markdown
+        self._assert_rows_match_their_header(markdown)
+
+
 class TestSafety:
     def test_secret_never_appears(self, make_project, capsys) -> None:
         root = make_project()
@@ -446,6 +476,28 @@ class TestCli:
         output = tmp_path / "out" / "report.json"
         assert main(["--project", str(make_project()), "--output", str(output), "--gpu-samples", "1"]) == 0
         assert schema_errors("report.schema.json", json.loads(output.read_text())) == []
+
+    @pytest.mark.parametrize("output", ["folder", "file.txt/report.json"])
+    @pytest.mark.parametrize("flags", [[], ["--json"]])
+    def test_a_report_that_cannot_be_saved_is_still_printed(self, make_project, tmp_path: Path, capsys, output: str,
+                                                            flags: list[str]) -> None:
+        (tmp_path / "folder").mkdir()
+        (tmp_path / "file.txt").write_text("kept")
+        command = ["--project", str(make_project()), "--gpu-samples", "1", *flags]
+        assert main([*command, "--output", str(tmp_path / output)]) == 2
+        printed = capsys.readouterr()
+        assert "box_map50_95" in printed.out
+        assert printed.err.startswith("error: --output ") and "could not be written" in printed.err
+        assert len(printed.err.splitlines()) == 1
+        assert (tmp_path / "file.txt").read_text() == "kept"
+
+    def test_a_report_for_a_read_only_directory_is_still_printed(self, make_project, tmp_path: Path, deny, capsys) -> None:
+        (tmp_path / "read-only").mkdir()
+        deny(tmp_path / "read-only", 0o500)
+        assert main(["--project", str(make_project()), "--gpu-samples", "1",
+                     "--output", str(tmp_path / "read-only/report.json")]) == 2
+        printed = capsys.readouterr()
+        assert "box_map50_95" in printed.out and "could not be written" in printed.err
 
     def test_markdown_prints_on_a_legacy_console_encoding(self, make_project, monkeypatch) -> None:
         console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")

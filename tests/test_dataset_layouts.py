@@ -223,8 +223,10 @@ class TestFilesThatCannotBeRead:
         (outside / "secret.jpg").write_bytes(b"secret")
         (project / "images/train/more").symlink_to(outside)
         listed: list[Path] = []
-        original = os.listdir
-        monkeypatch.setattr(os, "listdir", lambda path: (listed.append(Path(path).resolve()), original(path))[1])
+        for name in ("listdir", "scandir"):
+            original = getattr(os, name)
+            monkeypatch.setattr(os, name, lambda path, original=original: (
+                listed.append(Path(path).resolve()), original(path))[1])
         profile = analyze_dataset(project, _write(project)).profile
         assert profile is not None and profile["splits"]["train"]["unreadable_images"] == 1
         assert listed and outside.resolve() not in listed
@@ -275,6 +277,21 @@ class TestFilesWithoutPermission:
         deny(tmp_path / "images/val", 0o600)
         profile, digest = self._val(tmp_path)
         assert profile["unreadable_images"] == 1 and digest is None
+
+    def test_a_denied_file_that_is_not_an_image_changes_nothing(self, tmp_path: Path, deny_status) -> None:
+        _write(_standard(tmp_path))
+        (tmp_path / "images/val/readme.md").write_text("notes")
+        expected = self._val(tmp_path)
+        deny_status(tmp_path / "images/val/readme.md")
+        assert expected[1] is not None and self._val(tmp_path) == expected
+
+    def test_a_link_to_what_may_not_be_seen_is_counted(self, tmp_path: Path, deny) -> None:
+        _write(_standard(tmp_path))
+        _fill(tmp_path / "closed/more", tmp_path / "labels/val/more", range(60, 62))
+        (tmp_path / "images/val/more").symlink_to(tmp_path / "closed/more", target_is_directory=True)
+        deny(tmp_path / "closed")
+        profile, digest = self._val(tmp_path)
+        assert (profile["images"], profile["unreadable_images"], digest) == (4, 1, None)
 
     @pytest.mark.parametrize("train", ["images/train", "../images/train"])
     def test_a_split_that_cannot_be_reached_is_the_reason(self, tmp_path: Path, deny, train: str) -> None:
