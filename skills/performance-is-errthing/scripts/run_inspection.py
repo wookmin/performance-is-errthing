@@ -13,6 +13,7 @@ import argparse
 import io
 import json
 import os
+import secrets
 import shutil
 import sys
 import time
@@ -254,10 +255,13 @@ UNENCODABLE = "backslashreplace"
 
 
 def _replace_file(target: Path, text: str) -> None:
-    """Write the text beside the target and move it there, so that a failure leaves an earlier file whole."""
-    draft = target.with_name(f".report-{os.getpid()}.tmp")
+    """Write the text beside the target and move it there, so that a failure leaves an earlier file whole. The draft is
+    always a new file: a link that another user of a shared directory put there is refused, not followed."""
+    draft = target.with_name(f".report-{secrets.token_hex(8)}.tmp")
+    handle = draft.open("x", encoding="utf-8", errors=UNENCODABLE)
     try:
-        draft.write_text(text, encoding="utf-8", errors=UNENCODABLE)
+        with handle:
+            handle.write(text)
         if target.exists():
             target.open("ab").close()  # refuses a read-only file, which a move would replace
             shutil.copymode(target, draft)

@@ -535,6 +535,20 @@ class TestCli:
         assert (tmp_path / "report.json").is_symlink() and kept.stat().st_mode & 0o777 == 0o640
         assert schema_errors("report.schema.json", json.loads(kept.read_text())) == []
 
+    @pytest.mark.skipif(sys.platform == "win32", reason="links need POSIX")
+    def test_a_link_waiting_under_the_draft_name_is_not_followed(self, make_project, tmp_path: Path, monkeypatch,
+                                                                 capsys) -> None:
+        """In a shared directory such as /tmp another user could place one that leads to a file of this user."""
+        monkeypatch.setattr("secrets.token_hex", lambda _: "guessed")
+        victim, shared = tmp_path / "victim.txt", tmp_path / "shared"
+        victim.write_text("kept")
+        shared.mkdir()
+        (shared / ".report-guessed.tmp").symlink_to(victim)
+        assert main(["--project", str(make_project()), "--gpu-samples", "1", "--output", str(shared / "report.json")]) == 2
+        printed = capsys.readouterr()
+        assert "box_map50_95" in printed.out and "could not be written" in printed.err
+        assert victim.read_text() == "kept" and [p.name for p in shared.iterdir()] == [".report-guessed.tmp"]
+
     @pytest.mark.skipif(sys.platform == "win32", reason="/dev/null needs POSIX")
     def test_a_device_can_take_the_report(self, make_project) -> None:
         assert main(["--project", str(make_project()), "--gpu-samples", "1", "--output", "/dev/null"]) == 0
