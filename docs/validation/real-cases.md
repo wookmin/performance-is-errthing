@@ -751,7 +751,7 @@ The layouts are in `tests/test_dataset_layouts.py` with the counts Ultralytics g
 
 ## 25. What the saturation curve predicts, against runs it did not see
 
-D* is no longer read from the fitted curve, but the report still takes three things from it: the gain from doubling the data, the ceiling A∞, and the images a target needs. The runs of section 23 test them without new training. A curve fitted on 626 to 5,011 images predicts the gain up to 10,022, and 48 runs were trained there.
+D* is no longer read from the fitted curve, but the report still took three things from it when this was tested: the gain from doubling the data, the ceiling A∞, and the images a target needs. The runs of section 23 test them without new training. A curve fitted on 626 to 5,011 images predicts the gain up to 10,022, and 48 runs were trained there.
 
 The criteria and the script were fixed before any curve was read, but the runs were known: the gain did not shrink, which the curve assumes, so it was expected to predict too little. The groups are all 1,128 pairs and 1,128 triples drawn at random. Only groups for which the report draws the bar count, since a user sees no others.
 
@@ -769,7 +769,7 @@ The criteria and the script were fixed before any curve was read, but the runs w
 | Doubling: at most 10% of the intervals miss the measured gain | Not checkable |
 | Ceiling: at most 5% of the A∞ intervals lie below the accuracy measured at 10,022 images | Not checkable |
 
-Both needed at least 100 groups with a curve for pairs and for triples, and neither has them. That limit was not moved, and the report was not changed.
+Both needed at least 100 groups with a curve for pairs and for triples, and neither has them. That limit was not moved, and this test did not change the report. On 2026-12-28 the doubling gain of the curve was taken out of it as a product decision, since every interval had missed; the measured gain stays.
 
 - **The refusal works here.** The report gives no curve for about 95% of the groups, nor for all 48 seeds together, and on these runs no curve is the right answer.
 - **The curves that pass it are wrong about doubling.** Every interval lies wholly below the 90% interval of the measured gain. In simulations with a constant gain the few curves shown failed in the same way: only groups that look bent by chance get one.

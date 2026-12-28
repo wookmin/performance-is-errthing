@@ -537,7 +537,6 @@
       "below_scaling_curve": false,
       "curve_at_observed": null,
       "data_status": null,
-      "doubling_gain_pp": null,
       "epsilon": 0.05,
       "imgsz": 320,
       "metric_id": "box_map50_95",

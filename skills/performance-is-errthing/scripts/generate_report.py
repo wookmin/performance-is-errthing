@@ -610,16 +610,14 @@ def _saturation_rows(progress: dict[str, Any]) -> list[str]:
                  f"- Accuracy: {saturation_text}",
                  f"- Data: D* {_d_star_text(point['images'])}"]
     else:
-        curve, gain = bar["curve_at_observed"], bar["doubling_gain_pp"]
+        curve = bar["curve_at_observed"]
         curve_text = (f"curve at the same data size {_percent(curve['value'])} ({_percent_range(curve['interval'])})"
                       if curve else f"{OUT_OF_RANGE} at this data size")
-        gain_text = (f"{_signed(gain['value'])}pp ({gain['interval']['lower']:.1f}–{gain['interval']['upper']:.1f}pp)"
-                     if gain else OUT_OF_RANGE)
         rows += [
             (f"- Accuracy: current {_percent(observed['value'])} (`{observed['source']}`) · {curve_text} · "
              f"{saturation_text}, gap {_signed(bar['accuracy_gap_pp'])}pp"),
             (f"- Data: current {observed['images']:,} images · D* {_d_star_text(point['images'])}, "
-             f"{DATA_STATUS[bar['data_status']]} · doubling the data on the curve: {gain_text}"),
+             f"{DATA_STATUS[bar['data_status']]}"),
         ]
         if bar["below_scaling_curve"]:
             rows.append("- **WARNING** the current measurement is below the curve's prediction interval at the same "

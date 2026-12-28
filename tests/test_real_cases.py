@@ -1469,8 +1469,10 @@ class TestWhatTheCurvePredicts:
         report = _estimate(config, [run for run in wider_runs if run.seed in pair and run.images < 10022])
         observed = {"source": "results.csv", "images": 5011, "value": statistics.fmean(value[5011, s] for s in pair)}
         bar = saturation_progress(report, observed, None, [])
-        assert round(bar["doubling_gain_pp"]["value"], 2) == gain
-        assert bar["doubling_gain_pp"]["interval"]["upper"] < measured == 2.8
+        assert report.curve is not None
+        predicted = [100 * (fit.predict(10022) - fit.predict(5011)) for fit in (report.curve.fit, *report.curve.fits)]
+        assert round(predicted[0], 2) == gain
+        assert percentile_interval(predicted[1:])["upper"] < measured == 2.8
         assert round(100 * bar["asymptote"]["value"], 1) == ceiling
         assert bar["asymptote"]["interval"]["upper"] > reached
 

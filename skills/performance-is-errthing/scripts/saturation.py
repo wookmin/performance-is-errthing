@@ -1,4 +1,4 @@
-"""Saturation bar and the effect of adding data (PRD §9.3, §9.4), derived from the fitted scaling curve."""
+"""Saturation bar and the data a target needs (PRD §9.3, §9.4), derived from the fitted scaling curve."""
 
 from __future__ import annotations
 
@@ -38,25 +38,15 @@ def _curve_at(curve: ScalingFit, images: int) -> dict[str, Any]:
     return {"value": round(curve.fit.predict(images), 6), "interval": prediction}
 
 
-def _doubling_gain(curve: ScalingFit, images: int) -> dict[str, Any]:
-    return {
-        "value": round(100 * (curve.fit.predict(2 * images) - curve.fit.predict(images)), 4),
-        "interval": rounded(percentile_interval(
-            [100 * (f.predict(2 * images) - f.predict(images)) for f in curve.fits]), 4),
-    }
-
-
 def _observed_effects(curve: ScalingFit, observed: dict[str, Any], scaling: ScalingAnalysis,
                       saturation_value: float, smallest: int, cap: float) -> dict[str, Any]:
     """Values read from the curve at the observed size exist only inside the supported range [smallest, cap]."""
     images, value = observed["images"], observed["value"]
-    readable = smallest <= images <= cap
-    curve_value = _curve_at(curve, images) if readable else None
+    curve_value = _curve_at(curve, images) if smallest <= images <= cap else None
     return {
         "curve_at_observed": curve_value,
         "accuracy_gap_pp": round(100 * (saturation_value - value), 4),
         "data_status": _data_status(images, scaling.metric["value"]),
-        "doubling_gain_pp": _doubling_gain(curve, images) if readable and 2 * images <= cap else None,
         "below_scaling_curve": curve_value is not None and round(value, 6) < curve_value["interval"]["lower"],
     }
 
@@ -132,7 +122,7 @@ def saturation_progress(scaling: ScalingAnalysis, observed: dict[str, Any] | Non
     reference = curve.runs[0].conditions
     imgsz = reference.get("imgsz")
     empty: dict[str, Any] = {"curve_at_observed": None, "accuracy_gap_pp": None, "data_status": None,
-                             "doubling_gain_pp": None, "below_scaling_curve": False}
+                             "below_scaling_curve": False}
     return {
         "metric_id": config["metric_id"],
         "epsilon": epsilon,

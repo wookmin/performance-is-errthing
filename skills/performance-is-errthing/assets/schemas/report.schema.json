@@ -422,7 +422,7 @@
       "type": "object",
       "description": "Values behind the saturation bar (PRD §9.3, §9.4). The data-size status and the accuracy gap are separate judgments and are never combined. The saturation point is not a maximum: the asymptote lies above it by epsilon / (1 − 2^−b). saturation.images is D* as data_sufficiency gives it, read from the runs. Image counts read from the curve outside the supported range are bounds, not counts. When the curve's D* is below the smallest observed scale, the saturation value is the curve at that scale.",
       "required": ["metric_id", "epsilon", "model", "imgsz", "observed", "observed_unavailable", "saturation", "asymptote",
-                   "curve_at_observed", "accuracy_gap_pp", "data_status", "doubling_gain_pp",
+                   "curve_at_observed", "accuracy_gap_pp", "data_status",
                    "below_scaling_curve", "target"],
       "additionalProperties": false,
       "properties": {
@@ -461,7 +461,7 @@
         "curve_at_observed": { "oneOf": [{ "$ref": "#/$defs/estimated_value" }, { "type": "null" }] },
         "accuracy_gap_pp": { "type": ["number", "null"] },
         "data_status": { "enum": ["below_saturation", "within_interval", "at_or_above_saturation", "unknown", null] },
-        "doubling_gain_pp": { "oneOf": [{ "$ref": "#/$defs/estimated_value" }, { "type": "null" }] },
+        "doubling_gain_pp": { "description": "Only in reports before 0.14.0: the gain of doubling the data as the curve predicted it, which fell short of the measured gain. See data_scaling.doubling_gain.", "oneOf": [{ "$ref": "#/$defs/estimated_value" }, { "type": "null" }] },
         "additional_images": {
           "oneOf": [
             {

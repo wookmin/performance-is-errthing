@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Removed
+
+- The saturation bar no longer shows the gain of doubling the data as the fitted curve predicts it (`progress.saturation.doubling_gain_pp`). On VOC the intervals of all 106 groups of runs that got a curve lay below the gain then measured (real cases, section 25). The measured gain per doubling stays in the Data Saturation section and in `data_scaling.doubling_gain`. Earlier reports that hold the field still validate.
+
 ### Changed
 
 - A drop between data scales is a decline only when it exceeds what the seed alone would cause. The limit follows from the spread and number of the repeats and the number of scales compared, and is never below `decline_tolerance`; it was the larger of that and twice the spread. Drops get one of three observations, and `data_scaling.decline` a new field `verdict`: `data_scale_decline` (`WARNING`, as before, without D* and the curve), `data_scale_drop_within_spread` (`INFO`, both given as usual), and `data_scale_drop_unjudged` (`INFO`, one of the two scales has a single run: no curve, but D* is still read from the repeated scales). On 1,436 recorded runs the old rule called a decline from the seed alone in 73 to 84% of groups with one run per scale and 18 to 28% with two (real cases, section 27). On 550 new runs, with criteria fixed before training, the new one does so in about 3%, and finds a 3pp drop in 76 to 88% of groups with 3 runs per scale but only 43 to 47% with 2 (section 28).

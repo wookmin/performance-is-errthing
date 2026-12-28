@@ -115,7 +115,7 @@ Rules when explaining it:
 
 - The saturation point is where doubling the data stops paying off by `epsilon`, not a maximum. A∞ (┊) lies above it and is approached only with unlimited data. Always mention `epsilon`, because the saturation point moves with it.
 - The current measurement is shown only if the analyzed run has the same training conditions, recorded split hash, and evaluator version as the scaling runs. Otherwise, relay the stated reason.
-- "Doubling the data on the curve" is a curve prediction with a bootstrap interval; quote it with its interval, and never as a promise.
+- The bar does not say what doubling the data would add. For that, quote the measured `doubling_gain` with its interval; it holds for the scales that were run, so never as a promise for a larger one.
 - For a target, relay the relation to the A∞ interval as printed: below it (the data needed is shown), inside it (the experiments cannot tell), or above it (not predicted by adding data alone; a different model or input size gives a different curve). Never say the target is unreachable.
 - `below_scaling_curve` means the analyzed run scored below what the scaling runs predict for its data size. Do not suggest more data as the fix; follow the observation's possible causes.
 

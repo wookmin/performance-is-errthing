@@ -103,7 +103,7 @@ The key words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** in this document a
 | v0.10 | COCO data checks: image-annotation links, class distribution, invalid boxes, and duplicates across splits ([10.13](#1013-coco-data-checks-v010)). Per-class F1, confusion matrices, AP by IoU, and error distributions as diagnostic evidence for the causes of metric relations ([10.14](#1014-diagnostic-evidence-v010)) |
 | v0.12 | The `below_best_epoch` warning for runs that end below their best, and the last epoch on the training bar ([9.2](#92-training-bar)) |
 | v0.13 | The `overfitting_suspected` rule that compares the epochs around the best with the last ones ([6.6](#66-training-convergence)) |
-| Unreleased | $D^*$ as a bound read from the measured doubling gain ([8.7](#87-d-from-the-measured-doubling-gain)), box metrics of Ultralytics segment, pose, and OBB runs, and `seed_sd` with `seed_sd_runs` for baselines and deployment settings |
+| Unreleased | $D^*$ as a bound read from the measured doubling gain ([8.7](#87-d-from-the-measured-doubling-gain)), the curve's doubling effect removed ([9.4](#94-effect-of-more-data-v04)), box metrics of Ultralytics segment, pose, and OBB runs, and `seed_sd` with `seed_sd_runs` for baselines and deployment settings |
 | Future | MMDetection 2.x logs, classification data checks ([10.9](#109-implementation-stages)), mask and keypoint metrics, validation on edge devices such as Raspberry Pi and Hailo, expansion of the research evidence database |
 
 The v0.1 report MUST be complete without the research database or saturation estimation.
@@ -521,11 +521,10 @@ Drawn only when the curve of [8](#8-data-saturation-estimation-v02) is fitted. W
 
 ### 9.4 Effect of More Data (v0.4)
 
-When the curve is fitted, it gives the following, each with its bootstrap interval.
+When the curve is fitted, it gives the following, with its bootstrap interval.
 
 | Item | Computation |
 |---|---|
-| Doubling effect | $A(2D_{now}) - A(D_{now})$ (pp) |
 | Data needed for the target | If `target_value` is set and below the point estimate of $A_\infty$, $D_{target} = \left(\frac{a}{A_\infty - \text{target}}\right)^{1/b}$ images |
 
 When a target is set, the report classifies it against the interval of $A_\infty$ as follows. Reachability MUST NOT be asserted from the point estimate alone.
@@ -538,7 +537,8 @@ When a target is set, the report classifies it against the interval of $A_\infty
 
 - A value beyond `max_extrapolation` times the largest observed scale is shown as `> N (beyond the observed range)` ([8.5](#85-refusal-conditions)).
 - $D^*$ is shown only as the statement of [8.7](#87-d-from-the-measured-doubling-gain). The fitted $D^*$, its interval, and the additional data to reach it are not shown (real-cases.md sections 15 and 16).
-- When the current run's data size is outside the supported range, the curve value, its prediction interval, and the below-the-curve check are not given at that size. When doubling the data would leave the supported range, the doubling gain is not given either. The accuracy gap and the data status do not read the curve at that size and are still given.
+- The gain of doubling the data MUST NOT be predicted from the curve. It is shown only as the measured `doubling_gain` ([8.7](#87-d-from-the-measured-doubling-gain)). On VOC the intervals of all 106 groups that got a curve lay below the measured gain (real-cases.md section 25).
+- When the current run's data size is outside the supported range, the curve value, its prediction interval, and the below-the-curve check are not given at that size. The accuracy gap and the data status do not read the curve at that size and are still given.
 - When $D^*$ is below the smallest observed scale, the curve is not extrapolated below the data: the saturation-point value is the curve at the smallest observed scale. The bootstrap refits follow the same rule.
 
 ### 9.5 Decline Detection (v0.4)
@@ -566,7 +566,7 @@ first epoch 30.0% → best 82.0%  (+52.0pp)  ███████████�
 box_map50_95 saturation bar · yolo11n 320 · point where doubling the data adds less than +1pp
 0% ████████████████████░│┊░░░░░░░░░░░░░░░░░ 100%   █ observed · │ saturation point · ┊ A∞ (reference)
 accuracy: observed 50.9% · curve at this data size 51.2% (50.4–52.0%) · saturation point 52.3% (51.5–53.4%), gap +1.4pp
-data size: now 4,000 images · D* > 4,000 images, below D* · doubling the data on the curve: +1.4pp (1.0–1.8pp)
+data size: now 4,000 images · D* > 4,000 images, below D*
 ```
 
 ### 9.7 Execution Environments
@@ -1010,7 +1010,7 @@ Limits: in 6 of the 10 runs the best epoch was the last, and by the convergence 
 |---|---|
 | Saturation bar | For runs generated from known $a$, $b$, and $A_\infty$, $A(D_{now})$, $A(D^*)$, and the accuracy gap match the analytic values within tolerance. The accuracy gap keeps its sign even when $D_{now} \ge D^*$ (for example $D^*$ = 5,000 images, $D_{now}$ = 6,000 images, $A(D^*)$ = 52%, observed 40% → +12.0pp). An observed value below the curve prediction's interval records `below_scaling_curve`. |
 | Current position | A run whose training-condition hash, `split_hash`, or evaluator version differs from the saturation runs gets no observed value, and the reason is recorded. |
-| Effect of more data | The doubling effect and the data needed for the target match the analytic values, and values beyond the observed range are shown as `> N`. |
+| Effect of more data | The data needed for the target matches the analytic value, and a value beyond the observed range is shown as `> N`. The report holds no doubling gain predicted from the curve. |
 | Measured D* | With at least 2 runs at both scales, a doubling-gain interval above $\epsilon$ gives `> D_h`, below it `< D_max`; an interval containing $\epsilon$, or one run at a scale, gives `UNKNOWN` (`undetermined_d_star`); D* is judged when the curve is `unstable_fit`. The interval is the wider of those from the pooled spread and from the two scales' own, and when pairs of scales contradict each other neither $D^*$ nor the saturation bar is given. |
 | Target wording | Targets below the lower bound, inside, and above the upper bound of the $A_\infty$ interval are each shown distinctly, and no wording asserts that a target cannot be reached. |
 | Decline detection | A fixture whose performance drops by more than the limit at a repeated middle scale returns `UNKNOWN (non_monotonic_scaling)` and `data_scale_decline`. Within the limit it returns `data_scale_drop_within_spread`, and at a scale with a single run `data_scale_drop_unjudged`; neither withholds $D^*$. Variation within `decline_tolerance` is not shown. |
@@ -1106,7 +1106,7 @@ That check found a defect that appears only where `nvidia-smi` answers. `--gpu-i
 | Bar labels | **Decided**: the saturation bar fills the 0–100% axis up to the observed value, with $A(D^*)$ and $A_\infty$ as marks; the data-size status and the accuracy gap are shown separately ([9.3](#93-saturation-bar-v04)) |
 | Validation of the `< D_max` statement at the default $\epsilon$ | Partly checked. It held in one setup with only the Detect head training (real-cases.md section 22). Ordinary training needs data whose gain per doubling is below 1pp; on VOC it was still 2.98pp by 10,022 images (section 23) ([8.7](#87-d-from-the-measured-doubling-gain)) |
 | Validation of the wider-interval rule | Partly checked. It passed on validity on new runs with the criteria fixed in advance (real-cases.md section 23). Its cost with two seeds is undetermined, and it was not checked on real runs whose small scales vary less than the top two ([8.7](#87-d-from-the-measured-doubling-gain)) |
-| Showing the curve's doubling effect | Open. Fitted up to 5,011 images and compared with 10,022, the intervals of all 61 groups of two seeds and 45 of three that got a curve missed the measured 2.98pp, but the criteria needed 100 groups of each size, so the outcome is not checkable (real-cases.md section 25). The measured gain (`doubling_gain`) is already in the report; whether to drop the curve's value is to be decided ([9.4](#94-effect-of-more-data-v04)) |
+| Showing the curve's doubling effect | **Decided**: not shown (2026-12-28). Fitted up to 5,011 images and compared with 10,022, the intervals of all 61 groups of two seeds and 45 of three that got a curve missed the measured 2.98pp, but the criteria needed 100 groups of each size, so the outcome is not checkable (real-cases.md section 25). So this is a product decision, not an outcome of the criteria. The measured gain (`doubling_gain`) stays in the report ([9.4](#94-effect-of-more-data-v04)) |
 | How often a saturation curve can be given | Open. Of 7 recorded sets of ordinary training on at least 4 scales, 4 have no curve even with all seeds (`unstable_fit`), so the saturation bar, $A_\infty$ and the holdout prediction are missing (real-cases.md section 23). No target share is set ([8.5](#85-refusal-conditions)) |
 | Empirical tuning of the `decline_tolerance` default | Open. 0.005 in v0.4. For repeated scales the limit from the spread is usually larger, so this value rarely decides (real-cases.md section 28) ([9.5](#95-decline-detection-v04)) |
 | Ranking basis for the environment best | **Decided**: rank by measured accuracy by default, and show a separate saturation-point ranking only when every candidate has a saturation estimate. The two are never merged ([9.9.3](#993-ranking)) |

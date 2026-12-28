@@ -11,7 +11,7 @@ from common import schema_errors
 from conftest import FakeRunner
 from generate_report import BAR_WIDTH, render_markdown, saturation_bar
 from run_inspection import inspect_project
-from saturation import _data_status, saturation_point
+from saturation import _data_status, saturation_point, saturation_progress
 from scaling_fit import PowerLaw, ScalingFit
 from test_analyze_scaling import A_COEF, A_INF, B_EXP, EVALUATOR, SIZES, SPLIT_HASH, ScalingProject, power_law
 
@@ -109,7 +109,7 @@ class TestObservedConditions:
         saturation = _saturation(_project(tmp_path, **overrides))
         assert saturation["observed"] is None
         assert fragment in saturation["observed_unavailable"]
-        for field in ("curve_at_observed", "accuracy_gap_pp", "data_status", "doubling_gain_pp"):
+        for field in ("curve_at_observed", "accuracy_gap_pp", "data_status"):
             assert saturation[field] is None, field
         assert saturation["below_scaling_curve"] is False
         assert saturation["saturation"]["value"] == pytest.approx(A_AT_D_STAR, abs=1e-4)
@@ -120,9 +120,14 @@ class TestObservedConditions:
 
 
 class TestDataEffects:
-    def test_doubling_gain_matches_the_closed_form(self, tmp_path: Path) -> None:
-        gain = _saturation(_project(tmp_path))["doubling_gain_pp"]
-        assert gain["value"] == pytest.approx(100 * (power_law(240) - power_law(120)), abs=1e-2)
+    def test_the_gain_from_doubling_is_the_measured_one_not_the_curves(self, tmp_path: Path) -> None:
+        """Every curve shown for the VOC runs predicted too little (real-cases.md, section 25)."""
+        report = _report(_project(tmp_path, repeats=True))
+        assert report["data_scaling"]["doubling_gain"]["to_images"] == 200
+        assert "doubling_gain_pp" not in report["progress"]["saturation"]
+        section = render_markdown(report).split("## Saturation Bar", 1)[1].split("\n## ", 1)[0]
+        data = next(line for line in section.splitlines() if line.startswith("- Data: current 120 images"))
+        assert "doubling the data on the curve" not in data
 
     def test_target_below_the_asymptote_interval_gives_the_data_needed(self, tmp_path: Path) -> None:
         target = _saturation(_project(tmp_path, target_value=0.45))["target"]
@@ -218,7 +223,7 @@ class TestRendering:
         markdown = render_markdown(_report(_project(tmp_path, target_value=0.45)))
         section = markdown.split("## Saturation Bar", 1)[1].split("\n## ", 1)[0]
         assert "box_map50_95" in section and "yolo11n.pt" in section and "320" in section
-        assert "+12.9pp" in section and "+5.3pp" in section
+        assert "+12.9pp" in section
         assert "Accuracy:" in section and "Data:" in section
         assert "D* undetermined by the runs (see Data Saturation)" in section and "\n## Data Saturation\n" in markdown
         assert "not placed against D*" in section
@@ -283,15 +288,16 @@ class TestObservedRange:
     def test_curve_is_not_read_below_the_smallest_scale(self, tmp_path: Path) -> None:
         saturation = _saturation(_project(tmp_path, analyzed_size=20))
         assert saturation["observed"]["images"] == 20
-        assert saturation["curve_at_observed"] is None and saturation["doubling_gain_pp"] is None
-        assert saturation["below_scaling_curve"] is False
+        assert saturation["curve_at_observed"] is None and saturation["below_scaling_curve"] is False
         assert saturation["accuracy_gap_pp"] is not None
 
-    def test_doubling_beyond_the_supported_range_is_not_estimated(self, tmp_path: Path) -> None:
-        saturation = _saturation(_project(tmp_path, max_extrapolation=1))
-        assert saturation["observed"]["images"] == 120
-        assert saturation["curve_at_observed"] is not None
-        assert saturation["doubling_gain_pp"] is None
+    @pytest.mark.parametrize("size, read", [(200, True), (240, False)])
+    def test_curve_is_not_read_beyond_the_supported_range(self, tmp_path: Path, size: int, read: bool) -> None:
+        analysis = _project(tmp_path).analyze(epsilon=EPSILON, max_extrapolation=1)
+        observed = {"source": "results.csv", "images": size, "value": 0.30}
+        saturation = saturation_progress(analysis, observed, None, [])
+        assert (saturation["curve_at_observed"] is not None) is read
+        assert saturation["accuracy_gap_pp"] is not None
 
     def test_markdown_says_why_the_curve_values_are_missing(self, tmp_path: Path) -> None:
         markdown = render_markdown(_report(_project(tmp_path, analyzed_size=20)))
