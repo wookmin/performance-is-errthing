@@ -127,9 +127,10 @@ def relpath(path: Path, root: Path) -> str:
 
 
 def sha256_lines(lines: Iterable[str]) -> str:
+    """Digest of the lines. A file name that is not UTF-8, as Linux allows, is hashed like any other."""
     digest = hashlib.sha256()
     for line in lines:
-        digest.update(line.encode())
+        digest.update(line.encode("utf-8", "surrogatepass"))
         digest.update(b"\n")
     return f"sha256:{digest.hexdigest()}"
 

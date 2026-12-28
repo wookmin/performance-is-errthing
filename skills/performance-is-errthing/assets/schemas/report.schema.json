@@ -484,6 +484,22 @@
                 "value": { "$ref": "#/$defs/ratio" },
                 "relation": { "enum": ["below_asymptote_interval", "within_asymptote_interval", "above_asymptote_interval"] },
                 "asymptote_interval": { "$ref": "#/$defs/value_interval" },
+                "reached": {
+                  "description": "The best scaling run if it scored the target, else the analyzed run if that did, else null. Absent in reports before 0.14.0.",
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": ["source", "images", "value"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "source": { "type": "string" },
+                        "images": { "type": "integer", "minimum": 1 },
+                        "value": { "$ref": "#/$defs/ratio" }
+                      }
+                    },
+                    { "type": "null" }
+                  ]
+                },
                 "images_needed": {
                   "description": "Only in reports before 0.14.0: the images the target needs as the curve predicted them, a bound outside the supported range. Of 52 such ranges checked against real runs one held the actual number.",
                   "oneOf": [

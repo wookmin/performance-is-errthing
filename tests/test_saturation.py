@@ -130,7 +130,7 @@ class TestDataEffects:
         assert "doubling the data on the curve" not in data
 
     @pytest.mark.parametrize("value, relation, text", [
-        (0.45, "below_asymptote_interval", "the curve predicts reaching it by adding data. How many images that takes is not known."),
+        (0.5, "below_asymptote_interval", "the curve predicts reaching it by adding data. How many images that takes is not known."),
         (0.6, "within_asymptote_interval", "the current experiments cannot tell whether adding data reaches it"),
         (0.65, "above_asymptote_interval", "Changing the model or input size changes the curve itself."),
     ])
@@ -140,11 +140,42 @@ class TestDataEffects:
         """One of the 52 image ranges the curve gave for the VOC runs held the images it took (real-cases.md, section 25)."""
         report = _report(_project(tmp_path, target_value=value))
         saturation = report["progress"]["saturation"]
-        assert saturation["target"] == {"value": value, "relation": relation,
+        assert saturation["target"] == {"value": value, "relation": relation, "reached": None,
                                         "asymptote_interval": saturation["asymptote"]["interval"]}
         assert saturation["asymptote"]["interval"]["upper"] == pytest.approx(A_INF, abs=1e-4)
         row = next(line for line in render_markdown(report).splitlines() if line.startswith("- Target "))
         assert row.endswith(text) and "training images" not in row
+
+    @pytest.mark.parametrize("target", [0.2, 0.45])
+    def test_a_target_a_scaling_run_reached_is_not_said_to_need_more_data(self, tmp_path: Path, target: float) -> None:
+        report = _report(_project(tmp_path, target_value=target))
+        best = max(report["data_scaling"]["points"], key=lambda point: point["value"])
+        reached = report["progress"]["saturation"]["target"]["reached"]
+        assert reached == {"source": best["results"], "images": 200, "value": best["value"]} and best["value"] >= target
+        row = next(line for line in render_markdown(report).splitlines() if line.startswith("- Target "))
+        assert row == (f"- Target {target * 100:.1f}%: already reached, {best['value'] * 100:.1f}% at 200 images "
+                       f"(`{best['results']}`). It lies below the A∞ interval (60.0–60.0%).")
+
+    @pytest.mark.parametrize("target, value, place", [
+        (0.5, 0.52, "below"), (0.6, 0.62, "inside"), (0.65, 0.66, "above")])
+    def test_a_target_only_the_analyzed_run_reached_is_reached(self, tmp_path: Path, target: float, value: float,
+                                                               place: str) -> None:
+        report = _report(_project(tmp_path, analyzed_value=value, target_value=target))
+        saturation = report["progress"]["saturation"]
+        assert saturation["target"]["reached"] == {"source": saturation["observed"]["source"], "images": 120, "value": value}
+        markdown = render_markdown(report)
+        row = next(line for line in markdown.splitlines() if line.startswith("- Target "))
+        assert f"already reached, {value * 100:.1f}% at 120 images" in row and f"It lies {place} the A∞ interval" in row
+        assert "adding data" not in row
+        assert f"- target {target * 100:.1f}%: the best scaling run is below it" in markdown
+
+    @pytest.mark.parametrize("bound", ["lower", "upper"])
+    def test_a_target_on_a_bound_of_the_interval_is_inside_it(self, tmp_path: Path, bound: str) -> None:
+        interval = _saturation(_project(tmp_path / "first", repeats=True))["asymptote"]["interval"]
+        assert interval["lower"] < interval["upper"]
+        target = _saturation(_project(tmp_path / "second", repeats=True, target_value=interval[bound]))["target"]
+        assert target["asymptote_interval"] == interval
+        assert target["relation"] == "within_asymptote_interval"
 
 
 class TestUnavailable:
@@ -170,7 +201,7 @@ class TestUnavailable:
         assert report["data_scaling"]["fit"] is not None
         markdown = render_markdown(report)
         assert "Saturation bar not drawn" in markdown
-        assert "- target 60.0%: the best observed run is below it\n" in markdown
+        assert "- target 60.0%: the best scaling run is below it\n" in markdown
 
     def test_contradicting_gains_ask_for_repeats_with_new_images_not_for_what_is_there(self, tmp_path: Path) -> None:
         project = ScalingProject(tmp_path / "project")

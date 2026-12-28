@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from scaling_fit import PowerLaw, ScalingAnalysis, ScalingFit, percentile_interval, rounded
+from scaling_fit import PowerLaw, ScalingAnalysis, ScalingFit, ScalingRun, percentile_interval, rounded
 
 
 def _data_status(images: int, d_star: Any) -> str:
@@ -34,13 +34,22 @@ def _observed_effects(curve: ScalingFit, observed: dict[str, Any], scaling: Scal
     }
 
 
-def _target(target: float | None, asymptote: dict[str, Any]) -> dict[str, Any] | None:
+def _reached(target: float, runs: list[ScalingRun], observed: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The best scaling run if it scored the target, else the analyzed run if that did."""
+    best = max(runs, key=lambda run: (run.value, -run.images, run.results))
+    scored = [{"source": best.results, "images": best.images, "value": best.value}, *([observed] if observed else [])]
+    return next((run for run in scored if run["value"] >= target), None)
+
+
+def _target(target: float | None, asymptote: dict[str, Any], runs: list[ScalingRun],
+            observed: dict[str, Any] | None) -> dict[str, Any] | None:
     if target is None:
         return None
     bounds = asymptote["interval"]
     relation = ("below_asymptote_interval" if target < bounds["lower"]
                 else "within_asymptote_interval" if target <= bounds["upper"] else "above_asymptote_interval")
-    return {"value": target, "relation": relation, "asymptote_interval": bounds}
+    return {"value": target, "relation": relation, "asymptote_interval": bounds,
+            "reached": _reached(target, runs, observed)}
 
 
 def saturation_point(curve: ScalingFit) -> tuple[float, dict[str, float]]:
@@ -101,5 +110,5 @@ def saturation_progress(scaling: ScalingAnalysis, observed: dict[str, Any] | Non
         },
         "asymptote": asymptote,
         **(empty if observed is None else _observed_effects(curve, observed, scaling, saturation_value, smallest, cap)),
-        "target": _target(config.get("target_value"), asymptote),
+        "target": _target(config.get("target_value"), asymptote, curve.runs, observed),
     }

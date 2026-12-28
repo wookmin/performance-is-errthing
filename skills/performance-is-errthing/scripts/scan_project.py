@@ -20,6 +20,9 @@ from common import (
     configuration_file,
     contained_file,
     is_exact_version,
+    is_readable,
+    is_sensitive,
+    is_within,
     load_yaml,
     read_text,
     schema_errors,
@@ -52,6 +55,8 @@ class TrainingRun:
     args_yaml: Path | None
     args: dict[str, Any]
     data_path: Path | None
+    data_denied: bool = False
+    args_problem: str | None = None
 
 
 @dataclass(frozen=True)
@@ -78,7 +83,7 @@ def walk_project(
     root_depth = len(root.parts)
     for current, dirs, files in os.walk(root, onerror=lambda error: on_unreadable(Path(error.filename))):
         current_path = Path(current)
-        if not os.access(current_path, os.X_OK):
+        if (dirs or files) and not os.access(current_path, os.X_OK):
             on_unreadable(current_path)
             dirs.clear()
             continue
@@ -102,34 +107,41 @@ def _sanitize_args(raw: dict[str, Any]) -> dict[str, Any]:
     return args
 
 
-def _resolve_inside(root: Path, value: Any, base: Path) -> Path | None:
+def _path_inside(root: Path, value: Any) -> Path | None:
+    """The path a project file names, relative to root, or None if it leads out of the project or to a sensitive file."""
     if not isinstance(value, str) or not value:
         return None
     try:
-        candidate = Path(value)
-        candidate = (candidate if candidate.is_absolute() else base / candidate).resolve()
+        path = (root / value).resolve()
     except (OSError, ValueError, RuntimeError):
         return None
-    return candidate if contained_file(candidate, root) else None
+    return path if is_within(path, root) and not is_sensitive(path, root) else None
+
+
+def _read_args(args_yaml: Path, root: Path) -> tuple[dict[str, Any], str | None]:
+    """The content of an args.yaml, and the reason when there is one that could not be read."""
+    if not contained_file(args_yaml, root):
+        return {}, f"{args_yaml.name} could not be read" if status_denied(args_yaml) else None
+    try:
+        loaded = load_yaml(args_yaml)
+    except ValueError as error:
+        return {}, str(error)
+    return (loaded if isinstance(loaded, dict) else {}), None
 
 
 def _load_run(root: Path, results_csv: Path) -> TrainingRun:
     directory = results_csv.parent
     args_yaml = directory / "args.yaml"
-    has_args = contained_file(args_yaml, root)
-    raw: dict[str, Any] = {}
-    if has_args:
-        try:
-            loaded = load_yaml(args_yaml)
-            raw = loaded if isinstance(loaded, dict) else {}
-        except ValueError:
-            raw = {}
+    raw, problem = _read_args(args_yaml, root)
+    data = _path_inside(root, raw.get("data"))
     return TrainingRun(
         directory=directory,
         results_csv=results_csv,
-        args_yaml=args_yaml if has_args else None,
+        args_yaml=args_yaml if contained_file(args_yaml, root) else None,
         args=_sanitize_args(raw),
-        data_path=_resolve_inside(root, raw.get("data"), root),
+        data_path=data if data and contained_file(data, root) else None,
+        data_denied=data is not None and status_denied(data),
+        args_problem=problem,
     )
 
 
@@ -185,6 +197,14 @@ def task_inputs(task: str | None) -> tuple[str, str] | None:
     return (CLASSIFY_INPUT, CLASSIFY_DATA_INPUT) if task == "classify" else (BOX_TASK_RUN, BOX_TASK_DATA_INPUT)
 
 
+def _unread_data_yaml(run: TrainingRun | None, yaml_files: list[Path], denied: list[str]) -> str | None:
+    """The name of a file that may not be read and has the name of the run's dataset YAML or a usual one, so that a
+    dataset found elsewhere is not the only one."""
+    names = {*DATASET_YAML_NAMES, run.args.get("data") if run else None}
+    closed = [*denied, *(path.name for path in yaml_files if path.name in names and not is_readable(path))]
+    return next((name for name in closed if name in names), None)
+
+
 def _choose_data_yaml(
     run: TrainingRun | None, yaml_files: list[Path], denied: list[str]
 ) -> tuple[Path | None, str | None]:
@@ -197,6 +217,9 @@ def _choose_data_yaml(
         return None, f"{refusal}: the profile reads only datasets of runs with box labels (task detect, segment, pose or obb)"
     if run is not None and run.data_path is not None:
         return run.data_path, None
+    unread = run.args["data"] if run is not None and run.data_denied else _unread_data_yaml(run, yaml_files, denied)
+    if unread:
+        return None, f"{unread} could not be read"
     candidates, corrupted = [], []
     for path in yaml_files:
         verdict = _is_dataset_yaml(path)
@@ -210,10 +233,6 @@ def _choose_data_yaml(
         return None, f"{len(candidates)} candidate dataset YAML files found; set the run's data path to disambiguate"
     if corrupted:
         return None, f"{corrupted[0].name} could not be parsed"
-    expected = {*DATASET_YAML_NAMES, run.args.get("data") if run else None}
-    closed = next((name for name in denied if name in expected), None)
-    if closed:
-        return None, f"{closed} could not be read"
     return None, "no dataset YAML with train, val and names keys found"
 
 

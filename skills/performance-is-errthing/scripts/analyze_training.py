@@ -177,8 +177,8 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any]) -> tuple[str,
 
     box_type, baseline_box = provenance["conditions"].get("box_type"), evaluation.get("box_type", "axis_aligned")
     if box_type is None:
-        partial.append("the run's box type is unknown: args.yaml names no task, or results.csv logs a column of a "
-                       "task with the other box type")
+        partial.append("the run's box type is unknown: args.yaml names no task or could not be read, or results.csv logs "
+                       "a column of a task with the other box type")
     elif box_type != baseline_box:
         unstated = "" if "box_type" in evaluation else ", as a baseline without box_type is taken"
         mismatched.append(f"box type differs ({box_type} vs {baseline_box}{unstated})")

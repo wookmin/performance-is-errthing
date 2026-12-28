@@ -13,6 +13,7 @@ import argparse
 import io
 import json
 import os
+import shutil
 import sys
 import time
 from collections.abc import Callable
@@ -248,11 +249,33 @@ def _writes_into(output: Path, project: Path) -> bool:
     return any(_is_same_directory(parent, project) for parent in parents)
 
 
+# Writes half of a surrogate pair, which has no UTF-8 form, as \ud83d: JSON reads that back as the same text.
+UNENCODABLE = "backslashreplace"
+
+
+def _replace_file(target: Path, text: str) -> None:
+    """Write the text beside the target and move it there, so that a failure leaves an earlier file whole."""
+    draft = target.with_name(f".report-{os.getpid()}.tmp")
+    try:
+        draft.write_text(text, encoding="utf-8", errors=UNENCODABLE)
+        if target.exists():
+            target.open("ab").close()  # refuses a read-only file, which a move would replace
+            shutil.copymode(target, draft)
+        draft.replace(target)
+    finally:
+        draft.unlink(missing_ok=True)
+
+
 def _write_report(output: Path, serialized: str) -> str | None:
     """Write the JSON report. Returns the reason when it cannot be written."""
+    text = f"{serialized}\n"
     try:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(serialized + "\n", encoding="utf-8")
+        target = Path(os.path.realpath(output))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists() and not target.is_file():
+            target.write_text(text, encoding="utf-8", errors=UNENCODABLE)
+        else:
+            _replace_file(target, text)
     except OSError as error:
         return error.strerror or type(error).__name__
     return None
@@ -260,9 +283,8 @@ def _write_report(output: Path, serialized: str) -> str | None:
 
 def _use_utf8_stdout() -> None:
     """Print the report as UTF-8 even when the console uses a legacy encoding, such as cp1252 on Windows."""
-    encoding = (getattr(sys.stdout, "encoding", None) or "").lower().replace("-", "")
-    if encoding != "utf8" and isinstance(sys.stdout, io.TextIOWrapper):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8", errors=UNENCODABLE)
 
 
 def main(argv: list[str] | None = None) -> int:

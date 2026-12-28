@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Removed
 
 - The saturation bar no longer shows the gain of doubling the data as the fitted curve predicts it (`progress.saturation.doubling_gain_pp`). On VOC the intervals of all 106 groups of runs that got a curve lay below the gain then measured (real cases, section 25). The measured gain per doubling stays in the Data Saturation section and in `data_scaling.doubling_gain`. Earlier reports that hold the field still validate.
-- For a `target_value`, the saturation bar no longer shows how many images the fitted curve says it needs (`progress.saturation.target.images_needed`). Of 52 such ranges checked against the same VOC runs one held the actual number (real cases, section 25). The bar still says whether the target lies below, inside or above the A∞ interval. Earlier reports that hold the field still validate.
+- For a `target_value`, the saturation bar no longer shows how many images the fitted curve says it needs (`progress.saturation.target.images_needed`). Of 52 such ranges checked against the same VOC runs one held the actual number (real cases, section 25). The bar says when the best scaling run or the analyzed run has already reached the target (`target.reached`), and otherwise whether it lies below, inside or above the A∞ interval. Earlier reports that hold the field still validate.
 
 ### Changed
 
@@ -88,9 +88,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
-- A run directory or run file that may not be read is no longer skipped without notice while an older run is called the most recently modified one. `framework.unreadable_paths` and a `run_search_incomplete` warning name it, unless the run was chosen with `--run` or `run`. A dataset YAML that a sandbox blocks is named as the reason the data profile is missing.
+- A run directory or run file that may not be read is no longer skipped without notice while an older run is called the most recently modified one. `framework.unreadable_paths` and a `run_search_incomplete` warning name it, unless the run was chosen with `--run` or `run`. A dataset YAML that may not be read is named as the reason the data profile is missing, and another dataset in the project is not profiled in its place.
+- An `args.yaml` that cannot be read is named as the reason the run's task and training device are unknown. The report had said that it names none.
 - `--output` refuses a path into the project that is spelled in another case. On macOS, `casedir/report.json` was written into the project `CaseDir`.
-- An `--output` that cannot be written no longer ends in a Python traceback that loses the finished report. The report is printed, then the reason, with exit code 2.
+- An `--output` that cannot be written no longer ends in a Python traceback that loses the finished report. The report is printed, then the reason, with exit code 2. A write that fails halfway, as on a full disk, leaves an earlier report as it was.
+- A name holding half of a character pair, as a text cut inside an emoji leaves it, or a file name that is not UTF-8 no longer ends the report in a Python traceback.
 - A `|` in a file name or device label no longer splits a cell of the Markdown tables, which had put values under the wrong headings.
 - The saturation bar refers to the Data Saturation section by its name; it had said "Data Scaling".
 - Line breaks and other control characters in class, file and other names are written out (`\n`) in the Markdown report. A class name with line breaks could add its own headings and text to the report.

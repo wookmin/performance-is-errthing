@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from datetime import datetime, timezone
@@ -13,7 +14,7 @@ import yaml
 from analyze_dataset import analyze_dataset
 from analyze_scaling import analyze_scaling
 from analyze_training import convergence_metric, read_results_csv
-from common import ConfigError, contained_file, load_yaml, schema_errors
+from common import ConfigError, contained_file, load_yaml, schema_errors, sha256_lines
 from conftest import SECRET_VALUE, FakeRunner
 from evaluations import load_evaluations
 from generate_report import render_markdown
@@ -103,6 +104,29 @@ class TestContainment:
         device = training_device({"device": "/home/someone/secret"}, {"version": 1})
         assert "secret" not in json.dumps(device)
         assert device["source"] == "DECLARED"
+
+
+class TestNamesThatAreNotUtf8:
+    """Linux keeps a file name as bytes, so an archive packed under CP949 can leave names that are not UTF-8."""
+
+    def test_such_an_image_is_counted_and_hashed(self, make_project, capsys) -> None:
+        root = make_project()
+        before = analyze_dataset(root, root / "data.yaml").profile
+        images = os.fsencode(root / "datasets/robot/images/val")
+        try:
+            with open(os.path.join(images, b"\xc7\xd1.jpg"), "wb") as handle:
+                handle.write(b"x")
+        except OSError:
+            pytest.skip("the file system takes only UTF-8 names")
+        after = analyze_dataset(root, root / "data.yaml").profile
+        assert after["splits"]["val"]["images"] == before["splits"]["val"]["images"] + 1
+        assert main(["--project", str(root), "--gpu-samples", "1", "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["data_profile"] is not None
+
+    def test_the_hash_of_other_names_is_unchanged(self) -> None:
+        assert sha256_lines(["\udcc7\udcd1.jpg"]) != sha256_lines(["\udcc7\udcd2.jpg"])
+        digest = hashlib.sha256("사람.jpg\na\n".encode()).hexdigest()
+        assert sha256_lines(["사람.jpg", "a"]) == f"sha256:{digest}"
 
 
 class TestMalformedConfig:

@@ -89,7 +89,7 @@ D* (`box_map50_95`, epsilon 5.0pp per doubling): **> 80 images** — doubling fr
 
 - Fit: A(D) = 0.6000 − 2·D^−0.500, residual RMSE 0.1pp, 10 runs at 5 data scales, largest 200 images
 - Asymptote A∞ 60.0% (58.3–62.3%). D* is where doubling the data stops paying off, not where a target accuracy is reached; it is read from the runs, not from this curve.
-- target 55.0%: the best observed run is below it; the Saturation Bar section shows how it relates to the A∞ interval
+- target 55.0%: the best scaling run is below it; the Saturation Bar section shows how it relates to the A∞ interval
 - Holdout: fitted without 200 images, predicted 45.86% vs actual 45.86% (+0.00pp); coverage of the 90% prediction interval 100%
 
 ## Observations

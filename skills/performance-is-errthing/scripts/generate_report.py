@@ -309,7 +309,7 @@ def _scaling_rows(metrics: list[dict[str, Any]], scaling: dict[str, Any], bar_dr
         ]
         target = scaling["target"]
         if target:
-            rows.append(f"- target {target['value'] * 100:.1f}%: the best observed run is "
+            rows.append(f"- target {target['value'] * 100:.1f}%: the best scaling run is "
                         f"{'at or above' if target['observed_met'] else 'below'} it"
                         + ("; the Saturation Bar section shows how it relates to the A∞ interval" if bar_drawn else ""))
         holdout = scaling["holdout"]
@@ -555,8 +555,14 @@ DATA_STATUS = {
 }
 
 
+PLACES = {"below_asymptote_interval": "below", "within_asymptote_interval": "inside", "above_asymptote_interval": "above"}
+
+
 def _target_row(target: dict[str, Any]) -> str:
-    value, bounds = _percent(target["value"]), target["asymptote_interval"]
+    value, bounds, reached = _percent(target["value"]), target["asymptote_interval"], target.get("reached")
+    if reached:
+        return (f"- Target {value}: already reached, {_percent(reached['value'])} at {reached['images']:,} images "
+                f"(`{reached['source']}`). It lies {PLACES[target['relation']]} the A∞ interval ({_percent_range(bounds)}).")
     if target["relation"] == "below_asymptote_interval":
         return (f"- Target {value}: below the A∞ interval ({_percent_range(bounds)}); the curve predicts reaching it by "
                 "adding data. How many images that takes is not known.")

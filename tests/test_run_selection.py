@@ -142,6 +142,86 @@ class TestUnreadablePaths:
         assert report["framework"]["source"] == "runs/detect/train/results.csv"
         assert report["data_profile_unavailable"]["reason"] == f"{name} could not be read"
 
+    @staticmethod
+    def _with_another_dataset(root: Path, own: str, data: str) -> Path:
+        """The run's dataset YAML moved to own and named by data in its args.yaml, next to another readable dataset."""
+        (root / own).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(root / "datasets", root / "other/datasets")
+        shutil.copy(root / "data.yaml", root / "other/data.yaml")
+        (root / "data.yaml").rename(root / own)
+        args = root / "runs/detect/train/args.yaml"
+        args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "data": data}))
+        return root / own
+
+    def _assert_no_other_dataset(self, root: Path, name: str) -> None:
+        report = _report(root)
+        assert report["framework"]["source"] == "runs/detect/train/results.csv"
+        assert report["data_profile"] is None
+        assert report["data_profile_unavailable"]["reason"] == f"{name} could not be read"
+
+    def test_another_dataset_does_not_replace_the_denied_one_of_the_run(self, make_project, deny_status) -> None:
+        root = make_project()
+        deny_status(self._with_another_dataset(root, "mine.yaml", "mine.yaml"))
+        self._assert_no_other_dataset(root, "mine.yaml")
+
+    @pytest.mark.parametrize("mode", [0, 0o600])
+    def test_another_dataset_does_not_replace_one_in_a_closed_directory(self, make_project, deny, mode: int) -> None:
+        root = make_project()
+        deny(self._with_another_dataset(root, "configs/mine.yaml", "configs/mine.yaml").parent, mode)
+        self._assert_no_other_dataset(root, "mine.yaml")
+
+    @pytest.mark.parametrize("name", ["data.yaml", "mine.yaml"])
+    def test_a_dataset_is_not_the_only_one_when_another_may_not_be_read(self, make_project, deny, name: str) -> None:
+        """With both readable, the profile is refused as ambiguous, since the run was trained on another machine."""
+        root = make_project()
+        own = self._with_another_dataset(root, name, f"/elsewhere/{name}")
+        assert "2 candidate dataset YAML files" in _report(root)["data_profile_unavailable"]["reason"]
+        deny(own)
+        self._assert_no_other_dataset(root, name)
+
+    def test_a_denied_dataset_the_run_does_not_use_changes_nothing(self, make_project, deny_status) -> None:
+        root = make_project()
+        own = self._with_another_dataset(root, "mine.yaml", "mine.yaml")
+        expected = _report(root)
+        deny_status(root / "other/data.yaml")
+        assert _report(root) == expected and expected["data_profile"]["source"] == own.name
+
+    @pytest.mark.parametrize("task", ["detect", "segment"])
+    @pytest.mark.parametrize("closed", ["status", "content", "syntax"])
+    def test_an_args_yaml_that_cannot_be_read_is_not_said_to_be_silent(self, make_project, deny, deny_status, task: str,
+                                                                       closed: str) -> None:
+        root = make_project()
+        args = root / "runs/detect/train/args.yaml"
+        args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "task": task}))
+        problem = "args.yaml could not be read"
+        if closed == "status":
+            deny_status(args)
+        elif closed == "content":
+            deny(args)
+        else:
+            args.write_text("task: [detect")
+            problem = "args.yaml is not valid YAML"
+        report = _report(root)
+        assert report["framework"]["task_note"].startswith(f"{problem}, and results.csv has no column")
+        device = next(d for d in report["devices"] if d["role"] == "training_device")
+        assert device["reason"] == f"{problem}, and inspector.yaml names no training device"
+        assert "names no task" not in render_markdown(report)
+
+    def test_the_task_of_a_run_with_a_closed_args_yaml_is_read_from_its_columns(self, make_project, deny) -> None:
+        root = make_project()
+        results = root / "runs/detect/train/results.csv"
+        lines = results.read_text().splitlines()
+        results.write_text("\n".join([f"{lines[0]},metrics/mAP50-95(M)", *(f"{line},0.1" for line in lines[1:])]) + "\n")
+        deny(root / "runs/detect/train/args.yaml")
+        assert "The run's task is segment (its results.csv columns; args.yaml could not be read)" in render_markdown(_report(root))
+
+    def test_an_empty_closed_directory_hides_no_run(self, make_project, deny) -> None:
+        root = make_project()
+        (root / "spare").mkdir()
+        deny(root / "spare", 0o600)
+        report = _report(root)
+        assert "unreadable_paths" not in report["framework"] and self._incomplete(report) is None
+
     def test_a_project_whose_only_run_is_closed_says_so(self, make_project, deny) -> None:
         root = make_project()
         deny(root / "runs")

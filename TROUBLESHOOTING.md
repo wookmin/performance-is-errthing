@@ -36,7 +36,7 @@ It is installed both as a plugin and as a personal skill. Keep one: remove `~/.c
 |---|---|
 | `error: PATH is not a directory` (exit 2) | `--project` does not point to a directory. |
 | `error: --output must not point inside the project` (exit 2) | The tool never writes into the project. Write the JSON report elsewhere. |
-| `error: --output ... could not be written` (exit 2) | The path is a directory, lies below a file, or may not be written by this account. The report was still printed; name another file to save it. |
+| `error: --output ... could not be written` (exit 2) | The path is a directory, lies below a file, or this account may not write to it or to its directory. The report was still printed, and a file that was there is unchanged; name another file to save it. |
 | `error: inspector.yaml ...`, `evaluations.json ...` or `scaling_runs.yaml ...` (exit 2) | The file is not valid, does not match its schema, or points outside the project. The message names the file or the place in it, never the value. See [configuration](skills/performance-is-errthing/references/configuration.md). |
 | `error: ... could not be read` (exit 2) | The account running the script may not read that file or directory. Allow reading it, or run the script outside a sandbox that blocks it. |
 | `error: --run ...` or `error: inspector.yaml: run ...` (exit 2) | The named run is missing, outside the project, or not a run file. Name a `results.csv`, a Detectron2 `metrics.json`, an MMDetection `vis_data/scalars.json`, or the directory holding one, relative to the project. |

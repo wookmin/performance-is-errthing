@@ -341,7 +341,7 @@ def _spec_label(spec: dict[str, Any]) -> str:
     return f"{spec['label']} ({', '.join(extras)})" if extras else spec["label"]
 
 
-def training_device(args: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+def training_device(args: dict[str, Any], config: dict[str, Any], args_problem: str | None = None) -> dict[str, Any]:
     spec = config.get("devices", {}).get("training_device")
     if spec:
         return {"role": "training_device", "source": "USER_SPECIFIED", "accessible": False,
@@ -351,7 +351,8 @@ def training_device(args: dict[str, Any], config: dict[str, Any]) -> dict[str, A
         return {"role": "training_device", "source": "DECLARED", "accessible": False,
                 "label": label, "reason": "declared in args.yaml; not queried"}
     return {"role": "training_device", "source": "UNKNOWN", "accessible": False,
-            "reason": "no device in args.yaml or inspector.yaml"}
+            "reason": (f"{args_problem}, and inspector.yaml names no training device" if args_problem
+                       else "no device in args.yaml or inspector.yaml")}
 
 
 def deployment_device(config: dict[str, Any]) -> dict[str, Any]:

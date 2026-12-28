@@ -43,7 +43,7 @@
       "type": "number",
       "minimum": 0,
       "maximum": 1,
-      "description": "Optional target accuracy in the metric's [0, 1] units. The report says whether the best observed run and the fitted asymptote reach it (PRD §8.3)."
+      "description": "Optional target accuracy in the metric's [0, 1] units. The report says whether the best scaling run and the fitted asymptote reach it (PRD §8.3)."
     },
     "runs": {
       "type": "array",

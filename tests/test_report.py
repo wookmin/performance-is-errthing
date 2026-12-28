@@ -499,6 +499,64 @@ class TestCli:
         printed = capsys.readouterr()
         assert "box_map50_95" in printed.out and "could not be written" in printed.err
 
+    @pytest.mark.parametrize("earlier", ["an earlier report\n", None])
+    def test_a_write_that_fails_halfway_leaves_what_was_there(self, make_project, tmp_path: Path, capsys,
+                                                              earlier: str | None) -> None:
+        resource = pytest.importorskip("resource")
+        output = tmp_path / "out/report.json"
+        output.parent.mkdir()
+        if earlier is not None:
+            output.write_text(earlier)
+        root = make_project()
+        limit = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (4096, limit[1]))
+        try:
+            code = main(["--project", str(root), "--gpu-samples", "1", "--output", str(output)])
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, limit)
+        printed = capsys.readouterr()
+        assert code == 2 and "box_map50_95" in printed.out and "could not be written" in printed.err
+        assert {p.name: p.read_text() for p in output.parent.iterdir()} == ({"report.json": earlier} if earlier else {})
+
+    def test_a_read_only_report_is_not_replaced(self, make_project, tmp_path: Path, deny, capsys) -> None:
+        output = tmp_path / "report.json"
+        output.write_text("kept")
+        deny(output, 0o400)
+        assert main(["--project", str(make_project()), "--gpu-samples", "1", "--output", str(output)]) == 2
+        assert output.read_text() == "kept" and "could not be written" in capsys.readouterr().err
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="links and modes need POSIX")
+    def test_a_replaced_report_keeps_its_link_and_mode(self, make_project, tmp_path: Path) -> None:
+        kept = tmp_path / "kept.json"
+        kept.write_text("old")
+        kept.chmod(0o640)
+        (tmp_path / "report.json").symlink_to(kept)
+        assert main(["--project", str(make_project()), "--gpu-samples", "1", "--output", str(tmp_path / "report.json")]) == 0
+        assert (tmp_path / "report.json").is_symlink() and kept.stat().st_mode & 0o777 == 0o640
+        assert schema_errors("report.schema.json", json.loads(kept.read_text())) == []
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="/dev/null needs POSIX")
+    def test_a_device_can_take_the_report(self, make_project) -> None:
+        assert main(["--project", str(make_project()), "--gpu-samples", "1", "--output", "/dev/null"]) == 0
+        assert not Path("/dev/null").is_file()
+
+    @pytest.mark.parametrize("flags", [[], ["--json"]])
+    def test_a_name_with_half_a_character_does_not_lose_the_report(self, make_project, tmp_path: Path, monkeypatch,
+                                                                   flags: list[str]) -> None:
+        """Half of a surrogate pair, as a text cut inside an emoji leaves it, has no UTF-8 form."""
+        console = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        monkeypatch.setattr(sys, "stdout", console)
+        root, output = make_project(), tmp_path / "report.json"
+        (root / "inspector.yaml").write_text(
+            'version: 1\ndevices:\n  deployment_device:\n    label: "Jetson \\ud83d"\n')
+        assert main(["--project", str(root), "--gpu-samples", "1", "--output", str(output), *flags]) == 0
+        console.flush()
+        printed = console.buffer.getvalue().decode("utf-8")
+        assert "Jetson \\ud83d" in printed
+        for text in [output.read_text(encoding="utf-8"), *([printed] if flags else [])]:
+            device = next(d for d in json.loads(text)["devices"] if d["role"] == "deployment_device")
+            assert device["label"] == "Jetson \ud83d"
+
     def test_markdown_prints_on_a_legacy_console_encoding(self, make_project, monkeypatch) -> None:
         console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
         monkeypatch.setattr(sys, "stdout", console)

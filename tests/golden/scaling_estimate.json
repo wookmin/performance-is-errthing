@@ -560,6 +560,7 @@
           "lower": 0.58278,
           "upper": 0.623476
         },
+        "reached": null,
         "relation": "below_asymptote_interval",
         "value": 0.55
       }
