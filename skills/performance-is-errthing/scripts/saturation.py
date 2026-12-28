@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from scaling_fit import PowerLaw, ScalingAnalysis, ScalingFit, ScalingRun, percentile_interval, rounded
+from scaling_fit import EARLY_PEAKS, PowerLaw, ScalingAnalysis, ScalingFit, ScalingRun, percentile_interval, rounded
 
 
 def _data_status(images: int, d_star: Any) -> str:
@@ -70,10 +70,19 @@ CONTRADICTION_INPUTS = [
 ]
 
 
+EARLY_PEAK_INPUTS = [
+    ("a data scale at least twice the largest one, with at least 2 runs that still improve after the first convergence "
+     "window"),
+]
+
+
 def data_sufficiency_inputs(scaling: ScalingAnalysis) -> list[str] | None:
-    """What would settle a D* left open because repeated scales contradict each other; None for any other reason."""
-    contradicted = scaling.contradiction is not None and scaling.contradiction in (scaling.metric["reason"] or "")
-    return list(CONTRADICTION_INPUTS) if contradicted else None
+    """What would settle a D* left open because repeated scales contradict each other or their runs peak early; None for
+    any other reason."""
+    reason = scaling.metric["reason"] or ""
+    if scaling.contradiction is not None and scaling.contradiction in reason:
+        return list(CONTRADICTION_INPUTS)
+    return list(EARLY_PEAK_INPUTS) if scaling.metric["value"] is None and EARLY_PEAKS in reason else None
 
 
 def saturation_progress(scaling: ScalingAnalysis, observed: dict[str, Any] | None, observed_reason: str | None,

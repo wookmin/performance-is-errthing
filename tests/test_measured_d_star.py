@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import ClassVar
 
 import pytest
@@ -104,6 +105,50 @@ class TestMeasuredDStar:
         value, _, gain = measured_d_star(_runs({500: [0.70, 0.70], 1000: [0.75, 0.75]}), 0.01)
         assert value == {"greater_than": 500}
         assert gain is not None and gain["interval"]["lower"] == gain["interval"]["upper"] == pytest.approx(5.0)
+
+
+class TestEarlyPeaksAtTheComparedScales:
+    """Section 29 of docs/validation/real-cases.md: no upper bound from scales whose runs mostly peak early."""
+
+    FLAT: ClassVar[dict[int, list[float]]] = {250: [0.60, 0.601, 0.602], 500: [0.700, 0.701, 0.702],
+                                              700: [0.700, 0.701, 0.702], 1000: [0.702, 0.703, 0.704]}
+
+    @staticmethod
+    def _with_early(values: dict[int, list[float]], early: dict[int, int]) -> list[ScalingRun]:
+        """The first `early[images]` runs of a scale peak early."""
+        return [replace(run, early_peak=run.seed < early.get(run.images, 0)) for run in _runs(values)]
+
+    @pytest.mark.parametrize("images", [500, 700, 1000], ids=["start", "between", "largest"])
+    def test_a_majority_at_a_scale_of_the_doubling_withholds_the_upper_bound(self, images: int) -> None:
+        plain = measured_d_star(_runs(self.FLAT), 0.01)
+        value, reason, gain = measured_d_star(self._with_early(self.FLAT, {images: 2}), 0.01)
+        assert plain[0] == {"less_than": 1000}
+        assert value is None and gain == plain[2]
+        assert reason.startswith("undetermined_d_star: ")
+        assert f"more than half of the runs at {images} images peaked" in reason
+
+    def test_every_such_scale_is_named(self) -> None:
+        reason = measured_d_star(self._with_early(self.FLAT, {250: 3, 500: 3, 1000: 2}), 0.01)[1]
+        assert "the runs at 500, 1000 images peaked" in reason
+
+    @pytest.mark.parametrize("early", [{250: 3}, {500: 1, 1000: 1}], ids=["smaller_scale", "minority"])
+    def test_smaller_scales_and_a_minority_leave_the_upper_bound(self, early: dict[int, int]) -> None:
+        assert measured_d_star(self._with_early(self.FLAT, early), 0.01) == measured_d_star(_runs(self.FLAT), 0.01)
+
+    def test_half_of_the_runs_is_not_a_majority(self) -> None:
+        values = {500: [0.700, 0.701], 1000: [0.702, 0.703]}
+        assert measured_d_star(self._with_early(values, {500: 1, 1000: 1}), 0.01)[0] == {"less_than": 1000}
+
+    def test_a_lower_bound_stays(self) -> None:
+        values = {500: [0.70, 0.71], 1000: [0.75, 0.76]}
+        early = measured_d_star(self._with_early(values, {500: 2, 1000: 2}), 0.01)
+        assert early[0] == {"greater_than": 500} and early == measured_d_star(_runs(values), 0.01)
+
+    def test_a_contradiction_is_the_reason_given_first(self) -> None:
+        values = {125: [0.50, 0.501], 250: [0.501, 0.502], 500: [0.60, 0.601], 1000: [0.602, 0.603]}
+        plain = measured_d_star(_runs(values), 0.01)
+        assert "the gains do not shrink" in plain[1]
+        assert measured_d_star(self._with_early(values, {500: 2}), 0.01) == plain
 
 
 class TestFittedDStarRange:

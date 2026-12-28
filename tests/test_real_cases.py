@@ -14,6 +14,7 @@ import shutil
 import statistics
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, ClassVar
@@ -1585,6 +1586,59 @@ class TestTheDeclineLimitOnNewRuns:
         draws = len(flattened_scales) * self.DRAWS
         assert 100 * declined[0.0] / draws == pytest.approx(false, abs=1.5)
         assert 100 * declined[3.0] / draws == pytest.approx(seen, abs=4.0)
+
+
+EARLY_SCALES = {"yolo11n": (32, 64, 128, 256, 513, 1027), "yolo11s": (125, 251, 501, 1002, 2004, 4008)}
+
+
+@pytest.fixture(scope="module")
+def early_runs() -> dict[str, dict[int, list[ScalingRun]]]:
+    """The runs of section 29 by model and seed, with early peaks as analyze_scaling reads them."""
+    found: dict[str, dict[int, list[ScalingRun]]] = {}
+    delta, window = CONVERGENCE_DEFAULTS["delta"], CONVERGENCE_DEFAULTS["window"]
+    for model, scales in EARLY_SCALES.items():
+        found[model] = {}
+        for seed, images in itertools.product(range(800, 824), scales):
+            values = [r["metrics/mAP50-95(B)"] for r in read_results_csv(CASES / f"early/{model}_n{images}_s{seed}.csv")]
+            near = max(epoch for epoch, value in enumerate(values, 1) if value >= max(values) - delta)
+            run = TestADeclineThatIsOnlyTheSeed._run(seed, images, max(values))
+            found[model].setdefault(seed, []).append(replace(run, early_peak=peaked_early(near, len(values), window)))
+    return found
+
+
+class TestAnUpperBoundFromRunsThatPeakEarly:
+    """Section 29: D* on scales whose runs mostly peak early, against larger scales that still gain."""
+
+    EPSILON = SCALING_DEFAULTS["epsilon"]
+
+    @staticmethod
+    def _scale(runs: dict[int, list[ScalingRun]], images: int) -> list[ScalingRun]:
+        return [run for by_scale in runs.values() for run in by_scale if run.images == images]
+
+    @pytest.mark.parametrize(("model", "means", "early"), [
+        ("yolo11n", [42.20, 42.08, 41.63, 41.81, 44.65, 47.05], [24, 24, 24, 1, 0, 0]),
+        ("yolo11s", [47.64, 47.57, 50.51, 53.18, 52.95, 55.65], [24, 24, 23, 24, 15, 0])])
+    def test_yolo11s_gains_between_scales_that_peak_early(self, early_runs: dict[str, dict[int, list[ScalingRun]]],
+                                                          model: str, means: list[float], early: list[int]) -> None:
+        scales = [self._scale(early_runs[model], images) for images in EARLY_SCALES[model]]
+        assert [round(100 * statistics.fmean(run.value for run in scale), 2) for scale in scales] == means
+        assert [sum(run.early_peak for run in scale) for scale in scales] == early
+
+    @pytest.mark.parametrize(("model", "scales", "below", "above"), [("yolo11n", 4, 48, 0), ("yolo11n", 5, 0, 0),
+                                                                     ("yolo11s", 4, 0, 18), ("yolo11s", 5, 25, 0),
+                                                                     ("yolo11s", 6, 0, 15)])
+    def test_only_the_wrong_upper_bounds_go(self, early_runs: dict[str, dict[int, list[ScalingRun]]],
+                                            monkeypatch: pytest.MonkeyPatch, model: str, scales: int, below: int,
+                                            above: int) -> None:
+        monkeypatch.setattr("scaling_fit.t_quantile", functools.cache(t_quantile))
+        said, blind = Counter[str](), Counter[str]()
+        for pair in itertools.combinations(early_runs[model].values(), 2):
+            runs = [run for by_scale in pair for run in by_scale[:scales]]
+            for counts, group in ((said, runs), (blind, [replace(run, early_peak=False) for run in runs])):
+                value = measured_d_star(group, self.EPSILON)[0]
+                counts["none" if value is None else next(iter(value))] += 1
+        assert (blind["less_than"], blind["greater_than"]) == (below, above)
+        assert (said["less_than"], said["greater_than"]) == (0, above)
 
 
 class TestTaskRuns:

@@ -28,6 +28,7 @@ MAX_BOOTSTRAP_FAILURES = 0.2
 MAX_ACCURACY = 1.0
 ACCURACY_TOLERANCE = 1e-9
 PP_DIGITS = 4
+EARLY_PEAKS = "peaked in the first convergence window and never came back to it"
 
 
 class ScalingUnavailable(Exception):
@@ -434,11 +435,21 @@ def _contradiction(by_scale: dict[int, list[float]], epsilon_pp: float) -> str |
             "D* from them assumes")
 
 
+def _early_scales(runs: list[ScalingRun], start: int) -> list[int]:
+    """The scales from start on where more than half of the runs peak early."""
+    early: dict[int, list[bool]] = {}
+    for run in runs:
+        if run.images >= start:
+            early.setdefault(run.images, []).append(run.early_peak)
+    return sorted(images for images, peaks in early.items() if 2 * sum(peaks) > len(peaks))
+
+
 def measured_d_star(runs: list[ScalingRun], epsilon: float) -> tuple[Any, str, dict[str, Any] | None]:
     """D* from the runs alone, without the fitted curve: above Dh when the whole interval of the gain per doubling
     from Dh to Dmax exceeds epsilon, below Dmax when it lies below epsilon, otherwise undetermined (value None). It is
-    also undetermined when repeated scales contradict it or each other (_contradiction). Returns the value, the
-    statement or the reason it is undetermined, and the measured gain."""
+    also undetermined when repeated scales contradict it or each other (_contradiction), and "below Dmax" is not said
+    when most runs of a scale from Dh to Dmax peak early. Returns the value, the statement or the reason it is
+    undetermined, and the measured gain."""
     by_scale = _by_scale(runs)
     gain, missing = _doubling_gain(by_scale)
     if gain is None:
@@ -453,6 +464,11 @@ def measured_d_star(runs: list[ScalingRun], epsilon: float) -> tuple[Any, str, d
     if interval["lower"] > epsilon_pp:
         return {"greater_than": start}, (f"{measured}, more than epsilon {epsilon_pp:.2f}pp: D* is above {start} "
                                          "images; the runs do not say how far"), gain
+    early = _early_scales(runs, start)
+    if early:
+        return None, (f"undetermined_d_star: {measured}, less than epsilon {epsilon_pp:.2f}pp, but more than half of the "
+                      f"runs at {', '.join(map(str, early))} images {EARLY_PEAKS}, which can hide a gain that shows with "
+                      f"more data: D* is not said to be below {end} images"), gain
     return {"less_than": end}, (f"{measured}, less than epsilon {epsilon_pp:.2f}pp: D* is below {end} images, if the gain "
                                 "per doubling does not grow again with more data"), gain
 

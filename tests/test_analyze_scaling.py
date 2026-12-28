@@ -244,6 +244,23 @@ class TestEstimate:
         assert result.metric["value"] == {"less_than": 200}
         assert "below 200 images" in result.metric["reason"]
 
+    def test_a_flat_doubling_whose_runs_peak_early_gives_no_upper_bound(self, scaling_project) -> None:
+        project = scaling_project()
+        for scale in SIZES:
+            for seed, shift in ((0, 0.0), (1, 0.001)):
+                high = _nearly_flat(scale) + shift
+                project.add_run(scale, seed=seed, curve=[high] + [high - 0.05] * 29 if scale == 200 else [high - 0.05] * 29 + [high])
+        project.write_config()
+        report = _inspect(project.root)
+        assert schema_errors("report.schema.json", report) == []
+        sufficiency = next(m for m in report["metrics"] if m["metric_id"] == "data_sufficiency")
+        assert (sufficiency["value"], sufficiency["status"]) == (None, "UNKNOWN")
+        assert report["data_scaling"]["reason_code"] == "undetermined_d_star"
+        assert report["data_scaling"]["doubling_gain"]["interval"]["upper"] < 1
+        assert "more than half of the runs at 200 images peaked" in render_markdown(report)
+        needs = next(u["required_inputs"] for u in report["uncomputed"] if u["metric_id"] == "data_sufficiency")
+        assert len(needs) == 1 and needs[0].startswith("a data scale at least twice the largest one")
+
     def test_is_deterministic(self, scaling_project) -> None:
         project = _full(scaling_project())
         assert project.analyze() == project.analyze()

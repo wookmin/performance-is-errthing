@@ -1012,7 +1012,7 @@
       "if": { "properties": { "metric_id": { "const": "data_sufficiency" } } },
       "then": {
         "allOf": [{ "$ref": "#/$defs/no_comparison" }],
-        "description": "Data saturation scale D* in training images (PRD §8), read from the measured gain over the largest doubling: greater_than its start when the whole interval exceeds epsilon, less_than its end when it lies below, UNKNOWN (undetermined_d_star) otherwise. Reports before this gave the fitted D* as a number, or a bound outside the supported range.",
+        "description": "Data saturation scale D* in training images (PRD §8), read from the measured gain over the largest doubling: greater_than its start when the whole interval exceeds epsilon, less_than its end when it lies below and most runs at the compared scales did not peak early, UNKNOWN (undetermined_d_star) otherwise. Reports before this gave the fitted D* as a number, or a bound outside the supported range.",
         "properties": {
           "unit": { "const": "images" },
           "status": { "enum": ["ESTIMATED", "UNKNOWN"] },
