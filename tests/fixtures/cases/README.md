@@ -80,6 +80,10 @@ The model, val images, GPU and arguments of `length/` (yolo11n, `val_1000`, 30 e
 
 `yolo11n_n{32,64,128,256,513,1027}_s{800..823}.csv` and `yolo11s_n{125,251,501,1002,2004,4008}_s{800..823}.csv`: the val images, GPU and arguments of `decline/`'s VOC runs, with yolo11n or yolo11s pretrained. Each seed trains on its own nested draw, sorted and shuffled with `random.Random(seed)`, from the 5,011 VOC2007 images of `voc/` (yolo11n) or the 16,551 images of `wider/` (yolo11s). Made on 2026-12-28 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 29. Only the logs are kept; no images.
 
+## VOC2007 and VOC2012 with a low learning rate (`flat/`)
+
+The val images, GPU, image pool and arguments of `wider/`, with all layers trained by `optimizer=SGD` and a new nested draw per seed from the 16,551 images. `pilot_{n,s}_lr{3,10}_n{1252,2505,5011}_s{900..902}.csv`: yolo11n or yolo11s with `lr0` 0.0003 (`lr3`) or 0.001 (`lr10`). `gate_n{2505,5011}_s{910..912}.csv` and `n{626,1252,2505,5011,10022}_s{920..943}.csv`: yolo11s with 0.001. Made on 2026-12-29 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 30. Only the logs are kept; no images.
+
 ## KITTI scaling (`kitti/`)
 
 `p{20,40,60,80,100}_s{0,1}.csv`: `results.csv` of yolo11n pretrained on nested subsets of the Ultralytics KITTI train split (`kitti.zip`, Ultralytics assets v0.0.0): 20 / 40 / 60 / 80 / 100% of 5,985 images shuffled with seed 0 (1,197 to 5,985), validated on all 1,496 val images, imgsz 640, batch 16, 30 epochs, seeds 0 and 1. Made on 2026-12-17 with Ultralytics 8.4.226 on Linux with an NVIDIA RTX 5060 Ti, for `docs/validation/real-cases.md` section 12. Only the logs are kept; no images.

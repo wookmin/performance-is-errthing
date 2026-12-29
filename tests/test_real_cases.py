@@ -1591,19 +1591,18 @@ class TestTheDeclineLimitOnNewRuns:
 EARLY_SCALES = {"yolo11n": (32, 64, 128, 256, 513, 1027), "yolo11s": (125, 251, 501, 1002, 2004, 4008)}
 
 
+def _run_with_early_peak(name: str, seed: int, images: int) -> ScalingRun:
+    values = [r["metrics/mAP50-95(B)"] for r in read_results_csv(CASES / f"{name}.csv")]
+    near = max(epoch for epoch, value in enumerate(values, 1) if value >= max(values) - CONVERGENCE_DEFAULTS["delta"])
+    return replace(TestADeclineThatIsOnlyTheSeed._run(seed, images, max(values)),
+                   early_peak=peaked_early(near, len(values), CONVERGENCE_DEFAULTS["window"]))
+
+
 @pytest.fixture(scope="module")
 def early_runs() -> dict[str, dict[int, list[ScalingRun]]]:
     """The runs of section 29 by model and seed, with early peaks as analyze_scaling reads them."""
-    found: dict[str, dict[int, list[ScalingRun]]] = {}
-    delta, window = CONVERGENCE_DEFAULTS["delta"], CONVERGENCE_DEFAULTS["window"]
-    for model, scales in EARLY_SCALES.items():
-        found[model] = {}
-        for seed, images in itertools.product(range(800, 824), scales):
-            values = [r["metrics/mAP50-95(B)"] for r in read_results_csv(CASES / f"early/{model}_n{images}_s{seed}.csv")]
-            near = max(epoch for epoch, value in enumerate(values, 1) if value >= max(values) - delta)
-            run = TestADeclineThatIsOnlyTheSeed._run(seed, images, max(values))
-            found[model].setdefault(seed, []).append(replace(run, early_peak=peaked_early(near, len(values), window)))
-    return found
+    return {model: {seed: [_run_with_early_peak(f"early/{model}_n{images}_s{seed}", seed, images) for images in scales]
+                    for seed in range(800, 824)} for model, scales in EARLY_SCALES.items()}
 
 
 class TestAnUpperBoundFromRunsThatPeakEarly:
@@ -1639,6 +1638,90 @@ class TestAnUpperBoundFromRunsThatPeakEarly:
                 counts["none" if value is None else next(iter(value))] += 1
         assert (blind["less_than"], blind["greater_than"]) == (below, above)
         assert (said["less_than"], said["greater_than"]) == (0, above)
+
+
+FLAT_SCALES = (626, 1252, 2505, 5011, 10022)
+
+
+@pytest.fixture(scope="module")
+def flat_runs() -> dict[int, list[ScalingRun]]:
+    """The runs of section 30 by seed, smallest scale first."""
+    return {seed: [_run_with_early_peak(f"flat/n{images}_s{seed}", seed, images) for images in FLAT_SCALES] for seed in range(920, 944)}
+
+
+def _gains_per_doubling(runs: dict[int, list[ScalingRun]], start: int, end: int) -> list[float]:
+    """Each seed's gain per doubling in pp between two positions in its scales."""
+    return [100 * (seed[end].value - seed[start].value) / math.log2(seed[end].images / seed[start].images)
+            for seed in runs.values()]
+
+
+class TestAnUpperBoundWithEveryLayerTrained:
+    """Section 30: a setting picked for its small gain, whose gain then grew with more data."""
+
+    EPSILON = SCALING_DEFAULTS["epsilon"]
+
+    @pytest.mark.parametrize(("setting", "gains", "early"), [
+        ("n_lr3", (0.95, 1.75), [0, 0, 0]), ("n_lr10", (1.18, 1.50), [0, 0, 0]),
+        ("s_lr3", (1.39, 0.86), [0, 0, 0]), ("s_lr10", (0.97, 0.39), [2, 1, 0])])
+    def test_the_pilot_chose_the_smallest_gain(self, setting: str, gains: tuple[float, float], early: list[int]) -> None:
+        runs = {seed: [_run_with_early_peak(f"flat/pilot_{setting}_n{images}_s{seed}", seed, images) for images in FLAT_SCALES[1:4]]
+                for seed in (900, 901, 902)}
+        measured = [statistics.fmean(_gains_per_doubling(runs, i, i + 1)) for i in (0, 1)]
+        assert measured == pytest.approx(gains, abs=0.0051)
+        assert [sum(seed[i].early_peak for seed in runs.values()) for i in range(3)] == early
+        assert (measured[1] <= 0.7) is (setting == "s_lr10")
+
+    def test_the_gate_passed(self) -> None:
+        runs = {seed: [_run_with_early_peak(f"flat/gate_n{images}_s{seed}", seed, images) for images in (2505, 5011)] for seed in (910, 911, 912)}
+        assert statistics.fmean(_gains_per_doubling(runs, 0, 1)) == pytest.approx(0.715, abs=0.0005)
+
+    def test_the_gain_grew_with_more_data(self, flat_runs: dict[int, list[ScalingRun]]) -> None:
+        scales = list(zip(*flat_runs.values(), strict=True))
+        assert [(round(100 * statistics.fmean(run.value for run in scale), 2), sum(run.early_peak for run in scale))
+                for scale in scales] == [(61.54, 7), (62.44, 10), (63.27, 10), (64.52, 3), (65.86, 1)]
+        assert [_mean_interval(_gains_per_doubling(flat_runs, i, i + 1)) for i in range(4)] == [
+            (0.91, 0.68, 1.13), (0.82, 0.68, 0.96), (1.26, 1.07, 1.44), (1.34, 1.19, 1.5)]
+        growth = [late - early for early, late in zip(_gains_per_doubling(flat_runs, 0, 2), _gains_per_doubling(flat_runs, 2, 4),
+                                                      strict=True)]
+        assert _mean_interval(growth) == (0.43, 0.25, 0.62)
+        assert sum(change > 0 for change in growth) == 19
+
+    def test_the_report_gives_no_d_star_because_the_gains_do_not_shrink(self, flat_runs: dict[int, list[ScalingRun]]) -> None:
+        config = {**SCALING_DEFAULTS, "metric_id": "box_map50_95", "source": "scaling_runs.yaml"}
+        report = _estimate(config, [run for seed in flat_runs.values() for run in seed[:4]]).metric
+        assert report["value"] is None
+        assert report["reason"].startswith("undetermined_d_star")
+        assert "the gains do not shrink as data grows" in report["reason"]
+
+    @pytest.mark.parametrize(("family", "seeds", "scales", "said", "blind"), [
+        ("decline/aw_n{n}_s{s}", range(700, 748), tuple(WILDLIFE_SCALE_IMAGES), [0], [0]),
+        ("decline/kitti_n{n}_s{s}", range(700, 730), tuple(WILDLIFE_SCALE_IMAGES), [0], [0]),
+        ("decline/voc_n{n}_s{s}", range(700, 732), tuple(WILDLIFE_SCALE_IMAGES), [1], [1]),
+        ("early/yolo11n_n{n}_s{s}", range(800, 824), EARLY_SCALES["yolo11n"], [0, 0], [48, 0]),
+        ("early/yolo11s_n{n}_s{s}", range(800, 824), EARLY_SCALES["yolo11s"], [0, 0], [0, 25]),
+        ("flat/n{n}_s{s}", range(920, 944), FLAT_SCALES, [0], [0]),
+        ("wider/n{n}_s{s}", WIDER_SEEDS, FLAT_SCALES, [0], [0]),
+        ("wildlife/n{n}_s{s}", range(10), tuple(WILDLIFE_SCALE_IMAGES), [0], [0]),
+        (None, range(20), tuple(VOC_SCALE_IMAGES.values()), [0], [0])])
+    def test_an_upper_bound_is_rare_and_always_wrong(self, monkeypatch: pytest.MonkeyPatch, family: str | None, seeds: range,
+                                                     scales: tuple[int, ...], said: list[int], blind: list[int]) -> None:
+        """Readings on two seeds that say "< N", with and without the early-peak rule, on the first four or more scales of every
+        recorded family with all layers trained, ten or more seeds and a larger scale to check the statement on. No family
+        name: the VOC runs of sections 14 and 15."""
+        share = {images: scale for scale, images in VOC_SCALE_IMAGES.items()}
+        monkeypatch.setattr("scaling_fit.t_quantile", functools.cache(t_quantile))
+        runs = {seed: [_run_with_early_peak(family.format(n=images, s=seed) if family else _voc_twenty_file(share[images], seed), seed, images)
+                       for images in scales] for seed in seeds}
+        counts: dict[bool, list[int]] = {True: [], False: []}
+        for read in range(4, len(scales)):
+            later = [_mean_interval(_gains_per_doubling(runs, i, i + 1))[1] for i in range(read - 1, len(scales) - 1)]
+            assert max(later) > 100 * self.EPSILON
+            pairs = [a[:read] + b[:read] for a, b in itertools.combinations(runs.values(), 2)]
+            for rule, found in counts.items():
+                values = [measured_d_star([replace(run, early_peak=rule and run.early_peak) for run in pair], self.EPSILON)[0]
+                          for pair in pairs]
+                found.append(sum(value is not None and "less_than" in value for value in values))
+        assert (counts[True], counts[False]) == (said, blind)
 
 
 class TestTaskRuns:
