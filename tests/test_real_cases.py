@@ -1234,6 +1234,61 @@ class TestLongerSchedules:
                 assert "does not say that more epochs help" in observations["not_converged"]["verification"]
 
 
+class TestMetAndLongerSchedules:
+    """yolo11n with SGD at lr0 0.0001 (lr1), 0.0003 (lr3) and 0.001 (lr10) and mosaic kept to the end, for 50, 100 and 200
+    epochs, seeds 1000-1002: a search, fixed before training, for a setup judged MET although twice the epochs gain more
+    than 1pp (docs/validation/real-cases.md, section 31)."""
+
+    SEEDS = (1000, 1001, 1002)
+    STEPS = tuple(itertools.product(("aw", "voc"), (1, 3, 10), (50, 100)))
+
+    @staticmethod
+    def _path(data: str, rate: int, epochs: int, seed: int) -> Path:
+        return CASES / f"met/{data}_lr{rate}_e{epochs}_s{seed}.csv"
+
+    def _gains(self, data: str, rate: int, epochs: int) -> list[float]:
+        return [_best_pp(self._path(data, rate, 2 * epochs, s)) - _best_pp(self._path(data, rate, epochs, s))
+                for s in self.SEEDS]
+
+    def _states(self, data: str, rate: int, epochs: int) -> list[str]:
+        verdicts = [convergence_metric(read_results_csv(self._path(data, rate, epochs, s)), "box_map50_95",
+                                       CONVERGENCE_DEFAULTS, "") for s in self.SEEDS]
+        return ["noted" if v["value"] == "MET" and early_best_note(v["provenance"]["conditions"]) else v["value"]
+                for v in verdicts]
+
+    @pytest.mark.parametrize(("data", "rate", "epochs", "gain", "met", "noted"), [
+        ("aw", 1, 50, 1.22, 0, 0), ("aw", 1, 100, 1.08, 3, 0), ("aw", 3, 50, 0.45, 2, 0), ("aw", 3, 100, 0.28, 2, 0),
+        ("aw", 10, 50, 0.32, 0, 0), ("aw", 10, 100, -0.14, 2, 0), ("voc", 1, 50, 1.05, 3, 0), ("voc", 1, 100, -0.17, 3, 0),
+        ("voc", 3, 50, -0.30, 3, 0), ("voc", 3, 100, -0.14, 3, 0), ("voc", 10, 50, -0.93, 1, 0),
+        ("voc", 10, 100, -0.68, 1, 2)])
+    def test_no_step_reaches_the_gain_the_search_asked_for(self, data: str, rate: int, epochs: int, gain: float, met: int,
+                                                           noted: int) -> None:
+        mean = statistics.fmean(self._gains(data, rate, epochs))
+        states = self._states(data, rate, epochs)
+        assert mean == pytest.approx(gain, abs=0.006)
+        assert mean < 1.5
+        assert (states.count("MET"), states.count("noted")) == (met, noted)
+
+    @pytest.mark.parametrize(("data", "rate", "epochs", "interval"), [
+        ("aw", 1, 100, (1.08, 0.95, 1.21)), ("voc", 1, 50, (1.05, 0.47, 1.64))])
+    def test_two_steps_gain_about_1pp_after_met(self, data: str, rate: int, epochs: int,
+                                                interval: tuple[float, float, float]) -> None:
+        assert self._states(data, rate, epochs) == ["MET"] * 3
+        assert _mean_interval(self._gains(data, rate, epochs)) == pytest.approx(interval, abs=0.006)
+
+    def test_what_twice_the_epochs_gain_after_met(self) -> None:
+        gains = [(gain, rate) for data, rate, epochs in self.STEPS
+                 for gain, state in zip(self._gains(data, rate, epochs), self._states(data, rate, epochs), strict=True)
+                 if state == "MET"]
+        assert (len(gains), sum(g <= 0 for g, _ in gains), sum(g > 0.2 for g, _ in gains)) == (23, 13, 10)
+        assert [rate for g, rate in gains if g > 1] == [1] * 5
+
+    def test_met_is_more_common_in_longer_schedules(self) -> None:
+        met = {epochs: sum(state != "NOT_MET" for data in ("aw", "voc") for rate in (1, 3, 10)
+                           for state in self._states(data, rate, epochs)) for epochs in (50, 100, 200)}
+        assert met == {50: 9, 100: 16, 200: 17}
+
+
 class TestScheduleLengthAndDStar:
     """yolo11n for 30 and 60 epochs at several data scales of african-wildlife (aw) and VOC, with a new image draw per
     seed and criteria fixed before training (docs/validation/real-cases.md, section 21)."""
