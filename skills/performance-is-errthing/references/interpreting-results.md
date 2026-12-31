@@ -15,7 +15,7 @@
 |---|---|
 | `SAME_CONDITIONS` | Same metric, evaluator version, evaluation split, and conditions. A gap is shown. |
 | `PARTIAL` | Something could not be verified (e.g. different evaluator version, no split hash recorded for the training run under `training_runs`). No gap. |
-| `NOT_COMPARABLE` | A known condition differs (e.g. imgsz, evaluation split, precision). No gap. |
+| `NOT_COMPARABLE` | A known condition differs (e.g. imgsz, evaluation split, evaluated classes, precision). No gap. |
 | `N/A` | No baseline, or the metric is not comparable by nature. |
 
 When comparability is `PARTIAL` or `NOT_COMPARABLE`, the metric's `reason` field lists what differed. Relay it; do not estimate what the gap "would be".
@@ -27,6 +27,8 @@ Accuracy comes from the run's `results.csv`, so it was computed on the split rec
 `run_search_incomplete` means that directories or run files could not be read while looking for the newest run. The analyzed run is the newest of those that could be read, so do not call it the latest run; name the paths and offer `--run`.
 
 `unreadable_files` means that the dataset points to images or labels the skill cannot read: missing, outside the project, protected, or without read permission. The counts, class distribution and leakage checks leave them out, so do not call the profile complete or the dataset free of leaks, and do not read the difference as missing labels. That split has no hash (`—`), so nothing can be compared by it until the files can be read inside the project.
+
+`repeated_listings` means that a split's list file names some images more than once. Training and validation use such an image that many times, so the split's scores weigh it more; the counts in the profile are of distinct images. It is not a leak and need not be a mistake: ask whether the repeats are meant.
 
 A leak's possible causes follow each set of splits it joins (`split_sets`): only splits that share an image or session with train are named as possibly inflated, and splits that share one without train are named as not independent of each other. When `validation_split_changed` is also raised, the duplicates may not have been there when the run's scores were computed, so the cause says that is unknown; do not say they inflated those scores.
 
@@ -71,6 +73,7 @@ The setups in `evaluations.json`'s `deployment` section, checked against the dep
 - Say "the best among the measured setups that meet the constraints". Never "the optimal setup" or "the maximum for this device": setups that were not measured are not covered.
 - `unmeasured` means there is no usable measurement on the deployment device. It does not mean the setup passes or fails; say what to measure.
 - Relay the two rankings separately. The measured-accuracy ranking reflects today's trained models. The saturation-point ranking reflects each setup's own data scaling curve; its values may come from another split or evaluator than the accuracy records, so do not subtract one from the other. Do not combine them, and do not pick a winner across them.
+- The saturation ranking is given only on the deployment's `accuracy_metric`, which its heading names. If its reason says that the scaling runs were read on another metric, do not rank the setups by those estimates yourself.
 - If the saturation ranking says the order is not established, the intervals overlap, so do not state which setup saturates higher.
 - If the measured ranking's `order_established` is `false`, a setup marked `within_seed_spread` may differ from the best by the seed alone: do not say which of them is better, and suggest several seeds per setup. If it is `null`, some setups state no `seed_sd`, so the ranking does not account for seed noise: say so with the ranking, and suggest stating `seed_sd` and `seed_sd_runs` for each setup. If the report says that `seed_sd` was taken as exact for some setups, treat an established order as provisional and ask how many runs it comes from.
 
@@ -93,7 +96,7 @@ The Training Progress bar (JSON `progress.training`) shows the primary metric on
 
 The `data_scaling` section (Markdown: Data Saturation) explains `data_sufficiency`. Relay, in this order:
 
-1. $D^*$ and the measured gain behind it (`doubling_gain`): the gain per doubling from the largest scale at most half the largest to the largest, with its 90% interval, the wider of two: with the spread of the runs pooled over every scale with at least 2 runs, and with that of the two scales alone. $D^*$ is a bound read from the runs, not from the curve, because the curve's $D^*$ was not stable across seeds. Take the accuracy at a data size from the table under it: the mean of the runs at that size, with their range. `box_map50_95` in the Metrics table is one analyzed run, usually the most recently modified.
+1. $D^*$ and the measured gain behind it (`doubling_gain`): the gain per doubling from the largest scale at most half the largest to the largest, with its 90% interval, the wider of two: with the spread of the runs pooled over every scale with at least 2 runs, and with that of the two scales alone. When the two have different numbers of runs it is also no narrower than Welch's interval, so the scale with fewer runs decides. $D^*$ is a bound read from the runs, not from the curve, because the curve's $D^*$ was not stable across seeds. Take the accuracy at a data size from the table under it: the mean of the runs at that size, with their range. `box_map50_95` in the Metrics table is one analyzed run, usually the most recently modified.
 2. A∞, the fitted asymptote. A model can saturate at low accuracy; $D^*$ never means "the target will be reached".
 3. The holdout error: the largest scale predicted from the smaller ones. A small error supports extrapolating a little; it does not validate far extrapolation.
 4. `unconverged_runs`. Runs still improving at their last epoch understate accuracy at that scale, which can distort $D^*$ in either direction. Whether a longer schedule would raise them is not known from this: on 1,002 VOC images 60 epochs scored 2.2pp below 30. Suggest repeating the two scales $D^*$ is read from (`doubling_gain`'s `from_images` and `to_images`) with a longer schedule before trusting it, and comparing the gain between them: a change of the same size at both leaves $D^*$ as it is. Retrain the other scales, which the curve also uses, only if the gain or the best values change.

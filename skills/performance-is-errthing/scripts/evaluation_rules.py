@@ -9,7 +9,17 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from common import ConfigError, exact_decimal, exact_difference, exceeds, observation, pp
+from common import (
+    ConfigError,
+    agreeing,
+    exact_decimal,
+    exact_difference,
+    exceeds,
+    observation,
+    pp,
+    pp_against,
+    significant,
+)
 from diagnostic_evidence import EVIDENCE_NEEDS, check_evidence, explain, guidance
 from metric_definitions import HIGHER
 from regression_evidence import INCONSISTENT_NEED, Relation, relation, sums_need
@@ -58,6 +68,15 @@ def _better_by(definition: dict[str, Any], first: float, second: float) -> float
 
 def _amount(value: float, unit: str) -> str:
     return pp(value) if unit == "ratio" else f"{value:g} {unit}".rstrip()
+
+
+def _amounts_against(limit: float, unit: str, *values: float) -> list[str]:
+    """Amounts and then the declared limit they are judged by, as text that tells them apart."""
+    if unit == "ratio":
+        return pp_against(limit, *values)
+    texts = agreeing(lambda bound, *rest: [value > bound for value in rest], (limit, *values), [6] * (len(values) + 1),
+                     significant)
+    return [f"{text} {unit}".rstrip() for text in (*texts[1:], texts[0])]
 
 
 def _value(value: float, unit: str) -> str:
@@ -144,10 +163,11 @@ def _degradation(metric_id: str, points: list, unit: str, definition: dict[str, 
     last_step, last, _ = points[-1]
     drop = _better_by(definition, best, last)
     ratio_unit = definition["unit"]
+    shown_drop, shown_tolerance = _amounts_against(tolerance, ratio_unit, drop)
     compared = ("the best of the series" if best_step == last_step else
-                f"{_amount(drop, ratio_unit)} worse than the best {_value(best, ratio_unit)} at {unit} {best_step}")
+                f"{shown_drop} worse than the best {_value(best, ratio_unit)} at {unit} {best_step}")
     fact = (f"{metric_id} at {unit} {last_step} is {_value(last, ratio_unit)}, {compared} "
-            f"(tolerance {_amount(tolerance, ratio_unit)})")
+            f"(tolerance {shown_tolerance})")
     worse = exceeds(best, last, tolerance) if sign > 0 else exceeds(last, best, tolerance)
     return _result("performance_degradation", metric_id, ids, "observed" if worse else "not_observed", fact=fact)
 
@@ -176,9 +196,9 @@ def _still_improving(metric_id: str, points: list, unit: str, definition: dict[s
     improvement = max(inside) - max(before)
     half = len(inside) // 2
     rise = (sum(inside[-half:]) - sum(inside[:half])) / half
+    improved, rose, shown_delta = _amounts_against(delta, ratio_unit, float(improvement), float(rise))
     fact = (f"over {unit} {start + 1}–{last_step} ({len(inside)} evaluations), the best {metric_id} improved on the "
-            f"earlier best by {_amount(float(improvement), ratio_unit)} and the later half improved on the earlier half by "
-            f"{_amount(float(rise), ratio_unit)} (delta {_amount(delta, ratio_unit)})")
+            f"earlier best by {improved} and the later half improved on the earlier half by {rose} (delta {shown_delta})")
     status = "observed" if max(improvement, rise) > exact_decimal(delta) else "not_observed"
     return _result(rule, metric_id, ids, status, fact=fact)
 
@@ -327,9 +347,9 @@ def _train_val_rules(records: list[dict[str, Any]], values: dict, definitions: d
                 val_value = values[(val["evaluation_id"], metric_id)]
                 unit = definitions[metric_id]["unit"]
                 difference = _better_by(definitions[metric_id], train_value, val_value)
+                shown, threshold = _amounts_against(gap, unit, difference)
                 fact = (f"{metric_id} is {_value(train_value, unit)} on train and {_value(val_value, unit)} on "
-                        f"val for the same checkpoint; train is better by {_amount(difference, unit)} "
-                        f"(threshold {_amount(gap, unit)})")
+                        f"val for the same checkpoint; train is better by {shown} (threshold {threshold})")
                 results.append(_result("train_val_gap", metric_id, [train["evaluation_id"], val["evaluation_id"]],
                                        "observed" if _train_better(definitions[metric_id], train_value, val_value,
                                                                    gap) else "not_observed", fact=fact))
@@ -375,15 +395,16 @@ def _relation_rules(records: list[dict[str, Any]], values: dict, definitions: di
                 continue
             unit = definitions[second]["unit"]
             difference = exact_difference(first_value, second_value)
+            shown, threshold = _amounts_against(gap, unit, difference)
             fact = (f"{first} {_value(first_value, unit)} and {second} {_value(second_value, unit)} in {eid}: {label} = "
-                    f"{_amount(difference, unit)}")
+                    f"{shown}")
             observed = exceeds(first_value, second_value, gap)
             from_errors = relation(record, first_value, second_value, gap) if second == "mae" else None
             if from_errors:
                 fact += (f"; from the error sums, {first} {_range(from_errors.rmse, unit, _value)} and {second} "
                          f"{_range(from_errors.mae, unit, _value)}, {label} = "
                          f"{_range(from_errors.gap, unit, _amount)}")
-            fact += f" (relation_gap {_amount(gap, unit)})"
+            fact += f" (relation_gap {threshold})"
             hold = _relation_hold(from_errors, observed, label, record)
             if hold:
                 results.append(_result("metric_relation", second, [eid], "not_applied", reason=f"{fact}: {hold[0]}",

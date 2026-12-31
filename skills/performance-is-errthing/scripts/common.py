@@ -8,7 +8,7 @@ import inspect
 import json
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
@@ -367,9 +367,49 @@ def decimals(value: float, digits: int) -> str:
     return f"{value:.2g}" if value and not float(text) else text
 
 
+def fixed(value: float, digits: int) -> str:
+    """A value with this many decimals."""
+    return f"{value:.{digits}f}"
+
+
+def significant(value: float, digits: int) -> str:
+    """A value with this many significant digits, and never fewer than 6."""
+    return f"{value:.{max(digits, 6)}g}"
+
+
+def agreeing(verdict: Callable[..., Any], numbers: Sequence[float], digits: Sequence[int],
+             show: Callable[[float, int], str] = decimals) -> list[str]:
+    """The numbers as text, each with at least its digits, and with more of them while the numbers as shown would give
+    another verdict than the numbers themselves: +0.642 is not shown as 0.6 beyond a limit of 0.64."""
+    actual = verdict(*map(exact_decimal, numbers))
+    texts: list[str] = []
+    for least in range(min(digits), 2 * SIGNIFICANT_DIGITS):
+        texts = [show(number, max(least, own)) for number, own in zip(numbers, digits)]
+        if verdict(*map(Fraction, texts)) == actual:
+            break
+    return texts
+
+
+def beyond(value: Any, limit: Any) -> bool:
+    """Whether the value is above the limit, as a verdict for agreeing."""
+    return bool(value > limit)
+
+
 def pp(value: float) -> str:
     """A [0, 1] difference in percentage points."""
     return f"{decimals(100 * value, 1)}pp"
+
+
+def percents(verdict: Callable[..., Any], *values: float) -> list[str]:
+    """Values in [0, 1] as percentages, without the sign, whose text gives the verdict that the values give."""
+    return agreeing(verdict, [100 * value for value in values], [1] * len(values), fixed)
+
+
+def pp_against(limit: float, *values: float) -> list[str]:
+    """[0, 1] differences and then the limit they are judged by, in percentage points that tell them apart."""
+    numbers = [100 * number for number in (limit, *values)]
+    shown, *others = agreeing(lambda bound, *rest: [value > bound for value in rest], numbers, [1] * len(numbers))
+    return [f"{text}pp" for text in (*others, shown)]
 
 
 def observation(id_: str, severity: str, fact: str, causes: list[str], verification: str,

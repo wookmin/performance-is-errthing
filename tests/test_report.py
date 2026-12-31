@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from analyze_dataset import analyze_dataset
+from analyze_dataset import analyze_dataset, split_hash
 from common import schema_errors
 from conftest import SECRET_VALUE, FakeRunner, rising_curve
 from generate_report import render_markdown
@@ -150,6 +150,23 @@ class TestObservations:
         assert "keep the hash recorded for this run" in observation["verification"]
         assert schema_errors("report.schema.json", report) == []
         assert "validation_split_changed" in render_markdown(report)
+
+    @pytest.mark.parametrize(("version", "warned"), [("8.4.226", False), (None, False), ("8.3.40", True)])
+    def test_a_changed_val_split_is_not_what_a_run_validated_on_test_was_scored_on(
+            self, make_project, version: str | None, warned: bool) -> None:
+        """Training validates on the split args.yaml names since Ultralytics 8.4.159, and on val before."""
+        root = self._with_test_split(make_project(lockfile=None))
+        if version:
+            (root / "requirements.txt").write_text(f"ultralytics=={version}\n")
+        args = root / "runs/detect/train/args.yaml"
+        args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "split": "test"}))
+        self._record_split(root, split_hash(root, root / "data.yaml", "val"))
+        images = root / "datasets/robot/images"
+        (images / "val/copy.jpg").write_bytes((images / "train/s1_0001.jpg").read_bytes())
+        report = _inspect(root)
+        assert ("validation_split_changed" in _observation_ids(report)) is warned
+        cause = next(o for o in report["observations"] if o["id"] == "exact_duplicate")["possible_causes"][0]
+        assert ("differs from the current one" in cause) is warned
 
     @staticmethod
     def _with_test_split(root: Path) -> Path:

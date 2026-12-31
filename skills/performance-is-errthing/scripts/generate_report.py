@@ -10,12 +10,17 @@ from typing import Any
 
 from common import (
     SCHEMA_VERSION,
+    SIGNIFICANT_DIGITS,
     TOOL_NAME,
     TOOL_VERSION,
-    decimals,
+    agreeing,
+    beyond,
     early_best_note,
-    observation,
+    fixed,
+    percents,
     pp,
+    pp_against,
+    significant,
 )
 from seed_noise import seed_basis
 
@@ -30,80 +35,6 @@ NOTES = (
         "conditions match. They are never expressed as a ratio of the baseline."
     ),
 )
-
-
-def scaling_observations(scaling: dict[str, Any] | None) -> list[dict[str, Any]]:
-    decline = (scaling or {}).get("decline")
-    if not scaling or not decline:
-        return []
-    early = set(scaling.get("early_peak_runs") or [])
-    scratch = set(scaling.get("from_scratch_runs") or [])
-    reference = decline["reference_images"]
-    at_reference = [p["results"] for p in scaling["points"] if p["results"] in early and p["images"] == reference]
-    early_cause = []
-    if at_reference:
-        prefix = (f"at {reference} images, the best epoch is within the first convergence window and later epochs never "
-                  "came within delta of it, so that scale's value ")
-        early_cause = [prefix + ("is an early high that training lowered, not what its data teaches at the end"
-                                 if all(r in scratch for r in at_reference) else
-                                 "may come from the starting weights rather than what its data teaches")]
-    verdict = decline.get("verdict", "decline")
-    drop = (f"Mean {scaling['metric_id']} at {decline['images']} training images is {decline['drop_pp']:.2f}pp below the "
-            f"{decline['reference_images']}-image scale")
-    measured = "This is measured only at the listed scales and says nothing about scales that were not run."
-    causes = [
-        "label errors in the added images",
-        "the added images differ in distribution from the validation set",
-        "too little training for the larger data size (same epochs, more images per epoch)",
-        "sample-wise double descent near the scale where model capacity and data size meet",
-    ]
-    labels = f"inspect the labels of images added between {reference} and {decline['images']}"
-    if verdict == "decline":
-        return [observation(
-            "data_scale_decline", "WARNING",
-            f"{drop}, more than the {decline['tolerance_pp']:.2f}pp limit. The saturation curve was not fitted. {measured}",
-            [*early_cause, *causes],
-            f"{labels}, repeat that scale with another seed or subset, and check whether its best epoch is the last epoch",
-            ["data_sufficiency"],
-        )]
-    noise = "the seed or the choice of images alone"
-    repeat = f"run every data scale at least 3 times with other seeds and subsets; if the drop stays, {labels}"
-    if verdict == "within_spread":
-        return [observation(
-            "data_scale_drop_within_spread", "INFO",
-            (f"{drop}, within the {decline['tolerance_pp']:.2f}pp limit that the spread of the repeats sets. It is not "
-             f"counted as a decline, and a decline of this size is not ruled out. {measured}"),
-            [*early_cause, noise, *causes], repeat, ["data_sufficiency"],
-        )]
-    return [observation(
-        "data_scale_drop_unjudged", "INFO",
-        (f"{drop}, more than {decline['tolerance_pp']:.2f}pp. Whether accuracy really declines is not judged: at least one of "
-         f"the two scales has a single run. The saturation curve was not fitted. {measured}"),
-        [*early_cause, f"{noise}, which can move one run by more than that", *causes],
-        f"{repeat} and check whether the best epoch is the last epoch", ["data_sufficiency"],
-    )]
-
-
-def saturation_observations(progress: dict[str, Any] | None) -> list[dict[str, Any]]:
-    saturation = (progress or {}).get("saturation") or {}
-    if not saturation.get("below_scaling_curve"):
-        return []
-    observed, curve = saturation["observed"], saturation["curve_at_observed"]
-    interval = curve["interval"]
-    return [observation(
-        "below_scaling_curve", "WARNING",
-        (f"The analyzed run's {saturation['metric_id']} ({observed['value'] * 100:.1f}%) is below the scaling curve's "
-         f"{interval['level']:.0%} prediction interval at the same data size ({observed['images']} images: "
-         f"{interval['lower'] * 100:.1f}–{interval['upper'] * 100:.1f}%)."),
-        [
-            "variation across seeds or data subsets",
-            "shorter or interrupted training compared with the scaling runs",
-            "training images that differ from the scaling runs' data at the same size",
-        ],
-        ("repeat the analyzed run with another seed, compare its epochs and best epoch with the scaling runs, and "
-         "check that its training images come from the same pool"),
-        ["data_sufficiency", saturation["metric_id"]],
-    )]
 
 
 def build_report(
@@ -155,9 +86,12 @@ def build_report(
     }
 
 
+def _sign(value: float) -> str:
+    return "−" if value < 0 else "+"
+
+
 def _signed(value: float, digits: int = 1) -> str:
-    sign = "−" if value < 0 else "+"
-    return f"{sign}{abs(value):.{digits}f}"
+    return f"{_sign(value)}{abs(value):.{digits}f}"
 
 
 def _format_value(value: Any, unit: str) -> str:
@@ -188,8 +122,11 @@ def _comparison(item: dict[str, Any]) -> str:
     if item["gap_pp"] is not None:
         baseline = _format_value(item["baseline"]["value"], "ratio")
         spread = item.get("seed_spread")
-        noise = _seed_note(spread, f"{spread['limit_pp']:.2f}pp") if spread else ""
-        return f"current {current}, baseline {baseline}, gap {_signed(item['gap_pp'])}pp{noise}"
+        if not spread:
+            return f"current {current}, baseline {baseline}, gap {_signed(item['gap_pp'])}pp"
+        gap, limit = agreeing(beyond, (abs(item["gap_pp"]), spread["limit_pp"]), (1, 2), fixed)
+        return (f"current {current}, baseline {baseline}, gap {_sign(item['gap_pp'])}{gap}pp"
+                + _seed_note(spread, f"{limit}pp"))
     if item["gap_fps"] is not None:
         baseline = _format_value(item["baseline"]["value"], "fps")
         return f"current {current}, baseline {baseline}, gap {_signed(item['gap_fps'])} fps"
@@ -271,10 +208,11 @@ def _training_rows(metrics: list[dict[str, Any]]) -> list[str]:
     if not convergence or convergence["status"] == "UNKNOWN":
         return [f"Convergence: UNKNOWN ({convergence['reason'] if convergence else 'not evaluated'})"]
     c = convergence["provenance"]["conditions"]
+    improved, rose, threshold = pp_against(c["delta"], c["max_improvement"], c.get("window_rise", 0.0))
     summary = (
         f"Convergence: **{convergence['value']}** — over the last {c['window']} epochs: improvement on previous best "
-        f"{pp(c['max_improvement'])}, rise within window {pp(c.get('window_rise', 0.0))} (threshold "
-        f"{pp(c['delta'])} for both), slope {_signed(c['slope_per_epoch'] * 100, 2)}pp/epoch."
+        f"{improved}, rise within window {rose} (threshold "
+        f"{threshold} for both), slope {_signed(c['slope_per_epoch'] * 100, 2)}pp/epoch."
     )
     note = early_best_note(c) if convergence["value"] == "MET" else None
     return [summary + (f" Note: {note}." if note else "")]
@@ -409,15 +347,19 @@ def _measured(value: float | None, unit: str) -> str:
     return f"{value:g}{suffix}"
 
 
-def _gap(comparison: dict[str, Any], within_seed_spread: bool) -> str:
-    """The gap, and whether it is an improvement unless the seed alone could explain it."""
-    unit, gap = comparison["gap_unit"], comparison["gap"]
-    if unit == "pp":
-        text = f"{_signed(gap)}pp"
-    else:
-        suffix = "" if unit == "unitless" else f" {unit}"
-        text = f"{'−' if gap < 0 else '+'}{abs(gap):g}{suffix}"
-    return text if within_seed_spread else f"{text} ({comparison['change']})"
+def _gap(comparison: dict[str, Any]) -> str:
+    """The gap, whether it is an improvement unless the seed alone could explain it, and the seed spread when one is
+    stated."""
+    unit, gap, spread = comparison["gap_unit"], comparison["gap"], comparison.get("seed_spread")
+    suffix = {"pp": "pp", "unitless": ""}.get(unit, f" {unit}")
+    limit = spread["limit"] if spread else 0.0
+    digits, show = ((1, 2), fixed) if unit == "pp" else ((6, 6), significant)
+    shown, shown_limit = agreeing(beyond, (abs(gap), limit), digits, show) if spread else (show(abs(gap), digits[0]), "")
+    text = f"{_sign(gap)}{shown}{suffix}"
+    if not spread:
+        return f"{text} ({comparison['change']})"
+    return ((text if spread["within"] else f"{text} ({comparison['change']})")
+            + _seed_note(spread, f"{shown_limit}{suffix}"))
 
 
 def _evaluation_value(metric: dict[str, Any], comparison: dict[str, Any] | None) -> str:
@@ -429,13 +371,7 @@ def _evaluation_value(metric: dict[str, Any], comparison: dict[str, Any] | None)
     if comparison is None or comparison["gap"] is None:
         return current
     baseline = _measured(comparison["baseline_value"], unit)
-    spread = comparison.get("seed_spread")
-    noise = ""
-    if spread:
-        unit_text = {"pp": "pp", "unitless": ""}.get(comparison["gap_unit"], f" {comparison['gap_unit']}")
-        limit = f"{spread['limit']:.2f}pp" if unit_text == "pp" else f"{spread['limit']:g}{unit_text}"
-        noise = _seed_note(spread, limit)
-    return f"current {current}, baseline {baseline}, gap {_gap(comparison, bool(spread and spread['within']))}{noise}"
+    return f"current {current}, baseline {baseline}, gap {_gap(comparison)}"
 
 
 def _evaluation_source(source: dict[str, Any]) -> str:
@@ -559,17 +495,21 @@ PLACES = {"below_asymptote_interval": "below", "within_asymptote_interval": "ins
 
 
 def _target_row(target: dict[str, Any]) -> str:
-    value, bounds, reached = _percent(target["value"]), target["asymptote_interval"], target.get("reached")
+    bounds, reached = target["asymptote_interval"], target.get("reached")
+    scored = reached["value"] if reached else target["value"]
+    value, lower, upper, best = percents(lambda t, low, high, run: (t < low, t > high, run >= t),
+                                          target["value"], bounds["lower"], bounds["upper"], scored)
+    interval = f"{lower}–{upper}%"
     if reached:
-        return (f"- Target {value}: already reached, {_percent(reached['value'])} at {reached['images']:,} images "
-                f"(`{reached['source']}`). It lies {PLACES[target['relation']]} the A∞ interval ({_percent_range(bounds)}).")
+        return (f"- Target {value}%: already reached, {best}% at {reached['images']:,} images "
+                f"(`{reached['source']}`). It lies {PLACES[target['relation']]} the A∞ interval ({interval}).")
     if target["relation"] == "below_asymptote_interval":
-        return (f"- Target {value}: below the A∞ interval ({_percent_range(bounds)}); the curve predicts reaching it by "
+        return (f"- Target {value}%: below the A∞ interval ({interval}); the curve predicts reaching it by "
                 "adding data. How many images that takes is not known.")
     if target["relation"] == "within_asymptote_interval":
-        return (f"- Target {value}: inside the A∞ interval ({_percent_range(bounds)}); the current experiments cannot "
+        return (f"- Target {value}%: inside the A∞ interval ({interval}); the current experiments cannot "
                 "tell whether adding data reaches it")
-    return (f"- Target {value}: above the A∞ interval (upper {_percent(bounds['upper'])}); reaching it is not predicted "
+    return (f"- Target {value}%: above the A∞ interval (upper {upper}%); reaching it is not predicted "
             "by adding data alone with the current fit. Changing the model or input size changes the curve itself.")
 
 
@@ -625,9 +565,28 @@ def _environment_value(value: float | None, unit: str) -> str:
     return _measured(value, unit) if value is not None else "—"
 
 
-def _constraint_text(constraint: dict[str, Any], unit: str) -> str:
+def _constraint_text(constraint: dict[str, Any]) -> str:
+    """A constraint with its limit as it was declared, however many digits that takes."""
     sign = "≥" if constraint["direction"] == "higher_is_better" else "≤"
-    return f"{constraint['metric_id']} {sign} {_measured(constraint['limit'], unit)}"
+    return f"{constraint['metric_id']} {sign} {_constraint_numbers(constraint, constraint['limit'])[1]}"
+
+
+def _constraint_numbers(constraint: dict[str, Any], value: float) -> list[str]:
+    """A value and the declared limit in their unit. The value has the digits it takes to lie on its side of the
+    limit."""
+    unit, higher = constraint["unit"], constraint["direction"] == "higher_is_better"
+    factor, digits, show = (100, 1, fixed) if unit == "ratio" else (1, 6, significant)
+    numbers = factor * value, factor * constraint["limit"]
+    declared = agreeing(lambda limit: limit, numbers[1:], (digits,), show)[0]
+    exact = len(declared.partition(".")[2]) if unit == "ratio" else SIGNIFICANT_DIGITS
+    texts = agreeing(lambda v, limit: v >= limit if higher else v <= limit, numbers, (digits, exact), show)
+    suffix = {"ratio": "%", "unitless": ""}.get(unit, f" {unit}")
+    return [f"{text}{suffix}" for text in texts]
+
+
+def _constraint_cell(measured: dict[str, Any], constraint: dict[str, Any]) -> str:
+    value = "—" if measured["value"] is None else _constraint_numbers(constraint, measured["value"])[0]
+    return f"{value} {measured['status']}"
 
 
 def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
@@ -638,11 +597,11 @@ def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
         suffix = ("pp" if entry["difference_unit"] == "pp" else "" if entry["difference_unit"] == "unitless"
                   else f" {entry['difference_unit']}")
         digits = 1 if entry["difference_unit"] == "pp" else 4
-        difference = entry["difference"]
-        note = ("best" if entry["setting_id"] in ranking["best"]
-                else f"{'−' if difference < 0 else '+'}{decimals(abs(difference), digits)}{suffix}")
+        difference, limit = entry["difference"], entry.get("seed_limit") or 0.0
+        shown, shown_limit = agreeing(beyond, (abs(difference), limit), (digits, max(digits, 2)))
+        note = "best" if entry["setting_id"] in ranking["best"] else f"{_sign(difference)}{shown}{suffix}"
         if entry.get("within_seed_spread"):
-            note += f", within the seed spread of the best (±{decimals(entry['seed_limit'], max(digits, 2))}{suffix})"
+            note += f", within the seed spread of the best (±{shown_limit}{suffix})"
         rows.append(f"{position}. `{entry['setting_id']}` {_measured(entry['value'], unit)} ({note})")
     if "order_established" not in ranking:
         return rows
@@ -662,7 +621,8 @@ def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
 def _saturation_ranking_rows(ranking: dict[str, Any]) -> list[str]:
     if "reason" in ranking:
         return [f"Saturation-point ranking: UNKNOWN ({ranking['reason']})"]
-    rows = ["Saturation-point ranking (A(D*) on each setup's own scaling curve, best among measured setups):"]
+    metric = f"`{ranking['metric_id']}`, " if "metric_id" in ranking else ""
+    rows = [f"Saturation-point ranking ({metric}A(D*) on each setup's own scaling curve, best among measured setups):"]
     for position, entry in enumerate(ranking["ranked"], start=1):
         note = "best" if entry["setting_id"] in ranking["best"] else f"{_signed(entry['difference_pp'])}pp"
         overlap = ", interval overlaps the best" if entry["overlaps_best"] else ""
@@ -677,18 +637,18 @@ def _environment_rows(environment: dict[str, Any]) -> list[str]:
     if "reason" in environment:
         return [(f"Environment best not evaluated: {environment['reason']}. "
                 f"Needs: {'; '.join(environment['required_inputs'])}")]
-    units = {c["metric_id"]: c["unit"] for c in environment["constraints"]}
+    declared = {c["metric_id"]: c for c in environment["constraints"]}
     accuracy_unit = environment["accuracy_unit"]
-    constraints = ", ".join(_constraint_text(c, c["unit"]) for c in environment["constraints"]) or "none"
+    constraints = ", ".join(map(_constraint_text, environment["constraints"])) or "none"
     rows = [
         f"Deployment device: {environment['device']} · constraints: {constraints}",
         "",
-        _table_row("Setting", environment["accuracy_metric"], *units, "Status"),
-        "|" + "---|" * (3 + len(units)),
+        _table_row("Setting", environment["accuracy_metric"], *declared, "Status"),
+        "|" + "---|" * (3 + len(declared)),
     ]
     for setting in environment["settings"]:
         cells = [f"`{setting['setting_id']}`", _environment_value(setting["accuracy"]["value"], accuracy_unit)]
-        cells += [f"{_environment_value(c['value'], units[c['metric_id']])} {c['status']}" for c in setting["constraints"]]
+        cells += [_constraint_cell(c, declared[c["metric_id"]]) for c in setting["constraints"]]
         cells.append("eligible" if setting["eligible"] else f"not ranked: {setting['reason']}")
         rows.append(_table_row(*cells))
     rankings = environment["rankings"]

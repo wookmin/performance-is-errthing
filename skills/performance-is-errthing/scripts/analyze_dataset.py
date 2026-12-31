@@ -37,6 +37,7 @@ MAX_EXAMPLES = 10
 MAX_IMAGES = 1_000_000
 MAX_DIRECTORIES = 100_000
 MAX_CLASSES = 100_000
+BOX_FIELDS = 5
 POLYGON_MIN_FIELDS = 6  # Ultralytics reads a label line with more fields than this as a polygon (segment, obb)
 
 
@@ -58,12 +59,13 @@ class DatasetAnalysis:
 @dataclass(frozen=True)
 class Split:
     """A split's images by the path they are reached at, since a linked image has its label beside the link.
-    unreadable counts the images and directories that are missing, outside the project, protected, or without read
-    permission."""
+    listings holds an image once for each time the split lists it, as training and validation use it. unreadable counts
+    the images and directories that are missing, outside the project, protected, or without read permission."""
 
     name: str
     base: Path
     images: tuple[Path, ...]
+    listings: tuple[Path, ...] = ()
     unreadable: int = 0
 
 
@@ -225,7 +227,8 @@ def _resolve_split(root: Path, base: Path, name: str, entry: Any, source: str) -
             raise DatasetRefused(f"{name} split has more than {MAX_IMAGES} images")
     readable = [path for path in images if contained_file(path, root) and is_readable(path)]
     unreadable += len(set(images) - set(readable))
-    return Split(name=name, base=base, images=_unique_images(readable), unreadable=unreadable)
+    return Split(name=name, base=base, images=_unique_images(readable), listings=tuple(sorted(readable, key=str)),
+                 unreadable=unreadable)
 
 
 def _label_path(image: Path) -> Path:
@@ -279,6 +282,12 @@ def _parse_label_line(line: str, class_count: int, keypoints: tuple[int, int] | 
     return int(class_value), array("f", values).tobytes()
 
 
+def _mixes_boxes_and_polygons(lines: list[str]) -> bool:
+    """Whether a label file holds both box and polygon lines, for which Ultralytics leaves the image out."""
+    fields = {len(line.split()) for line in lines}
+    return BOX_FIELDS in fields and max(fields) > POLYGON_MIN_FIELDS
+
+
 class _UnreadableLabel(Exception):
     """An image's label file exists but is outside the project, protected, or cannot be read."""
 
@@ -317,11 +326,12 @@ def _profile_split(
             continue
         parsed = [_parse_label_line(ln, len(names), keypoints) for ln in lines]
         valid = [label for label in parsed if label is not None]
-        if len(valid) != len(parsed):
+        if len(valid) != len(parsed) or (keypoints is None and _mixes_boxes_and_polygons(lines)):
             malformed += 1
             continue
         counts.update(names[cls] for cls, _ in set(valid))
-    left_out = {"unreadable_images": split.unreadable, "unreadable_labels": unreadable}
+    left_out = {"unreadable_images": split.unreadable, "unreadable_labels": unreadable,
+                "repeated_listings": len(split.listings) - len(split.images)}
     return {"images": len(split.images), "labels": labels, "empty_labels": empty, "malformed_labels": malformed,
             **{name: count for name, count in left_out.items() if count}}
 
@@ -382,11 +392,12 @@ def session_finding(splits: list[Split], pattern: str, explicit: bool) -> dict[s
 
 
 def _split_hash(split: Split, root: Path, cache: dict[Path, str]) -> str:
-    """Digest of the evaluation set: relative path, image bytes, and label text of every image. Raises DatasetRefused
-    when a file cannot be read, since the hash would not say which images and labels were evaluated."""
+    """Digest of the evaluation set: relative path, image bytes, and label text of every listing, since an image listed
+    twice is evaluated twice. Raises DatasetRefused when a file cannot be read, since the hash would not say which
+    images and labels were evaluated."""
     entries = []
     unreadable = split.unreadable
-    for image in split.images:
+    for image in split.listings:
         try:
             label = _read_label(image, root)
         except _UnreadableLabel:

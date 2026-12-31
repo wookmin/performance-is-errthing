@@ -131,7 +131,7 @@ Saturation-point ranking: UNKNOWN (2 eligible setting(s) have no scaling_runs)
 
 ## Data Profile
 
-Dataset could not be profiled: no dataset YAML with train, val and names keys found. Needs: a dataset YAML with train, val and names inside the project directory, referenced by the run's args.yaml data path or the only such YAML in the project
+Dataset could not be profiled: no dataset YAML with train, val and names (or nc) keys found. Needs: a dataset YAML with train, val and names (or nc) inside the project directory, referenced by the run's args.yaml data path or the only such YAML in the project
 
 ## Training
 

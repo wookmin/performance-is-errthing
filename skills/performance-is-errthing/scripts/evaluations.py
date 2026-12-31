@@ -18,7 +18,7 @@ from common import (
     schema_errors,
 )
 from metric_definitions import HIGHER, NON_NEGATIVE_METRICS, STANDARD_DEFINITIONS
-from seed_noise import SeedSd, seed_spread, stated_runs
+from seed_noise import SeedSd, ratio_sd_problem, seed_spread, stated_runs
 
 EVALUATIONS_FILE = "evaluations.json"
 EVALUATIONS_INPUTS = [
@@ -27,7 +27,6 @@ EVALUATIONS_INPUTS = [
 ]
 NON_NEGATIVE_UNITS = {"ms", "fps", "GiB"}
 MAX_MAGNITUDE = 1e12
-MAX_RATIO_SD = 0.5 ** 0.5  # the largest sample standard deviation values in [0, 1] can have: two runs at 0 and 1
 MAX_RECORDS = 1000
 GAP_UNITS = {"ratio": "pp", "ms": "ms", "fps": "fps", "GiB": "GiB", "unitless": "unitless"}
 DIAGNOSTICS_INPUT = "the inputs a diagnostic rule needs (see diagnostics in evaluations.json and its results)"
@@ -92,16 +91,14 @@ def _check_steps(record: dict[str, Any], where: str) -> None:
         )
 
 
-def check_seed_sd(seed_sd: float, raw_scale: str | None, unit: str, where: str) -> None:
-    """A seed_sd no metric of its unit can have would make every gap look like noise, or overflow the limit."""
+def check_seed_sd(entry: dict[str, Any], raw_scale: str | None, unit: str, where: str) -> None:
+    """A seed_sd that no metric of its unit can have over its seed_sd_runs would make every gap look like noise, or
+    overflow the limit."""
+    seed_sd = entry["seed_sd"]
     if seed_sd > MAX_MAGNITUDE:
         raise ConfigError(f"{EVALUATIONS_FILE}: {where}/seed_sd is above {MAX_MAGNITUDE:g}, too large to compare reliably")
-    if unit == "ratio" and seed_sd_in_unit(seed_sd, raw_scale, unit) > MAX_RATIO_SD:
-        raise ConfigError(
-            f"{EVALUATIONS_FILE}: {where}/seed_sd is above {MAX_RATIO_SD:.4f} ({100 * MAX_RATIO_SD:.2f} with raw_scale "
-            "'percent'): "
-            "a ratio in [0, 1] cannot vary more; give it in the scale of raw_value"
-        )
+    if unit == "ratio" and (problem := ratio_sd_problem(seed_sd_in_unit(seed_sd, raw_scale, unit), stated_runs(entry))):
+        raise ConfigError(f"{EVALUATIONS_FILE}: {where}/seed_sd is {problem}; give it in the scale of raw_value")
 
 
 def _validate(root: Path, content: dict[str, Any], definitions: dict[str, Any]) -> None:
@@ -118,7 +115,7 @@ def _validate(root: Path, content: dict[str, Any], definitions: dict[str, Any]) 
     for index, baseline in enumerate(baselines):
         _require_definition(baseline["metric_id"], definitions, f"baselines/{index}")
         if "seed_sd" in baseline:
-            check_seed_sd(baseline["seed_sd"], baseline.get("raw_scale"), definitions[baseline["metric_id"]]["unit"],
+            check_seed_sd(baseline, baseline.get("raw_scale"), definitions[baseline["metric_id"]]["unit"],
                           f"baselines/{index}")
         _check_source(root, baseline["source"], f"baselines/{index}")
 

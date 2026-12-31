@@ -16,6 +16,7 @@ from seed_noise import SeedSd, pair_seed_limit, stated_runs
 ScalingReader = Callable[[Path, str], ScalingAnalysis]
 SETUP_INDEPENDENT = {"device", "batch_size", "includes_pre_post"}
 DEFAULT_BOX_TYPE = "axis_aligned"  # as for an inspector.yaml baseline without box_type
+LABEL_CONDITIONS = ("classes", "single_cls")
 
 ENVIRONMENT_INPUTS = [
     (f"a deployment section in {EVALUATIONS_FILE} naming the device, the accuracy metric, the constraints, and the "
@@ -47,7 +48,7 @@ def _validate(root: Path, deployment: dict[str, Any], definitions: dict[str, Any
         if accuracy is None:
             raise _fail(f"{where}/accuracy refers to a record without the accuracy_metric")
         if "seed_sd" in setting:
-            check_seed_sd(setting["seed_sd"], accuracy.get("raw_scale"),
+            check_seed_sd(setting, accuracy.get("raw_scale"),
                           definitions[deployment["accuracy_metric"]]["unit"], f"deployment/{where}")
         path = setting.get("scaling_runs")
         if path is not None and not contained_file(root / path, root):
@@ -59,7 +60,8 @@ def _metric_out(record: dict[str, Any], metric_id: str) -> dict[str, Any] | None
 
 
 def _passes(value: float, limit: float, direction: str) -> bool:
-    return value >= limit if direction == HIGHER else value <= limit
+    actual, bound = exact_decimal(value), exact_decimal(limit)
+    return actual >= bound if direction == HIGHER else actual <= bound
 
 
 def _setup_difference(record: dict[str, Any], accuracy: dict[str, Any], required: list[str]) -> str | None:
@@ -134,6 +136,7 @@ def _saturation(root: Path, path: str | None, read_scaling: ScalingReader) -> di
         return None
     analysis = read_scaling(root, path)
     curve = analysis.curve
+    metric_id = (analysis.details or {}).get("metric_id")
     reason = analysis.contradiction or (analysis.details or {}).get("fit_unavailable") or analysis.metric["reason"]
     if curve is not None and analysis.contradiction is None:
         config, images = curve.config, [r.images for r in curve.runs]
@@ -141,14 +144,16 @@ def _saturation(root: Path, path: str | None, read_scaling: ScalingReader) -> di
                                  config["max_extrapolation"])
     if curve is None or reason is not None:
         return {"source": path, "status": "UNKNOWN", "value": None, "interval": None, "epsilon": None,
-                "reason": reason, "key": None, "box_type": None, "input_sizes": frozenset()}
+                "reason": reason, "metric_id": metric_id, "key": None, "box_type": None, "input_sizes": frozenset(),
+                "labels": {}}
     value, interval = saturation_point(curve)
     run = curve.runs[0]
     box_types = {r.box_type for r in curve.runs}
     return {"source": path, "status": "ESTIMATED", "value": round(value, 6), "interval": interval,
-            "epsilon": config["epsilon"], "reason": None,
-            "key": (config["metric_id"], config["epsilon"], run.evaluator, run.split_hash),
-            "box_type": box_types.pop() if len(box_types) == 1 else None, "input_sizes": run.input_sizes}
+            "epsilon": config["epsilon"], "reason": None, "metric_id": metric_id,
+            "key": (config["epsilon"], run.evaluator, run.split_hash),
+            "box_type": box_types.pop() if len(box_types) == 1 else None, "input_sizes": run.input_sizes,
+            "labels": run.evaluated_labels}
 
 
 def _setting(root: Path, setting: dict[str, Any], deployment: dict[str, Any], raw: dict[str, Any],
@@ -222,6 +227,9 @@ def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], defin
         issues.append("the accuracy records do not share one known split_hash")
     if len(box_types) > 1:
         issues.append("the accuracy records do not share one box_type (absent means axis_aligned)")
+    if len({tuple(_label_conditions(r).items()) for r in keys.values()}) > 1:
+        issues.append("the accuracy records were not evaluated on the same classes (conditions classes and single_cls; "
+                      "absent means every class)")
     if issues:
         return {"reason": "; ".join(issues)}
     sign = -1 if definition["direction"] == HIGHER else 1
@@ -243,9 +251,10 @@ def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], defin
 
 
 def rank_saturation(entries: list[dict[str, Any]]) -> dict[str, Any]:
-    """Rank by A(D*). The order is established only if no other setting's interval reaches the best interval."""
+    """Rank by A(D*). The order is established only if no other setting's interval reaches the interval of a best one."""
     ordered = sorted(entries, key=lambda e: (-e["value"], e["setting_id"]))
-    best_value, best_lower = ordered[0]["value"], ordered[0]["interval"]["lower"]
+    best_value = ordered[0]["value"]
+    best_lower = min(e["interval"]["lower"] for e in entries if e["value"] == best_value)
     ranked = [{"setting_id": e["setting_id"], "value": e["value"], "interval": e["interval"],
                "difference_pp": round(100 * (e["value"] - best_value), 4),
                "overlaps_best": e["value"] != best_value and e["interval"]["upper"] >= best_lower} for e in ordered]
@@ -257,21 +266,42 @@ def _box_type(record: dict[str, Any]) -> str:
     return record.get("conditions", {}).get("box_type", DEFAULT_BOX_TYPE)
 
 
-def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any]) -> dict[str, Any]:
+def _label_conditions(record: dict[str, Any]) -> dict[str, str]:
+    """The class filter or merged classes a record declares, written as the runs' evaluated_labels are."""
+    conditions = record.get("conditions", {})
+    declared = {name: str(conditions[name]).replace(" ", "").lower() for name in LABEL_CONDITIONS
+                if name in conditions and conditions[name] is not False}
+    if "classes" in declared:
+        ids = sorted(set(declared["classes"].split(",")), key=lambda i: (len(i), i))
+        return {**declared, "classes": ",".join(ids)}
+    return declared
+
+
+def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], accuracy_metric: str) -> dict[str, Any]:
     if not eligible:
         return {"reason": "no setting meets every constraint with a measured accuracy"}
     missing = [s["setting_id"] for s in eligible if s["saturation"] is None]
     if missing:
         return {"reason": f"{len(missing)} eligible setting(s) have no scaling_runs"}
-    unknown = [s["setting_id"] for s in eligible if s["saturation"]["status"] != "ESTIMATED"]
+    unknown = [s for s in eligible if s["saturation"]["status"] != "ESTIMATED"]
     if unknown:
-        return {"reason": f"the saturation estimate is UNKNOWN for {len(unknown)} eligible setting(s)"}
+        return {"reason": (f"the saturation estimate is UNKNOWN for {len(unknown)} eligible setting(s); "
+                           f"{unknown[0]['setting_id']}: {unknown[0]['saturation']['reason']}")}
+    others = sorted({s["saturation"]["metric_id"] for s in eligible} - {accuracy_metric})
+    if others:
+        return {"reason": (f"the scaling runs were read on {', '.join(others)}, not on the deployment's accuracy_metric "
+                           f"{accuracy_metric}")}
     if len({s["saturation"]["key"] for s in eligible}) > 1:
-        return {"reason": "the saturation estimates differ in metric, epsilon, evaluator version, or split_hash"}
+        return {"reason": "the saturation estimates differ in epsilon, evaluator version, or split_hash"}
     if any(raw[s["accuracy"]["evaluation_id"]].get("conditions", {}).get("input_size")
            not in s["saturation"]["input_sizes"] for s in eligible):
         return {"reason": ("the runs behind a saturation estimate were trained at another input size than the setting's "
                            "accuracy record declares (conditions.input_size), so they may be another setup's")}
+    if any(s["saturation"]["labels"] != _label_conditions(raw[s["accuracy"]["evaluation_id"]]) for s in eligible):
+        return {"reason": ("the runs behind a saturation estimate were evaluated on other classes than the setting's "
+                           "accuracy record declares (conditions classes and single_cls; absent means every class)")}
+    if len({tuple(sorted(s["saturation"]["labels"].items())) for s in eligible}) > 1:
+        return {"reason": "the saturation estimates were evaluated on different classes"}
     if any(s["saturation"]["box_type"] is None for s in eligible):
         return {"reason": "the box type of the runs behind a saturation estimate is unknown or differs between them"}
     if any(s["saturation"]["box_type"] != _box_type(raw[s["accuracy"]["evaluation_id"]]) for s in eligible):
@@ -279,8 +309,9 @@ def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any]) -> 
                            "record (absent means axis_aligned)")}
     if len({s["saturation"]["box_type"] for s in eligible}) > 1:
         return {"reason": "the saturation estimates differ in box type"}
-    return rank_saturation([{"setting_id": s["setting_id"], **{k: s["saturation"][k] for k in ("value", "interval")}}
-                            for s in eligible])
+    ranking = rank_saturation([{"setting_id": s["setting_id"], **{k: s["saturation"][k] for k in ("value", "interval")}}
+                               for s in eligible])
+    return {"metric_id": accuracy_metric, **ranking}
 
 
 def analyze_environment(root: Path, loaded: tuple[dict[str, Any], dict[str, Any]] | None,
@@ -301,10 +332,10 @@ def analyze_environment(root: Path, loaded: tuple[dict[str, Any], dict[str, Any]
     rankings = {
         "measured_accuracy": _measured_ranking(eligible, raw, definitions[deployment["accuracy_metric"]],
                                                _seed_sds(deployment, raw, accuracy_unit)),
-        "saturation_point": _saturation_ranking(eligible, raw),
+        "saturation_point": _saturation_ranking(eligible, raw, deployment["accuracy_metric"]),
     }
     public = [{**s, "saturation": s["saturation"] and {k: v for k, v in s["saturation"].items()
-                                                       if k not in ("key", "box_type", "input_sizes")}}
+                                                       if k not in ("key", "box_type", "input_sizes", "labels")}}
               for s in settings]
     return {
         "device": deployment["device"],

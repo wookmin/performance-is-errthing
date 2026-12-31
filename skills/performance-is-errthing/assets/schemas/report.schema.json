@@ -308,7 +308,8 @@
                 "value": { "type": ["number", "null"] },
                 "interval": { "oneOf": [{ "$ref": "#/$defs/value_interval" }, { "type": "null" }] },
                 "epsilon": { "type": ["number", "null"] },
-                "reason": { "type": ["string", "null"] }
+                "reason": { "type": ["string", "null"] },
+                "metric_id": { "type": ["string", "null"], "description": "The metric the setting's scaling runs were read on. Absent in reports made before it was recorded." }
               }
             },
             { "type": "null" }
@@ -358,6 +359,7 @@
       "required": ["ranked", "best", "order_established"],
       "additionalProperties": false,
       "properties": {
+        "metric_id": { "type": "string", "description": "The metric of every setting's scaling runs, which is the deployment's accuracy_metric. Absent in reports made before it was recorded." },
         "ranked": {
           "type": "array",
           "minItems": 1,
@@ -785,7 +787,9 @@
         "evaluator": { "$ref": "#/$defs/resolved_evaluator" },
         "split_hash": { "$ref": "#/$defs/sha256" },
         "imgsz": { "type": "integer", "minimum": 1 },
-        "box_type": { "enum": ["axis_aligned", "oriented"], "description": "As declared in the baseline; absent means axis_aligned." }
+        "box_type": { "enum": ["axis_aligned", "oriented"], "description": "As declared in the baseline; absent means axis_aligned." },
+        "classes": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "As declared in the baseline: the class ids it was evaluated on; absent means every class." },
+        "single_cls": { "type": "boolean", "description": "As declared in the baseline: whether every class was merged into one; absent means false." }
       }
     },
     "throughput_conditions": {
@@ -1355,6 +1359,11 @@
           "type": "integer",
           "minimum": 1,
           "description": "Images and directories of the split that are missing, outside the project, protected, or without read permission. They are left out of every other count. Absent when there are none."
+        },
+        "repeated_listings": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many more times the split lists images it already lists. Every other count holds an image once; the split hash, training and validation use each listing. Absent when there are none."
         },
         "unreadable_labels": {
           "type": "integer",

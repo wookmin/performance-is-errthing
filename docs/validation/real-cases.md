@@ -1,6 +1,6 @@
 # Diagnostic rules on real cases
 
-Validation of the diagnostic rules, the leakage and comparison checks, and the saturation estimate on real training runs (PRD §12.6). Run from 2026-12-08 to 2026-12-30; the [fixtures README](../../tests/fixtures/cases/README.md) dates most groups of runs. `tests/test_real_cases.py` keeps the results below from changing unnoticed, and `python3 tests/real_cases.py` prints the two tables in "Checked against later evaluations".
+Validation of the diagnostic rules, the leakage and comparison checks, and the saturation estimate on real training runs (PRD §12.6). Run from 2026-12-08 to 2026-12-31; the [fixtures README](../../tests/fixtures/cases/README.md) dates most groups of runs. `tests/test_real_cases.py` keeps the results below from changing unnoticed, and `python3 tests/real_cases.py` prints the two tables in "Checked against later evaluations".
 
 ## Cases
 
@@ -989,6 +989,60 @@ Not fixed in advance, and from the runs that suggested it:
 
 Whether `MET` runs gain more than the rule's own 0.2pp with a longer schedule is another question, and would need its own criteria and new seeds. The rules, the report and the guide are unchanged. This is one model, one image size and about 1,000 images, picked to find a counterexample, so it does not say how often one occurs. The best of twice the epochs is the largest of twice as many values, which favours the longer run a little.
 
+## 32. Scales run a different number of times
+
+A review found that the 90% interval behind D* can be far too narrow when the two compared scales have different numbers of runs and different spreads. Both estimates of the spread, over every repeated scale and over the two alone, weigh a scale by its runs, so 10 runs that agree closely stand in for 2 that do not. The same holds for the limit of a decline (section 28), whose degrees of freedom are pooled.
+
+This is a simulation: runs drawn from normal distributions with known means and spreads. The recorded runs of sections 17, 18, 23 and 28 only measure what a wider interval costs. The criteria were fixed after a first simulation, which gave the next table and had already shown that Welch's interval repairs these designs, and before the grid and the recorded runs were counted: with different numbers of runs the interval holds the true gain in at least 88% of draws in every design, and on recorded groups with equal numbers a rule keeps at least 85% of the statements. For the decline limit they are those of section 28: at most 8% false declines, no design above 12%.
+
+The candidate is Welch's interval, which gives each scale its own spread, used only where it is wider than the present one. The gain is the one between the last two of four scales; 100,000 draws each:
+
+| Runs per scale | Standard deviations | Present rule holds the true gain | With Welch's |
+|---|---|---|---|
+| 10, 10, 2, 10 | 0.1, 0.1, 0.5, 0.1pp | 47.4% | 90.4% |
+| 10, 10, 10, 2 | 0.1, 0.1, 0.1, 0.5pp | 47.5% | 90.4% |
+| 10, 10, 10, 3 | 0.1, 0.1, 0.1, 0.5pp | 59.0% | 90.5% |
+| 5, 5, 5, 2 | 0.1, 0.1, 0.1, 0.5pp | 61.5% | 90.0% |
+| 3, 3, 3, 2 | 0.1, 0.1, 0.1, 0.5pp | 74.3% | 90.4% |
+| 10, 10, 10, 2 | 0.3pp at all | 92.3% | 96.4% |
+
+On a grid of 1,008 designs (2, 3, 5 or 10 runs at each of the two scales, spreads from ten times smaller to ten times larger, 20,000 draws each):
+
+| Rule | Different numbers of runs (756 designs): worst, below 88% | Equal numbers (252): worst, below 88% |
+|---|---|---|
+| Present | 39.4%, 324 | 80.4%, 112 |
+| Welch's with fractional degrees of freedom | 86.3%, 83 | 88.5%, 0 |
+| Welch's with degrees of freedom rounded down | 89.2%, 0 | not counted |
+
+| Statements kept on recorded runs, Welch's with fractional degrees of freedom | 2 runs per scale | 3 | 5 |
+|---|---|---|---|
+| VOC, 48 seeds (section 23) | 67% | 96% | 100% |
+| The other four sets | 66 to 88% | 93 to 100% | 99 to 100% |
+
+| Criterion | Outcome |
+|---|---|
+| Different numbers of runs: at least 88% in every design | Fails for the present rule and for fractional degrees of freedom; holds with them rounded down |
+| Equal numbers: at least 85% of statements kept | Fails with 2 runs per scale, so Welch's is not used there |
+
+So the interval is never narrower than Welch's, with the degrees of freedom rounded down, when the two scales have different numbers of runs, and is unchanged when they have the same number. With a true gain of 0.95pp and epsilon at 1pp, a wrong "> Dh" falls from 22.0 to 4.0% of draws with 10, 10, 2 and 10 runs, and from 10.4 to 4.1% with 3, 3, 3 and 2.
+
+For the decline limit, 468 designs of four scales with 2, 3 or 10 runs, not all the same number, and no drop between them, 20,000 draws each:
+
+| Limit | False declines, mean | Worst | Designs above 8%, above 12% |
+|---|---|---|---|
+| Present | 5.2% | 20.6% | 118, 30 |
+| At least Welch's for pairs with different numbers of runs | 3.0% | 14.5% | 34, 4 |
+| At least Welch's for every pair when any number differs | 1.5% | 5.4% | 0, 0 |
+
+The last one is used. Designs with the same number of runs at every scale keep the limit of section 28.
+
+What it costs, and what this does not show:
+
+- **Fewer statements from uneven runs.** On the recorded sets, 5, 5, 5 and 2 runs keep 67 to 76% of the statements of the present rule, 5, 5, 5 and 3 keep 94 to 100%, and 2 runs at the smaller of the two scales with 5 at the others 49 to 77%.
+- **Fewer declines found.** With a standard deviation of 0.5pp at every scale, a 3pp drop at the last one is seen in 54% of draws with 3, 3, 3 and 2 runs (99% before), 94% with 5, 5, 5 and 3 (100%), and 54% with 10, 10, 2 and 2 (100%). A drop within the limit is still shown as `data_scale_drop_within_spread`.
+- **Equal numbers with very different spreads stay below 90%.** With spreads 5 and 10 times apart the interval holds the true gain in 82.9 and 80.4% of draws with 2 runs per scale, 84.9 and 83.3% with 3, and 86.9 and 86.2% with 5; with spreads at most twice apart in at least 87.9%. Of the recorded sets none has its two largest scales more than 1.5 times apart.
+- **Normal noise.** The counts rest on it. On the recorded sets, with 2 to 10 runs per scale, both rules miss the mean of all seeds in at most 4.9% of groups, but those spreads are similar, so the recorded runs neither show the error nor test the repair.
+
 ## Partial IoU evidence from real logs
 
 Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a record with the last evaluation's `box_map50` and `box_map50_95` and `ap_by_iou` of AP50 and AP75 gives an observed `metric_relation` (relation gap 10pp) with a cause. The evidence agrees with the recorded metrics, and the fall is reported as lying between IoU 0.50 and 0.75 with no AP given in between, without claiming where. With AP50 taken from another run (RTMDet-l for RTMDet-s), the evidence does not match and no cause is given.
@@ -1018,6 +1072,7 @@ Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a re
 - **A drop between data scales without repeats** (section 27). With one run per scale the seed alone gave a `data_scale_decline` in 73 to 84% of flat groups. Such a drop is now `data_scale_drop_unjudged`, with the seed among its causes.
 - **The limit for a decline** (section 28). With 2 runs per scale the seed alone gave a decline in 18 to 28% of flat groups, and in most when only some scales were repeated. The limit now follows from the spread and number of the repeats and the number of comparisons. A drop within it is shown as `data_scale_drop_within_spread`, a drop at a scale with one run is not judged, and D* is given in both cases if the runs allow it.
 - **"< Dmax" from runs that peak early** (section 29). On scales whose runs mostly peak within the first convergence window, D* said "< N" in up to 49% of groups while larger scales still gained 2.4 to 2.8pp per doubling. It is now undetermined there. Leaving such scales out of D*, the rule tested first, failed its criteria and was not adopted.
+- **Scales run a different number of times** (section 32). With 10 runs at one scale and 2 at the other, the 90% interval behind D* held the true gain in 47% of simulated draws. The interval and the limit for a decline are now never narrower than Welch's when the numbers of runs differ.
 - **`performance_degradation`, possible causes.** The causes named only overfitting and a late schedule change. On real logs, almost every drop before the end of training recovered. The first cause is now a temporary dip that later evaluations may recover from, which is likely if training had not finished. The check starts by asking whether training had finished.
 
 ## What this does not show
@@ -1029,6 +1084,7 @@ Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a re
 - **COCO with all its images.** Section 6 hashes the 5,000 val images, from the file cache, and finds duplicates copied between splits of val images. An independent sha256 of all 118,287 train and 5,000 val images found no byte-identical pair between the official splits, and 12 groups of identical files (26 files) within train. The report could not be compared with it: a project with `coco` in inspector.yaml but no training run file went down the Ultralytics path, which ignored `coco`, so the report had no data profile. That is fixed (`coco` is now profiled when no run file is found), and section 6 shows the report on all of those images agreeing with the independent hash. Time from a cold disk was not measured. Only byte-identical files count as duplicates. `category_mismatch` and `class_absent` were shown on the official files with one category renamed or removed. LVIS has a natural mismatch (168 of 1,203 v1 categories, 400 of 1,230 in v0.5, have train instances and none in val), but its train files exceed the 512 MiB limit and its v1 images have no `file_name`, so the report refuses them (section 6). No natural `category_mismatch` was found.
 - **Saturation.** The holdout is checked on one dataset and one model: VOC2007 with yolo11n, holding out one scale. The same runs with yolo11s and yolov8n (section 8) and yolo11n on KITTI (section 12) and on VOC2007 with VOC2012 (section 23) gave no curve (`unstable_fit`), so its accuracy on other models and data is unknown. A four-scale fit of one seed can give an interval far narrower than its error: three of the four one-seed holdouts that fitted missed (sections 8 and 14). On ten seeds of the yolo11n setup the estimate is given for 19 of 45 seed pairs, with A∞ from 54.2% to 66.2%, and the ten seeds together put A∞ at 64.6%, above the PRD pair's interval (section 14); a corrected interval fixed in advance could not be checked and was not adopted. Ten more seeds (section 15) give a D* of 11,751 against 65,713, two-seed D* from 2,416 to 43,247 images, and two-seed intervals inside the supported range that exclude both; on these five scales the fitted D* is not determined. In both it declined rather than give a curve; it was not seen to give a wrong one. D* is now read from the measured doubling gain (section 16): validated on one more dataset, where every seed pair agreed with ten seeds in the "beyond the data" direction, with a gain four times epsilon. The "below the data" direction was checked only with layers frozen and an epsilon of 2 or 3pp against a measured gain of 1.37pp (section 17), and at the default epsilon one of 45 seed pairs said D* is below the data when the next doubling gained more than epsilon: with two runs per scale, a spread that is small by chance made the interval too narrow. The spread was then pooled over every repeated scale (section 18), which made 6 wrong statements instead of 9 on 100 new runs, by a small margin and mostly by being more cautious. The wider of the two intervals is now used, which makes 3; that choice was made on runs already seen, and on 240 new runs of one setup the interval missed the gain of all seeds in about 2.5% of pairs and triples (section 23). It was not tested on real runs whose small scales vary less than the top two. It does not address the assumption that gains shrink. When every seed shares one nested sequence of subsets, the gain can appear to grow with more data: with only the Detect head training it went from 1.17 to 1.66pp per doubling over sixty seeds, and with new images for each seed it shrank (section 19), though in ordinary training it grew with new images too (section 23), so "< Dmax" from repeats on one draw can be wrong however many seeds agree. Changing the images removes that cause in one setup; whether gains grow for other reasons elsewhere was not tested. At the default epsilon the "< Dmax" statement was checked in one setup, yolo11n on VOC with only the Detect head training, where 24 seeds said it and the held-out doubling gained less than epsilon (section 22); that check read the rule on three scales, fewer than the report accepts, and most groups of two to four seeds said nothing. No right "< Dmax" was seen with all layers trained: a setting picked for its small gain turned out to gain more with more data, and in every recorded family that can check it a later step gained more than epsilon per doubling (section 30). These are evidence that it declines a fit that does not hold, not that its predictions are accurate on other data. On the 240 runs of section 23 it declined about 95% of pairs and triples, and every curve it did give predicted too small a gain from the next doubling (section 25). All of this used 30-epoch runs, except section 21, where 60 epochs changed the gain by less than 0.5pp on one dataset and the other stayed undetermined; both gains were well above epsilon.
 - **An upper bound for D* from pretrained models on little data.** The rule that withholds "< Dmax" when the runs peak early was chosen after seeing the runs of section 29, on one dataset with yolo11n and yolo11s. Whether it withholds right statements where more data really does not help is unknown: the runs made to test it kept gaining (section 30).
+- **The interval behind D* with equal numbers of runs and very different spreads.** It holds the true gain in 80 to 88% of simulated draws when the spreads of the two scales are 5 to 10 times apart (section 32). Repairing that would have withheld a third of the statements from two runs per scale.
 - **A decline between data scales.** The limit was checked with yolo11n on three datasets of 64 to 1,027 images, and finding a decline only with drops made by subtracting a constant (section 28). No real decline with many repeats is recorded. With 2 runs per scale more than half of the 3pp drops stay within the limit, and a scale with a wide spread hides drops elsewhere too.
 - **Comparison across frameworks.** Detectron2 and MMDetection both compute box AP with pycocotools, but their logs name different evaluator packages, so their values are `NOT_COMPARABLE`. This refuses a comparison that may be valid; it never shows a gap that is not.
 - **Run-to-run noise.** Over ten seeds of one setup the best mAP50-95 varied with a standard deviation of 0.73pp on VOC (1,002 images) and 0.36pp on KITTI (1,197 images), and 28 of 45 VOC seed pairs differ by more than the default 0.5pp tolerance (section 13). A baseline gap or degradation of that size can come from the seed alone; the report says so only when the baseline states `seed_sd`, which it cannot measure itself. Repeats of one seed were identical on MPS and CUDA. The VOC setup on CUDA (another device and torch version) gave the same spread as on MPS and a mean within the seed noise, and the same seed gave alike but not identical runs on the two devices (section 13). Section 26 covers 30 setups, all yolo11n on three datasets, with gains simulated by adding a constant. Its setups share seeds and images, so its intervals can be too narrow, and it names no smallest number of runs for `seed_sd`. Other models and sources of variation were not measured.

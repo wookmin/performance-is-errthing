@@ -5,13 +5,11 @@ from pathlib import Path
 import pytest
 import yaml
 from common import ConfigError, relpath
+from run_conditions import evaluation_split_issue, trained_input_sizes, validated_split
 from scan_project import (
-    evaluation_split_issue,
     resolve_package_version,
     scan_project,
     schedule_end_effects,
-    trained_input_sizes,
-    validated_split,
 )
 
 
@@ -85,6 +83,33 @@ class TestInspectorConfig:
             scan_project(root)
 
 
+def test_a_baseline_seed_sd_that_so_many_runs_cannot_have_is_refused(make_project) -> None:
+    baseline = {"metric_id": "box_map50_95", "value": 0.8, "source": "x", "seed_sd": 0.6,
+                "evaluation": {"evaluator": {"package": "ultralytics", "version": "8.3.40"}, "imgsz": 640}}
+    root = make_project(inspector_config={"version": 1, "baselines": [baseline]})
+    assert scan_project(root).config["baselines"][0]["seed_sd"] == 0.6
+    (root / "inspector.yaml").write_text(yaml.safe_dump({"version": 1, "baselines": [{**baseline, "seed_sd_runs": 10}]}))
+    with pytest.raises(ConfigError, match=r"baselines/0/seed_sd is above 0.5270.*10 runs"):
+        scan_project(root)
+
+
+class TestDatasetDiscovery:
+    """A YAML that names its val split or classes the other way Ultralytics reads is found without args.yaml too."""
+
+    @pytest.mark.parametrize("content", [
+        {"train": "images/train", "validation": "images/val", "names": ["person", "cup"]},
+        {"train": "images/train", "val": "images/val", "nc": 2},
+        {"train": "images/train", "validation": "images/val", "nc": 2}])
+    def test_the_only_dataset_yaml_is_found(self, make_project, content: dict) -> None:
+        root = make_project(include_args=False, data_yaml_text=yaml.safe_dump({"path": "datasets/robot", **content}))
+        assert scan_project(root).data_yaml == root / "data.yaml"
+
+    @pytest.mark.parametrize("content", [{"nc": 2, "backbone": []}, {"train": "a", "names": ["x"]}, {"train": "a", "val": "b"}])
+    def test_another_yaml_is_not_a_dataset(self, make_project, content: dict) -> None:
+        root = make_project(include_args=False, data_yaml_text=yaml.safe_dump(content))
+        assert scan_project(root).data_yaml is None
+
+
 class TestPackageVersion:
     def test_reads_exact_version_from_uv_lock(self, make_project) -> None:
         root = make_project()
@@ -103,6 +128,58 @@ class TestPackageVersion:
         root = make_project(lockfile=None)
         (root / "requirements.txt").write_text("ultralytics==8.3.12  # pinned\n")
         assert resolve_package_version(root, "ultralytics")["version"] == "8.3.12"
+
+    @pytest.mark.parametrize("reverse", [False, True])
+    @pytest.mark.parametrize("lines", [
+        ('ultralytics==8.3.40; python_version < "3.10"', 'ultralytics==8.4.226; python_version >= "3.10"'),
+        ('ultralytics==8.3.40; python_version < "3.10"', "ultralytics>=8.4"),
+        ("ultralytics==8.3.40", "ultralytics[export]==8.4.226")])
+    def test_requirements_that_name_several_versions_settle_none(self, make_project, lines: tuple[str, str],
+                                                                 reverse: bool) -> None:
+        root = make_project(lockfile=None)
+        (root / "requirements.txt").write_text("\n".join(lines[::-1] if reverse else lines) + "\n")
+        assert resolve_package_version(root, "ultralytics")["version"] is None
+
+    def test_requirement_files_that_disagree_settle_none(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        (root / "requirements.txt").write_text("ultralytics==8.4.226\n")
+        (root / "requirements-old.txt").write_text("ultralytics==8.3.40\n")
+        assert resolve_package_version(root, "ultralytics")["version"] is None
+
+    @pytest.mark.parametrize("text", [
+        "ultralytics==8.4.226\nultralytics-thop==0.2.1\nultralytics == 8.4.226 # again\n",
+        "ultralytics>=8.0\nultralytics==8.4.226\n", 'ultralytics==8.4.226; sys_platform != "win32"\n',
+        'ultralytics==8.4.226 ; python_version >= "3.9" \\\n    --hash=sha256:00\n', "ultralytics==8.4.226 \\\n    --hash=sha256:00\n"])
+    def test_one_pinned_version_is_read(self, make_project, text: str) -> None:
+        root = make_project(lockfile=None)
+        (root / "requirements.txt").write_text(text)
+        assert resolve_package_version(root, "ultralytics")["version"] == "8.4.226"
+
+    @pytest.mark.parametrize(("name", "entry"), [
+        ("uv.lock", '[[package]]\nname = "ultralytics"\nversion = "{}"\n'),
+        ("poetry.lock", '[[package]]\nname = "ultralytics"\nversion = "{}"\n')])
+    def test_a_lockfile_with_one_version_per_environment_settles_none(self, make_project, name: str, entry: str) -> None:
+        root = make_project(lockfile=None)
+        (root / name).write_text(entry.format("8.3.40") + entry.format("8.4.226"))
+        (root / "requirements.txt").write_text("ultralytics==8.3.40\n")
+        assert resolve_package_version(root, "ultralytics")["version"] is None
+
+    def test_the_installed_version_is_read_when_the_requirements_name_several(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        (root / "requirements.txt").write_text('ultralytics==8.3.40; python_version < "3.10"\nultralytics==8.4.226\n')
+        meta = root / ".venv/lib/python3.11/site-packages/ultralytics-8.4.226.dist-info/METADATA"
+        meta.parent.mkdir(parents=True)
+        meta.write_text("Metadata-Version: 2.1\nName: ultralytics\nVersion: 8.4.226\n")
+        found = resolve_package_version(root, "ultralytics")
+        assert (found["version"], found["version_source"]) == ("8.4.226", "package_metadata")
+
+    def test_environments_with_different_versions_settle_none(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        for venv, version in ((".venv", "8.3.40"), ("venv", "8.4.226")):
+            meta = root / venv / f"lib/python3.11/site-packages/ultralytics-{version}.dist-info/METADATA"
+            meta.parent.mkdir(parents=True)
+            meta.write_text(f"Metadata-Version: 2.1\nName: ultralytics\nVersion: {version}\n")
+        assert resolve_package_version(root, "ultralytics")["version"] is None
 
     def test_poetry_lock(self, make_project) -> None:
         root = make_project(lockfile=None)

@@ -114,6 +114,17 @@ class TestConstraints:
         assert _setting_out(environment, "a")["constraints"][0]["status"] == "fail"
         assert _setting_out(environment, "b")["constraints"][0]["status"] == "pass"
 
+    @pytest.mark.parametrize(("raw", "scale", "limit"), [
+        (0.403, "fraction", 0.403), (40.3, "percent", 0.403), (57.1, "percent", 0.571), (0.1 + 0.2, "fraction", 0.3)])
+    def test_the_unit_of_a_value_equal_to_the_limit_does_not_change_the_verdict(self, tmp_path: Path, raw: float,
+                                                                                scale: str, limit: float) -> None:
+        record = _accuracy("a", raw)
+        record["metrics"][0]["raw_scale"] = scale
+        record["conditions"]["device"] = DEVICE
+        environment = _environment(_write(tmp_path, [record], [_setting("a", "a", "a")],
+                                          constraints=[{"metric_id": "box_map50_95", "limit": limit}]))
+        assert _setting_out(environment, "a")["constraints"][0]["status"] == "pass"
+
     @pytest.mark.parametrize("bench, fragment", [
         (_bench("a-hw", device="Jetson Orin", latency_p95=10, peak_memory=1.0), "another device"),
         (_bench("a-hw", device=None, latency_p95=10, peak_memory=1.0), "another device"),
@@ -174,14 +185,17 @@ class TestMeasuredRanking:
         assert "ranked" not in ranking and fragment in ranking["reason"]
 
     @staticmethod
-    def _box_ranking(tmp_path: Path, box_types: tuple[str | None, ...]) -> dict:
+    def _ranking_of(tmp_path: Path, declared: tuple[dict, dict]) -> dict:
         records = [_accuracy("a", 0.40), _bench("a-hw", latency_p95=10, peak_memory=1.0),
                    _accuracy("b", 0.38), _bench("b-hw", latency_p95=10, peak_memory=1.0)]
-        for record, box_type in zip((records[0], records[2]), box_types):
-            if box_type:
-                record.setdefault("conditions", {})["box_type"] = box_type
+        for record, conditions in zip((records[0], records[2]), declared):
+            record.setdefault("conditions", {}).update(conditions)
         settings = [_setting("a", "a", "a-hw"), _setting("b", "b", "b-hw")]
         return _environment(_write(tmp_path, records, settings))["rankings"]["measured_accuracy"]
+
+    def _box_ranking(self, tmp_path: Path, box_types: tuple[str | None, ...]) -> dict:
+        first, second = ({"box_type": box_type} if box_type else {} for box_type in box_types)
+        return self._ranking_of(tmp_path, (first, second))
 
     @pytest.mark.parametrize("box_types", [("axis_aligned", "oriented"), ("oriented", None)])
     def test_accuracy_records_of_different_box_types_are_not_ranked(self, tmp_path: Path,
@@ -193,6 +207,18 @@ class TestMeasuredRanking:
     def test_a_record_without_box_type_is_axis_aligned(self, tmp_path: Path, box_types: tuple[str | None, ...]) -> None:
         # as for an inspector.yaml baseline: no box_type means axis_aligned, so it ranks with a declared axis_aligned
         assert [r["setting_id"] for r in self._box_ranking(tmp_path, box_types)["ranked"]] == ["a", "b"]
+
+    @pytest.mark.parametrize("declared", [({"classes": 0}, {}), ({"classes": "0,1"}, {"classes": "0,2"}),
+                                          ({}, {"single_cls": True})])
+    def test_accuracy_records_of_different_classes_are_not_ranked(self, tmp_path: Path,
+                                                                  declared: tuple[dict, dict]) -> None:
+        ranking = self._ranking_of(tmp_path, declared)
+        assert "ranked" not in ranking and "classes" in ranking["reason"]
+
+    @pytest.mark.parametrize("declared", [({"classes": "2, 0"}, {"classes": "0,2"}), ({"single_cls": False}, {})])
+    def test_the_same_classes_written_differently_are_ranked(self, tmp_path: Path,
+                                                             declared: tuple[dict, dict]) -> None:
+        assert [r["setting_id"] for r in self._ranking_of(tmp_path, declared)["ranked"]] == ["a", "b"]
 
     def test_no_eligible_setting(self, tmp_path: Path) -> None:
         records = [_accuracy("a", 0.4), _bench("a-hw", latency_p95=99, peak_memory=1.0)]
@@ -505,6 +531,46 @@ class TestSaturationRanking:
         assert "do not shrink" in saturation["reason"]
         assert "UNKNOWN" in environment["rankings"]["saturation_point"]["reason"]
 
+    def test_estimates_on_another_metric_than_the_deployment_metric_are_not_ranked(self, tmp_path: Path) -> None:
+        root = self._project(tmp_path)
+        path = root / EVALUATIONS_FILE
+        content = json.loads(path.read_text())
+        content["deployment"]["accuracy_metric"] = "box_map50"
+        for record in content["evaluations"]:
+            if record["evaluation_id"] in ("a", "b"):
+                record["metrics"][0]["metric_id"] = "box_map50"
+        path.write_text(json.dumps(content))
+        rankings = _environment(root)["rankings"]
+        assert "ranked" in rankings["measured_accuracy"]
+        reason = rankings["saturation_point"]["reason"]
+        assert "box_map50_95" in reason and "accuracy_metric box_map50" in reason
+
+    def test_the_ranking_names_its_metric(self, tmp_path: Path) -> None:
+        report = _report(self._project(tmp_path))
+        assert report["environment_best"]["rankings"]["saturation_point"]["metric_id"] == "box_map50_95"
+        assert "Saturation-point ranking (`box_map50_95`, A(D*)" in render_markdown(report)
+
+    @pytest.mark.parametrize("settings", ["b", "ab"])
+    @pytest.mark.parametrize(("args", "conditions"), [({"classes": [0]}, {"classes": 0}),
+                                                      ({"classes": [2, 0]}, {"classes": "0, 2"}),
+                                                      ({"single_cls": True}, {"single_cls": True})])
+    def test_runs_evaluated_on_other_classes_than_the_accuracy_record_are_not_ranked(
+            self, tmp_path: Path, settings: str, args: dict, conditions: dict) -> None:
+        root = self._project(tmp_path)
+        for name in settings:
+            for path in root.glob(f"runs/*_{name}/args.yaml"):
+                path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), **args}))
+        ranking = _environment(root)["rankings"]["saturation_point"]
+        assert "ranked" not in ranking and "classes" in ranking["reason"]
+        path = root / EVALUATIONS_FILE
+        content = json.loads(path.read_text())
+        for record in content["evaluations"]:
+            if record["evaluation_id"] in settings:
+                record["conditions"].update(conditions)
+        path.write_text(json.dumps(content))
+        ranking = _environment(root)["rankings"]["saturation_point"]
+        assert ("ranked" in ranking) == (settings == "ab"), ranking
+
     def test_rankings_stay_separate(self, tmp_path: Path) -> None:
         rankings = _environment(self._project(tmp_path))["rankings"]
         assert set(rankings) == {"measured_accuracy", "saturation_point"}
@@ -528,6 +594,16 @@ class TestRankSaturation:
         ranking = rank_saturation([self._entry("a", 0.50, 0.48, 0.52), self._entry("b", 0.49, 0.47, 0.485)])
         assert ranking["best"] == ["a"]
         assert ranking["ranked"][1]["overlaps_best"] is True
+        assert ranking["order_established"] is False
+
+    @pytest.mark.parametrize("names", [("a", "b"), ("b", "a")])
+    def test_the_names_of_tied_settings_do_not_change_whether_the_order_is_established(self, names: tuple[str, str]) -> None:
+        wide, narrow = names
+        ranking = rank_saturation([
+            {"setting_id": wide, "value": 0.6, "interval": {"level": 0.9, "lower": 0.55, "upper": 0.65}},
+            {"setting_id": narrow, "value": 0.6, "interval": {"level": 0.9, "lower": 0.59, "upper": 0.61}},
+            {"setting_id": "c", "value": 0.5, "interval": {"level": 0.9, "lower": 0.45, "upper": 0.57}}])
+        assert ranking["best"] == ["a", "b"]
         assert ranking["order_established"] is False
 
     def test_separate_intervals_establish_the_order(self) -> None:

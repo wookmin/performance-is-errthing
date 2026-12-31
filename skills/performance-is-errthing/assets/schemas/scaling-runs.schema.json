@@ -31,13 +31,13 @@
       "minimum": 0,
       "maximum": 1,
       "default": 0.005,
-      "description": "A scale whose mean accuracy falls more than this below a smaller scale's best mean is a decline, and the curve is not fitted (PRD §9.5). Twice the spread of repeats is used when larger and every scale has repeats."
+      "description": "The smallest drop in mean accuracy from a smaller scale to a larger one that is looked at (PRD §9.5). A drop beyond it is a decline, and nothing is estimated, only when both scales have at least 2 runs and it also exceeds the limit that the spread of the repeats sets. With a single run at either scale it is not judged, and only the curve is left out."
     },
     "max_extrapolation": {
       "type": "number",
       "minimum": 1,
       "default": 4,
-      "description": "The fitted curve is not read beyond this multiple of the largest observed scale (curve values, doubling gain, data needed for a target, and the saturation-point ranking). D* itself is read from the runs and never extrapolated."
+      "description": "The fitted curve is not read beyond this multiple of the largest observed scale (its value at the analyzed run's data size, and the saturation-point ranking). D* and the gain of doubling the data are read from the runs and never extrapolated."
     },
     "target_value": {
       "type": "number",

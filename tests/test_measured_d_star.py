@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import functools
 import math
+import random
+import re
 from dataclasses import replace
 from typing import ClassVar
 
@@ -66,13 +69,42 @@ class TestMeasuredDStar:
         _, _, gain = measured_d_star(runs, 0.01)
         assert gain is not None and gain["from_images"] == 256
 
-    def test_unequal_run_counts_pool_the_spread(self) -> None:
+    def test_unequal_run_counts_do_not_assume_an_equal_spread(self) -> None:
+        """Welch's interval, its 2.88 degrees of freedom rounded down, is wider here than the pooled one (1.96pp)."""
         _, _, gain = measured_d_star(_runs({500: [0.70, 0.71, 0.72], 1000: [0.80, 0.81]}), 0.01)
-        pooled = (2 * 0.0001 + 1 * 0.00005) / 3
-        half = 100 * 2.353363 * math.sqrt(pooled * (1 / 3 + 1 / 2))
+        half = 100 * 2.919986 * math.sqrt(0.0001 / 3 + 0.00005 / 2)
         assert gain is not None
         assert gain["value_pp"] == pytest.approx(9.5, abs=1e-4)
         assert gain["interval"]["lower"] == pytest.approx(9.5 - half, abs=1e-4)
+
+    def test_unequal_run_counts_keep_the_pooled_spread_where_it_is_wider(self) -> None:
+        values = {250: [0.60, 0.66, 0.72], 500: [0.700, 0.701, 0.702], 1000: [0.80, 0.801]}
+        _, _, gain = measured_d_star(_runs(values), 0.01)
+        pooled = (2 * 0.0036 + 2 * 0.000001 + 0.0000005) / 5
+        half = 100 * 2.015048 * math.sqrt(pooled * (1 / 3 + 1 / 2))
+        assert gain is not None and gain["interval"]["upper"] == pytest.approx(gain["value_pp"] + half, abs=1e-3)
+
+    @pytest.mark.parametrize(("runs", "sds"), [((10, 10, 2, 10), (0.1, 0.1, 0.5, 0.1)), ((10, 10, 10, 2), (0.1, 0.1, 0.1, 0.5)),
+                                               ((3, 3, 3, 2), (0.1, 0.1, 0.1, 0.5)), ((10, 10, 2, 2), (0.1, 0.1, 0.5, 0.5))])
+    def test_unequal_runs_and_spreads_seldom_state_the_wrong_side(self, monkeypatch: pytest.MonkeyPatch,
+                                                                  runs: tuple[int, ...], sds: tuple[float, ...]) -> None:
+        """The last doubling gains 0.95pp, so "> 100" at 1pp is wrong. The spread pooled over the runs said it in 10 to
+        22% of draws (docs/validation/real-cases.md, section 32); a 90% interval allows about 5%."""
+        monkeypatch.setattr("scaling_fit.t_quantile", functools.cache(t_quantile))
+        rng = random.Random(0)
+        wrong, draws = 0, 1000
+        for _ in range(draws):
+            values = {images: [rng.gauss(mean, sd) / 100 for _ in range(count)] for images, mean, sd, count in
+                      zip((25, 50, 100, 200), (40.0, 45.0, 47.0, 47.95), sds, runs)}
+            wrong += measured_d_star(_runs(values), 0.01)[0] == {"greater_than": 100}
+        assert wrong <= 0.065 * draws
+
+    @pytest.mark.parametrize("epsilon", [0.009998, 0.010002])
+    def test_the_reason_never_shows_a_bound_equal_to_the_epsilon_it_is_beyond(self, epsilon: float) -> None:
+        value, reason, _ = measured_d_star(_runs({500: [0.70, 0.70], 1000: [0.71, 0.71]}), epsilon)
+        assert value == ({"greater_than": 500} if epsilon < 0.01 else {"less_than": 1000})
+        bound, shown = re.search(r"interval [\d.]+–([\d.]+)pp\), (?:less|more) than epsilon ([\d.]+)pp", reason).groups()
+        assert bound != shown
 
     def test_the_spread_is_pooled_over_every_repeated_scale(self) -> None:
         _, _, gain = measured_d_star(_runs({250: [0.60, 0.62, 0.64], 500: [0.70, 0.71], 1000: [0.80, 0.81]}), 0.01)

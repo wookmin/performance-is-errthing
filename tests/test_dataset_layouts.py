@@ -353,3 +353,55 @@ class TestDataScale:
         half = count_train_images(tmp_path, {**self.ARGS, "fraction": 0.5}, "results.csv")
         _write(tmp_path, "train: last.txt\nval: pool\nnames: [x]\n")
         assert half == count_train_images(tmp_path, self.ARGS, "results.csv")
+
+
+class TestRepeatedListings:
+    """Ultralytics 8.4.226 trains on and evaluates an image once per listing: [0, 1, 0] is three samples."""
+
+    def _project(self, root: Path, val: tuple[int, ...] = (50, 51), train: tuple[int, ...] = (0, 1, 2, 3)) -> Path:
+        _standard(root)
+        for name, numbers in (("val", val), ("train", train)):
+            (root / f"{name}.txt").write_text("".join(f"./images/{name}/im{n}.jpg\n" for n in numbers))
+        return _write(root, "train: train.txt\nval: val.txt\nnames: [person, cup]\n")
+
+    def test_the_hash_tells_how_often_an_image_is_listed(self, tmp_path: Path) -> None:
+        listings = [(50, 51), (51, 50), (50, 51, 50), (50, 51, 51), (50, 51, 50, 51)]
+        hashes = [split_hash(tmp_path / str(i), self._project(tmp_path / str(i), val), "val")
+                  for i, val in enumerate(listings)]
+        assert hashes[0] == hashes[1]
+        assert len(set(hashes)) == len(listings) - 1
+
+    def test_a_list_and_a_directory_of_the_same_images_share_a_hash(self, tmp_path: Path) -> None:
+        listed = split_hash(tmp_path / "a", self._project(tmp_path / "a", (50, 51, 52, 53)), "val")
+        assert listed == split_hash(tmp_path / "b", _write(_standard(tmp_path / "b")), "val")
+
+    def test_the_profile_counts_images_once_and_says_how_many_listings_repeat(self, tmp_path: Path) -> None:
+        data_yaml = self._project(tmp_path, (50, 51, 50, 50))
+        splits = analyze_dataset(tmp_path, data_yaml).profile["splits"]
+        assert (splits["val"]["images"], splits["val"]["labels"], splits["val"]["repeated_listings"]) == (2, 2, 2)
+        assert "repeated_listings" not in splits["train"]
+        [found] = [o for o in _data_observations(analyze_dataset(tmp_path, data_yaml).profile) if o["id"] == "repeated_listings"]
+        assert "2 more time(s)" in found["fact"] and "val" in found["fact"]
+
+    def test_a_fraction_is_taken_of_the_listings_and_the_scale_counts_images(self, tmp_path: Path) -> None:
+        """Half of the sorted listings 0, 0, 0, 1, 2, 3 are three listings of one image."""
+        self._project(tmp_path, train=(0, 1, 2, 3, 0, 0))
+        images, subset = count_train_images(tmp_path, {"data": "data.yaml", "fraction": 0.5}, "r")
+        assert images == 1
+        self._project(tmp_path / "once", train=(0,))
+        assert subset != count_train_images(tmp_path / "once", {"data": "data.yaml"}, "r")[1]
+
+
+class TestMixedLabelFiles:
+    """Ultralytics 8.4.226 leaves out an image whose label file holds a polygon line and a box line."""
+
+    BOX, POLYGON = "0 0.5 0.5 0.2 0.2", "1 0.1 0.1 0.4 0.1 0.4 0.4"
+
+    @pytest.mark.parametrize(("lines", "malformed"), [
+        ((BOX, POLYGON), 1), ((POLYGON, BOX), 1), ((BOX, BOX), 0), ((POLYGON, POLYGON), 0)])
+    def test_a_file_that_mixes_boxes_and_polygons_is_malformed(self, tmp_path: Path, lines: tuple[str, ...],
+                                                               malformed: int) -> None:
+        _standard(tmp_path)
+        (tmp_path / "labels/val/im50.txt").write_text("\n".join(lines) + "\n")
+        analysis = analyze_dataset(tmp_path, _write(tmp_path))
+        assert analysis.profile["splits"]["val"]["malformed_labels"] == malformed

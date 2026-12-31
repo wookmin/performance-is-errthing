@@ -10,14 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from common import exact_decimal, exceeds, metric, relpath, unknown
-from scan_project import (
-    ProjectScan,
-    TrainingRun,
-    evaluation_split_issue,
-    run_task,
-    trained_input_sizes,
-    validated_split,
-)
+from run_conditions import TASK_COLUMNS, run_conditions, trained_input_sizes
+from scan_project import ProjectScan, TrainingRun, run_task
 from seed_noise import SeedSd, seed_spread, stated_runs
 
 ACCURACY_COLUMNS = {
@@ -29,10 +23,6 @@ SUPPORTED_ULTRALYTICS_MAJOR = 8
 TORCH_MINIMUM = (1, 8)
 TRAINING_PROGRESS_INPUTS = ("an Ultralytics results.csv for the analyzed run with the primary metric column filled",)
 
-# A column only one task logs, read for the task when args.yaml names none (Ultralytics 8.4 logs angle_loss for obb).
-TASK_COLUMNS = {"segment": "metrics/mAP50-95(M)", "pose": "metrics/mAP50-95(P)", "obb": "val/angle_loss"}
-# Oriented boxes are matched differently from axis-aligned ones, so their mAP is not compared with each other.
-BOX_TYPES = {"detect": "axis_aligned", "segment": "axis_aligned", "pose": "axis_aligned", "obb": "oriented"}
 RESULTS_CSV_SCALE = "fraction"  # Ultralytics writes mAP to results.csv in [0, 1]
 Row = dict[str, float | None]
 
@@ -111,26 +101,11 @@ def resolved_task(run: TrainingRun | None, rows: list[Row]) -> tuple[str | None,
     return (found[0], "results.csv") if len(found) == 1 else (None, None)
 
 
-def box_type_of(task: str | None, rows: list[Row]) -> str | None:
-    """The box type of a run whose args.yaml names task (or none), or None when the task is unknown or its results.csv
-    logs a column of a task with the other box type: such conflicting evidence leaves the box type unknown."""
-    logged = [name for name, column in TASK_COLUMNS.items() if rows and column in rows[0]]
-    if task is None and len(logged) == 1:
-        task = logged[0]
-    found = {BOX_TYPES.get(name) for name in [task, *logged] if name}
-    return found.pop() if len(found) == 1 else None
-
-
-def _box_type(run: TrainingRun, rows: list[Row]) -> str | None:
-    return box_type_of(run_task(run), rows)
-
-
 def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], epoch: int,
                          split_hash: str | None) -> dict[str, Any]:
     args = run.args
-    version = scan.evaluator["version"]
-    split = validated_split(args, version)
-    target: dict[str, Any] = {"split": split} if split else {}
+    found = run_conditions(args, run_task(run), rows, scan.evaluator["version"])
+    target: dict[str, Any] = {"split": found.split} if found.split else {}
     if "model" in args:
         target["model"] = str(args["model"])
     if scan.data_linked and scan.data_yaml is not None:
@@ -139,13 +114,12 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], e
         target["split_hash"] = split_hash
         target["split_hash_source"] = "USER_SPECIFIED"
     conditions: dict[str, Any] = {"epoch": epoch}
-    if sizes := trained_input_sizes(args.get("imgsz")):
-        conditions["imgsz"] = min(sizes)
-    box_type = _box_type(run, rows)
-    if box_type:
-        conditions["box_type"] = box_type
-    if issue := evaluation_split_issue(args, version):
-        conditions["evaluation_split_issue"] = issue
+    if found.input_sizes:
+        conditions["imgsz"] = min(found.input_sizes)
+    stated = {"box_type": found.box_type, "classes": None if found.classes is None else list(found.classes),
+              "single_cls": found.single_cls or None, "evaluation_split_issue": found.split_issue,
+              "evaluated_classes_issue": found.classes_issue}
+    conditions |= {name: value for name, value in stated.items() if value is not None}
     return {
         "source": relpath(run.results_csv, scan.root),
         "evaluator": scan.evaluator,
@@ -153,6 +127,29 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], e
         "conditions": conditions,
         "method": "best_epoch",
     }
+
+
+def _class_issues(conditions: dict[str, Any], evaluation: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Which of the labels each side scored: the mismatches, and what is not known. A baseline that states nothing is
+    taken as scored on every class as it is."""
+    if issue := conditions.get("evaluated_classes_issue"):
+        return [], [issue]
+
+    def named(classes: list[int] | None) -> str:
+        return "all" if classes is None else ", ".join(map(str, sorted(set(classes))))
+
+    def unstated(name: str) -> str:
+        return "" if name in evaluation else f", as a baseline without {name} is taken"
+
+    mismatched = []
+    ours, theirs = named(conditions.get("classes")), named(evaluation.get("classes"))
+    if ours != theirs:
+        mismatched.append(f"evaluated classes differ ({ours} vs {theirs}{unstated('classes') if theirs == 'all' else ''})")
+    merged, baseline_merged = conditions.get("single_cls", False), evaluation.get("single_cls", False)
+    if merged != baseline_merged:
+        mismatched.append(f"single_cls differs ({str(merged).lower()} vs {str(baseline_merged).lower()}"
+                          f"{unstated('single_cls')})")
+    return mismatched, []
 
 
 def _compare(provenance: dict[str, Any], baseline: dict[str, Any]) -> tuple[str, list[str]]:
@@ -182,6 +179,10 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any]) -> tuple[str,
     elif box_type != baseline_box:
         unstated = "" if "box_type" in evaluation else ", as a baseline without box_type is taken"
         mismatched.append(f"box type differs ({box_type} vs {baseline_box}{unstated})")
+
+    differing, unknown_classes = _class_issues(provenance["conditions"], evaluation)
+    mismatched += differing
+    partial += unknown_classes
 
     project_hash, baseline_hash = provenance["target"].get("split_hash"), evaluation.get("split_hash")
     if not project_hash:
@@ -214,7 +215,7 @@ def _baseline_record(baseline: dict[str, Any]) -> dict[str, Any]:
             "evaluator": {**evaluation["evaluator"], "version_source": "USER_SPECIFIED"},
             "split_hash": evaluation["split_hash"],
             "imgsz": evaluation["imgsz"],
-            **({"box_type": evaluation["box_type"]} if "box_type" in evaluation else {}),
+            **{name: evaluation[name] for name in ("box_type", "classes", "single_cls") if name in evaluation},
         }
     return record
 

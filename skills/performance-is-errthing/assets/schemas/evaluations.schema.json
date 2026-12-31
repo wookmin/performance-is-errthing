@@ -347,7 +347,7 @@
         "seed_sd": {
           "type": "number",
           "minimum": 0,
-          "description": "How much one run of the baseline's setup varies between seeds: the standard deviation of the metric over runs that differ only in seed, in the scale of raw_value; for a ratio metric at most 0.7071 (70.71 with raw_scale percent), and at most 1e12. A gap within 2√2 × seed_sd is noted as possibly coming from the seed alone."
+          "description": "How much one run of the baseline's setup varies between seeds: the standard deviation of the metric over runs that differ only in seed, in the scale of raw_value; for a ratio metric at most 0.7071 (70.71 with raw_scale percent), or with seed_sd_runs what so many runs can reach (0.5774 for 3, 0.5270 for 10), and at most 1e12. A gap within 2√2 × seed_sd is noted as possibly coming from the seed alone."
         },
         "seed_sd_runs": {
           "type": "integer",

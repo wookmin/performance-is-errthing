@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import statistics
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -233,6 +234,12 @@ class TestSeedSpread:
         assert comparison["gap"] == pytest.approx(1.6)
         assert comparison["seed_spread"] == {"sd": 0.7, "sd_runs": None, "limit": 1.9799, "within": True}
 
+    @pytest.mark.parametrize("ones", [(1, 1), (1, 2), (5, 5), (50, 51)])
+    def test_the_largest_seed_sd_of_so_many_runs_is_accepted(self, tmp_path: Path, ones: tuple[int, int]) -> None:
+        values = [1.0] * ones[0] + [0.0] * ones[1]
+        spread = self._comparison(tmp_path, seed_sd=statistics.stdev(values), seed_sd_runs=len(values))["seed_spread"]
+        assert spread["within"] is True
+
     def test_the_runs_behind_seed_sd_widen_the_limit(self, tmp_path: Path) -> None:
         # √2 · t(0.975, 2) · 0.2pp = 1.2170pp
         root = _write(tmp_path, [_record()], [_baseline(seed_sd=0.002, seed_sd_runs=3)])
@@ -287,7 +294,11 @@ class TestSeedSpread:
         {"seed_sd": 0.75},
         {"raw_value": 89.7, "raw_scale": "percent", "seed_sd": 75},
         {"seed_sd": 1e307},
-    ], ids=["ratio_above_root_half", "percent_above_70", "too_large"])
+        {"seed_sd": 0.6, "seed_sd_runs": 10},
+        {"seed_sd": 0.58, "seed_sd_runs": 3},
+        {"raw_value": 89.7, "raw_scale": "percent", "seed_sd": 53, "seed_sd_runs": 10},
+    ], ids=["ratio_above_root_half", "percent_above_70", "too_large", "above_what_10_runs_reach",
+            "above_what_3_runs_reach", "percent_above_what_10_runs_reach"])
     def test_a_seed_sd_no_metric_can_have_is_refused(self, tmp_path: Path, baseline: dict) -> None:
         # 1e307 used to reach the report as an infinite limit, which JSON cannot hold
         with pytest.raises(ConfigError, match="seed_sd") as error:

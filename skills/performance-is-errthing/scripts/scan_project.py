@@ -28,6 +28,7 @@ from common import (
     schema_errors,
     status_denied,
 )
+from seed_noise import ratio_sd_problem, stated_runs
 
 PRUNED_DIRS = {"node_modules", "__pycache__", "venv", "env", "site-packages", "images", "labels", "weights"}
 MAX_DEPTH = 6
@@ -37,13 +38,11 @@ DATASET_YAML_NAMES = {"data.yaml", "dataset.yaml"}
 ARGS_ALLOWLIST = (
     "task", "mode", "model", "data", "epochs", "batch", "imgsz", "device", "seed", "optimizer",
     "lr0", "lrf", "momentum", "weight_decay", "warmup_epochs", "patience", "pretrained", "amp",
-    "time", "mosaic", "close_mosaic", "fraction", "split",
+    "time", "mosaic", "close_mosaic", "fraction", "split", "classes", "single_cls",
 )
 PATH_ARGS = {"model", "data"}
 LOCKFILES = ("uv.lock", "poetry.lock")
-SPLIT_USED_IN_TRAINING_SINCE = (8, 4, 159)
 MOSAIC_RECOVERY_EPOCHS = 10
-MAX_STRIDE = 32
 VENV_DIRS = (".venv", "venv", "env")
 SITE_PACKAGES = ("lib/python*/site-packages", "Lib/site-packages")
 
@@ -153,7 +152,8 @@ def _is_dataset_yaml(path: Path) -> bool | None:
         content = load_yaml(path)
     except (OSError, ValueError):
         return None
-    return isinstance(content, dict) and {"train", "val", "names"} <= content.keys()
+    return (isinstance(content, dict) and "train" in content and not content.keys().isdisjoint({"val", "validation"})
+            and not content.keys().isdisjoint({"names", "nc"}))
 
 
 ULTRALYTICS_TASKS = ("detect", "segment", "pose", "obb", "classify", "semantic", "depth")
@@ -233,7 +233,7 @@ def _choose_data_yaml(
         return None, f"{len(candidates)} candidate dataset YAML files found; set the run's data path to disambiguate"
     if corrupted:
         return None, f"{corrupted[0].name} could not be parsed"
-    return None, "no dataset YAML with train, val and names keys found"
+    return None, "no dataset YAML with train, val and names (or nc) keys found"
 
 
 def load_config(root: Path) -> tuple[dict[str, Any], Path | None]:
@@ -248,7 +248,14 @@ def load_config(root: Path) -> tuple[dict[str, Any], Path | None]:
     if errors:
         raise ConfigError("inspector.yaml is invalid:\n  " + "\n  ".join(errors))
     _check_session_pattern(config.get("leakage", {}).get("session_pattern"))
+    _check_seed_sds(config.get("baselines", []))
     return config, path
+
+
+def _check_seed_sds(baselines: list[dict[str, Any]]) -> None:
+    for index, baseline in enumerate(baselines):
+        if "seed_sd" in baseline and (problem := ratio_sd_problem(baseline["seed_sd"], stated_runs(baseline))):
+            raise ConfigError(f"inspector.yaml: baselines/{index}/seed_sd is {problem}")
 
 
 def _check_session_pattern(pattern: str | None) -> None:
@@ -262,65 +269,67 @@ def _check_session_pattern(pattern: str | None) -> None:
         raise ConfigError("inspector.yaml: leakage.session_pattern needs a capture group for the session ID")
 
 
-def _version_from_lockfile(text: str, package: str) -> str | None:
+def _versions_in_lockfile(text: str, package: str) -> set[str]:
     pattern = rf'\[\[package\]\]\s*\nname\s*=\s*"{re.escape(package)}"\s*\nversion\s*=\s*"([^"]+)"'
-    match = re.search(pattern, text)
-    return match.group(1) if match else None
+    return set(re.findall(pattern, text))
 
 
-def _version_from_requirements(text: str, package: str) -> str | None:
-    for line in text.splitlines():
-        match = re.match(rf"^\s*{re.escape(package)}\s*==\s*([^\s;#]+)", line, flags=re.IGNORECASE)
-        if match:
-            return match.group(1)
-    return None
-
-
-def _version_from_pipfile_lock(text: str, package: str) -> str | None:
+def _versions_in_pipfile_lock(text: str, package: str) -> set[str]:
     try:
         lock = json.loads(text)
     except json.JSONDecodeError:
-        return None
-    if not isinstance(lock, dict):
-        return None
-    for section in ("default", "develop"):
-        packages = lock.get(section)
-        entry = packages.get(package) if isinstance(packages, dict) else None
-        spec = entry.get("version") if isinstance(entry, dict) else None
-        if isinstance(spec, str) and spec.startswith("=="):
-            return spec[2:]
-    return None
+        return set()
+    sections = [lock.get(name) for name in ("default", "develop")] if isinstance(lock, dict) else []
+    entries = [section.get(package) for section in sections if isinstance(section, dict)]
+    specs = [entry.get("version") for entry in entries if isinstance(entry, dict)]
+    return {spec[2:] for spec in specs if isinstance(spec, str) and spec.startswith("==")}
+
+
+def _versions_in_requirements(text: str, package: str) -> set[str]:
+    """The exact versions the requirement lines for a package pin. A line without one adds "" when some line has an
+    environment marker: that line may be the one that applied where the run was trained."""
+    pattern = rf"^\s*{re.escape(package)}(?![\w.-])\s*(?:\[[^\]]*\])?\s*(?:==\s*([^\s;#]+))?[^;#]*(;)?"
+    lines = [match.groups() for line in text.splitlines() if (match := re.match(pattern, line, flags=re.IGNORECASE))]
+    pins = {pin for pin, _ in lines if is_exact_version(pin)}
+    conditional = any(marker for _, marker in lines)
+    return pins | {""} if conditional and any(pin not in pins for pin, _ in lines) else pins
+
+
+def _read_or_empty(path: Path) -> str:
+    try:
+        return read_text(path)
+    except ValueError:
+        return ""
+
+
+def _one_version(found: list[tuple[str, Path]]) -> tuple[str, Path] | None:
+    """The version when every place found names the same one: with several, which was installed is not known."""
+    return found[0] if len({version for version, _ in found}) == 1 and is_exact_version(found[0][0]) else None
 
 
 def _lockfile_version(root: Path, package: str) -> tuple[str, Path] | None:
-    readers = [(root / name, _version_from_lockfile) for name in LOCKFILES]
-    readers.append((root / "Pipfile.lock", _version_from_pipfile_lock))
-    readers += [(path, _version_from_requirements) for path in sorted(root.glob("requirements*.txt"))]
-    for path, reader in readers:
-        if not contained_file(path, root):
-            continue
-        try:
-            version = reader(read_text(path), package)
-        except ValueError:
-            continue
-        if version is not None and is_exact_version(version):
-            return version, path
-    return None
+    """The version from the first kind of lock file that names the package. The requirement files are read as one, so
+    neither their names nor the order of their lines chooses between versions they disagree on."""
+    for name, reader in (*((name, _versions_in_lockfile) for name in LOCKFILES), ("Pipfile.lock", _versions_in_pipfile_lock)):
+        path = root / name
+        if contained_file(path, root) and (versions := reader(_read_or_empty(path), package)):
+            return _one_version([(version, path) for version in versions])
+    files = [path for path in sorted(root.glob("requirements*.txt")) if contained_file(path, root)]
+    texts = {path: _read_or_empty(path) for path in files}
+    versions = _versions_in_requirements("\n".join(texts.values()), package)
+    pinning = next((path for path, text in texts.items() if _versions_in_requirements(text, package) - {""}), None)
+    return _one_version([(version, pinning) for version in versions]) if pinning else None
 
 
 def _metadata_version(root: Path, package: str) -> tuple[str, Path] | None:
+    found = []
     for directory in (f"{venv}/{packages}" for venv in VENV_DIRS for packages in SITE_PACKAGES):
         for meta in sorted(root.glob(f"{directory}/{package}-*.dist-info/METADATA")):
-            if not contained_file(meta, root):
-                continue
-            try:
-                text = read_text(meta)
-            except ValueError:
-                continue
+            text = _read_or_empty(meta) if contained_file(meta, root) else ""
             match = re.search(r"^Version:\s*(\S+)", text, flags=re.MULTILINE)
             if match and is_exact_version(match.group(1)):
-                return match.group(1), meta
-    return None
+                found.append((match.group(1), meta))
+    return _one_version(found) if found else None
 
 
 def find_package_version(root: Path, package: str) -> tuple[dict[str, Any], Path | None]:
@@ -392,49 +401,6 @@ def schedule_end_effects(args: dict[str, Any], last_epoch: int, window: int) -> 
     closes = 0 < close_mosaic < epochs and close_mosaic - window < MOSAIC_RECOVERY_EPOCHS
     return [name for name, possible in (("learning_rate", number("lrf", 0.01) < 1),
                                         ("mosaic", number("mosaic", 1.0) > 0 and closes)) if possible]
-
-
-def _trains_with_split(version: str | None) -> bool | None:
-    """Whether training in this Ultralytics version validates on the split args.yaml names (since 8.4.159) rather than
-    always on val; None when the version does not tell."""
-    numbers = re.match(r"(\d+)\.(\d+)\.(\d+)", version or "") if is_exact_version(version) else None
-    return tuple(int(n) for n in numbers.groups()) >= SPLIT_USED_IN_TRAINING_SINCE if numbers else None
-
-
-def validated_split(args: dict[str, Any], version: str | None) -> str | None:
-    """The split a run of this Ultralytics version was validated on; None when it is not known or has another name."""
-    split = args.get("split") or "val"
-    used = _trains_with_split(version)
-    if split == "val" or used is False:
-        return "val"
-    return split if used and split in ("train", "test") else None
-
-
-def evaluation_split_issue(args: dict[str, Any], version: str | None) -> str | None:
-    """Why the split hash recorded for an Ultralytics run, that of its whole val split, may not describe the images it
-    was validated on: it used another split, or its val entry of a [train, val, test] fraction is not 1. A single
-    fraction applies to train only, and a missing entry means all. A count is taken as part of the split, whatever the
-    split's size."""
-    if validated_split(args, version) != "val":
-        if _trains_with_split(version):
-            return "the run was validated on a split other than val (split in args.yaml)"
-        return ("the run may have been validated on a split other than val (split in args.yaml, which training uses since "
-                "Ultralytics 8.4.159; the run's version is unknown)")
-    fraction = args.get("fraction")
-    entry = fraction[1] if isinstance(fraction, list) and len(fraction) > 1 else None
-    if entry is not None and entry != 1:
-        return "the run may have been validated on part of its evaluation split (fraction in args.yaml)"
-    return None
-
-
-def trained_input_sizes(imgsz: Any) -> set[int]:
-    """The input sizes an Ultralytics imgsz stands for: the value itself, the largest of a list, and the multiple of 32
-    that training and validation raise it to. args.yaml is written before that, so it keeps the value asked for."""
-    sizes = imgsz if isinstance(imgsz, list) else [imgsz]
-    if not sizes or not all(isinstance(s, (int, float)) and not isinstance(s, bool) and s > 0 for s in sizes):
-        return set()
-    size = int(max(sizes))
-    return {size, math.ceil(size / MAX_STRIDE) * MAX_STRIDE}
 
 
 def starts_from_weights(args: dict[str, Any]) -> bool | None:

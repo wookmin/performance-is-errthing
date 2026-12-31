@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import math
+import shutil
 import statistics
 from collections.abc import Callable
 from pathlib import Path
@@ -12,9 +13,10 @@ import yaml
 from analyze_scaling import analyze_scaling
 from common import ConfigError, schema_errors
 from conftest import FakeRunner
-from generate_report import render_markdown, scaling_observations
+from generate_report import render_markdown
 from run_inspection import inspect_project
 from scaling_fit import fit_power_law
+from scaling_rules import scaling_observations
 from student_t import t_quantile
 
 SPLIT_HASH = "sha256:" + "a" * 64
@@ -507,6 +509,47 @@ def _sufficiency(report: dict) -> dict:
     return next(m for m in report["metrics"] if m["metric_id"] == "data_sufficiency")
 
 
+def _log_angle_loss(root: Path, pattern: str) -> None:
+    for path in root.glob(pattern):
+        rows = path.read_text().splitlines()
+        path.write_text("\n".join(row + (",val/angle_loss" if i == 0 else ",0.2") for i, row in enumerate(rows)) + "\n")
+
+
+class TestConflictingBoxType:
+    """args.yaml says detect and results.csv logs a column only an obb run logs, so what was scored is unknown."""
+
+    @pytest.mark.parametrize("pattern", ["runs/*/results.csv", "runs/n200_o0_s1/results.csv"])
+    def test_such_runs_give_no_d_star(self, scaling_project, pattern: str) -> None:
+        project = _repeated(scaling_project())
+        project.write_config()
+        assert analyze_scaling(project.root).metric["status"] == "ESTIMATED"
+        _log_angle_loss(project.root, pattern)
+        result = analyze_scaling(project.root)
+        assert (result.metric["value"], result.details["reason_code"]) == (None, "incomparable_runs")
+        assert "box type" in result.metric["reason"]
+
+    def test_such_an_analyzed_run_is_not_placed_and_reaches_no_target(self, scaling_project) -> None:
+        project = _repeated(scaling_project())
+        project.write_config(target_value=0.6)
+        run = project.root / "runs" / "analyzed"
+        shutil.copytree(project.root / "runs" / "n200_o0_s0", run)
+        _write_results(run / "results.csv", [0.5, 0.63, 0.62])
+        (project.root / "requirements.txt").write_text("ultralytics==8.4.226\n")
+        results = "runs/analyzed/results.csv"
+        (project.root / "inspector.yaml").write_text(yaml.safe_dump({
+            "version": 1, "run": results, "training_runs": [{"results": results, "split_hash": SPLIT_HASH}]}))
+
+        def bar() -> dict:
+            return inspect_project(project.root, runner=FakeRunner({}), reader=lambda _: None,
+                                   sleep=lambda _: None, system="Linux")["progress"]["saturation"]
+
+        assert bar()["target"]["reached"]["source"] == results
+        _log_angle_loss(project.root, results)
+        placed = bar()
+        assert placed["observed"] is None and "box type" in placed["observed_unavailable"]
+        assert placed["target"]["reached"] is None
+
+
 class TestOutOfRange:
     def test_accuracy_outside_unit_interval_is_unreadable(self, scaling_project) -> None:
         project = _full(scaling_project(), (40, 80, 120, 160))
@@ -801,6 +844,19 @@ class TestDecline:
         pooled = sum((len(moved) - 1) * statistics.variance(moved) for moved in offsets.values()) / dof
         assert project.analyze().details["decline"]["tolerance_pp"] == pytest.approx(
             100 * t_quantile(1 - 0.05 / 10, dof) * (pooled * (1 / 2 + 1 / 3)) ** 0.5, abs=1e-3)
+
+    @pytest.mark.parametrize("counts", [(5, 5, 5, 5, 2), (5, 2, 2, 5, 5)])
+    def test_unequal_run_counts_do_not_assume_an_equal_spread(self, scaling_project, counts: tuple[int, ...]) -> None:
+        """Two runs far apart at one scale: the pooled degrees of freedom would trust their spread too much."""
+        project = scaling_project()
+        for scale, count in zip(SIZES, counts):
+            wide = count == 2
+            lowered = scale == max(size for size, runs in zip(SIZES, counts) if runs == 2)
+            for seed in range(count):
+                base = power_law(80) - 0.03 if lowered else power_law(scale)
+                project.add_run(scale, seed=seed, value=base + (0.012 if wide else 0.001) * (seed - (count - 1) / 2))
+        decline = project.analyze().details["decline"]
+        assert decline["verdict"] == "within_spread" and decline["tolerance_pp"] > 5
 
     def test_equal_means_are_not_a_drop_with_a_tolerance_of_zero(self, scaling_project) -> None:
         project = scaling_project()

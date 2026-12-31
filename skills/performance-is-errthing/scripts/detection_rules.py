@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from common import early_best_note, exceeds, observation, pp
+from common import agreeing, beyond, early_best_note, exceeds, fixed, observation, pp, pp_against
 from seed_noise import seed_basis, seed_multiplier
 
 IMBALANCE_RATIO = 10
@@ -26,7 +26,7 @@ REQUIRED_INPUTS = {
 }
 
 DATA_PROFILE_INPUTS = [
-    ("a dataset YAML with train, val and names inside the project directory, referenced by the run's "
+    ("a dataset YAML with train, val and names (or nc) inside the project directory, referenced by the run's "
     "args.yaml data path or the only such YAML in the project"),
 ]
 
@@ -107,11 +107,12 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
             causes.insert(0, f"the metric is rising again after falling below its best of "
                              f"{conditions['best_value'] * 100:.1f}% at epoch {conditions['best_epoch']}, "
                              f"which it has not come within {pp(conditions['delta'])} of since epoch {near}")
+        improved, rose, threshold = pp_against(conditions["delta"], conditions["max_improvement"],
+                                               conditions.get("window_rise", 0.0))
         observations.append(observation(
             "not_converged", "WARNING",
-            f"{conditions['metric_id']} improved on its previous best by {pp(conditions['max_improvement'])} and "
-            f"rose by {pp(conditions.get('window_rise', 0.0))} within the last {conditions['window']} epochs "
-            f"(threshold {pp(conditions['delta'])}).",
+            f"{conditions['metric_id']} improved on its previous best by {improved} and rose by {rose} within the last "
+            f"{conditions['window']} epochs (threshold {threshold}).",
             causes,
             ("NOT_MET does not say that more epochs help: train the same setup with a longer schedule and compare the "
              "best values"),
@@ -136,10 +137,11 @@ def _overfitting_observation(conditions: dict[str, Any]) -> dict[str, Any]:
     evidence = conditions["overfitting_evidence"]
     peak, recent = evidence["peak_epochs"], evidence["recent_epochs"]
     accuracy, val, train = evidence["accuracy"], evidence["val_loss"], evidence["train_loss"]
+    fall, threshold = pp_against(evidence["delta"], accuracy["peak"] - accuracy["recent"])
     fact = (f"Over epochs {recent[0]}–{recent[1]}, the median {conditions['metric_id']} was "
-            f"{accuracy['recent'] * 100:.1f}%, {pp(accuracy['peak'] - accuracy['recent'])} below its median of "
+            f"{accuracy['recent'] * 100:.1f}%, {fall} below its median of "
             f"{accuracy['peak'] * 100:.1f}% over epochs {peak[0]}–{peak[1]} around the best epoch "
-            f"{evidence['best_epoch']} (threshold {pp(evidence['delta'])}); between the two spans the median "
+            f"{evidence['best_epoch']} (threshold {threshold}); between the two spans the median "
             f"validation loss rose from {val['peak']:.3f} to {val['recent']:.3f} and the median training loss fell "
             f"from {train['peak']:.3f} to {train['recent']:.3f}.")
     return observation(
@@ -155,9 +157,10 @@ def _overfitting_observation(conditions: dict[str, Any]) -> dict[str, Any]:
 def _below_best_epoch(conditions: dict[str, Any], state: str) -> dict[str, Any]:
     best_epoch, last_epoch = conditions["best_epoch"], conditions["last_epoch"]
     near = conditions.get("last_near_best_epoch", best_epoch)
+    fall, threshold = pp_against(conditions["delta"], conditions["best_value"] - conditions["last_value"])
     fact = (f"{conditions['metric_id']} ended at {conditions['last_value'] * 100:.1f}% at epoch {last_epoch}, "
-            f"{pp(conditions['best_value'] - conditions['last_value'])} below its best of "
-            f"{conditions['best_value'] * 100:.1f}% at epoch {best_epoch} (threshold {pp(conditions['delta'])}); "
+            f"{fall} below its best of "
+            f"{conditions['best_value'] * 100:.1f}% at epoch {best_epoch} (threshold {threshold}); "
             f"the metrics table reports the best epoch.")
     if near != best_epoch:
         fact += f" It was last within {pp(conditions['delta'])} of the best at epoch {near}."
@@ -223,6 +226,20 @@ def _coco_observations(checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return observations
 
 
+def _repeated_listings(splits: dict[str, Any]) -> list[dict[str, Any]]:
+    repeated = {name: s["repeated_listings"] for name, s in splits.items() if s.get("repeated_listings")}
+    if not repeated:
+        return []
+    listed = ", ".join(f"{name}: {count}" for name, count in repeated.items())
+    return [observation(
+        "repeated_listings", "INFO",
+        (f"Images are listed {sum(repeated.values())} more time(s) after their first ({listed}). The counts here hold "
+         "each image once; training uses it, and validation scores it, once per listing."),
+        ["images repeated on purpose, to weigh them more in training", "overlapping directories or lists in one split"],
+        "confirm that the repeats are intended, above all in a validation or test split", ["data_profile"],
+    )]
+
+
 def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
     if not profile:
         return []
@@ -243,10 +260,12 @@ def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
              "files or directories this account may not read"],
             "restore the files, copy them into the project or allow reading them, then re-run", ["data_profile"],
         ))
+    observations += _repeated_listings(splits)
     if malformed:
         observations.append(observation(
             "malformed_labels", "WARNING", f"{malformed} label file(s) contain invalid lines.",
-            ["annotation export errors", "class indices outside the names list", "coordinates outside [0, 1]"],
+            ["annotation export errors", "class indices outside the names list", "coordinates outside [0, 1]",
+             "box and polygon lines in one file"],
             "inspect the label files and fix or remove invalid lines", ["data_profile"],
         ))
     if missing:
@@ -289,11 +308,13 @@ def _comparison_observations(metrics: list[dict[str, Any]]) -> list[dict[str, An
     for item in metrics:
         spread = item.get("seed_spread")
         if spread and spread["within"]:
+            gap, limit = agreeing(beyond, (abs(item["gap_pp"]), spread["limit_pp"]), (2, 2), fixed)
             observations.append(observation(
                 f"gap_within_seed_spread_{item['metric_id']}", "INFO",
-                (f"The {item['metric_id']} gap ({item['gap_pp']:+.2f}pp) is within the seed spread the baseline states: "
+                (f"The {item['metric_id']} gap ({'-' if item['gap_pp'] < 0 else '+'}{gap}pp) is within the seed spread the "
+                 "baseline states: "
                  f"one run varies by {spread['sd_pp']:.2f}pp between seeds, so two single runs of the same setup "
-                 f"can differ by up to about {spread['limit_pp']:.2f}pp "
+                 f"can differ by up to about {limit}pp "
                  f"({2 ** 0.5 * seed_multiplier(spread['sd_runs']):.1f} × that, with {seed_basis(spread['sd_runs'])}) "
                  "from the seed alone."),
                 ["the two runs differ only in seed, or in a change too small to show above that spread"],
@@ -312,13 +333,15 @@ def _comparison_observations(metrics: list[dict[str, Any]]) -> list[dict[str, An
 
 
 def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The val split changed since training. Nothing is said of a run validated on another split, or perhaps on one."""
     current = (profile or {}).get("val_split_hash")
     if not current:
         return []
     stale = [
         m["metric_id"] for m in metrics
         if m["status"] == "MEASURED"
-        and m["provenance"].get("target", {}).get("split_hash") not in {None, current}
+        and m["provenance"].get("target", {}).get("split") == "val"
+        and m["provenance"]["target"].get("split_hash") not in {None, current}
     ]
     if not stale:
         return []

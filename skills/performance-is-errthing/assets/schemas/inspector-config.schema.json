@@ -285,6 +285,19 @@
                 "oriented"
               ],
               "description": "Whether the baseline scored axis-aligned boxes (detect, segment, pose) or oriented boxes (obb). Absent means axis_aligned. A run of the other kind is NOT_COMPARABLE."
+            },
+            "classes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "description": "The class ids the baseline was evaluated on, when a class filter (Ultralytics classes) left the others out. Absent means every class. A run evaluated on other classes is NOT_COMPARABLE."
+            },
+            "single_cls": {
+              "type": "boolean",
+              "description": "Whether the baseline was evaluated with every class merged into one (Ultralytics single_cls). Absent means false. A run evaluated the other way is NOT_COMPARABLE."
             }
           }
         },
@@ -292,7 +305,7 @@
           "type": "number",
           "minimum": 0,
           "maximum": 0.7071067811865476,
-          "description": "How much one run of the baseline's setup varies between seeds: the standard deviation of the metric over runs that differ only in seed, in [0, 0.7071] (the sample standard deviation of values in [0, 1] cannot exceed √½, reached by two runs at 0 and 1). A gap within 2√2 × seed_sd is noted as possibly coming from the seed alone."
+          "description": "How much one run of the baseline's setup varies between seeds: the standard deviation of the metric over runs that differ only in seed, in [0, 0.7071] (the sample standard deviation of values in [0, 1] cannot exceed √½, reached by two runs at 0 and 1), and with seed_sd_runs at most what so many runs can reach (0.5774 for 3, 0.5270 for 10). A gap within 2√2 × seed_sd is noted as possibly coming from the seed alone."
         },
         "seed_sd_runs": {
           "type": "integer",

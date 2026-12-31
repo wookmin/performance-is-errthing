@@ -173,6 +173,35 @@ class TestBaselineComparison:
         assert (metric["comparability"], metric["gap_pp"]) == ("PARTIAL", None)
         assert "the run was validated on a split other than val" in metric["reason"]
 
+    @pytest.mark.parametrize(("args", "evaluation", "words"), [
+        ({"classes": [0]}, {}, "evaluated classes differ (0 vs all, as a baseline without classes is taken)"),
+        ({"classes": 0}, {"classes": [1]}, "evaluated classes differ (0 vs 1)"),
+        ({}, {"classes": [0]}, "evaluated classes differ (all vs 0)"),
+        ({"single_cls": True}, {}, "single_cls differs (true vs false, as a baseline without single_cls is taken)"),
+        ({}, {"single_cls": True}, "single_cls differs (false vs true)")])
+    def test_a_run_evaluated_on_other_classes_is_not_comparable(self, make_project, args: dict, evaluation: dict,
+                                                                words: str) -> None:
+        root = make_project()
+        _with_args(root, **args)
+        metric = _accuracy(root, baselines=[_baseline(**evaluation)])["box_map50_95"]
+        assert (metric["comparability"], metric["gap_pp"]) == ("NOT_COMPARABLE", None)
+        assert words in metric["reason"]
+
+    @pytest.mark.parametrize(("args", "evaluation"), [
+        ({"classes": [1, 0, 1]}, {"classes": [0, 1]}), ({"classes": None, "single_cls": False}, {}),
+        ({"single_cls": True}, {"single_cls": True})])
+    def test_the_same_classes_are_comparable(self, make_project, args: dict, evaluation: dict) -> None:
+        root = make_project()
+        _with_args(root, **args)
+        assert _accuracy(root, baselines=[_baseline(**evaluation)])["box_map50_95"]["comparability"] == "SAME_CONDITIONS"
+
+    def test_classes_that_are_not_ids_leave_the_comparison_open(self, make_project) -> None:
+        root = make_project()
+        _with_args(root, classes=["person"])
+        metric = _accuracy(root, baselines=[_baseline()])["box_map50_95"]
+        assert metric["comparability"] == "PARTIAL" and "class ids" in metric["reason"]
+        assert "person" not in metric["reason"]
+
     def test_a_version_that_trained_without_split_was_validated_on_val(self, make_project) -> None:
         metric = _accuracy(_with_args(make_project(), split="test"), baselines=[_baseline()])["box_map50_95"]
         assert metric["provenance"]["target"]["split"] == "val"

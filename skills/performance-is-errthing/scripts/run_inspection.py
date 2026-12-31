@@ -31,10 +31,11 @@ from environment_best import analyze_environment
 from evaluation_rules import apply_rules
 from evaluations import EVALUATIONS_FILE, add_records, evaluations_section, load_evaluations
 from framework_logs import COMMAND_LINE, FRAMEWORK_LABELS, ULTRALYTICS, Selection, detect_framework, inspect_log
-from generate_report import build_report, render_markdown, saturation_observations, scaling_observations
+from generate_report import build_report, render_markdown
 from metric_definitions import REPORT_DEFINITIONS, metric_config
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
 from saturation import data_sufficiency_inputs, saturation_progress
+from scaling_rules import saturation_observations, scaling_observations
 from scan_project import load_config, task_inputs
 from ultralytics_adapter import SATURATION_INPUTS, inspect_ultralytics, read_scaling_runs
 

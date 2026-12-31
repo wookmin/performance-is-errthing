@@ -31,7 +31,7 @@ REGRESSION_ASSUMPTION = "independent zero-mean normal errors with equal variance
 PIECE_LIMIT = 200
 SEARCH_BUDGET = 400
 SAMPLES_PER_PIECE = 9
-DISPLAY_NOISE = 1e-12
+REST_NOISE = 1e-12
 MISMATCH = "; this does not match the recorded metrics, so no cause is given"
 INCONSISTENT = ("; the listed errors and the recorded RMSE and MAE cannot all hold, even allowing for rounding in "
                 "their last digit, so no cause is given")
@@ -559,12 +559,14 @@ def spread(region_: Region, quantity: Callable[[Fraction, Fraction], float | Fra
 
 
 def gap_at(count: int, listed: list[Fraction], k: int) -> Callable[[Fraction, Fraction], float]:
-    """RMSE − MAE of the errors left without the k largest, at totals S and Q, with the largest removed exactly."""
+    """RMSE − MAE of the errors left without the k largest, at totals S and Q, with the largest removed exactly. It is
+    read as variance ÷ (RMSE + MAE): subtracting the rounded root and mean loses a gap far smaller than both."""
     top_s, top_q, left = sum(listed[:k], Fraction(0)), sum((e * e for e in listed[:k]), Fraction(0)), count - k
 
     def gap(s: Fraction, q: Fraction) -> float:
-        root, mean = math.sqrt(max(float((q - top_q) / left), 0.0)), max(float((s - top_s) / left), 0.0)
-        return 0.0 if root - mean <= DISPLAY_NOISE * root else root - mean
+        square, mean = max((q - top_q) / left, Fraction(0)), max((s - top_s) / left, Fraction(0))
+        variance = square - mean * mean
+        return float(variance) / (math.sqrt(square) + float(mean)) if variance > 0 else 0.0
     return gap
 
 
@@ -847,6 +849,12 @@ def _held(text: str, count: Count, checked: Checked, gaps: int, item: dict[str, 
         "insufficient_evidence", sums_need(item)
 
 
+def _rest_gaps(region_: Region, count: int, removed: list[Fraction], whole: float) -> list[tuple[float, float]]:
+    """RMSE − MAE without the 1, 2, … largest errors. What is left of a gap that closed is rounding, shown as 0."""
+    gaps = [spread(region_, gap_at(count, removed, k)) for k in range(1, len(removed) + 1)]
+    return [(0.0 if low <= REST_NOISE * whole else low, 0.0 if high <= REST_NOISE * whole else high) for low, high in gaps]
+
+
 def error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> Verdict:
     """The evidence text, the cause, the cause_status, and what input would settle a held verdict."""
     item = evidence["abs_error"]
@@ -873,7 +881,7 @@ def error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> Verdict:
     gap = spread(region_, gap_at(count, listed, 0))
     if gap[1] <= 0:
         return text, None, None, None
-    rests = [spread(region_, gap_at(count, listed, k)) for k in range(1, limit + 1)]
+    rests = _rest_gaps(region_, count, listed[:limit], gap[0])
     text += f"; RMSE − MAE {_span(*gap, show)}, without the k largest: " + ", ".join(
         f"{k}: {_span(*rest, show)}" for k, rest in enumerate(rests, start=1))
     found = halving_count(region_)

@@ -25,6 +25,7 @@ from analyze_training import (
 from common import relpath, unknown
 from metric_definitions import metric_config
 from profile_hardware import deployment_device, training_device
+from run_conditions import validated_split
 from scaling_fit import ScalingAnalysis, ScalingFit, ScalingRun, ScalingUnavailable, canonical
 from scan_project import (
     BOX_TASK_RUN,
@@ -106,6 +107,13 @@ def observed_run(scan: ProjectScan, scaling: ScalingAnalysis) -> tuple[dict[str,
     return _observed(scan, scaling.curve)
 
 
+
+
+def _recorded_val_split(scan: ProjectScan) -> str | None:
+    """The split hash recorded for the analyzed run, when the run is known to have been validated on val."""
+    if scan.run is None or validated_split(scan.run.args, scan.evaluator["version"]) != "val":
+        return None
+    return recorded_split_hash(scan)
 
 
 def _dataset(scan: ProjectScan) -> DatasetAnalysis:
@@ -262,7 +270,7 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None,
         task=run_task(scan.run),
         framework=framework_task(scan),
         data_linked=scan.data_linked,
-        recorded_split=recorded_split_hash(scan),
+        recorded_split=_recorded_val_split(scan),
     )
 
 

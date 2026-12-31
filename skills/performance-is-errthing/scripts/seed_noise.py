@@ -6,11 +6,28 @@ import math
 from functools import cache
 from typing import Any, NamedTuple
 
-from common import within
+from common import exact_decimal, within
 from student_t import t_quantile
 
 EXACT_MULTIPLIER = 2.0  # about 95% of normal noise when the standard deviation is known
 LEVEL = 0.95
+
+
+def largest_ratio_sd(runs: int | None) -> float:
+    """The largest sample standard deviation that many values in [0, 1] can have: half of them at 0 and half at 1. Two
+    runs, √½, when the number is not stated."""
+    count = runs or 2
+    half = count // 2
+    return math.sqrt(half * (count - half) / (count * (count - 1)))
+
+
+def ratio_sd_problem(sd: float, runs: int | None) -> str | None:
+    """Why a standard deviation of values in [0, 1] is impossible, or None."""
+    largest = largest_ratio_sd(runs)
+    if exact_decimal(sd) <= exact_decimal(largest):
+        return None
+    return (f"above {largest:.4f} ({100 * largest:.2f} in percent), the largest that "
+            f"{f'{runs} runs' if runs else 'any number of runs'} of a ratio in [0, 1] can give")
 
 
 class SeedSd(NamedTuple):

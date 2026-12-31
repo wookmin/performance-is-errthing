@@ -10,10 +10,10 @@ import math
 import random
 import statistics
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from common import metric
+from common import agreeing, fixed, metric
 from student_t import t_quantile
 
 B_BOUNDS = (0.01, 5.0)
@@ -75,6 +75,7 @@ class ScalingRun:
     box_type: str | None = None
     digest: str | None = None
     input_sizes: frozenset[int] = frozenset()
+    evaluated_labels: dict[str, str] = field(default_factory=dict)  # a class filter or merged classes, if any
 
 
 def peaked_early(last_near_best_epoch: int, last_epoch: int, window: int) -> bool:
@@ -174,9 +175,22 @@ def _decline(runs: list[ScalingRun], floor: float) -> dict[str, Any] | None:
             "tolerance_pp": round(100 * limit, PP_DIGITS), "verdict": DROP_VERDICTS[rank]}
 
 
+def _welch(low: list[float], high: list[float]) -> tuple[float, int]:
+    """The standard error of the difference of two means when their spreads may differ, and Welch's degrees of freedom
+    rounded down."""
+    first, second = statistics.variance(low) / len(low), statistics.variance(high) / len(high)
+    total = first + second
+    if total == 0:
+        return 0.0, len(low) + len(high) - 2
+    dof = total ** 2 / (first ** 2 / (len(low) - 1) + second ** 2 / (len(high) - 1))
+    return math.sqrt(total), max(min(len(low), len(high)) - 1, math.floor(dof))
+
+
 def _drop_limits(by_scale: dict[int, list[float]]) -> dict[tuple[int, int], float]:
     """The drop that the seed alone exceeds in at most DECLINE_LEVEL of cases over all pairs of repeated scales: a one-sided t
-    limit divided among the pairs, with the pooled spread, or a scale's own where that is wider."""
+    limit divided among the pairs, with the pooled spread, or a scale's own where that is wider. When the scales have
+    different numbers of runs, never below Welch's limit: the runs of one scale do not tell how much another varies
+    (real-cases.md, section 32)."""
     repeated = _repeated_scales(by_scale)
     pairs = list(itertools.combinations(repeated, 2))
     if not pairs:
@@ -184,9 +198,14 @@ def _drop_limits(by_scale: dict[int, list[float]]) -> dict[tuple[int, int], floa
     variances = {images: statistics.variance(by_scale[images]) for images in repeated}
     dof = sum(len(by_scale[images]) - 1 for images in repeated)
     pooled = sum((len(by_scale[images]) - 1) * variances[images] for images in repeated) / dof
-    quantile = t_quantile(1 - DECLINE_LEVEL / len(pairs), dof)
+    level = 1 - DECLINE_LEVEL / len(pairs)
+    quantile = t_quantile(level, dof)
     errors = {images: max(pooled, variances[images]) / len(by_scale[images]) for images in repeated}
-    return {(small, large): quantile * math.sqrt(errors[small] + errors[large]) for small, large in pairs}
+    limits = {(small, large): quantile * math.sqrt(errors[small] + errors[large]) for small, large in pairs}
+    if len({len(by_scale[images]) for images in repeated}) == 1:
+        return limits
+    welch = {(small, large): _welch(by_scale[small], by_scale[large]) for small, large in pairs}
+    return {pair: max(limit, t_quantile(level, welch[pair][1]) * welch[pair][0]) for pair, limit in limits.items()}
 
 
 def _residual_scale(points: Sequence[tuple[float, float]], fit: PowerLaw) -> list[float]:
@@ -373,7 +392,9 @@ def _by_scale(runs: list[ScalingRun]) -> dict[int, list[float]]:
 
 def _gain(start: int, end: int, by_scale: dict[int, list[float]], spread_scales: list[int]) -> dict[str, Any]:
     """The gain per doubling from start to end, with a t interval from the spread of the runs pooled over
-    spread_scales, in pp."""
+    spread_scales, in pp. When start and end have different numbers of runs, the interval is never narrower than
+    Welch's: pooling would let the scale with more runs stand in for the spread of the other (real-cases.md,
+    section 32)."""
     low, high = by_scale[start], by_scale[end]
     repeats = [by_scale[images] for images in sorted(spread_scales)]
     dof = sum(len(values) - 1 for values in repeats)
@@ -381,7 +402,11 @@ def _gain(start: int, end: int, by_scale: dict[int, list[float]], spread_scales:
     error = math.sqrt(pooled * (1 / len(low) + 1 / len(high)))
     doublings = math.log2(end / start)
     gain = (statistics.fmean(high) - statistics.fmean(low)) / doublings
-    half = t_quantile(1 - (1 - INTERVAL_LEVEL) / 2, dof) * error / doublings
+    level = 1 - (1 - INTERVAL_LEVEL) / 2
+    half = t_quantile(level, dof) * error / doublings
+    if len(low) != len(high):
+        welch_error, welch_dof = _welch(low, high)
+        half = max(half, t_quantile(level, welch_dof) * welch_error / doublings)
     return {"from_images": start, "to_images": end, "runs": {"from": len(low), "to": len(high)},
             "value_pp": round(100 * gain, PP_DIGITS),
             "interval": {"level": INTERVAL_LEVEL, "lower": round(100 * (gain - half), PP_DIGITS),
@@ -409,10 +434,14 @@ def _doubling_gain(by_scale: dict[int, list[float]]) -> tuple[dict[str, Any] | N
     return max(gains, key=lambda gain: gain["interval"]["upper"] - gain["interval"]["lower"]), None
 
 
-def _measured(gain: dict[str, Any]) -> str:
+def _measured(gain: dict[str, Any], epsilon_pp: float) -> tuple[str, str]:
+    """The measured gain and epsilon as text, with the digits it takes to tell the interval's ends from epsilon."""
     interval = gain["interval"]
-    return (f"doubling from {gain['from_images']} to {gain['to_images']} images gained {gain['value_pp']:.2f}pp per "
-            f"doubling ({interval['level']:.0%} interval {interval['lower']:.2f}–{interval['upper']:.2f}pp)")
+    value, lower, upper, epsilon = agreeing(
+        lambda _, low, high, bound: (low > bound, high < bound),
+        (gain["value_pp"], interval["lower"], interval["upper"], epsilon_pp), (2, 2, 2, 2), fixed)
+    return (f"doubling from {gain['from_images']} to {gain['to_images']} images gained {value}pp per "
+            f"doubling ({interval['level']:.0%} interval {lower}–{upper}pp)"), f"epsilon {epsilon}pp"
 
 
 def _contradiction(by_scale: dict[int, list[float]], epsilon_pp: float) -> str | None:
@@ -431,7 +460,7 @@ def _contradiction(by_scale: dict[int, list[float]], epsilon_pp: float) -> str |
             below = (max(start, end / 2), gain)
     if above is None or below is None or above[0] < below[0]:
         return None
-    return (f"{_measured(above[1])} while {_measured(below[1])}: the gains do not shrink as data grows, which reading "
+    return (f"{_measured(above[1], epsilon_pp)[0]} while {_measured(below[1], epsilon_pp)[0]}: the gains do not shrink as data grows, which reading "
             "D* from them assumes")
 
 
@@ -455,21 +484,22 @@ def measured_d_star(runs: list[ScalingRun], epsilon: float) -> tuple[Any, str, d
     if gain is None:
         return None, f"undetermined_d_star: {missing}", None
     epsilon_pp = round(100 * epsilon, PP_DIGITS)
-    start, end, interval, measured = gain["from_images"], gain["to_images"], gain["interval"], _measured(gain)
+    start, end, interval = gain["from_images"], gain["to_images"], gain["interval"]
+    measured, shown_epsilon = _measured(gain, epsilon_pp)
     if interval["lower"] <= epsilon_pp <= interval["upper"]:
-        return None, f"undetermined_d_star: {measured}, an interval that contains epsilon {epsilon_pp:.2f}pp", gain
+        return None, f"undetermined_d_star: {measured}, an interval that contains {shown_epsilon}", gain
     conflict = _contradiction(by_scale, epsilon_pp)
     if conflict is not None:
         return None, f"undetermined_d_star: {conflict}", gain
     if interval["lower"] > epsilon_pp:
-        return {"greater_than": start}, (f"{measured}, more than epsilon {epsilon_pp:.2f}pp: D* is above {start} "
+        return {"greater_than": start}, (f"{measured}, more than {shown_epsilon}: D* is above {start} "
                                          "images; the runs do not say how far"), gain
     early = _early_scales(runs, start)
     if early:
-        return None, (f"undetermined_d_star: {measured}, less than epsilon {epsilon_pp:.2f}pp, but more than half of the "
+        return None, (f"undetermined_d_star: {measured}, less than {shown_epsilon}, but more than half of the "
                       f"runs at {', '.join(map(str, early))} images {EARLY_PEAKS}, which can hide a gain that shows with "
                       f"more data: D* is not said to be below {end} images"), gain
-    return {"less_than": end}, (f"{measured}, less than epsilon {epsilon_pp:.2f}pp: D* is below {end} images, if the gain "
+    return {"less_than": end}, (f"{measured}, less than {shown_epsilon}: D* is below {end} images, if the gain "
                                 "per doubling does not grow again with more data"), gain
 
 

@@ -13,7 +13,6 @@ from analyze_training import (
     ACCURACY_COLUMNS,
     CONVERGENCE_DEFAULTS,
     accuracy_range_error,
-    box_type_of,
     is_converged,
     read_results_csv,
 )
@@ -27,6 +26,7 @@ from common import (
     sha256_lines,
     unknown,
 )
+from run_conditions import RunConditions, run_conditions
 from scaling_fit import (
     ScalingAnalysis,
     ScalingRun,
@@ -37,11 +37,9 @@ from scaling_fit import (
     peaked_early,
 )
 from scan_project import (
-    evaluation_split_issue,
     starts_from_weights,
     task_of_args,
     task_refusal,
-    trained_input_sizes,
 )
 
 SCALING_FILE = "scaling_runs.yaml"
@@ -108,9 +106,9 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
         raise ScalingUnavailable("unreadable_run", f"{results}: {refusal}, so it has no box metrics for a saturation curve")
     evaluator = entry.get("evaluator")
     version = evaluator["version"] if evaluator and evaluator["package"] == "ultralytics" else None
-    if issue := evaluation_split_issue(args, version):
-        raise ScalingUnavailable("incomparable_runs", f"{results}: {issue}, so its split_hash does not say which images "
-                                 "were evaluated")
+    found = run_conditions(args, task_of_args(args), rows, version)
+    if issue := _evaluation_issue(found, args):
+        raise ScalingUnavailable("incomparable_runs", f"{results}: {issue}")
     scored = [(value, index) for index, row in enumerate(rows) if (value := row.get(column)) is not None]
     if not scored:
         raise ScalingUnavailable("unreadable_run", f"{results} has no {column} values")
@@ -129,8 +127,16 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
                       early_peak=peaked_early(_epoch(rows, _last_near_best(scored, value, convergence["delta"])),
                                               _epoch(rows, scored[-1][1]), convergence["window"]),
                       from_scratch=starts_from_weights(args) is False, logged_epoch=_epoch(rows, len(rows) - 1),
-                      box_type=box_type_of(task_of_args(args), rows), digest=_rows_digest(rows),
-                      input_sizes=frozenset(trained_input_sizes(args.get("imgsz"))))
+                      box_type=found.box_type, digest=_rows_digest(rows), input_sizes=found.input_sizes,
+                      evaluated_labels=found.evaluated_labels)
+
+
+def _evaluation_issue(found: RunConditions, args: dict[str, Any]) -> str | None:
+    """Why it is not known what the run's accuracy was computed on. A run without a task is refused with the other
+    required arguments (_check_comparable)."""
+    if found.split_issue:
+        return f"{found.split_issue}, so its split_hash does not say which images were evaluated"
+    return found.classes_issue or (found.box_type_issue if args.get("task") is not None else None)
 
 
 def _rows_digest(rows: list[dict[str, float | None]]) -> str:
@@ -162,13 +168,13 @@ def count_train_images(root: Path, args: dict[str, Any], results: str) -> tuple[
                                  f"({UNREADABLE}), so its data scale is unknown")
     if not split.images:
         raise ScalingUnavailable("unreadable_run", f"the train split of {results} has no images")
-    used = split.images[:_images_used(args.get("fraction"), len(split.images), results)]
-    files = sorted({p.resolve().relative_to(root.resolve()).as_posix() for p in used})
-    return len(files), sha256_lines(files)
+    used = split.listings[:_images_used(args.get("fraction"), len(split.listings), results)]
+    files = sorted(p.resolve().relative_to(root.resolve()).as_posix() for p in used)
+    return len(set(files)), sha256_lines(files)
 
 
 def _images_used(fraction: Any, available: int, results: str) -> int:
-    """How many images of the sorted train split Ultralytics trains on: fraction is a ratio, a count above 1, or a
+    """How many of the sorted listings of the train split Ultralytics trains on: fraction is a ratio, a count above 1, or a
     [train, val, test] list of these, and 1 means all."""
     train = fraction[0] if isinstance(fraction, list) and fraction else fraction
     if train is None:
