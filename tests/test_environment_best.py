@@ -573,6 +573,28 @@ class TestSaturationRanking:
         ranking = _environment(root)["rankings"]["saturation_point"]
         assert ("ranked" in ranking) == (settings == "ab"), ranking
 
+    def test_runs_on_datasets_with_other_numbers_of_classes_are_not_ranked(self, tmp_path: Path) -> None:
+        root = self._project(tmp_path)
+        for path in root.glob("scaling/data_*_1.yaml"):
+            path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), "names": ["obj", "part"]}))
+        ranking = _environment(root)["rankings"]["saturation_point"]
+        assert "ranked" not in ranking and "classes" in ranking["reason"]
+
+    def test_one_evaluator_version_written_in_two_ways_is_ranked(self, tmp_path: Path) -> None:
+        root = self._project(tmp_path)
+        path = root / "experiments" / "b.yaml"
+        content = yaml.safe_load(path.read_text())
+        for run in content["runs"]:
+            run["evaluator"] = {**run["evaluator"], "version": run["evaluator"]["version"] + ".0"}
+        path.write_text(yaml.safe_dump(content))
+        records = json.loads((root / EVALUATIONS_FILE).read_text())
+        for record in records["evaluations"]:
+            if record["evaluation_id"] == "b":
+                record["evaluator"]["version"] += ".0"
+        (root / EVALUATIONS_FILE).write_text(json.dumps(records))
+        rankings = _environment(root)["rankings"]
+        assert "ranked" in rankings["saturation_point"] and "ranked" in rankings["measured_accuracy"], rankings
+
     @pytest.mark.parametrize(("args", "conditions"), [({"classes": [0, 1]}, {}), ({}, {"classes": "0, 1"}),
                                                       ({"classes": [1, 0]}, {"classes": "0,1"})])
     def test_a_filter_that_keeps_every_class_is_none(self, tmp_path: Path, args: dict, conditions: dict) -> None:
@@ -734,6 +756,8 @@ class TestQualityConstraints:
 
     def test_the_same_evaluation_passes(self, tmp_path: Path) -> None:
         assert self._verdict(tmp_path, {})["status"] == "pass"
+        evaluator = {**ACCURACY_EVALUATOR, "version": ACCURACY_EVALUATOR["version"] + ".0"}
+        assert self._verdict(tmp_path, {"evaluator": evaluator})["status"] == "pass"
 
     @pytest.mark.parametrize(("change", "conditions", "fragment"), [
         ({"dataset": {"id": "parts", "split_hash": OTHER_HASH}}, None, "split"),

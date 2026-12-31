@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, exact_decimal, exact_difference, within
+from common import ConfigError, contained_file, evaluator_key, exact_decimal, exact_difference, within
 from evaluation_conditions import comparable, read_condition
 from evaluations import EVALUATIONS_FILE, GAP_UNITS, check_seed_sd, seed_sd_in_unit
 from metric_definitions import HIGHER
@@ -22,7 +22,8 @@ LABEL_CONDITIONS = ("classes", "single_cls")
 UNSTATED = {"box_type": DEFAULT_BOX_TYPE, "classes": None, "single_cls": False}
 UNSTATED_WORDS = {"box_type": DEFAULT_BOX_TYPE, "classes": "every class", "single_cls": "classes not merged"}
 
-PRIVATE_SATURATION = {"key", "box_type", "input_sizes", "labels", "class_count"}  # read by the ranking only
+PRIVATE_SATURATION = {"key", "box_type", "input_sizes", "labels", "class_count",
+                      "scored_classes"}  # read by the ranking only
 
 ENVIRONMENT_INPUTS = [
     (f"a deployment section in {EVALUATIONS_FILE} naming the device, the accuracy metric, the constraints, and the "
@@ -98,10 +99,15 @@ def _setup_difference(record: dict[str, Any], accuracy: dict[str, Any], names: s
     return None
 
 
+def _evaluators(records: Iterable[dict[str, Any]]) -> set[tuple[str, tuple[Any, ...] | None]]:
+    return {evaluator_key(r["evaluator"]["package"], r["evaluator"]["version"]) for r in records}
+
+
 def _evaluation_difference(record: dict[str, Any], accuracy: dict[str, Any]) -> str | None:
     """Why a quality value was not computed on what the accuracy record was, or None: mAP50 on the train split says
     nothing about the setup the accuracy record describes, however good it is."""
-    if record["evaluator"] != accuracy["evaluator"] or record["evaluator"]["version"] is None:
+    evaluators = _evaluators((record, accuracy))
+    if len(evaluators) > 1 or any(version is None for _, version in evaluators):
         return "does not have the same evaluator package and known exact version as the accuracy record"
     hashes = {record["dataset"]["split_hash"], accuracy["dataset"]["split_hash"]}
     if record["split"] != accuracy["split"] or len(hashes) > 1 or None in hashes:
@@ -181,16 +187,16 @@ def _saturation(root: Path, path: str | None, read_scaling: ScalingReader) -> di
     if curve is None or reason is not None:
         return {"source": path, "status": "UNKNOWN", "value": None, "interval": None, "epsilon": None,
                 "reason": reason, "metric_id": metric_id, "key": None, "box_type": None, "input_sizes": frozenset(),
-                "labels": {}, "class_count": None, "left_out_images": left_out}
+                "labels": {}, "class_count": None, "scored_classes": None, "left_out_images": left_out}
     value, interval = saturation_point(curve)
     run = curve.runs[0]
     box_types = {r.box_type for r in curve.runs}
     return {"source": path, "status": "ESTIMATED", "value": round(value, 6), "interval": interval,
             "epsilon": config["epsilon"], "reason": None, "metric_id": metric_id,
-            "key": (config["epsilon"], run.evaluator, run.split_hash),
+            "key": (config["epsilon"], run.evaluator and evaluator_key(*run.evaluator), run.split_hash),
             "box_type": box_types.pop() if len(box_types) == 1 else None, "input_sizes": run.input_sizes,
             "labels": _label_conditions(run.evaluated_labels), "class_count": run.class_count,
-            "left_out_images": left_out}
+            "scored_classes": run.scored_classes, "left_out_images": left_out}
 
 
 def _setting(root: Path, setting: dict[str, Any], deployment: dict[str, Any], raw: dict[str, Any],
@@ -254,7 +260,7 @@ def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], defin
     if not eligible:
         return {"reason": "no setting meets every constraint with a measured accuracy"}
     keys = {s["setting_id"]: raw[s["accuracy"]["evaluation_id"]] for s in eligible}
-    evaluators = {(r["evaluator"]["package"], r["evaluator"]["version"]) for r in keys.values()}
+    evaluators = _evaluators(keys.values())
     splits = {r["dataset"]["split_hash"] for r in keys.values()}
     box_types = {_box_type(r) for r in keys.values()}
     issues = []
@@ -333,8 +339,9 @@ def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], acc
                                                           s["saturation"]["class_count"]) for s in eligible):
         return {"reason": ("the runs behind a saturation estimate were evaluated on other classes than the setting's "
                            "accuracy record declares (conditions classes and single_cls; absent means every class)")}
-    if len({tuple(sorted(s["saturation"]["labels"].items())) for s in eligible}) > 1:
-        return {"reason": "the saturation estimates were evaluated on different classes"}
+    if len({(tuple(sorted(s["saturation"]["labels"].items())), s["saturation"]["scored_classes"]) for s in eligible}) > 1:
+        return {"reason": "the saturation estimates were evaluated on different classes, or on datasets that name different "
+                          "numbers of them"}
     if any(s["saturation"]["box_type"] is None for s in eligible):
         return {"reason": "the box type of the runs behind a saturation estimate is unknown or differs between them"}
     if any(s["saturation"]["box_type"] != _box_type(raw[s["accuracy"]["evaluation_id"]]) for s in eligible):

@@ -27,12 +27,12 @@ def _early_cause(scaling: dict[str, Any], reference: int) -> list[str]:
 def _left_out_runs(scaling: dict[str, Any] | None, progress: dict[str, Any],
                    environment: dict[str, Any]) -> dict[str, int]:
     """The images left out by each run whose data scale the report shows: the scaling runs, those of a deployment
-    setting, and the analyzed run on the saturation bar."""
+    setting, and the analyzed run on the saturation bar. That one comes first, so that a list cut short still names it."""
     settings = [s["saturation"] for s in environment.get("settings", []) if s["saturation"]]
-    listed = [run for source in (scaling or {}, *settings) for run in source.get("left_out_images") or []]
     observed = progress["saturation"].get("observed") or {}
-    if observed.get("left_out_images"):
-        listed.append({"results": observed["source"], "images": observed["left_out_images"]})
+    analyzed = [{"results": observed["source"], "images": observed["left_out_images"]}] if observed.get(
+        "left_out_images") else []
+    listed = analyzed + [run for source in (scaling or {}, *settings) for run in source.get("left_out_images") or []]
     return {PurePosixPath(run["results"]).as_posix(): run["images"] for run in listed}
 
 

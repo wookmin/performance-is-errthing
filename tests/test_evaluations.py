@@ -173,6 +173,11 @@ class TestComparison:
         comparison = _metric(analyze_evaluations(_write(tmp_path, [_record()], [baseline])))["comparisons"][0]
         assert comparison["change"] == "unchanged"
 
+    def test_one_evaluator_version_written_in_two_ways_is_compared(self, tmp_path: Path) -> None:
+        baseline = _baseline(evaluator={"package": "torchmetrics", "version": "1.4.2.0"})
+        comparison = _metric(analyze_evaluations(_write(tmp_path, [_record()], [baseline])))["comparisons"][0]
+        assert comparison["comparability"] == "SAME_CONDITIONS"
+
     @pytest.mark.parametrize("baseline_overrides, expected, fragment", [
         ({"evaluator": {"package": "sklearn", "version": "1.4.2"}}, "NOT_COMPARABLE", "evaluator package"),
         ({"evaluator": {"package": "torchmetrics", "version": "1.5.0"}}, "PARTIAL", "evaluator version"),

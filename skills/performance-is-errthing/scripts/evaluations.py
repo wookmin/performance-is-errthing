@@ -17,6 +17,7 @@ from common import (
     load_json,
     schema_errors,
     settled,
+    version_key,
 )
 from evaluation_conditions import read_condition, says_nothing
 from metric_definitions import HIGHER, NON_NEGATIVE_METRICS, STANDARD_DEFINITIONS
@@ -163,7 +164,7 @@ def _evaluator_issues(current: dict[str, Any], baseline: dict[str, Any]) -> tupl
         return [f"evaluator package differs ({current['package']} vs {baseline['package']})"], []
     if current["version"] is None or baseline["version"] is None:
         return [], ["evaluator version is unknown for one side"]
-    if current["version"] != baseline["version"]:
+    if version_key(current["version"]) != version_key(baseline["version"]):
         return [], [f"evaluator version differs ({current['version']} vs {baseline['version']})"]
     return [], []
 

@@ -120,6 +120,15 @@ class TestDataScale:
         [found] = _left_out(_report(project))
         assert found["fact"].startswith("2 training run(s)")
 
+    def test_the_analyzed_run_is_named_before_the_list_is_cut(self, tmp_path: Path) -> None:
+        project = _analyzed_project(tmp_path, analyzed_size=120, repeats=True)
+        labels = project.root / "datasets" / "pool" / "labels" / "train"
+        labels.mkdir(parents=True)
+        (labels / "img_0000.txt").write_text(MIXED)
+        [found] = _left_out(_report(project))
+        assert found["fact"].startswith("11 training run(s)") and "and 6 more run(s)" in found["fact"]
+        assert "(runs/n120_o0_s7_analyzed/results.csv: 1, " in found["fact"]
+
     def test_the_analyzed_run_on_the_bar_is_named(self, tmp_path: Path) -> None:
         project = _analyzed_project(tmp_path, analyzed_size=120)
         labels = project.root / "datasets" / "pool" / "labels" / "train"

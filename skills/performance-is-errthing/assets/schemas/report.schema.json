@@ -1384,6 +1384,7 @@
           "minimum": 1,
           "description": "How many more times the split lists images it already lists. Every other count holds an image once; the split hash, training and validation use each listing. Absent when there are none."
         },
+        "unnamed_class_labels": { "type": "integer", "minimum": 1, "description": "Label files with a class id that the dataset YAML does not name. They are counted in malformed_labels too, and training leaves their images out. Absent when there are none and in reports before 0.14.0." },
         "unreadable_labels": {
           "type": "integer",
           "minimum": 1,

@@ -313,10 +313,18 @@ def _read_label(image: Path, root: Path) -> str | None:
         raise UnreadableLabel from error
 
 
+def _names_no_class(line: str, class_count: int) -> bool:
+    """Whether a label line starts with a class id beyond the names of the dataset YAML."""
+    try:
+        return class_count <= float(line.split()[0]) < math.inf
+    except ValueError:
+        return False
+
+
 def _profile_split(
     split: Split, root: Path, names: list[str], counts: Counter, keypoints: tuple[int, int] | None
 ) -> dict[str, int]:
-    labels = empty = malformed = unreadable = 0
+    labels = empty = malformed = unnamed = unreadable = 0
     for image in split.images:
         try:
             text = _read_label(image, root)
@@ -334,10 +342,11 @@ def _profile_split(
         valid = [label for label in parsed if label is not None]
         if len(valid) != len(parsed) or (keypoints is None and _mixes_boxes_and_polygons(lines)):
             malformed += 1
+            unnamed += any(_names_no_class(ln, len(names)) for ln in lines)
             continue
         counts.update(names[cls] for cls, _ in set(valid))
     left_out = {"unreadable_images": split.unreadable, "unreadable_labels": unreadable,
-                "repeated_listings": len(split.listings) - len(split.images)}
+                "repeated_listings": len(split.listings) - len(split.images), "unnamed_class_labels": unnamed}
     return {"images": len(split.images), "labels": labels, "empty_labels": empty, "malformed_labels": malformed,
             **{name: count for name, count in left_out.items() if count}}
 

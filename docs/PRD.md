@@ -225,7 +225,7 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 | 평가 데이터셋과 split | 동일한 평가 세트 (`split_hash`: val 이미지의 상대 경로·이미지 바이트·라벨 내용을 목록에 적힌 횟수대로 넣은 해시). 지금 계산한 해시는 과거 실행이 어떤 파일로 평가됐는지 증명하지 못하므로, `inspector.yaml`의 `training_runs`에 해당 실행의 해시가 기록된 경우에만 학습 실행의 지표에 해시를 붙인다(`split_hash_source: USER_SPECIFIED`). 그렇지 않으면 비교는 `PARTIAL`이다. 실행이 val이 아닌 split으로 검증했거나 그랬을 수 있으면, 또는 `fraction`이 평가 세트의 일부를 뺐을 수 있으면([8.4.2](#842-scaling_runsyaml)) 해시가 평가한 이미지를 가리키지 못하므로 역시 `PARTIAL`이고, 사유를 `provenance.conditions.evaluation_split_issue`에 기록한다. `provenance.target.split`은 실행이 검증한 split이다. Ultralytics 8.4.159부터는 args.yaml의 `split`(없으면 `val`)이고, 그 전 버전은 학습에 `split`을 쓰지 않으므로 항상 `val`이다. 버전을 모르는데 `split`이 val이 아니면 적지 않는다. 현재 해시는 `data_profile.val_split_hash`로 보고한다 |
 | 입력 크기 | `imgsz=640`. Ultralytics는 `imgsz`를 32의 배수로 올려(목록이면 가장 큰 값을) 쓰지만 args.yaml에는 올리기 전 값을 남기므로, 실행과 기준값을 올린 뒤의 크기로 비교한다. 620과 640은 같은 크기다 |
 | 평가기와 버전 | `ultralytics==8.3.40` |
-| 평가한 클래스 | 모든 클래스를 그대로 평가하거나, args.yaml의 `classes`가 남긴 클래스만 평가하거나, `single_cls`로 모두 하나로 합쳐 평가한다. Ultralytics는 둘 다 검증에도 적용하므로 같은 이미지에서 mAP가 달라진다. 기준값은 `classes`와 `single_cls`로 밝히고, 없으면 모든 클래스를 합치지 않고 평가한 것으로 본다. 서로 다르면 `NOT_COMPARABLE`, `classes`가 클래스 id의 목록이 아니거나(빈 목록과 음수 포함) `single_cls`가 참·거짓이 아니면 `PARTIAL`이다. `1`과 `1.0`은 같은 id다. 데이터셋의 모든 클래스를 남기는 `classes`는 적지 않은 것과 같다. 한쪽만 클래스를 적었는데 데이터셋 YAML을 읽지 못해 클래스 수를 모르면 `PARTIAL`이다 |
+| 평가한 클래스 | 모든 클래스를 그대로 평가하거나, args.yaml의 `classes`가 남긴 클래스만 평가하거나, `single_cls`로 모두 하나로 합쳐 평가한다. Ultralytics는 둘 다 검증에도 적용하므로 같은 이미지에서 mAP가 달라진다. 기준값은 `classes`와 `single_cls`로 밝히고, 없으면 모든 클래스를 합치지 않고 평가한 것으로 본다. 서로 다르면 `NOT_COMPARABLE`, `classes`가 클래스 id의 목록이 아니거나(빈 목록과 음수 포함) `single_cls`가 참·거짓이 아니면 `PARTIAL`이다. `1`과 `1.0`은 같은 id다. 데이터셋의 모든 클래스를 남기는 `classes`는 적지 않은 것과 같다. 한쪽만 클래스를 적었는데 데이터셋 YAML을 읽지 못해 클래스 수를 모르면 `PARTIAL`이다. 검증 라벨에 데이터셋 YAML이 적지 않은 클래스 id가 있으면 학습이 그 이미지를 검증에서도 뺐을 수 있으므로, `single_cls`가 아니면 `PARTIAL`이다(MUST). split 해시에는 클래스 수가 들어 있지 않아 해시로는 알 수 없다 |
 | 박스 종류 | 축 정렬 박스(detect, segment, pose)와 회전 박스(obb)는 매칭 방식이 다르다. 실행의 종류는 task(args.yaml, 또는 그 task만 기록하는 results.csv 열)로 정하고, 기준값은 `box_type`으로 밝힌다. `box_type`이 없는 기준값은 축 정렬로 본다. 종류가 다르면 `NOT_COMPARABLE`, 실행의 task를 알 수 없거나 results.csv에 다른 박스 종류의 task만 기록하는 열이 있으면 `PARTIAL`이다. 한 지표에 기준값이 여럿이면 순서와 관계없이 조건이 가장 가까운 것을 쓰고, 모든 조건이 맞는 기준값이 둘 이상이면 `PARTIAL`이다 |
 
 처리속도 기준값은 장치, 입력 크기, 정밀도(FP32/FP16/INT8), batch 크기, 전·후처리 포함 여부가 모두 일치해야 한다.
@@ -241,11 +241,11 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 버전은 다음 우선순위로 확인하며, 사용한 출처를 기록한다.
 
 1. 학습 결과물에 기록된 버전 — 체크포인트를 로딩하지 않고 읽을 수 있는 경우에 한한다. Ultralytics 결과물에는 해당 정보가 없으므로 사용하지 않는다.
-2. 잠금 파일(`uv.lock`, `poetry.lock`, `Pipfile.lock`)과 버전을 고정한 `requirements*.txt`. 있는 파일을 모두 읽어 버전이 하나일 때만 쓴다. 조건부 고정이나 서로 어긋난 파일처럼 버전이 여럿이면 무엇으로 설치했는지 알 수 없으므로 파일의 종류나 줄의 순서로 고르지 않는다(MUST). 버전을 고정하지 않은 requirements 줄은 조건이 붙어 있어도 잠금 파일과 어긋난 것으로 보지 않는다. 같은 버전을 달리 적은 것(`8.4.0`과 `8.4.0.0`)은 하나로 보고, `+cu118` 같은 빌드 표시만 다르면 torch에서만 같은 버전으로 본다. 파일이 어긋나 버전을 모르면 어느 파일이 어떤 버전을 가리키는지 이유에 적는다
-3. 설치된 패키지의 메타데이터(`*.dist-info/METADATA`) — 파일 읽기만 허용하며 import는 하지 않는다
+2. 잠금 파일(`uv.lock`, `poetry.lock`, `Pipfile.lock`)과 버전을 고정한 `requirements*.txt`. 있는 파일을 모두 읽어 버전이 하나일 때만 쓴다. 가상환경에 설치된 버전도 읽을 수 있으면 잠금 파일과 같아야 한다(MUST). 조건부 고정이나 서로 어긋난 파일처럼 버전이 여럿이면 무엇으로 설치했는지 알 수 없으므로 파일의 종류나 줄의 순서로 고르지 않는다(MUST). 버전을 고정하지 않은 requirements 줄은 조건이 붙어 있어도 잠금 파일과 어긋난 것으로 보지 않는다. 같은 버전을 달리 적은 것(`8.4.0`과 `8.4.0.0`)은 하나로 보고, `+cu118` 같은 빌드 표시만 다르면 torch에서만 같은 버전으로 본다. 파일이 어긋나 버전을 모르면 어느 파일이 어떤 버전을 가리키는지 이유에 적는다
+3. 설치된 패키지의 메타데이터(`*.dist-info/METADATA`) — 파일 읽기만 허용하며 import는 하지 않는다. 잠금 파일이 없거나, 잠금 파일이 가리키는 여러 버전 중 하나가 설치되어 있을 때 쓴다. 어느 잠금 파일에도 없는 버전이 설치되어 있으면 어느 쪽으로 학습했는지 알 수 없으므로 `UNKNOWN`이다(MUST)
 4. 위 방법으로 확인할 수 없으면 `UNKNOWN`
 
-평가기 버전이 다르거나 `UNKNOWN`인 값끼리의 비교는 `comparability: PARTIAL`로 기록한다.
+평가기 버전이 다르거나 `UNKNOWN`인 값끼리의 비교는 `comparability: PARTIAL`로 기록한다. 같은 버전을 달리 적은 것은 기준값, 평가 기록, 포화 실험, 배포 설정의 모든 비교에서 하나로 본다(MUST).
 
 ### 6.5 전체 지표
 
@@ -428,7 +428,7 @@ runs:
 | 조건 | 결과 |
 |---|---|
 | 데이터 규모 수 < `min_sizes` | `UNKNOWN` (`insufficient_scales`) |
-| 필수 학습 조건 또는 실험별 평가기 버전 누락, 평가 세트·프로토콜·지표·평가기 버전 불일치, `classes`나 `single_cls`를 읽을 수 없음, 또는 args.yaml의 task와 results.csv의 열이 가리키는 박스 종류가 다름(예: `task: detect`에 `val/angle_loss`). 분석 대상 실행도 포화 막대에 표시하거나 목표 달성을 말하기 전에 똑같이 확인한다 | `UNKNOWN` (`incomparable_runs`) |
+| 필수 학습 조건 또는 실험별 평가기 버전 누락, 평가 세트·프로토콜·지표·평가기 버전 불일치, `classes`나 `single_cls`를 읽을 수 없음, 데이터셋 YAML이 적은 클래스 수가 서로 다름(`single_cls`로 합친 실행끼리는 제외), 또는 args.yaml의 task와 results.csv의 열이 가리키는 박스 종류가 다름(예: `task: detect`에 `val/angle_loss`). 분석 대상 실행도 포화 막대에 표시하거나 목표 달성을 말하기 전에 똑같이 확인한다 | `UNKNOWN` (`incomparable_runs`) |
 | $a > 0$, $A_\infty \le 1$(부동소수점 허용 오차 $10^{-9}$, 허용 시 1로 정규화)이고 $b$가 $[0.01, 5]$ 내부에 있는 최소제곱 해가 없거나, bootstrap 재적합의 20% 초과가 실패 | 곡선을 내지 않는다(`fit_unavailable`이 `unstable_fit`으로 시작). $D^*$는 [8.7](#87-측정한-두-배-향상으로-읽는-d)로 그대로 판정한다 |
 | 두 규모 중 하나가 1회만 실행된 하락(`not_judged`, [9.5](#95-성능-하락-감지-v04)) | 곡선을 내지 않는다(`fit_unavailable`이 `unjudged_drop`으로 시작). $D^*$는 [8.7](#87-측정한-두-배-향상으로-읽는-d)로 그대로 판정한다 |
 | 나열된 `results.csv`, 그 `args.yaml`, 데이터셋 YAML이 없거나 프로젝트 밖에 있거나 지표 열이 없음, 또는 train 이미지 일부를 읽을 수 없음 | `UNKNOWN` (`unreadable_run`) |

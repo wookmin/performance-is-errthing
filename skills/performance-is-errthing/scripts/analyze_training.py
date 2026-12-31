@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from analyze_dataset import class_count
-from common import exact_decimal, exact_difference, exceeds, metric, relpath, settled, unknown
+from common import exact_decimal, exact_difference, exceeds, metric, relpath, settled, unknown, version_key
 from evaluation_conditions import class_ids, keeps_every_class
-from run_conditions import TASK_COLUMNS, run_conditions, trained_input_sizes
+from run_conditions import TASK_COLUMNS, RunConditions, run_conditions, trained_input_sizes
 from scan_project import ProjectScan, TrainingRun, run_task
 from seed_noise import SeedSd, seed_spread, stated_runs
 
@@ -108,8 +108,16 @@ def _dataset_classes(scan: ProjectScan) -> int | None:
     return class_count(scan.data_yaml) if scan.data_linked and scan.data_yaml is not None else None
 
 
+def _split_issue(found: RunConditions, unnamed_val_labels: int) -> str | None:
+    """Why the split hash of the analyzed run may not describe the images it was validated on."""
+    if found.split_issue or found.single_cls or not unnamed_val_labels:
+        return found.split_issue
+    return (f"the run may have been validated without the images of {unnamed_val_labels} validation label file(s), which "
+            "hold class ids that its dataset YAML does not name")
+
+
 def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], epoch: int, split_hash: str | None,
-                         classes: int | None) -> dict[str, Any]:
+                         classes: int | None, unnamed_val_labels: int) -> dict[str, Any]:
     args = run.args
     found = run_conditions(args, run_task(run), rows, scan.evaluator["version"]).among(classes)
     target: dict[str, Any] = {"split": found.split} if found.split else {}
@@ -124,7 +132,7 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], e
     if found.input_sizes:
         conditions["imgsz"] = min(found.input_sizes)
     stated = {"box_type": found.box_type, "classes": None if found.classes is None else list(found.classes),
-              "single_cls": found.single_cls or None, "evaluation_split_issue": found.split_issue,
+              "single_cls": found.single_cls or None, "evaluation_split_issue": _split_issue(found, unnamed_val_labels),
               "evaluated_classes_issue": found.classes_issue}
     conditions |= {name: value for name, value in stated.items() if value is not None}
     return {
@@ -174,7 +182,7 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any], version_confl
         partial.append("project evaluator version is unknown" + (f": {version_conflict}" if version_conflict else ""))
     elif evaluation["evaluator"]["package"] != evaluator["package"]:
         mismatched.append("evaluator package differs")
-    elif evaluation["evaluator"]["version"] != evaluator["version"]:
+    elif version_key(evaluation["evaluator"]["version"]) != version_key(evaluator["version"]):
         partial.append(
             f"evaluator version differs ({evaluator['version']} vs {evaluation['evaluator']['version']})"
         )
@@ -281,7 +289,10 @@ def accuracy_metrics(
     primary: str,
     split_hash: str | None,
     baselines: list[dict[str, Any]],
+    unnamed_val_labels: int = 0,
 ) -> list[dict[str, Any]]:
+    """The accuracy at the best epoch. unnamed_val_labels is the number of validation label files with a class id that the
+    run's dataset YAML does not name."""
     run = scan.run
     if run is None:
         return [unknown(metric_id, "ratio", "no training run found") for metric_id in ACCURACY_COLUMNS]
@@ -298,7 +309,7 @@ def accuracy_metrics(
         if value is None:
             results.append(unknown(metric_id, "ratio", f"column '{column}' is missing or empty at epoch {epoch}"))
             continue
-        provenance = _accuracy_provenance(scan, run, rows, epoch, split_hash, classes)
+        provenance = _accuracy_provenance(scan, run, rows, epoch, split_hash, classes, unnamed_val_labels)
         measured = metric(metric_id, "ratio", value, provenance=provenance, raw_scale=RESULTS_CSV_SCALE)
         results.append(_with_baseline(measured, baselines, scan.evaluator_conflict, classes))
     return results

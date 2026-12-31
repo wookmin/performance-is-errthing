@@ -312,6 +312,19 @@ def is_exact_version(version: str | None) -> bool:
     return version is not None and EXACT_VERSION_RE.match(version) is not None
 
 
+def version_key(version: str) -> tuple[tuple[str, ...], str, str]:
+    """A version as PEP 440 compares it, where 8.4.0 and 8.4.0.0 are one: release, suffix, and build (+cu118)."""
+    public, _, build = version.partition("+")
+    release = public[:len(public) - len(public.lstrip("0123456789."))].rstrip(".")
+    numbers = re.sub(r"(\.0+)+$", "", release).split(".")
+    return tuple(number.lstrip("0") for number in numbers), public[len(release):], build.lower()
+
+
+def evaluator_key(package: str, version: str | None) -> tuple[str, tuple[Any, ...] | None]:
+    """An evaluator to compare with others, however its version is written; the version is None when it is unknown."""
+    return package, None if version is None else version_key(version)
+
+
 @lru_cache(maxsize=1)
 def schema_registry() -> Any:
     from referencing import Registry, Resource

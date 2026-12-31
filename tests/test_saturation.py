@@ -55,6 +55,18 @@ def _saturation(project: ScalingProject) -> dict:
 
 
 class TestSaturationBar:
+    def test_a_run_on_a_dataset_with_another_number_of_classes_is_not_placed(self, tmp_path: Path) -> None:
+        project = _project(tmp_path, analyzed_size=60)
+        data = project.root / "scaling" / "data_60_0.yaml"
+        data.write_text(yaml.safe_dump({**yaml.safe_load(data.read_text()), "names": ["obj", "part"]}))
+        saturation = _saturation(project)
+        assert saturation["observed"] is None
+        assert "number of classes in its dataset YAML differs from the scaling runs' (2 vs 1)" in \
+            saturation["observed_unavailable"]
+
+    def test_the_evaluator_version_of_the_analyzed_run_may_be_written_another_way(self, tmp_path: Path) -> None:
+        assert _saturation(_project(tmp_path, evaluator_version=EVALUATOR["version"] + ".0"))["observed"] is not None
+
     def test_values_match_the_closed_form(self, tmp_path: Path) -> None:
         saturation = _saturation(_project(tmp_path))
         assert saturation["metric_id"] == "box_map50_95"

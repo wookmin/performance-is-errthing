@@ -287,6 +287,16 @@ class TestTrainValGap:
         report = _report(tmp_path, records, [{"metric_id": "rmse", "train_val_gap": 0.1}])
         assert "train is better by 0 unitless" in _one(report, "train_val_gap")["fact"]
 
+    def test_one_evaluator_version_written_in_two_ways_is_one_evaluator(self, tmp_path: Path) -> None:
+        pair = self._pair({"evaluator": {"package": "torchmetrics", "version": "1.4.2.0"}})
+        assert _one(_report(tmp_path, pair, GAP), "train_val_gap")["status"] == "observed"
+
+    def test_records_of_one_evaluator_version_written_in_two_ways_are_one_series(self, tmp_path: Path) -> None:
+        records = _series([0.5, 0.6, 0.7, 0.8])
+        records[1]["evaluator"] = {"package": "torchmetrics", "version": "1.4.2.0"}
+        mixed = _report(tmp_path, records, CONVERGENCE)["evaluations"]["diagnostics"]
+        assert mixed == _report(tmp_path, _series([0.5, 0.6, 0.7, 0.8]), CONVERGENCE)["evaluations"]["diagnostics"]
+
     def test_gap_within_the_threshold_is_not_observed(self, tmp_path: Path) -> None:
         report = _report(tmp_path, self._pair(), [{"metric_id": "top1_accuracy", "train_val_gap": 0.2}])
         assert _one(report, "train_val_gap")["status"] == "not_observed"

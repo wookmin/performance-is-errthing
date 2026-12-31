@@ -16,6 +16,7 @@ from analyze_training import (
 )
 from conftest import rising_curve
 from scan_project import scan_project
+from ultralytics_adapter import inspect_ultralytics
 
 SPLIT_HASH = "sha256:" + "a" * 64
 EVALUATOR = {"package": "ultralytics", "version": "8.3.40", "version_source": "lockfile"}
@@ -216,6 +217,36 @@ class TestBaselineComparison:
         root = _with_args(make_project(), classes=[0])
         (root / "data.yaml").write_text("[")
         assert _accuracy(root, baselines=[_baseline(classes=[1])])["box_map50_95"]["comparability"] == "NOT_COMPARABLE"
+
+    @pytest.mark.parametrize(("names", "args", "comparability"), [
+        (["person"], {}, "PARTIAL"), (["person"], {"classes": [0]}, "PARTIAL"),
+        (["person", "cup"], {}, "SAME_CONDITIONS"), (["person", "cup", "dog"], {}, "SAME_CONDITIONS")])
+    def test_a_run_whose_dataset_does_not_name_every_labeled_class_is_partial(
+            self, make_project, names: list[str], args: dict, comparability: str) -> None:
+        """Training leaves an image out of validation when its label file holds a class id beyond the names."""
+        root = _with_args(make_project(), **args)
+        data = yaml.safe_load((root / "data.yaml").read_text())
+        (root / "data.yaml").write_text(yaml.safe_dump({**data, "names": names}))
+        (root / "inspector.yaml").write_text(yaml.safe_dump({
+            "version": 1, "baselines": [_baseline()],
+            "training_runs": [{"results": "runs/detect/train/results.csv", "split_hash": SPLIT_HASH}]}))
+        metric = inspect_ultralytics(root).training_metrics[0]
+        assert metric["comparability"] == comparability, metric["reason"]
+        if comparability == "PARTIAL":
+            assert metric["gap_pp"] is None
+            assert "1 validation label file(s)" in metric["reason"] and "does not name" in metric["reason"]
+
+    def test_merged_classes_need_no_names(self, make_project) -> None:
+        root = _with_args(make_project(), single_cls=True)
+        scan = scan_project(root)
+        rows = read_results_csv(scan.run.results_csv)
+        [metric] = accuracy_metrics(scan, rows, "box_map50_95", SPLIT_HASH, [_baseline(single_cls=True)], 3)[:1]
+        assert metric["comparability"] == "SAME_CONDITIONS"
+
+    @pytest.mark.parametrize("version", ["8.3.40.0", "8.3.040"])
+    def test_one_evaluator_version_written_in_two_ways_is_compared(self, make_project, version: str) -> None:
+        baseline = _baseline(evaluator={"package": "ultralytics", "version": version})
+        assert _accuracy(make_project(), baselines=[baseline])["box_map50_95"]["comparability"] == "SAME_CONDITIONS"
 
     def test_files_that_name_several_versions_are_the_reason(self, make_project) -> None:
         root = make_project()

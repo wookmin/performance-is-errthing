@@ -30,6 +30,7 @@ def test_flags_malformed_labels(make_project) -> None:
     })
     split = analyze_dataset(root, root / "data.yaml").profile["splits"]["train"]
     assert split["malformed_labels"] == 4
+    assert split["unnamed_class_labels"] == 1
 
 
 def _pose_yaml(keypoints: int) -> str:

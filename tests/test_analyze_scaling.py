@@ -1049,6 +1049,28 @@ class TestSameClassesHoweverWritten:
         result = project.analyze()
         assert result.details["reason_code"] == "incomparable_runs" and code in result.metric["reason"]
 
+    @pytest.mark.parametrize(("args", "code"), [({}, "incomparable_runs"), ({"classes": [0]}, "incomparable_runs"),
+                                                ({"single_cls": True}, None)])
+    def test_runs_on_datasets_with_other_numbers_of_classes_are_not_comparable(self, scaling_project, args: dict,
+                                                                              code: str | None) -> None:
+        project = scaling_project()
+        for size in SIZES:
+            project.names = {0: "obj"} if size == SIZES[0] else {0: "obj", 1: "part"}
+            for seed in range(2):
+                project.add_run(size, seed, value=power_law(size) + seed * 0.001, args=args)
+        result = project.analyze()
+        assert result.details["reason_code"] == code, result.metric["reason"]
+        assert code is None or "different numbers of classes (1, 2)" in result.metric["reason"]
+
+    def test_one_evaluator_version_written_in_two_ways_is_one(self, scaling_project) -> None:
+        project = scaling_project()
+        for size in SIZES:
+            for seed, version in enumerate(("8.4.226", "8.4.226.0")):
+                project.add_run(size, seed, value=power_law(size) + seed * 0.001,
+                                evaluator={"package": "ultralytics", "version": version})
+        result = project.analyze()
+        assert result.details["reason_code"] is None, result.metric["reason"]
+
     @pytest.mark.parametrize("classes", [[0, 1], [1, 0, 1], [0, 1, 2]])
     def test_a_filter_that_keeps_every_class_is_none(self, scaling_project, classes: list[int]) -> None:
         project = scaling_project()

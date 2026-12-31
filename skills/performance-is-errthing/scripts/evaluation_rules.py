@@ -12,6 +12,7 @@ from typing import Any
 from common import (
     ConfigError,
     agreeing,
+    evaluator_key,
     exact_decimal,
     exact_difference,
     exceeds,
@@ -110,7 +111,7 @@ def _step(record: dict[str, Any]) -> dict[str, Any] | None:
 def _setup_key(record: dict[str, Any], step_unit: str) -> tuple[Any, ...]:
     model, dataset, evaluator = record["model"], record["dataset"], record["evaluator"]
     return (model["id"], model.get("version"), *(record.get(k) for k in SETUP_KEYS), dataset["id"],
-            dataset["split_hash"], evaluator["package"], evaluator["version"],
+            dataset["split_hash"], evaluator_key(evaluator["package"], evaluator["version"]),
             tuple(sorted(comparable(record.get("conditions", {})).items())), step_unit)
 
 
@@ -289,8 +290,8 @@ def _pair_issue(train: dict[str, Any], val: dict[str, Any], definition: dict[str
         return "the model versions differ"
     if _step(train) != _step(val):
         return "the records are at different steps"
-    evaluators = train["evaluator"], val["evaluator"]
-    if any(e["version"] is None for e in evaluators) or evaluators[0] != evaluators[1]:
+    evaluators = {evaluator_key(r["evaluator"]["package"], r["evaluator"]["version"]) for r in (train, val)}
+    if len(evaluators) > 1 or any(version is None for _, version in evaluators):
         return "the evaluator package and exact version are not the same known version"
     if train["dataset"]["id"] != val["dataset"]["id"]:
         return "the dataset ids differ"

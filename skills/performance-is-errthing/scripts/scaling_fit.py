@@ -77,6 +77,11 @@ class ScalingRun:
     input_sizes: frozenset[int] = frozenset()
     evaluated_labels: dict[str, str] = field(default_factory=dict)  # a class filter or merged classes, if any
     class_count: int | None = None  # of the dataset it trained on
+
+    @property
+    def scored_classes(self) -> int | None:
+        """The number of classes of the run's dataset, or None when it is not known or they were merged into one."""
+        return None if "single_cls" in self.evaluated_labels else self.class_count
     left_out: int = 0  # images of its train split that it did not train on because of their labels
 
 

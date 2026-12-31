@@ -28,6 +28,7 @@ from common import (
     relpath,
     schema_errors,
     status_denied,
+    version_key,
 )
 from seed_noise import ratio_sd_problem, stated_runs
 
@@ -303,24 +304,19 @@ def _read_or_empty(path: Path) -> str:
         return ""
 
 
-def _version_key(version: str) -> tuple[tuple[str, ...], str, str]:
-    """A version as PEP 440 compares it, where 8.4.0 and 8.4.0.0 are one: release, suffix, and build (+cu118)."""
-    public, _, build = version.partition("+")
-    release = public[:len(public) - len(public.lstrip("0123456789."))].rstrip(".")
-    numbers = re.sub(r"(\.0+)+$", "", release).split(".")
-    return tuple(number.lstrip("0") for number in numbers), public[len(release):], build.lower()
+def _build_key(version: str, any_build: bool) -> tuple[Any, ...]:
+    """A version to compare with others; any_build takes the builds of one version (+cu118, +cpu) as that version."""
+    return version_key(version)[:2] if any_build else version_key(version)
 
 
 def _one_version(found: list[tuple[str, Path]], any_build: bool) -> tuple[str, Path] | None:
-    """The version when every place found names the same one: with several, which was installed is not known. any_build
-    takes builds of one version (+cu118, +cpu) as that version."""
+    """The version when every place found names the same one: with several, which was installed is not known."""
     if not found or not all(is_exact_version(version) for version, _ in found):
         return None
-    keys = {_version_key(version) for version, _ in found}
-    if len(keys) == 1:
-        return found[0]
-    same_release = len({key[:2] for key in keys}) == 1
-    return (found[0][0].partition("+")[0], found[0][1]) if any_build and same_release else None
+    if len({_build_key(version, any_build) for version, _ in found}) > 1:
+        return None
+    version, path = found[0]
+    return (version if len({version_key(v) for v, _ in found}) == 1 else version.partition("+")[0]), path
 
 
 def _locked_versions(root: Path, package: str) -> list[tuple[str, Path]]:
@@ -355,14 +351,18 @@ def _installed_versions(root: Path, package: str) -> list[tuple[str, Path]]:
     return found
 
 
-VERSION_SOURCES = (("lockfile", _locked_versions), ("package_metadata", _installed_versions))
-
-
 def find_package_version(root: Path, package: str, any_build: bool = False) -> tuple[dict[str, Any], Path | None]:
-    """Return the evaluator record for a package and the file the version was read from."""
-    for source, finder in VERSION_SOURCES:
-        if found := _one_version(finder(root, package), any_build):
-            version, path = found
+    """Return the evaluator record for a package and the file the version was read from. Lock files say what was to be
+    installed and a virtualenv what is: where both name versions, one is taken only if both name it. A virtualenv thus
+    settles which of several locked versions it was, and one that no lock file names leaves the version unknown."""
+    locked, installed = _locked_versions(root, package), _installed_versions(root, package)
+    if locked and installed and all(is_exact_version(version) for version, _ in locked):
+        named = {_build_key(version, any_build) for version, _ in locked}
+        shared = [entry for entry in installed if _build_key(entry[0], any_build) in named]
+        locked, installed = [*locked, *shared] if shared else [], shared
+    for source, found in (("lockfile", locked), ("package_metadata", installed)):
+        if one := _one_version(found, any_build):
+            version, path = one
             return {"package": package, "version": version, "version_source": source}, path
     return {"package": package, "version": None, "version_source": "UNKNOWN"}, None
 
@@ -372,7 +372,7 @@ def version_conflict(root: Path, package: str) -> str | None:
     if find_package_version(root, package)[1] is not None:
         return None
     named: dict[Path, set[str]] = {}
-    for version, path in (entry for _, finder in VERSION_SOURCES for entry in finder(root, package)):
+    for version, path in (*_locked_versions(root, package), *_installed_versions(root, package)):
         named.setdefault(path, set()).add(version if is_exact_version(version) else "no exact version")
     listed = "; ".join(f"{relpath(path, root)}: {', '.join(sorted(versions))}" for path, versions in named.items())
     return f"the project's files do not name one {package} version ({listed})" if named else None

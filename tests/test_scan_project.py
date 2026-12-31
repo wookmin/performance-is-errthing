@@ -199,6 +199,42 @@ class TestPackageVersion:
         (root / "requirements.txt").write_text(line + "\n")
         assert resolve_package_version(root, "ultralytics")["version"] == "8.3.40"
 
+    @pytest.mark.parametrize(("locked", "installed", "expected"), [
+        (("8.3.40",), ("8.4.226",), (None, "UNKNOWN")), (("8.3.40", "8.4.0"), ("8.4.226",), (None, "UNKNOWN")),
+        (("8.3.40",), ("8.3.40",), ("8.3.40", "lockfile")), (("8.3.40",), ("8.3.40.0",), ("8.3.40", "lockfile")),
+        (("8.3.40",), ("8.3.40", "8.4.226"), ("8.3.40", "lockfile")), (("8.3.40",), ("8.3.40+fork",), (None, "UNKNOWN")),
+        (("8.3.40", "8.4.226"), ("8.4.226",), ("8.4.226", "package_metadata")),
+        (("8.3.40", "8.4.226"), ("8.3.40", "8.4.226"), (None, "UNKNOWN")),
+        ((), ("8.4.226",), ("8.4.226", "package_metadata"))])
+    def test_lock_files_and_the_installed_package_must_agree(self, make_project, locked: tuple, installed: tuple,
+                                                             expected: tuple) -> None:
+        root = make_project(lockfile=None)
+        for name, version in zip(("uv.lock", "poetry.lock"), locked):
+            (root / name).write_text(self.LOCK.format(version))
+        for venv, version in zip((".venv", "venv"), installed):
+            self._install(root, "ultralytics", version, venv)
+        found = resolve_package_version(root, "ultralytics")
+        assert (found["version"], found["version_source"]) == expected
+
+    def test_an_installed_version_that_no_lock_file_names_is_listed(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        (root / "uv.lock").write_text(self.LOCK.format("8.3.40"))
+        self._install(root, "ultralytics", "8.4.226")
+        conflict = version_conflict(root, "ultralytics")
+        assert conflict is not None and "uv.lock: 8.3.40; .venv/" in conflict and "METADATA: 8.4.226" in conflict
+
+    def test_a_locked_torch_and_its_installed_build_are_one_version(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        (root / "uv.lock").write_text(self.LOCK.replace("ultralytics", "torch").format("2.1.0"))
+        self._install(root, "torch", "2.1.0+cu118")
+        assert scan_project(root).torch_version["version"] == "2.1.0"
+
+    @staticmethod
+    def _install(root: Path, package: str, version: str, venv: str = ".venv") -> None:
+        meta = root / venv / f"lib/python3.11/site-packages/{package}-{version}.dist-info/METADATA"
+        meta.parent.mkdir(parents=True)
+        meta.write_text(f"Metadata-Version: 2.1\nName: {package}\nVersion: {version}\n")
+
     def test_a_conditional_requirement_without_a_version_does_not_contradict_the_lockfile(self, make_project) -> None:
         root = make_project(lockfile=None)
         (root / "requirements.txt").write_text(

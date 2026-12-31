@@ -19,6 +19,7 @@ from common import (
     ConfigError,
     configuration_file,
     contained_file,
+    evaluator_key,
     exceeds,
     load_yaml,
     schema_errors,
@@ -178,10 +179,13 @@ def _check_comparable(runs: list[ScalingRun]) -> None:
     if unversioned:
         raise ScalingUnavailable(
             "incomparable_runs", f"the evaluator version is not recorded for {unversioned} run(s) in {SCALING_FILE}")
-    if len({r.evaluator for r in runs}) > 1:
+    if len({r.evaluator and evaluator_key(*r.evaluator) for r in runs}) > 1:
         raise ScalingUnavailable("incomparable_runs", "the runs were evaluated with different evaluator versions")
     if len({r.split_hash for r in runs}) > 1:
         raise ScalingUnavailable("incomparable_runs", "the runs were evaluated on different evaluation splits")
+    if len(counts := sorted({r.scored_classes for r in runs if r.scored_classes is not None})) > 1:
+        raise ScalingUnavailable("incomparable_runs", "the dataset YAMLs of the runs name different numbers of classes "
+                                 f"({', '.join(map(str, counts))})")
     unknown_fields = {k for r in runs for k in r.conditions} - COMPARED_FIELDS
     if unknown_fields:
         raise ScalingUnavailable("incomparable_runs", _unrecognized(unknown_fields))

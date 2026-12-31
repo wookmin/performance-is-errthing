@@ -22,7 +22,7 @@ from analyze_training import (
     throughput_metric,
     training_progress,
 )
-from common import relpath, unknown
+from common import evaluator_key, relpath, unknown
 from metric_definitions import metric_config
 from profile_hardware import deployment_device, training_device
 from run_conditions import validated_split
@@ -69,9 +69,10 @@ def _evaluation_issues(scan: ProjectScan, reference: ScalingRun) -> list[str]:
     if evaluator["version"] is None:
         issues.append("the analyzed run's evaluator version is unknown"
                       + (f": {scan.evaluator_conflict}" if scan.evaluator_conflict else ""))
-    elif (evaluator["package"], evaluator["version"]) != reference.evaluator:
+    else:
         package, version = reference.evaluator or ("", "")
-        issues.append(f"the evaluator differs ({evaluator['package']} {evaluator['version']} vs {package} {version})")
+        if evaluator_key(evaluator["package"], evaluator["version"]) != evaluator_key(package, version):
+            issues.append(f"the evaluator differs ({evaluator['package']} {evaluator['version']} vs {package} {version})")
     return issues
 
 
@@ -96,6 +97,9 @@ def _observed(scan: ProjectScan, curve: ScalingFit) -> tuple[dict[str, Any] | No
     differing = _differing_fields(run.conditions, reference.conditions)
     if differing:
         issues.append(f"training conditions differ from the scaling runs: {differing}")
+    if None not in (run.scored_classes, reference.scored_classes) and run.scored_classes != reference.scored_classes:
+        issues.append("the number of classes in its dataset YAML differs from the scaling runs' "
+                      f"({run.scored_classes} vs {reference.scored_classes})")
     if issues:
         return None, "; ".join(issues)
     return {"source": source, "images": run.images, "value": run.value,
@@ -186,7 +190,14 @@ def _with_schedule(convergence: dict[str, Any], args: dict[str, Any], epochs_log
     return {**convergence, "provenance": {**provenance, "conditions": conditions}}
 
 
-def _training(scan: ProjectScan, primary: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def _unnamed_val_labels(scan: ProjectScan, dataset: DatasetAnalysis) -> int:
+    """How many validation label files of the analyzed run's dataset hold a class id its YAML does not name."""
+    splits = dataset.profile["splits"] if scan.data_linked and dataset.profile else {}
+    return splits.get("val", {}).get("unnamed_class_labels", 0)
+
+
+def _training(scan: ProjectScan, primary: str,
+              unnamed_val_labels: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Accuracy and convergence metrics, and the training bar, from the selected run's results.csv."""
     task = run_task(scan.run)
     refusal = task_refusal(task)
@@ -212,7 +223,8 @@ def _training(scan: ProjectScan, primary: str) -> tuple[list[dict[str, Any]], di
     convergence = _with_schedule(convergence_metric(rows, primary, params, source), scan.run.args, len(rows),
                                  params["window"])
     metrics = [
-        *accuracy_metrics(scan, rows, primary, recorded_split_hash(scan), scan.config.get("baselines", [])),
+        *accuracy_metrics(scan, rows, primary, recorded_split_hash(scan), scan.config.get("baselines", []),
+                          unnamed_val_labels),
         convergence,
     ]
     state = convergence["value"] if convergence["status"] == "MEASURED" else "UNKNOWN"
@@ -256,11 +268,12 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None,
     scan = scan_project(root, results_csv, read_data_yaml=dataset is None)
     config = metric_config(scan.config, scan.config_path, scan.root)
     scaling = analyze_scaling(scan.root, convergence={**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})})
-    training_metrics, training_bar = _training(scan, config["primary_metric"])
+    dataset = dataset or _dataset(scan)
+    training_metrics, training_bar = _training(scan, config["primary_metric"], _unnamed_val_labels(scan, dataset))
     return UltralyticsResult(
         root=scan.root,
         config=config,
-        dataset=dataset or _dataset(scan),
+        dataset=dataset,
         scaling=scaling,
         training_metrics=training_metrics,
         training_bar=training_bar,
