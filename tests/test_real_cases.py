@@ -1234,6 +1234,13 @@ class TestLongerSchedules:
                 assert "does not say that more epochs help" in observations["not_converged"]["verification"]
 
 
+def _convergence_state(path: Path) -> str:
+    """The convergence verdict of a run; "noted" for a MET that carries the note on an early best."""
+    verdict = convergence_metric(read_results_csv(path), "box_map50_95", CONVERGENCE_DEFAULTS, "")
+    noted = verdict["value"] == "MET" and early_best_note(verdict["provenance"]["conditions"])
+    return "noted" if noted else verdict["value"]
+
+
 class TestMetAndLongerSchedules:
     """yolo11n with SGD at lr0 0.0001 (lr1), 0.0003 (lr3) and 0.001 (lr10) and mosaic kept to the end, for 50, 100 and 200
     epochs, seeds 1000-1002: a search, fixed before training, for a setup judged MET although twice the epochs gain more
@@ -1251,10 +1258,7 @@ class TestMetAndLongerSchedules:
                 for s in self.SEEDS]
 
     def _states(self, data: str, rate: int, epochs: int) -> list[str]:
-        verdicts = [convergence_metric(read_results_csv(self._path(data, rate, epochs, s)), "box_map50_95",
-                                       CONVERGENCE_DEFAULTS, "") for s in self.SEEDS]
-        return ["noted" if v["value"] == "MET" and early_best_note(v["provenance"]["conditions"]) else v["value"]
-                for v in verdicts]
+        return [_convergence_state(self._path(data, rate, epochs, s)) for s in self.SEEDS]
 
     @pytest.mark.parametrize(("data", "rate", "epochs", "gain", "met", "noted"), [
         ("aw", 1, 50, 1.22, 0, 0), ("aw", 1, 100, 1.08, 3, 0), ("aw", 3, 50, 0.45, 2, 0), ("aw", 3, 100, 0.28, 2, 0),
@@ -1287,6 +1291,43 @@ class TestMetAndLongerSchedules:
         met = {epochs: sum(state != "NOT_MET" for data in ("aw", "voc") for rate in (1, 3, 10)
                            for state in self._states(data, rate, epochs)) for epochs in (50, 100, 200)}
         assert met == {50: 9, 100: 16, 200: 17}
+
+
+class TestMetRunsThatGainFromTwiceTheEpochs:
+    """The two setups of section 31 that gained about 1pp after MET, trained again on 24 new seeds with criteria fixed
+    before training (docs/validation/real-cases.md, section 33)."""
+
+    SEEDS = tuple(range(1010, 1034))
+    LIMIT = 0.5
+
+    def _runs(self, data: str, epochs: int) -> list[tuple[str, float]]:
+        """The verdict on each shorter run and what twice the epochs gain, in pp."""
+        def path(length: int, seed: int) -> Path:
+            return CASES / f"met/main_{data}_e{length}_s{seed}.csv"
+
+        return [(_convergence_state(path(epochs, s)), _best_pp(path(2 * epochs, s)) - _best_pp(path(epochs, s)))
+                for s in self.SEEDS]
+
+    @pytest.mark.parametrize(("data", "epochs", "met", "interval"), [
+        ("aw", 100, 24, (0.73, 0.62, 0.84)), ("voc", 50, 13, (1.14, 0.85, 1.43))])
+    def test_met_does_not_rule_out_a_gain(self, data: str, epochs: int, met: int,
+                                          interval: tuple[float, float, float]) -> None:
+        gains = [gain for state, gain in self._runs(data, epochs) if state == "MET"]
+        mean = statistics.fmean(gains)
+        half = t_quantile(0.975, len(gains) - 1) * statistics.stdev(gains) / math.sqrt(len(gains))
+        assert len(gains) == met
+        assert (mean, mean - half, mean + half) == pytest.approx(interval, abs=0.006)
+        assert mean - half > self.LIMIT
+
+    def test_every_met_run_gains_more_than_the_delta_of_the_verdict(self) -> None:
+        gains = [gain for data, epochs in (("aw", 100), ("voc", 50))
+                 for state, gain in self._runs(data, epochs) if state == "MET"]
+        assert min(gains) > 100 * CONVERGENCE_DEFAULTS["delta"]
+        assert (len(gains), sum(g > 0.5 for g in gains), sum(g > 1 for g in gains)) == (37, 32, 9)
+
+    def test_runs_that_are_not_met_gain_too(self) -> None:
+        gains = [gain for state, gain in self._runs("voc", 50) if state == "NOT_MET"]
+        assert (len(gains), round(statistics.fmean(gains), 2)) == (11, 1.42)
 
 
 class TestScheduleLengthAndDStar:

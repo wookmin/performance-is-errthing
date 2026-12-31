@@ -86,7 +86,7 @@ The val images, GPU, image pool and arguments of `wider/`, with all layers train
 
 ## Convergence at low learning rates (`met/`)
 
-`{aw,voc}_lr{1,3,10}_e{50,100,200}_s{1000..1002}.csv`: the model, images, GPU and arguments of `epochs/`, with `optimizer=SGD`, `lr0` 0.0001 (`lr1`), 0.0003 (`lr3`) or 0.001 (`lr10`) and `close_mosaic=0`, for 50, 100 or 200 epochs. Made on 2026-12-30 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 31. Only the logs are kept; no images.
+`{aw,voc}_lr{1,3,10}_e{50,100,200}_s{1000..1002}.csv`: the model, images, GPU and arguments of `epochs/`, with `optimizer=SGD`, `lr0` 0.0001 (`lr1`), 0.0003 (`lr3`) or 0.001 (`lr10`) and `close_mosaic=0`, for 50, 100 or 200 epochs. Made on 2026-12-30 with Ultralytics 8.4.226, for `docs/validation/real-cases.md` section 31. `main_aw_e{100,200}_s{1010..1033}.csv` and `main_voc_e{50,100}_s{1010..1033}.csv`: the same with `lr0` 0.0001, made on 2026-12-31 for section 33. Only the logs are kept; no images.
 
 ## KITTI scaling (`kitti/`)
 
