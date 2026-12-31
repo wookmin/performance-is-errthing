@@ -176,7 +176,7 @@ class TestObservations:
             (root / "requirements.txt").write_text(f"ultralytics=={version}\n")
         args = root / "runs/detect/train/args.yaml"
         args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "split": "test"}))
-        self._record_split(root, split_hash(root, root / "data.yaml", "val").value)
+        self._record_split(root, split_hash(root, root / "data.yaml", "val").split_hash)
         images = root / "datasets/robot/images"
         (images / "val/copy.jpg").write_bytes((images / "train/s1_0001.jpg").read_bytes())
         report = _inspect(root)

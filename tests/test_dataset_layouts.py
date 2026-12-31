@@ -157,6 +157,39 @@ class TestSplitHash:
         assert split_hash(tmp_path, _write(tmp_path, STANDARD.replace("val:", "validation:")), "val") == expected
 
 
+class TestWhatTheLoaderLeavesOut:
+    """Ultralytics 8.4.226 kept 4 images of the plain list and 3 of each other one (real-cases.md, section 35)."""
+    LINES = tuple(f"./images/val/im{i}.jpg" for i in range(50, 54))
+
+    def _listed(self, root: Path, text: bytes) -> Path:
+        _standard(root)
+        (root / "val.txt").write_bytes(text)
+        return _write(root, STANDARD.replace("images/val", "val.txt"))
+
+    def test_a_line_with_a_space_after_its_suffix_names_no_image(self, tmp_path: Path) -> None:
+        plain = split_hash(tmp_path, self._listed(tmp_path, "\n".join(self.LINES).encode()), "val")
+        ends = split_hash(tmp_path, self._listed(tmp_path, ("  " + "\n".join(self.LINES) + " \n").encode()), "val")
+        assert ends == plain
+        spaced = self._listed(tmp_path, "\n".join([self.LINES[0], self.LINES[1] + " ", *self.LINES[2:]]).encode())
+        assert analyze_dataset(tmp_path, spaced).profile["splits"]["val"]["images"] == 3
+        assert split_hash(tmp_path, spaced, "val") != plain
+
+    @pytest.mark.parametrize("text", ["\n".join([LINES[0], " " + LINES[1], *LINES[2:]]).encode(),
+                                      b"\xef\xbb\xbf" + "\n".join(LINES).encode()])
+    def test_a_line_that_names_a_missing_file_leaves_the_split_without_a_hash(self, tmp_path: Path, text: bytes) -> None:
+        result = analyze_dataset(tmp_path, self._listed(tmp_path, text))
+        assert result.val_split_hash is None and result.profile["splits"]["val"]["unreadable_images"] == 1
+
+    def test_a_label_with_a_byte_order_mark_is_malformed_and_another_file(self, tmp_path: Path) -> None:
+        data_yaml = _write(_standard(tmp_path))
+        plain = split_hash(tmp_path, data_yaml, "val")
+        label = tmp_path / "labels/val/im50.txt"
+        label.write_bytes(b"\xef\xbb\xbf" + label.read_bytes())
+        result = analyze_dataset(tmp_path, data_yaml)
+        assert result.profile["splits"]["val"]["malformed_labels"] == 1
+        assert result.val_split_hash != plain.split_hash
+
+
 def test_a_leak_into_a_split_under_the_validation_key_is_found(tmp_path: Path) -> None:
     data_yaml = _validation_key(tmp_path)
     (tmp_path / "images/val/copy.jpg").write_bytes((tmp_path / "images/train/im0.jpg").read_bytes())

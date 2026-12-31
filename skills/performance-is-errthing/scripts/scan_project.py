@@ -274,9 +274,24 @@ def _check_session_pattern(pattern: str | None) -> None:
         raise ConfigError("inspector.yaml: leakage.session_pattern needs a capture group for the session ID")
 
 
+LOCK_TABLE = re.compile(r"^[ \t]*\[\[[ \t]*package[ \t]*\]\]", re.MULTILINE)
+NEXT_TABLE = re.compile(r"^[ \t]*\[", re.MULTILINE)
+LOCK_KEY = re.compile(r"""^[ \t]*(name|version)[ \t]*=[ \t]*(?:"([^"\n]*)"|'([^'\n]*)')""", re.MULTILINE)
+
+
 def _versions_in_lockfile(text: str, package: str) -> set[str]:
-    pattern = rf'\[\[package\]\]\s*\nname\s*=\s*"{re.escape(package)}"\s*\nversion\s*=\s*"([^"]+)"'
-    return set(re.findall(pattern, text))
+    """The versions that the [[package]] tables of a TOML lock file give a package, whatever the order of their keys and the
+    comments between them. "" stands for a table without one. Python 3.10 has no TOML reader."""
+    found = set()
+    for table in LOCK_TABLE.split(text)[1:]:
+        keys = {key: double or single for key, double, single in LOCK_KEY.findall(NEXT_TABLE.split(table, maxsplit=1)[0])}
+        if _normalized(keys.get("name", "")) == _normalized(package):
+            found.add(keys.get("version", ""))
+    return found
+
+
+def _normalized(package: str) -> str:
+    return re.sub(r"[-_.]+", "-", package).lower()
 
 
 def _versions_in_pipfile_lock(text: str, package: str) -> set[str]:
@@ -293,7 +308,7 @@ def _versions_in_pipfile_lock(text: str, package: str) -> set[str]:
 def _requirement_lines(text: str, package: str) -> list[tuple[str, bool]]:
     """For each requirement line for a package, the exact version it pins ("" for none) and whether it has an environment
     marker."""
-    pattern = rf"^\s*{re.escape(package)}(?![\w.-])\s*(?:\[[^\]]*\])?\s*(?:==\s*([^\s;#]+))?[^;#]*(;)?"
+    pattern = rf"^\s*{re.escape(package)}(?![\w.-])\s*(?:\[[^\]]*\])?\s*\(?\s*(?:==\s*([^\s;#)]+))?[^;#]*(;)?"
     lines = [match.groups() for line in text.splitlines() if (match := re.match(pattern, line, flags=re.IGNORECASE))]
     return [(release_version(pin) or "", bool(marker)) for pin, marker in lines]
 

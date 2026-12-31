@@ -71,6 +71,35 @@ def _observation(report: dict, rule: str) -> dict:
     return next(o for o in report["observations"] if o["id"] == rule)
 
 
+class TestOneSeries:
+    OTHER = "sha256:" + "c" * 64
+
+    @staticmethod
+    def _last(tmp_path: Path, earlier: dict, last: dict) -> dict:
+        records = _series([0.50, 0.60, 0.44])
+        for record, split in zip(records, (earlier, earlier, last)):
+            record["dataset"] |= split
+        return _report(tmp_path, records, [{"metric_id": "top1_accuracy", "degradation_tolerance": 0.02}])
+
+    @pytest.mark.parametrize(("earlier", "last"), [
+        ({}, {"subset": "night"}), ({"subset": "day"}, {"subset": "night"}),
+        ({"unnamed_classes": "none"}, {"unnamed_classes": OTHER})])
+    def test_evaluations_on_other_images_are_not_one_series(self, tmp_path: Path, earlier: dict, last: dict) -> None:
+        results = _results(self._last(tmp_path, earlier, last), "performance_degradation")
+        assert "observed" not in {r["status"] for r in results}
+
+    @pytest.mark.parametrize(("earlier", "last"), [
+        ({}, {}), ({"subset": "day"}, {"subset": "day"}), ({"subset": None}, {}), ({}, {"unnamed_classes": "none"}),
+        ({"unnamed_classes": OTHER}, {"unnamed_classes": OTHER})])
+    def test_evaluations_on_the_same_images_are(self, tmp_path: Path, earlier: dict, last: dict) -> None:
+        assert _one(self._last(tmp_path, earlier, last), "performance_degradation")["status"] == "observed"
+
+    def test_a_record_that_does_not_say_which_images_were_left_out_holds_the_series(self, tmp_path: Path) -> None:
+        results = _results(self._last(tmp_path, {}, {"unnamed_classes": self.OTHER}), "performance_degradation")
+        assert {r["status"] for r in results} == {"not_applied"}
+        assert any("unnamed_classes" in r["reason"] for r in results)
+
+
 class TestDegradation:
     def test_last_value_worse_than_the_best_is_observed(self, tmp_path: Path) -> None:
         report = _report(tmp_path, _series([0.80, 0.86, 0.83]),

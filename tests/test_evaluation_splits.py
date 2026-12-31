@@ -32,7 +32,7 @@ def _name(root: Path, names: list[str], **changes: object) -> dict[str, str]:
     (root / "data.yaml").write_text(yaml.safe_dump({**data, "names": names}))
     found = split_hash(root, root / "data.yaml", "val")
     (root / "data.yaml").write_text(yaml.safe_dump({**data, "names": names, **changes}))
-    return {"split_hash": found.value, "unnamed_classes": found.unnamed_classes}
+    return {"split_hash": found.split_hash, "unnamed_classes": found.unnamed_classes}
 
 
 def _earlier(record: dict[str, str]) -> dict[str, str]:
@@ -114,6 +114,61 @@ class TestRunAgainstABaseline:
             metric, observations = _compared(root, run, baseline, single_cls=True)
             assert (metric["comparability"], metric["gap_pp"]) == ("SAME_CONDITIONS", -3.2)
             assert "validation_split_changed" not in observations
+
+
+class TestClassFilters:
+    """Whether a filter keeps every label is read from the files that were evaluated, not from the names in the YAML now."""
+
+    @pytest.mark.parametrize("now", [ALL, ONE, [*ALL, "box"]])
+    def test_a_filter_is_not_dropped_when_the_yaml_names_other_classes_later(self, make_project, now: list[str]) -> None:
+        root = make_project()
+        _with_args(root, classes=[0])
+        recorded = _name(root, ALL)
+        _name(root, now)
+        metric, _ = _compared(root, recorded, recorded)
+        assert (metric["comparability"], metric["gap_pp"]) == ("NOT_COMPARABLE", None)
+        assert "evaluated classes differ (0 vs all" in metric["reason"]
+
+    def test_a_filter_that_keeps_every_label_is_none_whatever_is_named_later(self, make_project) -> None:
+        root = make_project()
+        _with_args(root, classes=[0, 1])
+        recorded = _name(root, ALL)
+        for now in (ALL, ONE, [*ALL, "box"]):
+            _name(root, now)
+            assert _compared(root, recorded, recorded)[0]["comparability"] == "SAME_CONDITIONS"
+
+    def test_labels_that_were_left_out_do_not_count(self, make_project) -> None:
+        root = make_project()
+        _with_args(root, classes=[0])
+        recorded = _name(root, ONE)
+        assert _compared(root, recorded, recorded)[0]["comparability"] == "SAME_CONDITIONS"
+
+    @pytest.mark.parametrize("recorded_with", [ALL, ONE])
+    def test_it_is_open_when_the_evaluated_labels_are_not_known(self, make_project, recorded_with: list[str]) -> None:
+        root = make_project()
+        _with_args(root, classes=[0])
+        recorded = _name(root, recorded_with)
+        _name(root, ALL)
+        if recorded_with == ALL:
+            _label(root).write_text("0 0.5 0.5 0.2 0.2\n")
+        metric, _ = _compared(root, recorded, recorded)
+        assert (metric["comparability"], metric["gap_pp"]) == ("PARTIAL", None)
+        assert "whether the evaluated classes differ is not known (0 vs all)" in metric["reason"]
+
+    def test_a_split_without_labels_does_not_make_every_filter_none(self, make_project) -> None:
+        root = make_project()
+        for label in root.rglob("labels/val/*.txt"):
+            label.write_text("")
+        _with_args(root, classes=[0])
+        recorded = _name(root, ALL)
+        assert _compared(root, recorded, recorded)[0]["comparability"] != "SAME_CONDITIONS"
+
+    def test_merged_classes_are_filtered_by_their_own_ids(self, make_project) -> None:
+        root = make_project()
+        recorded = _name(root, ONE)
+        for classes, level in (([0], "NOT_COMPARABLE"), ([0, 1], "SAME_CONDITIONS")):
+            _with_args(root, classes=classes, single_cls=True)
+            assert _compared(root, recorded, recorded, single_cls=True)[0]["comparability"] == level
 
 
 class TestRecordsFromBeforeUnnamedClasses:
@@ -214,15 +269,28 @@ class TestEvaluationRecords:
         assert other["comparability"] == "NOT_COMPARABLE" and other["reasons"][0].startswith("unnamed_classes differs")
         assert self._comparison(root, part, whole, single_cls=True)["comparability"] == "SAME_CONDITIONS"
 
+    @pytest.mark.parametrize(("ours", "theirs", "level"), [
+        ("night", "day", "NOT_COMPARABLE"), ("night", None, "NOT_COMPARABLE"), (None, "day", "NOT_COMPARABLE"),
+        ("night", "night", "SAME_CONDITIONS"), (None, None, "SAME_CONDITIONS")])
+    def test_other_subsets_of_one_split_are_not_compared(self, make_project, ours: str | None, theirs: str | None,
+                                                         level: str) -> None:
+        root = make_project()
+        whole = _name(root, ALL)
+        found = self._comparison(root, {**whole, "subset": ours}, {**whole, **({"subset": theirs} if theirs else {})})
+        assert found["comparability"] == level
+        assert level == "SAME_CONDITIONS" or found["reasons"][0].startswith("subset differs (")
+
     @pytest.mark.parametrize(("splits", "conditions", "ranked"), [
         (("whole", "whole"), {}, True), (("part", "part"), {}, True), (("part", "whole"), {}, False),
         (("earlier", "earlier"), {}, False), (("part", "earlier"), {}, False), (("earlier",), {}, True),
-        (("part", "earlier"), {"single_cls": True}, True)])
+        (("part", "earlier"), {"single_cls": True}, True), (("day", "night"), {}, False), (("day", "whole"), {}, False),
+        (("day", "day"), {}, True)])
     def test_setups_are_ranked_only_when_they_left_the_same_images_out(self, make_project, splits: tuple,
                                                                        conditions: dict, ranked: bool) -> None:
         root = make_project()
         recorded = {"whole": _name(root, ALL), "part": _name(root, ONE)}
         recorded["earlier"] = _earlier(recorded["whole"])
+        recorded |= {name: {**recorded["whole"], "subset": name} for name in ("day", "night")}
         records = [self._record(f"s{i}", 0.5 + i / 10, recorded[kind], **conditions) for i, kind in enumerate(splits)]
         settings = [{"setting_id": r["evaluation_id"], "accuracy": r["evaluation_id"],
                      "measurements": [r["evaluation_id"]]} for r in records]
@@ -231,7 +299,26 @@ class TestEvaluationRecords:
         (root / EVALUATIONS_FILE).write_text(json.dumps({"version": 1, "evaluations": records, "deployment": deployment}))
         ranking = _inspect(root)["environment_best"]["rankings"]["measured_accuracy"]
         assert ("ranked" in ranking) is ranked
-        assert ranked or "unnamed_classes" in ranking["reason"]
+        assert ranked or ("subset" if "day" in splits else "unnamed_classes") in ranking["reason"]
+
+    @pytest.mark.parametrize(("accuracy", "quality", "status"), [
+        ("whole", "whole", "pass"), ("whole", "part", "unmeasured"), ("part", "earlier", "unmeasured"),
+        ("earlier", "earlier", "unmeasured")])
+    def test_a_constraint_is_held_against_a_value_on_the_same_images(self, make_project, accuracy: str, quality: str,
+                                                                     status: str) -> None:
+        root = make_project()
+        recorded = {"whole": _name(root, ALL), "part": _name(root, ONE)}
+        recorded["earlier"] = _earlier(recorded["whole"])
+        map50 = {**self._record("q", 0.7, recorded[quality]), "model": {"id": "m"}}
+        map50["metrics"] = [{"metric_id": "box_map50", "raw_value": 0.7}]
+        deployment = {"device": "board", "accuracy_metric": "box_map50_95", "settings": [
+            {"setting_id": "m", "accuracy": "m", "measurements": ["q"]}],
+            "constraints": [{"metric_id": "box_map50", "limit": 0.6}]}
+        (root / EVALUATIONS_FILE).write_text(json.dumps({
+            "version": 1, "evaluations": [self._record("m", 0.5, recorded[accuracy]), map50], "deployment": deployment}))
+        [constraint] = _inspect(root)["environment_best"]["settings"][0]["constraints"]
+        assert constraint["status"] == status
+        assert status == "pass" or "unnamed_classes" in constraint["reason"]
 
 
 class TestReport:

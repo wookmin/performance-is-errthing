@@ -4,6 +4,7 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -11,7 +12,7 @@ from common import schema_errors
 from conftest import FakeRunner
 from generate_report import BAR_WIDTH, render_markdown, saturation_bar
 from run_inspection import inspect_project
-from saturation import _data_status, saturation_point, saturation_progress
+from saturation import _data_status, refits_beyond_range, saturation_point, saturation_progress
 from scaling_fit import PowerLaw, ScalingFit
 from test_analyze_scaling import A_INF, B_EXP, EVALUATOR, SIZES, SPLIT_HASH, ScalingProject, power_law
 
@@ -341,6 +342,31 @@ class TestBeyondTheSupportedRange:
         found = _saturation(_project(tmp_path, repeats=True))
         assert found["saturation"]["value"] == pytest.approx(A_AT_D_STAR, abs=5e-3)
         assert found["accuracy_gap_pp"] is not None and "unavailable" not in found["saturation"]
+
+
+class TestRefitsBeyondTheSupportedRange:
+    """The interval keeps the refits whose D* is beyond the range, and the report says how many there are."""
+    LAW = PowerLaw(a_inf=0.6, a=2.0, b=0.5, sse=0.0)
+    FAR = PowerLaw(a_inf=0.7, a=2.0, b=0.3, sse=0.0)
+
+    def _curve(self, far: int) -> ScalingFit:
+        runs = [SimpleNamespace(images=n) for n in SIZES]
+        return ScalingFit(self.LAW, [self.LAW] * (400 - far) + [self.FAR] * far, [], runs,  # type: ignore[arg-type]
+                          {"epsilon": EPSILON, "max_extrapolation": 4})
+
+    @pytest.mark.parametrize("far", [0, 1, 204])
+    def test_they_are_counted(self, far: int) -> None:
+        assert self.LAW.d_star(EPSILON) < 800 < self.FAR.d_star(EPSILON)
+        assert refits_beyond_range(self._curve(far)) == ({"count": far, "refits": 400} if far else None)
+
+    def test_the_report_says_so(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        project = _project(tmp_path, repeats=True)
+        section = render_markdown(_report(project))
+        assert "refits" not in section
+        monkeypatch.setattr("saturation.refits_beyond_range", lambda _: {"count": 204, "refits": 400})
+        report = _report(project)
+        assert report["progress"]["saturation"]["saturation"]["refits_beyond_range"] == {"count": 204, "refits": 400}
+        assert "204 of 400 refits of the curve put D* beyond the range" in render_markdown(report)
 
 
 class TestObservedRange:

@@ -258,6 +258,13 @@
         }
       }
     },
+    "refits_beyond_range": {
+      "description": "How many bootstrap refits of the curve put D* beyond the range it is read in, so that the interval of A(D*) holds extrapolated accuracies. Absent when none does.",
+      "type": "object",
+      "required": ["count", "refits"],
+      "additionalProperties": false,
+      "properties": { "count": { "type": "integer", "minimum": 1 }, "refits": { "type": "integer", "minimum": 1 } }
+    },
     "environment_setting": {
       "type": "object",
       "required": ["setting_id", "accuracy", "constraints", "eligible", "reason", "saturation"],
@@ -310,7 +317,8 @@
                 "epsilon": { "type": ["number", "null"] },
                 "reason": { "type": ["string", "null"] },
                 "metric_id": { "type": ["string", "null"], "description": "The metric the setting's scaling runs were read on. Absent in reports made before it was recorded." },
-                "left_out_images": { "$ref": "#/$defs/left_out_images" }
+                "left_out_images": { "$ref": "#/$defs/left_out_images" },
+                "refits_beyond_range": { "$ref": "#/$defs/refits_beyond_range" }
               }
             },
             { "type": "null" }
@@ -469,6 +477,7 @@
             "images_interval": { "$ref": "#/$defs/image_interval" },
             "value": { "description": "The curve's accuracy at its D*; null when that D* is beyond the supported range.", "type": ["number", "null"] },
             "interval": { "oneOf": [{ "$ref": "#/$defs/value_interval" }, { "type": "null" }] },
+            "refits_beyond_range": { "$ref": "#/$defs/refits_beyond_range" },
             "unavailable": { "description": "Why value and interval are null; absent when they are read.", "type": "string", "minLength": 1 }
           },
           "if": { "properties": { "value": { "type": "null" } } },

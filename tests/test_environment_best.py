@@ -105,6 +105,76 @@ class TestConstraints:
         environment = _environment(_write(tmp_path, records, [_setting("a", "a", "a-hw")]))
         assert [c["status"] for c in _setting_out(environment, "a")["constraints"]] == ["pass", "pass"]
 
+    BOTH: ClassVar[list[dict]] = [{"metric_id": "throughput", "limit": 100}, {"metric_id": "peak_memory", "limit": 2}]
+
+    @pytest.mark.parametrize(("fast", "small", "words"), [
+        ({"batch_size": 8}, {}, "batch_size (8 vs 1)"),
+        ({"includes_pre_post": False}, {}, "includes_pre_post (False vs True)"), ({}, {}, None)])
+    def test_constraints_are_met_together_only_by_measurements_of_one_configuration(
+            self, tmp_path: Path, fast: dict, small: dict, words: str | None) -> None:
+        records = [_accuracy("a", 0.6), _bench("fast", model="a", throughput=130, extra=fast),
+                   _bench("small", model="a", peak_memory=1, extra=small)]
+        found = _setting_out(_environment(_write(tmp_path, records, [_setting("a", "a", "fast", "small")],
+                                                 constraints=self.BOTH)), "a")
+        assert found["eligible"] is (words is None)
+        assert [c["status"] for c in found["constraints"]] == ["pass" if words is None else "unmeasured"] * 2
+        assert words is None or all(words in c["reason"] and c["value"] is None for c in found["constraints"])
+
+    def test_a_failed_constraint_stays_failed_beside_another_configuration(self, tmp_path: Path) -> None:
+        records = [_accuracy("a", 0.6), _bench("fast", model="a", throughput=40, extra={"batch_size": 8}),
+                   _bench("small", model="a", peak_memory=1)]
+        found = _setting_out(_environment(_write(tmp_path, records, [_setting("a", "a", "fast", "small")],
+                                                 constraints=self.BOTH)), "a")
+        assert [c["status"] for c in found["constraints"]] == ["fail", "unmeasured"]
+
+    def test_a_quality_value_may_be_measured_at_another_batch_size(self, tmp_path: Path) -> None:
+        quality = {**_accuracy("q", 0.7, metric_id="box_map50"), "model": {"id": "a"}}
+        quality["conditions"] |= {"device": DEVICE, "batch_size": 32}
+        records = [_accuracy("a", 0.6), quality, _bench("a-hw", throughput=130, peak_memory=1)]
+        constraints = [*self.BOTH, {"metric_id": "box_map50", "limit": 0.6}]
+        found = _setting_out(_environment(_write(tmp_path, records, [_setting("a", "a", "a-hw", "q")],
+                                                 constraints=constraints)), "a")
+        assert found["eligible"], found
+
+    @pytest.mark.parametrize(("accuracy", "quality", "words"), [
+        ({"step": 100}, {"step": 5}, "epoch 5, not epoch 100"), ({"step": 100}, {"step": 100}, None),
+        ({"step": 100}, {}, None), ({"training_run": "r1"}, {"training_run": "r2"}, "another training run"),
+        ({"training_run": "r1"}, {"training_run": "r1"}, None), ({"training_run": "r1"}, {}, None)])
+    def test_a_quality_value_of_other_weights_does_not_count(self, tmp_path: Path, accuracy: dict, quality: dict,
+                                                             words: str | None) -> None:
+        def of(record: dict, given: dict) -> dict:
+            step = {"step": {"value": given["step"], "unit": "epoch"}} if "step" in given else {}
+            return {**record, **given, **step}
+        map50 = {**_accuracy("q", 0.72, metric_id="box_map50"), "model": {"id": "a"}}
+        map50["conditions"]["device"] = DEVICE
+        environment = _environment(_write(
+            tmp_path, [of(_accuracy("a", 0.6), accuracy), of(map50, quality)], [_setting("a", "a", "q")],
+            constraints=[{"metric_id": "box_map50", "limit": 0.6}]))
+        [constraint] = _setting_out(environment, "a")["constraints"]
+        assert constraint["status"] == ("pass" if words is None else "unmeasured")
+        assert words is None or words in constraint["reason"]
+
+    @pytest.mark.parametrize(("own", "linked", "status"), [
+        (0.54, 0.72, "unmeasured"), (0.72, 0.54, "unmeasured"), (0.61, 0.62, "pass"), (0.54, 0.55, "fail")])
+    def test_a_quality_value_the_accuracy_record_contradicts_does_not_count(self, tmp_path: Path, own: float, linked: float,
+                                                                            status: str) -> None:
+        accuracy = _accuracy("a", 0.4)
+        accuracy["metrics"].append({"metric_id": "box_map50", "raw_value": own})
+        map50 = {**_accuracy("q", linked, metric_id="box_map50"), "model": {"id": "a"}}
+        map50["conditions"]["device"] = DEVICE
+        environment = _environment(_write(tmp_path, [accuracy, map50], [_setting("a", "a", "q")],
+                                          constraints=[{"metric_id": "box_map50", "limit": 0.6}]))
+        [constraint] = _setting_out(environment, "a")["constraints"]
+        assert constraint["status"] == status
+        assert status != "unmeasured" or "the accuracy record itself gives" in constraint["reason"]
+
+    def test_the_speed_of_the_accuracy_record_on_another_machine_is_no_contradiction(self, tmp_path: Path) -> None:
+        accuracy = _accuracy("a", 0.4)
+        accuracy["metrics"].append({"metric_id": "throughput", "raw_value": 900})
+        environment = _environment(_write(tmp_path, [accuracy, _bench("a-hw", throughput=40)], [_setting("a", "a", "a-hw")],
+                                          constraints=[{"metric_id": "throughput", "limit": 100}]))
+        assert _setting_out(environment, "a")["constraints"][0]["status"] == "fail"
+
     def test_higher_is_better_limit_is_a_minimum(self, tmp_path: Path) -> None:
         records = [_accuracy("a", 0.4), _bench("a-hw", throughput=20.0), _accuracy("b", 0.5),
                    _bench("b-hw", throughput=35.0)]
@@ -409,15 +479,17 @@ class TestSaturationRanking:
     GROWING_GAINS: ClassVar[dict[int, float]] = {40: 0.2909, 80: 0.3833, 120: 0.4092, 160: 0.4451, 200: 0.448}
 
     def _project(self, tmp_path: Path, shift: float = 0.1, means: dict[int, float] | None = None,
-                 classes: int = 1) -> Path:
+                 classes: int = 1, label: str | None = None) -> Path:
         project = ScalingProject(tmp_path / "project")
         project.names = {i: f"class {i}" for i in range(classes)}
+        split_hash = project.label(label) if label else HASH
         files = {}
         for name, offset, delta in (("a", 0, 0.0), ("b", 1, -shift)):
             project.entries = []
             for size in SIZES:
                 if means is None:
-                    project.add_run(size, offset=offset, value=power_law(size) + delta, tag=f"_{name}")
+                    project.add_run(size, offset=offset, value=power_law(size) + delta, tag=f"_{name}",
+                                    split_hash=split_hash)
                     continue
                 for seed, step in enumerate((-0.0003, 0.0003)):
                     project.add_run(size, seed, offset=offset, value=means[size] + delta + step, tag=f"_{name}")
@@ -598,7 +670,7 @@ class TestSaturationRanking:
     @pytest.mark.parametrize(("args", "conditions"), [({"classes": [0, 1]}, {}), ({}, {"classes": "0, 1"}),
                                                       ({"classes": [1, 0]}, {"classes": "0,1"})])
     def test_a_filter_that_keeps_every_class_is_none(self, tmp_path: Path, args: dict, conditions: dict) -> None:
-        root = self._project(tmp_path, classes=2)
+        root = self._project(tmp_path, classes=2, label="0 .5 .5 .2 .2\n1 .3 .3 .2 .2\n")
         for path in root.glob("runs/*_b/args.yaml"):
             path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), **args}))
         path = root / EVALUATIONS_FILE
@@ -609,6 +681,20 @@ class TestSaturationRanking:
         path.write_text(json.dumps(content))
         ranking = _environment(root)["rankings"]["saturation_point"]
         assert "ranked" in ranking, ranking
+
+    @pytest.mark.parametrize(("classes", "ranked"), [("0", False), ("0,1", True)])
+    def test_a_filter_on_merged_classes_is_read_by_their_own_ids(self, tmp_path: Path, classes: str, ranked: bool) -> None:
+        root = self._project(tmp_path, label="0 .5 .5 .2 .2\n1 .3 .3 .2 .2\n")
+        for path in root.glob("runs/*/args.yaml"):
+            path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), "single_cls": True}))
+        path = root / EVALUATIONS_FILE
+        content = json.loads(path.read_text())
+        for record in content["evaluations"]:
+            if record["evaluation_id"] in "ab":
+                record["conditions"].update({"single_cls": True, "classes": classes})
+        path.write_text(json.dumps(content))
+        ranking = _environment(root)["rankings"]["saturation_point"]
+        assert ("ranked" in ranking) is ranked, ranking
 
     def test_rankings_stay_separate(self, tmp_path: Path) -> None:
         rankings = _environment(self._project(tmp_path))["rankings"]

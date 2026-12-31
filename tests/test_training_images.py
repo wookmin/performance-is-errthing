@@ -175,7 +175,8 @@ class TestDataScale:
     @pytest.mark.parametrize("version", ["8.4.226", None])
     def test_a_label_that_is_not_utf_8_leaves_its_image_out(self, tmp_path: Path, version: str | None) -> None:
         images = _pool(tmp_path, {1: b"0 0.5 0.5 0.2 0.2 \xff\n"})
-        assert count_train_images(tmp_path, {"data": images}, "r", "detect", version, {})[::2] == (2, 1)
+        found = count_train_images(tmp_path, {"data": images}, "r", "detect", version, {})
+        assert (found.images, found.left_out) == (2, 1)
 
     def test_a_label_outside_the_project_makes_the_scale_unknown(self, tmp_path: Path) -> None:
         (tmp_path / "far.txt").write_text(BOX)

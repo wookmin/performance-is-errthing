@@ -124,26 +124,26 @@ class TestUnnamedClasses:
     def test_the_split_hash_does_not_depend_on_the_names(self, make_project) -> None:
         found = [self._analyze(make_project(), names=names) for names in (["person"], ["person", "cup"], ["a", "b", "c"])]
         assert {analysis.val_split_hash for analysis in found} == {VAL_SPLIT_HASH}
-        assert [analysis.val_unnamed_classes == "none" for analysis in found] == [False, True, True]
-        assert found[0].val_unnamed_classes == found[0].profile["val_unnamed_classes"]
+        assert [analysis.val_split.unnamed_classes == "none" for analysis in found] == [False, True, True]
+        assert found[0].val_split.unnamed_classes == found[0].profile["val_unnamed_classes"]
 
     def test_an_id_that_both_datasets_leave_unnamed_does_not_tell_them_apart(self, make_project) -> None:
         images = {"a.jpg": "0 0.5 0.5 0.2 0.2", "b.jpg": "7 0.5 0.5 0.2 0.2"}
-        found = {self._analyze(make_project(val_images=images), names=names).val_unnamed_classes
+        found = {self._analyze(make_project(val_images=images), names=names).val_split.unnamed_classes
                  for names in (["person", "cup"], ["person", "cup", "dog"])}
         assert len(found) == 1 and "none" not in found
 
     def test_an_id_equal_to_the_number_of_classes_is_told_apart(self, make_project) -> None:
         """Ultralytics before 8.3.66 trains on id 2 when the YAML names two classes, and not when it names one."""
         images = {"a.jpg": "0 0.5 0.5 0.2 0.2", "b.jpg": "2 0.5 0.5 0.2 0.2"}
-        found = {self._analyze(make_project(val_images=images), names=names).val_unnamed_classes
+        found = {self._analyze(make_project(val_images=images), names=names).val_split.unnamed_classes
                  for names in (["person"], ["person", "cup"], ["person", "cup", "dog"])}
         assert len(found) == 3 and "none" in found
 
     def test_the_label_file_is_told_and_not_only_the_number_of_them(self, make_project) -> None:
         texts = ("0 0.5 0.5 0.2 0.2", "7 0.5 0.5 0.2 0.2")
         found = {analyze_dataset(root := make_project(val_images=dict(zip(("a.jpg", "b.jpg"), order))),
-                                 root / "data.yaml").val_unnamed_classes for order in (texts, texts[::-1])}
+                                 root / "data.yaml").val_split.unnamed_classes for order in (texts, texts[::-1])}
         assert len(found) == 2
 
     def test_it_is_known_when_another_split_is_missing(self, make_project) -> None:
@@ -151,14 +151,14 @@ class TestUnnamedClasses:
         whole = self._analyze(root, names=["person"])
         analysis = self._analyze(root, test="images/test")
         assert analysis.profile is None and "test split path" in analysis.reason
-        assert (analysis.val_split_hash, analysis.val_unnamed_classes) == (VAL_SPLIT_HASH, whole.val_unnamed_classes)
+        assert (analysis.val_split_hash, analysis.val_split.unnamed_classes) == (VAL_SPLIT_HASH, whole.val_split.unnamed_classes)
 
     @pytest.mark.parametrize("value", ["inf", "nan", "x", "-1"])
     def test_a_value_that_is_no_class_id_is_not_an_unnamed_class(self, make_project, value: str) -> None:
         root = make_project(val_images={"a.jpg": f"{value} 0.5 0.5 0.2 0.2"})
         analysis = analyze_dataset(root, root / "data.yaml")
         assert analysis.profile["splits"]["val"]["malformed_labels"] == 1
-        assert analysis.val_unnamed_classes == "none" and "unnamed_class_labels" not in analysis.profile["splits"]["val"]
+        assert analysis.val_split.unnamed_classes == "none" and "unnamed_class_labels" not in analysis.profile["splits"]["val"]
 
 
 def test_val_split_hash_changes_with_file_list(make_project) -> None:

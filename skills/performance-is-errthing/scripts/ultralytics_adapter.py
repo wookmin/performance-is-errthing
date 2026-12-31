@@ -23,7 +23,7 @@ from analyze_training import (
     training_record,
 )
 from common import evaluator_key, relpath, unknown
-from evaluation_splits import EvaluationSplit, evaluation_split
+from evaluation_splits import CurrentSplit, EvaluationSplit, evaluation_split
 from metric_definitions import metric_config
 from profile_hardware import deployment_device, training_device
 from run_conditions import validated_split
@@ -193,7 +193,7 @@ def _with_schedule(convergence: dict[str, Any], args: dict[str, Any], epochs_log
 
 
 def _training(scan: ProjectScan, primary: str,
-              val_split: EvaluationSplit | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+              val_split: CurrentSplit | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Accuracy and convergence metrics, and the training bar, from the selected run's results.csv."""
     task = run_task(scan.run)
     refusal = task_refusal(task)
@@ -285,6 +285,6 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None,
     )
 
 
-def read_scaling_runs(root: Path, relative: str) -> ScalingAnalysis:
+def read_scaling_runs(root: Path, relative: str, read_classes: bool) -> ScalingAnalysis:
     """Reader for a setup's scaling_runs file, handed to the environment-best engine."""
-    return analyze_scaling(root, relative)
+    return analyze_scaling(root, relative, read_classes=read_classes)

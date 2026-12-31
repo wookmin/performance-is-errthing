@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from common import is_exact_version
-from evaluation_conditions import class_ids, keeps_every_class
+from evaluation_conditions import class_ids, keeps_every_label
 
 SPLIT_USED_IN_TRAINING_SINCE = (8, 4, 159)
 MAX_STRIDE = 32
@@ -42,9 +42,9 @@ class RunConditions:
         return {**({} if self.classes is None else {"classes": ",".join(map(str, self.classes))}),
                 **({"single_cls": "true"} if self.single_cls else {})}
 
-    def among(self, class_count: int | None) -> RunConditions:
-        """The conditions on a dataset with this many classes, where a filter that keeps all of them is none."""
-        every = self.classes is not None and keeps_every_class(self.classes, class_count)
+    def among(self, labelled: frozenset[float] | None) -> RunConditions:
+        """The conditions on images whose labels hold these class ids, where a filter that keeps all of them is none."""
+        every = self.classes is not None and keeps_every_label(self.classes, labelled)
         return replace(self, classes=None) if every else self
 
 

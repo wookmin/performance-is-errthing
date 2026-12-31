@@ -9,10 +9,9 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from analyze_dataset import class_count
 from common import exact_decimal, exact_difference, exceeds, metric, relpath, settled, unknown, version_key
-from evaluation_conditions import class_ids, keeps_every_class
-from evaluation_splits import UNNAMED_DIFFER, UNRECORDED, EvaluationSplit, evaluation_split, leaves_open, unnamed_differ
+from evaluation_conditions import class_ids, keeps_every_label
+from evaluation_splits import CurrentSplit, evaluation_split, image_issues, scored_class_ids
 from run_conditions import TASK_COLUMNS, run_conditions, trained_input_sizes
 from scan_project import ProjectScan, TrainingRun, run_task
 from seed_noise import SeedSd, seed_spread, stated_runs
@@ -104,15 +103,10 @@ def resolved_task(run: TrainingRun | None, rows: list[Row]) -> tuple[str | None,
     return (found[0], "results.csv") if len(found) == 1 else (None, None)
 
 
-def _dataset_classes(scan: ProjectScan) -> int | None:
-    """The number of classes of the dataset the analyzed run names, when its YAML was read."""
-    return class_count(scan.data_yaml) if scan.data_linked and scan.data_yaml is not None else None
-
-
 def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], epoch: int, record: dict[str, Any],
-                         classes: int | None) -> dict[str, Any]:
+                         labelled: frozenset[float] | None) -> dict[str, Any]:
     args = run.args
-    found = run_conditions(args, run_task(run), rows, scan.evaluator["version"]).among(classes)
+    found = run_conditions(args, run_task(run), rows, scan.evaluator["version"]).among(labelled)
     target: dict[str, Any] = {"split": found.split} if found.split else {}
     if "model" in args:
         target["model"] = str(args["model"])
@@ -138,24 +132,25 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], e
 
 
 def _class_issues(conditions: dict[str, Any], evaluation: dict[str, Any],
-                  count: int | None) -> tuple[list[str], list[str]]:
+                  labelled: frozenset[float] | None) -> tuple[list[str], list[str]]:
     """Which of the labels each side scored: the mismatches, and what is not known. A baseline that states nothing is
-    taken as scored on every class as it is. count is the number of classes of the run's dataset, if known."""
+    taken as scored on every class as it is. labelled holds the class ids of the labels the run was evaluated on, if
+    known."""
     if issue := conditions.get("evaluated_classes_issue"):
         return [], [issue]
 
     def named(classes: list[int] | None) -> str:
         ids = None if classes is None else class_ids(classes) or ()
-        return "all" if ids is None or keeps_every_class(ids, count) else ", ".join(map(str, ids))
+        return "all" if ids is None or keeps_every_label(ids, labelled) else ", ".join(map(str, ids))
 
     def unstated(name: str) -> str:
         return "" if name in evaluation else f", as a baseline without {name} is taken"
 
     mismatched, unsettled = [], []
     ours, theirs = named(conditions.get("classes")), named(evaluation.get("classes"))
-    if ours != theirs and count is None and "all" in (ours, theirs):
-        unsettled.append(f"whether the evaluated classes differ is not known ({ours} vs {theirs}): the number of classes "
-                        "of the run's dataset could not be read")
+    if ours != theirs and labelled is None and "all" in (ours, theirs):
+        unsettled.append(f"whether the evaluated classes differ is not known ({ours} vs {theirs}): the split recorded for the "
+                         "run is not the current one or cannot be read, so which classes its labels hold is not known")
     elif ours != theirs:
         mismatched.append(f"evaluated classes differ ({ours} vs {theirs}{unstated('classes') if theirs == 'all' else ''})")
     merged, baseline_merged = conditions.get("single_cls", False), evaluation.get("single_cls", False)
@@ -166,7 +161,7 @@ def _class_issues(conditions: dict[str, Any], evaluation: dict[str, Any],
 
 
 def _compare(provenance: dict[str, Any], baseline: dict[str, Any], version_conflict: str | None,
-             classes: int | None, val_split: EvaluationSplit | None) -> tuple[str, list[str]]:
+             labelled: frozenset[float] | None, val_split: CurrentSplit | None) -> tuple[str, list[str]]:
     evaluation = baseline["evaluation"]
     evaluator = provenance["evaluator"]
     partial, mismatched = [], []
@@ -194,7 +189,7 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any], version_confl
         unstated = "" if "box_type" in evaluation else ", as a baseline without box_type is taken"
         mismatched.append(f"box type differs ({box_type} vs {baseline_box}{unstated})")
 
-    differing, unknown_classes = _class_issues(provenance["conditions"], evaluation, classes)
+    differing, unknown_classes = _class_issues(provenance["conditions"], evaluation, labelled)
     mismatched += differing
     partial += unknown_classes
 
@@ -207,10 +202,9 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any], version_confl
         partial.append("the baseline has no evaluation split hash")
     elif ours.split_hash != theirs.split_hash:
         mismatched.append("evaluation split differs")
-    elif unnamed_differ(ours, theirs):
-        mismatched.append(UNNAMED_DIFFER)
-    partial += [f"the {side}'s {UNRECORDED}" for side, split, other in (("run", ours, theirs), ("baseline", theirs, ours))
-                if split.split_hash and (leaves_open(split, other) or leaves_open(split, val_split))]
+    other_images, unrecorded = image_issues(ours, theirs, val_split, ("run", "baseline"))
+    mismatched += other_images
+    partial += unrecorded
 
     if issue := provenance["conditions"].get("evaluation_split_issue"):
         partial.append(f"{issue}, so its split hash does not say which images were evaluated")
@@ -252,10 +246,10 @@ COMPARABILITY_ORDER = ("SAME_CONDITIONS", "PARTIAL", "NOT_COMPARABLE")
 
 
 def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]], version_conflict: str | None,
-                   classes: int | None, val_split: EvaluationSplit | None) -> dict[str, Any]:
+                   labelled: frozenset[float] | None, val_split: CurrentSplit | None) -> dict[str, Any]:
     """The comparison with the baseline whose conditions come closest, so the order of the baselines does not change
     it. When more than one matches every condition, none is chosen: the gap would depend on which."""
-    compared = [(b, *_compare(result["provenance"], b, version_conflict, classes, val_split)) for b in baselines
+    compared = [(b, *_compare(result["provenance"], b, version_conflict, labelled, val_split)) for b in baselines
                 if b["metric_id"] == result["metric_id"]]
     if not compared:
         return result
@@ -287,7 +281,7 @@ def accuracy_metrics(
     primary: str,
     record: dict[str, Any] | None,
     baselines: list[dict[str, Any]],
-    val_split: EvaluationSplit | None = None,
+    val_split: CurrentSplit | None = None,
 ) -> list[dict[str, Any]]:
     """The accuracy at the best epoch. record is the run's entry under training_runs; val_split is the current val split of
     its dataset, if that is known."""
@@ -300,16 +294,17 @@ def accuracy_metrics(
         reason = f"primary metric column '{primary_column}' is missing or empty in results.csv"
         return [unknown(metric_id, "ratio", reason) for metric_id in ACCURACY_COLUMNS]
 
-    epoch, classes = _epoch(rows[best], best), _dataset_classes(scan)
+    epoch = _epoch(rows[best], best)
+    labelled = scored_class_ids(evaluation_split(record or {}, run.args.get("single_cls") is True), val_split)
     results = []
     for metric_id, column in ACCURACY_COLUMNS.items():
         value = rows[best].get(column)
         if value is None:
             results.append(unknown(metric_id, "ratio", f"column '{column}' is missing or empty at epoch {epoch}"))
             continue
-        provenance = _accuracy_provenance(scan, run, rows, epoch, record or {}, classes)
+        provenance = _accuracy_provenance(scan, run, rows, epoch, record or {}, labelled)
         measured = metric(metric_id, "ratio", value, provenance=provenance, raw_scale=RESULTS_CSV_SCALE)
-        results.append(_with_baseline(measured, baselines, scan.evaluator_conflict, classes, val_split))
+        results.append(_with_baseline(measured, baselines, scan.evaluator_conflict, labelled, val_split))
     return results
 
 

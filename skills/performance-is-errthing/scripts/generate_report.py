@@ -544,6 +544,7 @@ def _saturation_rows(progress: dict[str, Any]) -> list[str]:
     ]
     saturation_text = (f"saturation point not read: on the curve, {point['unavailable']}" if point["value"] is None else
                        f"saturation point {_percent(point['value'])} ({_percent_range(point['interval'])})")
+    beyond = point.get("refits_beyond_range")
     if bar["accuracy_gap_pp"] is not None:
         saturation_text += f", gap {_signed(bar['accuracy_gap_pp'])}pp"
     if observed is None:
@@ -563,6 +564,8 @@ def _saturation_rows(progress: dict[str, Any]) -> list[str]:
         if bar["below_scaling_curve"]:
             rows.append("- **WARNING** the current measurement is below the curve's prediction interval at the same "
                         "data size (see Observations)")
+    if beyond:
+        rows.append(f"- {_refits_beyond_text(beyond)}")
     rows.append(f"- A∞ {_percent(asymptote['value'])} ({_percent_range(asymptote['interval'])}) is approached only with "
                 "unlimited data; the saturation point lies below it and is not a maximum.")
     if bar["target"]:
@@ -627,7 +630,12 @@ def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
     return rows
 
 
-def _saturation_ranking_rows(ranking: dict[str, Any]) -> list[str]:
+def _refits_beyond_text(beyond: dict[str, int]) -> str:
+    return (f"{beyond['count']} of {beyond['refits']} refits of the curve put D* beyond the range it is read in, so the "
+            "interval of the saturation point holds extrapolated accuracies.")
+
+
+def _saturation_ranking_rows(ranking: dict[str, Any], settings: list[dict[str, Any]]) -> list[str]:
     if "reason" in ranking:
         return [f"Saturation-point ranking: UNKNOWN ({ranking['reason']})"]
     metric = f"`{ranking['metric_id']}`, " if "metric_id" in ranking else ""
@@ -639,6 +647,9 @@ def _saturation_ranking_rows(ranking: dict[str, Any]) -> list[str]:
                     f"({_percent_range(entry['interval'])}; {note}{overlap})")
     if not ranking["order_established"]:
         rows.append("- The order is not established: an interval overlaps the best setup's interval.")
+    ranked = {entry["setting_id"] for entry in ranking["ranked"]}
+    rows += [f"- `{s['setting_id']}`: {_refits_beyond_text(beyond)}" for s in settings
+             if s["setting_id"] in ranked and (beyond := s["saturation"].get("refits_beyond_range"))]
     return rows
 
 
@@ -663,7 +674,7 @@ def _environment_rows(environment: dict[str, Any]) -> list[str]:
         rows.append(_table_row(*cells))
     rankings = environment["rankings"]
     return [*rows, "", *_measured_ranking_rows(rankings["measured_accuracy"], accuracy_unit), "",
-            *_saturation_ranking_rows(rankings["saturation_point"])]
+            *_saturation_ranking_rows(rankings["saturation_point"], environment["settings"])]
 
 
 def _observation_rows(observations: list[dict[str, Any]]) -> list[str]:

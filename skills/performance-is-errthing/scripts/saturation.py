@@ -80,12 +80,22 @@ def beyond_range(curve: ScalingFit) -> str | None:
     return d_star_value(d_star, min(images), max(images), config["max_extrapolation"])[1] if d_star > min(images) else None
 
 
+def refits_beyond_range(curve: ScalingFit) -> dict[str, int] | None:
+    """How many bootstrap refits put D* beyond the range the curve is read in, if any. They stay in the interval of A(D*):
+    without them it would be narrower, not more certain (real-cases.md, section 35)."""
+    limit = curve.config["max_extrapolation"] * max(r.images for r in curve.runs)
+    count = sum(fit.d_star(curve.config["epsilon"]) > limit for fit in curve.fits)
+    return {"count": count, "refits": len(curve.fits)} if count else None
+
+
 def _saturation_out(curve: ScalingFit, images: Any) -> dict[str, Any]:
     """The bar's saturation entry: D* as the runs give it, and the curve's accuracy there when it can be read."""
     if reason := beyond_range(curve):
         return {"images": images, "value": None, "interval": None, "unavailable": reason}
     value, interval = saturation_point(curve)
-    return {"images": images, "value": round(value, 6), "interval": interval}
+    beyond = refits_beyond_range(curve)
+    return {"images": images, "value": round(value, 6), "interval": interval,
+            **({"refits_beyond_range": beyond} if beyond else {})}
 
 
 CONTRADICTION_INPUTS = [

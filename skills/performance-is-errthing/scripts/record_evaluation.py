@@ -180,7 +180,7 @@ def _split(args: argparse.Namespace, root: Path, notes: list[str]) -> dict[str, 
     if args.data_yaml:
         try:
             found = split_hash(root, args.data_yaml, args.split)
-            return {"split_hash": found.value, "unnamed_classes": found.unnamed_classes}
+            return {"split_hash": found.split_hash, "unnamed_classes": found.unnamed_classes}
         except DatasetRefused as error:
             raise ConfigError(f"--data-yaml: {error}") from error
     if not args.split_path:

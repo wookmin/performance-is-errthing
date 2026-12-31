@@ -17,9 +17,11 @@ from analyze_dataset import (
     POLYGON_MIN_FIELDS,
     UNREADABLE,
     DatasetRefused,
+    Split,
     UnreadableLabel,
+    class_values,
     label_file,
-    train_split,
+    training_splits,
 )
 from common import contained_file, is_exact_version, sha256_lines
 from scaling_fit import ScalingUnavailable
@@ -52,7 +54,12 @@ class LabelContext:
     version: str | None
 
 
-LabelCache = dict[tuple[Path, LabelContext], "bool | None"]
+class LabelCheck(NamedTuple):
+    left_out: bool | None  # None when that depends on the release and the run's is not known
+    class_ids: frozenset[float]
+
+
+LabelCache = dict[tuple[Path, LabelContext], LabelCheck]
 
 
 class TrainingImages(NamedTuple):
@@ -60,6 +67,8 @@ class TrainingImages(NamedTuple):
     subset: str
     left_out: int
     class_count: int  # of the dataset
+    class_ids: frozenset[float]  # in the labels of the images it trained on
+    val: Split | None
 
 
 def leaves_out(text: str, context: LabelContext) -> bool | None:
@@ -124,17 +133,19 @@ def _out_of_range(row: Sequence[float], context: LabelContext, release: Release)
     return not (row[0] < count or (release < CLASS_BELOW_COUNT and row[0] == count))
 
 
-def _left_out(image: Path, root: Path, context: LabelContext) -> bool | None:
-    """Whether the image's label file, if it has one, keeps it out of training. Raises UnreadableLabel."""
+def _checked_label(image: Path, root: Path, context: LabelContext) -> LabelCheck:
+    """Whether the image's label file, if it has one, keeps it out of training, and its class ids. Raises
+    UnreadableLabel."""
     label = label_file(image, root)
     if label is None:
-        return False
+        return LabelCheck(False, frozenset())
     try:
-        return leaves_out(label.read_bytes().decode("utf-8"), context)
+        text = label.read_bytes().decode("utf-8")
     except UnicodeDecodeError:
-        return True
+        return LabelCheck(True, frozenset())
     except OSError as error:
         raise UnreadableLabel from error
+    return LabelCheck(leaves_out(text, context), class_values(text))
 
 
 def _images_used(fraction: Any, available: int, results: str) -> int:
@@ -151,20 +162,19 @@ def _images_used(fraction: Any, available: int, results: str) -> int:
     return max(1, round(available * train))
 
 
-def _verdicts(images: Sequence[Path], root: Path, context: LabelContext, results: str,
-              cache: LabelCache) -> dict[Path, bool]:
-    """For each image, whether it was left out. The cache holds what runs that share images have already read."""
-    unreadable, undecided, verdicts = 0, 0, {}
+def _checked_labels(images: Sequence[Path], root: Path, context: LabelContext, results: str,
+                    cache: LabelCache) -> dict[Path, LabelCheck]:
+    """What the label file of each image says. The cache holds what runs that share images have already read."""
+    unreadable, undecided, checks = 0, 0, {}
     for image in dict.fromkeys(images):
         if (image, context) not in cache:
             try:
-                cache[image, context] = _left_out(image, root, context)
+                cache[image, context] = _checked_label(image, root, context)
             except UnreadableLabel:
                 unreadable += 1
                 continue
-        verdict = cache[image, context]
-        undecided += verdict is None
-        verdicts[image] = bool(verdict)
+        checks[image] = cache[image, context]
+        undecided += checks[image].left_out is None
     if unreadable:
         raise ScalingUnavailable("unreadable_run", f"{unreadable} label file(s) of the train images of {results} cannot be "
                                  f"read ({UNREADABLE}), so its data scale is unknown")
@@ -173,7 +183,7 @@ def _verdicts(images: Sequence[Path], root: Path, context: LabelContext, results
                                  "depends on the Ultralytics release, and its exact version is not recorded, so its data "
                                  "scale is unknown; record its evaluator, or correct those label files, train again and "
                                  "list the new run in place of this one")
-    return verdicts
+    return checks
 
 
 def count_train_images(root: Path, args: dict[str, Any], results: str, task: str | None, version: str | None,
@@ -184,7 +194,7 @@ def count_train_images(root: Path, args: dict[str, Any], results: str, task: str
     if not contained_file(data_yaml, root):
         raise ScalingUnavailable("unreadable_run", f"the data YAML of {results} is not a readable file inside the project")
     try:
-        split, class_count, keypoints = train_split(root, data_yaml)
+        split, val, class_count, keypoints = training_splits(root, data_yaml)
     except DatasetRefused as refusal:
         raise ScalingUnavailable("unreadable_run", f"{results}: {refusal}") from refusal
     if split.unreadable:
@@ -194,12 +204,14 @@ def count_train_images(root: Path, args: dict[str, Any], results: str, task: str
         raise ScalingUnavailable("unreadable_run", f"the train split of {results} has no images")
     listed = split.listings[:_images_used(args.get("fraction"), len(split.listings), results)]
     context = LabelContext(class_count, keypoints, task == "pose", args.get("single_cls") is True, version)
-    left_out = _verdicts(listed, root, context, results, cache)
+    checks = _checked_labels(listed, root, context, results, cache)
     base = root.resolve()
-    files = {image: image.resolve().relative_to(base).as_posix() for image in left_out}
-    trained = sorted(files[image] for image in listed if not left_out[image])
+    files = {image: image.resolve().relative_to(base).as_posix() for image in checks}
+    trained = sorted(files[image] for image in listed if not checks[image].left_out)
     if not trained:
         raise ScalingUnavailable("unreadable_run", f"the label file of every train image of {results} fails Ultralytics' "
                                  "check, so there is no image it can have trained on")
     distinct = set(trained)
-    return TrainingImages(len(distinct), sha256_lines(trained), len(set(files.values()) - distinct), class_count)
+    class_ids = {value for check in checks.values() if not check.left_out for value in check.class_ids}
+    return TrainingImages(len(distinct), sha256_lines(trained), len(set(files.values()) - distinct), class_count,
+                          frozenset(class_ids), val)

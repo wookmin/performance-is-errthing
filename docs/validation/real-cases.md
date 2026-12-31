@@ -446,7 +446,7 @@ The two VOC seeds differed by 1.4pp at 1,002 images, and a baseline gap or degra
 | Seed pairs differing by over 0.5pp / 1.0pp | 28 / 16 of 45 | 19 / 2 of 45 |
 | Seed 0 three times | `results.csv` identical apart from the time column | The same, with two runs sharing the GPU |
 
-Three expectations were met. The standard deviations fall inside their ranges, 28 of 45 VOC pairs differ by more than 0.5pp, and the report gives the seed-1 run against a seed-0 baseline `SAME_CONDITIONS` and a gap of +1.4pp with nothing about seeds. The repeats were not: on MPS as on CUDA, one seed gave the same run every time, so with `deterministic` on, the spread here comes from the seed, not from the hardware. Seed 0 is the lowest of the ten VOC runs, 1.45pp below their mean, so the first pair's 1.4pp was larger than a typical pair (median 0.71pp). The spread is larger on the smaller, lower-resolution VOC setup; at the larger VOC scales the two seeds differed by 0.03–0.68pp, so it also depends on the data size. These are one setup per dataset, and the runs differ only by seed: a change of data order, augmentation draw, or library version adds its own spread. No run was retrained or dropped. After the outcome was recorded, baselines gained an optional `seed_sd`: a gap within 2√2 × `seed_sd` is now marked as within the seed spread. With the VOC value, the seed-1 run against the seed-0 baseline (+1.4pp, limit 2.07pp) is within it.
+Three expectations were met. The standard deviations fall inside their ranges, 28 of 45 VOC pairs differ by more than 0.5pp, and the report gives the seed-1 run against a seed-0 baseline `SAME_CONDITIONS` and a gap of +1.4pp with nothing about seeds. The repeats were not: on MPS as on CUDA, one seed gave the same run every time, so with `deterministic` on, the spread here comes from the seed, not from the hardware. Seed 0 is the lowest of the ten VOC runs, 1.45pp below their mean, so the first pair's 1.4pp was larger than a typical pair (median 0.70pp). The spread is larger on the smaller, lower-resolution VOC setup; at the larger VOC scales the two seeds differed by 0.03–0.68pp, so it also depends on the data size. These are one setup per dataset, and the runs differ only by seed: a change of data order, augmentation draw, or library version adds its own spread. No run was retrained or dropped. After the outcome was recorded, baselines gained an optional `seed_sd`: a gap within 2√2 × `seed_sd` is now marked as within the seed spread. With the VOC value, the seed-1 run against the seed-0 baseline (+1.4pp, limit 2.07pp) is within it.
 
 **Another device.** The `seed_sd` docs then said it covers the seed, not a change of device, with no run behind that. A second design, fixed before training, ran the VOC setup again on CUDA (RTX 5060 Ti; Python 3.10, torch 2.14.1 against 2.15.0 on the Mac) with seeds 0–9, only the device changed. A sha256 over the 2,002 images and labels, the two list files and the weights matched the Mac's before training. The expectations: a CUDA standard deviation between 0.4 and 1.5pp; a difference of the two means within 2·√(SD²/10 + SD²/10), the spread of a difference of two ten-run means; same-seed runs that are not identical and correlate below 0.5; at most 10 of the 100 cross-device pairs beyond 2·√(SD_MPS² + SD_CUDA²); and a report that compares the CUDA seed-0 run with the MPS seed-0 baseline as `SAME_CONDITIONS`.
 
@@ -1067,6 +1067,33 @@ This shows that it can happen, not how often: the two setups were picked for the
 The data scale of a scaling run no longer counts images that Ultralytics leaves out for their label file. The rule that decides this was compared with `verify_image_label` of the installed Ultralytics 8.4.226 on 72,000 random label files of boxes, polygons and keypoints: wrong numbers of values, values at the edges of the range, `nan`, `inf`, class ids out of range, blank lines, byte order marks, with and without `single_cls`. Both leave out the same 41,067 images. The comparison was made once, after the rule was written; no criterion was fixed before.
 
 The check changed in nine releases from 8.3.66 to 8.4.198. Those releases were not run: the first release with each change was found by reading `verify_image_label` in the published sources, and a test holds each boundary. Images that Ultralytics leaves out because the image file itself is corrupt are still counted.
+
+## 35. List files, byte order marks, and refits beyond the range
+
+A review found two inputs that the report read differently from training while the split hash stayed the same. Six variants of one val split of 3 images were given to `YOLODataset` of the installed Ultralytics 8.4.226 and to the report:
+
+| Variant | Images Ultralytics keeps | The report before | The report now |
+|---|---|---|---|
+| As it is | 3 | 3 | 3 |
+| A space after the suffix in a middle line of the list | 2 | 3 | 2 |
+| A space after the suffix in the last line | 3 | 3 | 3 |
+| A space before the path in a middle line | 2 | 3 | 2, 1 unreadable, no split hash |
+| A byte order mark at the start of a label file | 2 | 3 | 3, 1 malformed label |
+| A byte order mark at the start of the list | 2 | 3 | 2, 1 unreadable, no split hash |
+
+The review reported the second and the fifth; the fourth and the sixth were found while fixing them. Each variant that loses an image now has another hash than the split as it is, or none.
+
+The same review found 204 of 400 bootstrap refits with a $D^*$ beyond the range the curve is read in, inside the interval of $A(D^*)$ without notice. Whether the interval should be withheld, or those refits dropped, was checked on simulated curves with a known truth: four scales (125 to 1,000 images), three runs each, normal noise with a standard deviation of 0.2–1pp, and `epsilon` 1pp. Of 900 curves, 650 were fitted with a $D^*$ within the range:
+
+| Refits beyond the range | Curves | 90% interval holds the true $A(D^*)$ | Mean width |
+|---|---|---|---|
+| None | 315 | 82% | 1.9pp |
+| Up to 5% | 134 | 88% | 3.5pp |
+| 5–20% | 100 | 86% | 5.3pp |
+| 20–50% | 100 | 90% | 7.2pp |
+| Over 50% | 1 | 1 of 1 | 9.7pp |
+
+The intervals with such refits are wider and hold the true value no less often than those without, so dropping the refits would take away width that belongs there. They stay, and the report gives their number. The simulation was run once, with no criterion fixed before, on curves that follow the fitted form; real curves need not.
 
 ## Partial IoU evidence from real logs
 

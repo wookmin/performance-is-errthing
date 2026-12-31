@@ -220,10 +220,11 @@ def configuration_file(root: Path, relative: str) -> Path | None:
     return path
 
 
-def read_text(path: Path) -> str:
-    """Read UTF-8 text (BOM stripped, undecodable bytes replaced). Raises ValueError on I/O errors."""
+def read_text(path: Path, keep_mark: bool = False) -> str:
+    """Read UTF-8 text (undecodable bytes replaced, a byte order mark stripped unless kept). Raises ValueError on I/O
+    errors."""
     try:
-        return Path(path).read_text(encoding="utf-8-sig", errors="replace")
+        return Path(path).read_text(encoding="utf-8" if keep_mark else "utf-8-sig", errors="replace")
     except OSError as error:
         raise ValueError(f"{Path(path).name} could not be read") from error
 

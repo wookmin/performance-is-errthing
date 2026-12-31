@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 import yaml
+from analyze_dataset import split_hash
 from analyze_scaling import analyze_scaling
 from common import ConfigError, schema_errors
 from conftest import FakeRunner
@@ -95,6 +96,16 @@ class ScalingProject:
         entry = {"results": results, "split_hash": split_hash}
         self.entries.append(entry if evaluator is None else {**entry, "evaluator": evaluator})
         return results
+
+    def label(self, train: str, val: str | None = None) -> str:
+        """Give every image a label file with this text and return the hash of the val split."""
+        pool = self.root / "datasets" / "pool"
+        for image in (pool / "images").rglob("*.jpg"):
+            path = pool / "labels" / image.parent.name / f"{image.stem}.txt"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(train if image.parent.name == "train" or val is None else val)
+        (pool / "data.yaml").write_text(yaml.safe_dump({"val": "images/val", "names": self.names}))
+        return split_hash(self.root, pool / "data.yaml", "val").split_hash
 
     def write_config(self, **options) -> None:
         config = {"version": 1, "metric_id": "box_map50_95", **self.options, **options, "runs": self.entries}
@@ -1026,6 +1037,24 @@ class TestDecline:
         assert [o["id"] for o in scaling_observations(report["data_scaling"])] == ["data_scale_decline"]
 
 
+def test_the_order_of_the_runs_does_not_hide_what_a_run_left_out(scaling_project) -> None:
+    project = scaling_project()
+    project.label("7 .5 .5 .2 .2\n")
+    for path in list((project.root / "datasets/pool/labels/train").glob("*.txt"))[1:]:
+        path.unlink()
+    for size in SIZES:
+        project.add_run(size)
+    project.add_run(200, seed=1)
+    ghost = {**project.entries[0], "results": "runs/ghost/results.csv"}
+    readable, found = project.entries, []
+    for entries in ([ghost, *readable], [*readable, ghost]):
+        project.entries = entries
+        result = project.analyze()
+        assert result.details["reason_code"] == "unreadable_run" and "runs/ghost" in result.metric["reason"]
+        found.append(result.details)
+    assert found[0] == found[1] and found[0]["left_out_images"]
+
+
 class TestSameClassesHoweverWritten:
     @pytest.mark.parametrize("args", [{"classes": 0}, {"classes": [0, 0]}, {"classes": [0.0]},
                                       {"classes": [0], "single_cls": False}, {"classes": [0], "single_cls": None}])
@@ -1062,6 +1091,27 @@ class TestSameClassesHoweverWritten:
         assert result.details["reason_code"] == code, result.metric["reason"]
         assert code is None or "different numbers of classes (1, 2)" in result.metric["reason"]
 
+    @pytest.mark.parametrize(("classes", "code"), [([0], "incomparable_runs"), ([0, 1], None)])
+    def test_merged_classes_are_filtered_by_their_own_ids(self, scaling_project, classes: list[int],
+                                                          code: str | None) -> None:
+        project = scaling_project()
+        split_hash = project.label("0 .5 .5 .2 .2\n1 .3 .3 .2 .2\n")
+        for size in SIZES:
+            for seed in range(2):
+                filtered = {"classes": classes} if size == SIZES[-1] else {}
+                project.add_run(size, seed, value=power_law(size) + seed * 0.001, split_hash=split_hash,
+                                args={"single_cls": True, **filtered})
+        result = project.analyze()
+        assert result.details["reason_code"] == code, result.metric["reason"]
+        assert code is None or "training conditions differ: classes" in result.metric["reason"]
+
+    def test_a_filter_is_kept_when_the_yaml_names_fewer_classes_than_the_labels_hold(self, scaling_project) -> None:
+        project = scaling_project()
+        split_hash = project.label("0 .5 .5 .2 .2\n", val="1 .3 .3 .2 .2\n")
+        for size in SIZES:
+            project.add_run(size, split_hash=split_hash, args={"classes": [0]} if size == SIZES[-1] else {})
+        assert "training conditions differ: classes" in project.analyze().metric["reason"]
+
     def test_one_evaluator_version_written_in_two_ways_is_one(self, scaling_project) -> None:
         project = scaling_project()
         for size in SIZES:
@@ -1075,9 +1125,10 @@ class TestSameClassesHoweverWritten:
     def test_a_filter_that_keeps_every_class_is_none(self, scaling_project, classes: list[int]) -> None:
         project = scaling_project()
         project.names = {0: "obj", 1: "part"}
+        split_hash = project.label("0 .5 .5 .2 .2\n1 .3 .3 .2 .2\n")
         for size in SIZES:
             for seed in range(2):
-                project.add_run(size, seed, value=power_law(size) + seed * 0.001,
+                project.add_run(size, seed, value=power_law(size) + seed * 0.001, split_hash=split_hash,
                                 args={"classes": classes} if (size, seed) == (SIZES[0], 0) else {})
         result = project.analyze()
         assert result.details["reason_code"] is None, result.metric["reason"]

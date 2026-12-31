@@ -259,7 +259,7 @@ def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
             (f"{unread['images']} image(s) and {unread['labels']} label file(s) of the dataset cannot be read here, so "
              "the counts, class distribution and leakage checks leave them out, and their split has no hash."),
             ["files moved or deleted after training", "links or list entries that point outside the project",
-             "files or directories this account may not read"],
+             "a space or a byte order mark before a path in a list file", "files or directories this account may not read"],
             "restore the files, copy them into the project or allow reading them, then re-run", ["data_profile"],
         ))
     observations += _repeated_listings(splits)
@@ -269,7 +269,7 @@ def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
             f"{malformed} label file(s) contain invalid lines"
             + (f", {unnamed} of them with class ids that the dataset YAML does not name." if unnamed else "."),
             ["annotation export errors", "class indices outside the names list", "coordinates outside [0, 1]",
-             "box and polygon lines in one file"],
+             "box and polygon lines in one file", "a byte order mark at the start of a file"],
             ("name the missing classes in the dataset YAML, or fix or remove the invalid lines, then train again: a run "
              "trained before may have left these images out of training and validation") if unnamed else
             "inspect the label files and fix or remove invalid lines", ["data_profile"],

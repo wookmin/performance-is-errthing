@@ -7,6 +7,7 @@ from typing import ClassVar
 
 import pytest
 import yaml
+from analyze_dataset import analyze_dataset
 from analyze_training import (
     accuracy_metrics,
     convergence_metric,
@@ -25,7 +26,9 @@ def _accuracy(root: Path, primary: str = "box_map50_95", baselines: list | None 
     scan = scan_project(root)
     rows = read_results_csv(scan.run.results_csv)
     recorded = {"split_hash": split_hash} if split_hash else None
-    return {m["metric_id"]: m for m in accuracy_metrics(scan, rows, primary, recorded, baselines or [])}
+    val_split = analyze_dataset(root, root / "data.yaml").val_split
+    val_split = val_split and val_split._replace(split_hash=SPLIT_HASH)
+    return {m["metric_id"]: m for m in accuracy_metrics(scan, rows, primary, recorded, baselines or [], val_split)}
 
 
 def _baseline(**evaluation: object) -> dict:
@@ -211,7 +214,7 @@ class TestBaselineComparison:
         (root / "data.yaml").write_text("[")
         metric = _accuracy(root, baselines=[_baseline(**evaluation)])["box_map50_95"]
         assert (metric["comparability"], metric["gap_pp"]) == ("PARTIAL", None)
-        assert "number of classes" in metric["reason"]
+        assert "which classes its labels hold is not known" in metric["reason"]
 
     def test_filters_that_name_other_classes_differ_without_the_dataset(self, make_project) -> None:
         root = _with_args(make_project(), classes=[0])

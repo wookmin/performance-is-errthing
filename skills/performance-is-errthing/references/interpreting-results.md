@@ -73,7 +73,7 @@ The "Diagnostics" list shows each rule's status. `observed` rules also appear un
 The setups in `evaluations.json`'s `deployment` section, checked against the deployment device's constraints:
 
 - Say "the best among the measured setups that meet the constraints". Never "the optimal setup" or "the maximum for this device": setups that were not measured are not covered.
-- `unmeasured` means there is no usable measurement on the deployment device. It does not mean the setup passes or fails; say what to measure.
+- `unmeasured` means there is no usable measurement on the deployment device. It does not mean the setup passes or fails; say what to measure. When the reason is that two constraints were measured with different `batch_size` or `includes_pre_post`, each limit was met but not by one configuration: suggest measuring both in one, or listing each as its own setting.
 - Relay the two rankings separately. The measured-accuracy ranking reflects today's trained models. The saturation-point ranking reflects each setup's own data scaling curve; its values may come from another split or evaluator than the accuracy records, so do not subtract one from the other. Do not combine them, and do not pick a winner across them.
 - The saturation ranking is given only on the deployment's `accuracy_metric`, which its heading names. If its reason says that the scaling runs were read on another metric, do not rank the setups by those estimates yourself.
 - If the saturation ranking says the order is not established, the intervals overlap, so do not state which setup saturates higher.
@@ -113,7 +113,7 @@ Only `data_scale_decline` is a decline. For `data_scale_drop_within_spread` and 
 
 Drawn only when the curve is fitted and the gains of repeated scales do not contradict each other. It shows two separate judgments. Never merge them into one statement such as "you are at 95% of saturation":
 
-- **Accuracy:** the current measurement (█), the curve's prediction at the same data size, and the saturation point (│), with the gap `saturation point − current` in pp. The gap keeps its sign. A negative gap means the run is above the curve's saturation-point value. When the line says "saturation point not read", the curve's $D^*$ is too far beyond the data: give no accuracy or gap for it, and do not read one off A∞.
+- **Accuracy:** the current measurement (█), the curve's prediction at the same data size, and the saturation point (│), with the gap `saturation point − current` in pp. The gap keeps its sign. A negative gap means the run is above the curve's saturation-point value. When the line says "saturation point not read", the curve's $D^*$ is too far beyond the data: give no accuracy or gap for it, and do not read one off A∞. When a line says that some refits of the curve put $D^*$ beyond the range it is read in (`refits_beyond_range`), the interval of the saturation point holds extrapolated accuracies: say so with the value, and do not call the interval measured.
 - **Data:** the current training-set size against the measured $D^*$ statement. It is "below" only when $D^*$ is `> N` and the run has at most N images, "at or above" only when $D^*$ is `< N` and the run has at least N; otherwise it is not placed. "At or above" means doubling the data is expected to gain less than `epsilon`. It does not mean accuracy has reached the saturation point; a run can be past $D^*$ in data and still 12pp below it in accuracy.
 
 Rules when explaining it:

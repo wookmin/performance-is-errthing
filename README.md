@@ -241,7 +241,7 @@ With thresholds you declare per metric under `diagnostics`, the report also diag
 
 An optional `deployment` section lists setups, a deployment device, and constraints such as `latency_p95 ≤ 50 ms`.
 
-- **Constraints.** Each constraint passes, fails, or is `unmeasured`. Only measurements taken on that device count. Each measurement must describe the same setup as the accuracy record: the same model, input size, precision, and so on.
+- **Constraints.** Each constraint passes, fails, or is `unmeasured`. Only measurements taken on that device count. Each measurement must describe the same setup as the accuracy record: the same model, input size, precision, and so on. Speed and memory have to be met in one configuration, not one at batch 8 and the other at batch 1.
 - **Rankings.** Setups that meet every constraint are ranked by measured accuracy. A separate saturation-point ranking appears when every setup has its own scaling runs. The two rankings are never merged.
 
 ```

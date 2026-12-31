@@ -194,6 +194,35 @@ class TestPackageVersion:
         (root / second[0]).write_text(second[1].format("8.3.40"))
         assert resolve_package_version(root, "ultralytics")["version"] == "8.3.40"
 
+    @pytest.mark.parametrize("table", [
+        '[[package]]\nname = "ultralytics" # pinned\nversion = "8.3.40"  # by hand\n',
+        '[[package]]\n# a comment\nname = "ultralytics"\n\n# another\nversion = "8.3.40"\n',
+        '[[package]]\nversion = "8.3.40"\ndescription = "x"\nname = "ultralytics"\n',
+        '[[package]]\ndescription = "x"\nfiles = [\n    {file = "a.whl", hash = "sha256:00"},\n]\nname = "ultralytics"\nversion = "8.3.40"\n',
+        "[[package]]\nname = 'Ultralytics'\nversion = '8.3.40'\n", '[[ package ]]\n  name="ultralytics"\n  version="8.3.40"\n'])
+    def test_a_lock_file_is_read_however_it_is_laid_out(self, make_project, table: str) -> None:
+        root = make_project(lockfile=None)
+        other = '\n[package.dependencies]\nversion = "1"\n\n[[package]]\nname = "torch"\nversion = "2.1.0"\n'
+        (root / "poetry.lock").write_text(table + other)
+        assert resolve_package_version(root, "ultralytics")["version"] == "8.3.40"
+        assert resolve_package_version(root, "torch")["version"] == "2.1.0"
+        (root / "requirements.txt").write_text("ultralytics==8.4.226\n")
+        assert resolve_package_version(root, "ultralytics")["version"] is None
+
+    @pytest.mark.parametrize("line", ["ultralytics (==8.4.226)", "ultralytics[export] ( ==8.4.226 ) ; python_version > '3.8'"])
+    def test_a_pin_in_parentheses_is_a_pin(self, make_project, line: str) -> None:
+        root = make_project(lockfile=None)
+        (root / "requirements.txt").write_text(line + "\n")
+        assert resolve_package_version(root, "ultralytics")["version"] == "8.4.226"
+        (root / "uv.lock").write_text(self.LOCK.format("8.3.40"))
+        assert resolve_package_version(root, "ultralytics")["version"] is None
+
+    def test_a_locked_package_without_a_version_settles_none(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        (root / "uv.lock").write_text('[[package]]\nname = "ultralytics"\nsource = { editable = "." }\n')
+        (root / "requirements.txt").write_text("ultralytics==8.4.226\n")
+        assert resolve_package_version(root, "ultralytics")["version"] is None
+
     def test_files_that_disagree_leave_the_installed_version(self, make_project) -> None:
         root = make_project(lockfile=None)
         (root / "uv.lock").write_text(self.LOCK.format("8.3.40"))

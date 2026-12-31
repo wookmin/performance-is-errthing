@@ -453,7 +453,7 @@ class TestHiddenAndListContainment:
         import analyze_dataset as module
         read: list[Path] = []
         original = module.read_text
-        monkeypatch.setattr(module, "read_text", lambda path: (read.append(Path(path).resolve()), original(path))[1])
+        monkeypatch.setattr(module, "read_text", lambda path, **options: (read.append(Path(path).resolve()), original(path, **options))[1])
         result = analyze_dataset(root, root / "data.yaml")
         assert (root / ".env").resolve() not in read
         assert result.profile is None
