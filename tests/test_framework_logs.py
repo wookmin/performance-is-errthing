@@ -85,6 +85,20 @@ class TestDetectron2:
         assert ap["provenance"]["conditions"] == {"line": 21, "step": 89999, "step_unit": "iteration"}
         assert ap["provenance"]["evaluator"]["package"] == "detectron2"
 
+    def test_its_two_number_release_is_an_exact_version(self, tmp_path: Path) -> None:
+        root = _project(tmp_path, "detectron2")
+        (root / "requirements.txt").write_text("detectron2==0.6\n")
+        baseline = {"baseline_id": "zoo", "metric_id": "box_map50_95", "raw_value": 37.9, "raw_scale": "percent",
+                    "evaluator": {"package": "detectron2", "version": "0.6.0"},
+                    "dataset": {"id": "coco_2017_val", "split_hash": None},
+                    "source": {"kind": "USER_DECLARED", "reference": "model zoo table"}}
+        (root / EVALUATIONS_FILE).write_text(json.dumps({"version": 1, "evaluations": [], "baselines": [baseline]}))
+        report = _report(root)
+        assert _metrics(report)["box_map50_95"]["provenance"]["evaluator"] == {
+            "package": "detectron2", "version": "0.6.0", "version_source": "lockfile"}
+        [comparison] = next(m for m in _final(report)["metrics"] if m["metric_id"] == "box_map50_95")["comparisons"]
+        assert not any("version" in reason for reason in comparison["reasons"])
+
     def test_report_names_the_framework_and_shows_only_its_metrics(self, tmp_path: Path) -> None:
         report = _report(_project(tmp_path, "detectron2"))
         assert report["framework"] == {"name": "detectron2", "label": "Detectron2", "source": D2_LOG,

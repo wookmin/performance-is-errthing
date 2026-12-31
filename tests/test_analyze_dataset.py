@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 import yaml
-from analyze_dataset import analyze_dataset
+from analyze_dataset import DatasetAnalysis, analyze_dataset
+
+VAL_SPLIT_HASH = "sha256:5199fad4d21e0f9cf897b7369a47dbc546766fca48763e7ac4cf2b2034652d68"  # of the default project, as before label files were marked
 
 
 def test_profiles_each_split(make_project) -> None:
@@ -105,6 +109,53 @@ def test_val_split_hash_is_stable_and_order_independent(make_project) -> None:
     first = analyze_dataset(root, root / "data.yaml").val_split_hash
     assert first.startswith("sha256:")
     assert analyze_dataset(root, root / "data.yaml").val_split_hash == first
+
+
+class TestClassIdsInTheSplitHash:
+    """Training leaves an image out when its label file holds a class id beyond the names of the dataset YAML, so the
+    split hash marks those label files."""
+
+    @staticmethod
+    def _analyze(root: Path, **changes: object) -> DatasetAnalysis:
+        data = yaml.safe_load((root / "data.yaml").read_text())
+        (root / "data.yaml").write_text(yaml.safe_dump({**data, **changes}))
+        return analyze_dataset(root, root / "data.yaml")
+
+    def test_names_no_label_uses_do_not_change_it(self, make_project) -> None:
+        two = self._analyze(make_project(), names=["person", "cup"])
+        three = self._analyze(make_project(), names=["person", "cup", "dog"])
+        assert two.val_split_hash == three.val_split_hash == VAL_SPLIT_HASH
+        assert two.earlier_val_split_hash is None and "earlier_val_split_hash" not in two.profile
+
+    def test_a_label_file_with_an_unnamed_class_changes_it(self, make_project) -> None:
+        one = self._analyze(make_project(), names=["person"])
+        assert one.val_split_hash != VAL_SPLIT_HASH
+        assert one.earlier_val_split_hash == one.profile["earlier_val_split_hash"] == VAL_SPLIT_HASH
+
+    def test_an_id_that_both_datasets_leave_unnamed_does_not_tell_them_apart(self, make_project) -> None:
+        images = {"a.jpg": "0 0.5 0.5 0.2 0.2", "b.jpg": "7 0.5 0.5 0.2 0.2"}
+        hashes = {self._analyze(make_project(val_images=images), names=names).val_split_hash
+                  for names in (["person", "cup"], ["person", "cup", "dog"])}
+        assert len(hashes) == 1
+
+    def test_an_id_equal_to_the_number_of_classes_is_told_apart(self, make_project) -> None:
+        """Ultralytics before 8.3.66 trains on id 2 when the YAML names two classes, and not when it names one."""
+        images = {"a.jpg": "0 0.5 0.5 0.2 0.2", "b.jpg": "2 0.5 0.5 0.2 0.2"}
+        hashes = {self._analyze(make_project(val_images=images), names=names).val_split_hash
+                  for names in (["person"], ["person", "cup"], ["person", "cup", "dog"])}
+        assert len(hashes) == 3
+
+    def test_the_earlier_hash_is_known_when_another_split_is_missing(self, make_project) -> None:
+        analysis = self._analyze(make_project(), names=["person"], test="images/test")
+        assert analysis.profile is None and "test split path" in analysis.reason
+        assert analysis.earlier_val_split_hash == VAL_SPLIT_HASH
+
+    @pytest.mark.parametrize("value", ["inf", "nan", "x", "-1"])
+    def test_a_value_that_is_no_class_id_is_not_an_unnamed_class(self, make_project, value: str) -> None:
+        root = make_project(val_images={"a.jpg": f"{value} 0.5 0.5 0.2 0.2"})
+        analysis = analyze_dataset(root, root / "data.yaml")
+        assert analysis.profile["splits"]["val"]["malformed_labels"] == 1
+        assert analysis.earlier_val_split_hash is None and "unnamed_class_labels" not in analysis.profile["splits"]["val"]
 
 
 def test_val_split_hash_changes_with_file_list(make_project) -> None:

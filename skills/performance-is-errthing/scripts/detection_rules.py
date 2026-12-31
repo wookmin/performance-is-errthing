@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from common import agreeing, beyond, early_best_note, exceeds, fixed, observation, pp, pp_against
+from run_conditions import UNMARKED_HASH_ISSUE
 from seed_noise import seed_basis, seed_multiplier
 
 IMBALANCE_RATIO = 10
@@ -248,6 +249,7 @@ def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
     observations = []
     splits = profile["splits"]
     malformed = sum(s["malformed_labels"] for s in splits.values())
+    unnamed = sum(s.get("unnamed_class_labels", 0) for s in splits.values())
     unread = {kind: sum(s.get(f"unreadable_{kind}", 0) for s in splits.values()) for kind in ("images", "labels")}
     missing = sum(s["images"] - s["labels"] for s in splits.values()) - unread["labels"]
     empty = sum(s["empty_labels"] for s in splits.values())
@@ -263,9 +265,13 @@ def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
     observations += _repeated_listings(splits)
     if malformed:
         observations.append(observation(
-            "malformed_labels", "WARNING", f"{malformed} label file(s) contain invalid lines.",
+            "malformed_labels", "WARNING",
+            f"{malformed} label file(s) contain invalid lines"
+            + (f", {unnamed} of them with class ids that the dataset YAML does not name." if unnamed else "."),
             ["annotation export errors", "class indices outside the names list", "coordinates outside [0, 1]",
              "box and polygon lines in one file"],
+            ("name the missing classes in the dataset YAML, or fix or remove the invalid lines, then train again: a run "
+             "trained before may have left these images out of training and validation") if unnamed else
             "inspect the label files and fix or remove invalid lines", ["data_profile"],
         ))
     if missing:
@@ -303,6 +309,27 @@ def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
     return observations
 
 
+def _comparison_advice(item: dict[str, Any]) -> tuple[list[str], str]:
+    """The possible causes of a comparison that was not made, and what to do: about the run when its split hash does not
+    say what it was validated on, since measuring the baseline again would not change that."""
+    causes = ["the baseline was measured under different or unverified conditions"]
+    advice = "measure the baseline with the same evaluator version, evaluation split, and conditions"
+    issue = item["provenance"]["conditions"].get("evaluation_split_issue")
+    if issue is None:
+        return causes, advice
+    if issue == UNMARKED_HASH_ISSUE:
+        cause = "the split hash was recorded before it marked label files with class ids that the dataset YAML does not name"
+        remedy = ("if the run's dataset YAML and validation labels have not changed since training, record "
+                  "data_profile.val_split_hash for it under training_runs, and for the baseline the hash of the dataset YAML "
+                  "it was measured with; otherwise name the missing classes or correct the labels, and train again")
+    else:
+        cause = "the analyzed run was not, or may not have been, validated on the whole val split"
+        remedy = "compare a run validated on the whole val split, with its split hash recorded under training_runs"
+    if item["reason"].startswith(issue):
+        return [cause], remedy
+    return [cause, *causes], f"{remedy}; {advice}"
+
+
 def _comparison_observations(metrics: list[dict[str, Any]]) -> list[dict[str, Any]]:
     observations = []
     for item in metrics:
@@ -322,27 +349,32 @@ def _comparison_observations(metrics: list[dict[str, Any]]) -> list[dict[str, An
                 [item["metric_id"]],
             ))
         if item["comparability"] in {"PARTIAL", "NOT_COMPARABLE"}:
+            causes, advice = _comparison_advice(item)
             observations.append(observation(
                 f"baseline_{item['comparability'].lower()}_{item['metric_id']}", "INFO",
                 f"The {item['metric_id']} baseline was not compared: {item['reason']}.",
-                ["the baseline was measured under different or unverified conditions"],
-                "measure the baseline with the same evaluator version, evaluation split, and conditions",
-                [item["metric_id"]],
+                causes, advice, [item["metric_id"]],
             ))
     return observations
+
+
+def _val_split_hashes(profile: dict[str, Any] | None) -> set[str]:
+    """The hashes a run on the current val split may have recorded: the split's own, and the one of earlier versions."""
+    hashes = [(profile or {}).get(name) for name in ("val_split_hash", "earlier_val_split_hash")]
+    return {value for value in hashes if value is not None}
 
 
 def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] | None) -> list[dict[str, Any]]:
     """The val split changed since training. Nothing is said of a run validated on another split, or perhaps on one; of
     a run that may have been validated on part of its split, not which images it was scored on."""
-    current = (profile or {}).get("val_split_hash")
+    current = _val_split_hashes(profile)
     if not current:
         return []
     stale = [
         m["metric_id"] for m in metrics
         if m["status"] == "MEASURED"
         and m["provenance"].get("target", {}).get("split") == "val"
-        and m["provenance"]["target"].get("split_hash") not in {None, current}
+        and m["provenance"]["target"].get("split_hash") not in {None, *current}
     ]
     if not stale:
         return []
@@ -410,8 +442,8 @@ def detection_observations(
     hash even when the run has no accuracy to be stale."""
     by_id = {m["metric_id"]: m for m in metrics}
     split_changed = _split_observations(metrics, profile) if profile_of_run else []
-    current = (profile or {}).get("val_split_hash")
-    recorded_differs = profile_of_run and None not in (recorded_split, current) and recorded_split != current
+    current = _val_split_hashes(profile)
+    recorded_differs = bool(profile_of_run and recorded_split and current and recorded_split not in current)
     return (
         _leakage_observations(findings, bool(split_changed) or recorded_differs)
         + split_changed

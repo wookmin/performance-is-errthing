@@ -10,10 +10,10 @@ import os
 import re
 from array import array
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from common import (
     contained_file,
@@ -40,7 +40,6 @@ MAX_CLASSES = 100_000
 BOX_FIELDS = 5
 POLYGON_MIN_FIELDS = 6  # Ultralytics reads a label line with more fields than this as a polygon (segment, obb)
 
-
 UNREADABLE = "missing, outside the project, protected, or without read permission"
 
 
@@ -53,6 +52,7 @@ class DatasetAnalysis:
     profile: dict[str, Any] | None
     findings: list[dict[str, Any]] = field(default_factory=list)
     val_split_hash: str | None = None
+    earlier_val_split_hash: str | None = None  # as versions before 0.14.0 computed it, when that differs
     reason: str | None = None
 
 
@@ -313,12 +313,22 @@ def _read_label(image: Path, root: Path) -> str | None:
         raise UnreadableLabel from error
 
 
-def _names_no_class(line: str, class_count: int) -> bool:
-    """Whether a label line starts with a class id beyond the names of the dataset YAML."""
+def _class_value(line: str) -> float:
+    """The number a label line starts with, or nan."""
     try:
-        return class_count <= float(line.split()[0]) < math.inf
+        return float(line.split()[0])
     except ValueError:
-        return False
+        return math.nan
+
+
+def _unnamed_class_mark(label: str, class_count: int) -> str:
+    """What the split hash adds for a label file with a class id that the dataset YAML does not name. Ultralytics before
+    8.3.66 accepts the id equal to the number of classes, so that one has a mark of its own."""
+    ids = [_class_value(line) for line in label.splitlines() if line.strip()]
+    largest = max((value for value in ids if class_count <= value < math.inf), default=None)
+    if largest is None:
+        return ""
+    return "\tunnamed class" if largest > class_count else "\tunnamed class equal to the number of classes"
 
 
 def _profile_split(
@@ -342,7 +352,7 @@ def _profile_split(
         valid = [label for label in parsed if label is not None]
         if len(valid) != len(parsed) or (keypoints is None and _mixes_boxes_and_polygons(lines)):
             malformed += 1
-            unnamed += any(_names_no_class(ln, len(names)) for ln in lines)
+            unnamed += bool(_unnamed_class_mark(text, len(names)))
             continue
         counts.update(names[cls] for cls, _ in set(valid))
     left_out = {"unreadable_images": split.unreadable, "unreadable_labels": unreadable,
@@ -406,11 +416,17 @@ def session_finding(splits: list[Split], pattern: str, explicit: bool) -> dict[s
             "split_sets": _split_sets(sessions[s] for s in overlapping)}
 
 
-def _split_hash(split: Split, root: Path, cache: dict[Path, str]) -> str:
+class SplitHash(NamedTuple):
+    value: str
+    earlier: str | None  # as versions before 0.14.0 computed it, when that differs
+
+
+def _split_hash(split: Split, root: Path, class_count: int, cache: dict[Path, str]) -> SplitHash:
     """Digest of the evaluation set: relative path, image bytes, and label text of every listing, since an image listed
-    twice is evaluated twice. Raises DatasetRefused when a file cannot be read, since the hash would not say which
-    images and labels were evaluated."""
-    entries = []
+    twice is evaluated twice. A label file with a class id that the dataset YAML does not name is marked, since training
+    leaves its image out and the text alone does not show that. Raises DatasetRefused when a file cannot be read, since
+    the hash would not say which images and labels were evaluated."""
+    entries, marked = [], []
     unreadable = split.unreadable
     for image in split.listings:
         try:
@@ -421,11 +437,21 @@ def _split_hash(split: Split, root: Path, cache: dict[Path, str]) -> str:
         file = image.resolve()
         rel = file.relative_to(split.base).as_posix() if file.is_relative_to(split.base) else file.name
         label_digest = sha256_lines([label]) if label is not None else "-"
-        entries.append(f"{rel}\t{_hash(image, cache)}\t{label_digest}")
+        entry = f"{rel}\t{_hash(image, cache)}\t{label_digest}"
+        entries.append(entry)
+        marked.append(entry + _unnamed_class_mark(label or "", class_count))
     if unreadable:
         raise DatasetRefused(f"{unreadable} file(s) of the {split.name} split cannot be read ({UNREADABLE}), so it has no "
                              "split hash")
-    return sha256_lines(sorted(entries))
+    return SplitHash(sha256_lines(sorted(marked)), None if marked == entries else sha256_lines(sorted(entries)))
+
+
+def _val_split_hash(root: Path, names: list[str], splits: list[Split], cache: dict[Path, str]) -> SplitHash | None:
+    val = next((s for s in splits if s.name == "val"), None)
+    try:
+        return _split_hash(val, root, len(names), cache) if val else None
+    except DatasetRefused:
+        return None
 
 
 def _keypoint_shape(content: dict[str, Any], source: str) -> tuple[int, int] | None:
@@ -439,8 +465,9 @@ def _keypoint_shape(content: dict[str, Any], source: str) -> tuple[int, int] | N
     return shape[0], shape[1]
 
 
-def _load_splits(root: Path, data_yaml: Path) -> tuple[list[str], list[Split], tuple[int, int] | None]:
-    """Class names, splits, and the labels' keypoint shape (kpt_shape) if they carry keypoints."""
+def _load_splits(root: Path, data_yaml: Path,
+                 wanted: Sequence[str] = SPLITS) -> tuple[list[str], list[Split], tuple[int, int] | None]:
+    """Class names, the wanted splits, and the labels' keypoint shape (kpt_shape) if they carry keypoints."""
     try:
         content = load_yaml(data_yaml)
     except ValueError as error:
@@ -456,7 +483,7 @@ def _load_splits(root: Path, data_yaml: Path) -> tuple[list[str], list[Split], t
     base = _dataset_base(root, data_yaml, content)
     splits = [
         _resolve_split(root, base, name, content[name], data_yaml.name)
-        for name in SPLITS if content.get(name)
+        for name in wanted if content.get(name)
     ]
     return names, splits, _keypoint_shape(content, data_yaml.name)
 
@@ -484,11 +511,21 @@ def train_split(root: Path, data_yaml: Path) -> tuple[Split, int, tuple[int, int
 def split_hash(root: Path, data_yaml: Path, name: str) -> str:
     """The hash of one split of a dataset YAML, as the report's val_split_hash computes it. Raises DatasetRefused."""
     root = Path(root).resolve()
-    _, splits, _ = _load_splits(root, data_yaml)
+    names, splits, _ = _load_splits(root, data_yaml)
     split = next((s for s in splits if s.name == name), None)
     if split is None:
         raise DatasetRefused(f"{data_yaml.name} has no {name} split")
-    return _split_hash(split, root, {})
+    return _split_hash(split, root, len(names), {}).value
+
+
+def _refused(root: Path, data_yaml: Path, refusal: DatasetRefused) -> DatasetAnalysis:
+    """No profile, but the earlier val split hash if the val split can be read: the refusal may be of another split."""
+    try:
+        names, splits, _ = _load_splits(root, data_yaml, ("val",))
+    except DatasetRefused:
+        return DatasetAnalysis(profile=None, reason=str(refusal))
+    found = _val_split_hash(root, names, splits, {})
+    return DatasetAnalysis(profile=None, reason=str(refusal), earlier_val_split_hash=found.earlier if found else None)
 
 
 def analyze_dataset(root: Path, data_yaml: Path, session_pattern: str | None = None) -> DatasetAnalysis:
@@ -496,7 +533,7 @@ def analyze_dataset(root: Path, data_yaml: Path, session_pattern: str | None = N
     try:
         names, splits, keypoints = _load_splits(root, data_yaml)
     except DatasetRefused as refusal:
-        return DatasetAnalysis(profile=None, reason=str(refusal))
+        return _refused(root, data_yaml, refusal)
 
     counts: Counter = Counter({name: 0 for name in names})
     profile = {
@@ -512,9 +549,7 @@ def analyze_dataset(root: Path, data_yaml: Path, session_pattern: str | None = N
             session_finding(splits, session_pattern or DEFAULT_SESSION_PATTERN, explicit=session_pattern is not None),
         ) if f
     ]
-    val = next((s for s in splits if s.name == "val"), None)
-    try:
-        val_hash = _split_hash(val, root, cache) if val else None
-    except DatasetRefused:
-        val_hash = None
-    return DatasetAnalysis(profile={**profile, "val_split_hash": val_hash}, findings=findings, val_split_hash=val_hash)
+    value, earlier = _val_split_hash(root, names, splits, cache) or (None, None)
+    hashes = {"val_split_hash": value} | ({"earlier_val_split_hash": earlier} if earlier else {})
+    return DatasetAnalysis(profile={**profile, **hashes}, findings=findings, val_split_hash=value,
+                           earlier_val_split_hash=earlier)

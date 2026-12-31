@@ -185,6 +185,63 @@ class TestObservations:
         assert ("differs from the current one" in cause) is warned
 
     @staticmethod
+    def _held_by_unnamed_classes(root: Path, *, recorded_now: bool, **args: object) -> dict:
+        """The report of a project whose dataset YAML names one of the two classes in the val labels. The hash recorded
+        for the run and the baseline is the one of before the label files were marked, or for the run today's."""
+        earlier = split_hash(root, root / "data.yaml", "val")
+        data = yaml.safe_load((root / "data.yaml").read_text())
+        (root / "data.yaml").write_text(yaml.safe_dump({**data, "names": ["person"]}))
+        path = root / "runs/detect/train/args.yaml"
+        path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), **args}))
+        _same_conditions_baseline(root)
+        config = yaml.safe_load((root / "inspector.yaml").read_text())
+        config["baselines"][0]["evaluation"]["split_hash"] = earlier
+        if not recorded_now:
+            config["training_runs"][0]["split_hash"] = earlier
+        (root / "inspector.yaml").write_text(yaml.safe_dump(config))
+        return _inspect(root)
+
+    def test_a_hash_recorded_before_the_labels_were_marked_is_to_be_recorded_again(self, make_project) -> None:
+        report = self._held_by_unnamed_classes(make_project(), recorded_now=False)
+        assert schema_errors("report.schema.json", report) == []
+        observation = next(o for o in report["observations"] if o["id"] == "baseline_partial_box_map50_95")
+        assert "record data_profile.val_split_hash" in observation["verification"]
+        assert "train again" in observation["verification"]
+        assert not any("baseline was measured under" in cause for cause in observation["possible_causes"])
+
+    @pytest.mark.parametrize("args", [{}, {"single_cls": True}])
+    def test_files_that_did_not_change_are_not_said_to_have_changed(self, make_project, args: dict) -> None:
+        root = make_project()
+        images = root / "datasets/robot/images"
+        (images / "val/copy.jpg").write_bytes((images / "train/s1_0001.jpg").read_bytes())
+        report = self._held_by_unnamed_classes(root, recorded_now=False, **args)
+        assert "validation_split_changed" not in _observation_ids(report)
+        cause = next(o for o in report["observations"] if o["id"] == "exact_duplicate")["possible_causes"][0]
+        assert "differs from the current one" not in cause
+
+    def test_label_files_with_unnamed_classes_are_counted_and_need_a_new_run(self, make_project) -> None:
+        report = self._held_by_unnamed_classes(make_project(), recorded_now=True)
+        observation = next(o for o in report["observations"] if o["id"] == "malformed_labels")
+        assert "with class ids that the dataset YAML does not name" in observation["fact"]
+        assert "name the missing classes" in observation["verification"] and "train again" in observation["verification"]
+        assert _metric(report, "box_map50_95")["comparability"] == "NOT_COMPARABLE"
+
+    @pytest.mark.parametrize(("args", "imgsz", "baseline_too"), [
+        ({"fraction": [1, 0.5]}, 640, False), ({"fraction": [1, 0.5]}, 320, True), ({}, 320, True)])
+    def test_the_advice_is_about_the_side_that_holds_the_comparison(self, make_project, args: dict, imgsz: int,
+                                                                    baseline_too: bool) -> None:
+        root = make_project()
+        path = root / "runs/detect/train/args.yaml"
+        path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), **args}))
+        _same_conditions_baseline(root)
+        config = yaml.safe_load((root / "inspector.yaml").read_text())
+        config["baselines"][0]["evaluation"]["imgsz"] = imgsz
+        (root / "inspector.yaml").write_text(yaml.safe_dump(config))
+        observation = next(o for o in _inspect(root)["observations"] if o["id"].endswith("_box_map50_95"))
+        assert ("validated on the whole val split" in observation["verification"]) is bool(args)
+        assert ("measure the baseline with the same" in observation["verification"]) is baseline_too
+
+    @staticmethod
     def _with_test_split(root: Path) -> Path:
         base = root / "datasets" / "robot"
         for name in ("t1_0001.jpg", "t2_0001.jpg"):

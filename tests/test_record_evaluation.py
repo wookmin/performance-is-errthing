@@ -126,7 +126,14 @@ class TestEvaluatorVersion:
     def test_inexact_version_is_refused(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         args = [a if a != "torchmetrics==1.4.2" else "torchmetrics==1.4" for a in BASE]
         code, _, err = _run(capsys, tmp_path, *args)
-        assert code == 2 and "evaluator" in err
+        assert code == 2 and "evaluator" in err and "0.6 as 0.6.0" in err
+
+    def test_an_installed_release_of_two_numbers_is_exact(self, tmp_path: Path, capsys: pytest.CaptureFixture,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("record_evaluation.metadata.version", lambda _: "0.6")
+        args = [a if a != "torchmetrics==1.4.2" else "detectron2" for a in BASE]
+        _, record, _ = _run(capsys, tmp_path, *args)
+        assert record is not None and record["evaluator"] == {"package": "detectron2", "version": "0.6.0"}
 
 
 class TestSplitHash:

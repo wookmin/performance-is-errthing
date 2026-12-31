@@ -25,6 +25,7 @@ from common import (
     is_within,
     load_yaml,
     read_text,
+    release_version,
     relpath,
     schema_errors,
     status_denied,
@@ -294,7 +295,7 @@ def _requirement_lines(text: str, package: str) -> list[tuple[str, bool]]:
     marker."""
     pattern = rf"^\s*{re.escape(package)}(?![\w.-])\s*(?:\[[^\]]*\])?\s*(?:==\s*([^\s;#]+))?[^;#]*(;)?"
     lines = [match.groups() for line in text.splitlines() if (match := re.match(pattern, line, flags=re.IGNORECASE))]
-    return [(pin if is_exact_version(pin) else "", bool(marker)) for pin, marker in lines]
+    return [(release_version(pin) or "", bool(marker)) for pin, marker in lines]
 
 
 def _read_or_empty(path: Path) -> str:
@@ -324,7 +325,8 @@ def _locked_versions(root: Path, package: str) -> list[tuple[str, Path]]:
     not known, so neither the kind of file, its name, nor the order of its lines chooses between versions."""
     readers = (*((name, _versions_in_lockfile) for name in LOCKFILES), ("Pipfile.lock", _versions_in_pipfile_lock))
     paths = [(root / name, reader) for name, reader in readers if contained_file(root / name, root)]
-    locked = [(version, path) for path, reader in paths for version in sorted(reader(_read_or_empty(path), package))]
+    locked = [(release_version(version) or version, path) for path, reader in paths
+              for version in sorted(reader(_read_or_empty(path), package))]
     return [*locked, *_pinned_in_requirements(root, package, bool(locked))]
 
 
@@ -346,25 +348,32 @@ def _installed_versions(root: Path, package: str) -> list[tuple[str, Path]]:
         for meta in sorted(root.glob(f"{directory}/{package}-*.dist-info/METADATA")):
             text = _read_or_empty(meta) if contained_file(meta, root) else ""
             match = re.search(r"^Version:\s*(\S+)", text, flags=re.MULTILINE)
-            if match and is_exact_version(match.group(1)):
-                found.append((match.group(1), meta))
+            if match and (version := release_version(match.group(1))):
+                found.append((version, meta))
     return found
+
+
+def _allowed_by(locked: list[tuple[str, Path]], version: str, any_build: bool) -> bool:
+    """Whether a lock file names an installed version. One without a build label allows every build, as pip does."""
+    named = {_build_key(entry, any_build) for entry, _ in locked}
+    return _build_key(version, any_build) in named or _build_key(version.partition("+")[0], any_build) in named
 
 
 def find_package_version(root: Path, package: str, any_build: bool = False) -> tuple[dict[str, Any], Path | None]:
     """Return the evaluator record for a package and the file the version was read from. Lock files say what was to be
-    installed and a virtualenv what is: where both name versions, one is taken only if both name it. A virtualenv thus
-    settles which of several locked versions it was, and one that no lock file names leaves the version unknown."""
+    installed and a virtualenv what is, so a virtualenv settles which of several locked versions, or which build of one, it
+    was. When any virtualenv holds a version that no lock file names, which of them was used is unknown."""
+    unknown_version = {"package": package, "version": None, "version_source": "UNKNOWN"}
     locked, installed = _locked_versions(root, package), _installed_versions(root, package)
     if locked and installed and all(is_exact_version(version) for version, _ in locked):
-        named = {_build_key(version, any_build) for version, _ in locked}
-        shared = [entry for entry in installed if _build_key(entry[0], any_build) in named]
-        locked, installed = [*locked, *shared] if shared else [], shared
+        if not all(_allowed_by(locked, version, any_build) for version, _ in installed):
+            return unknown_version, None
+        locked = [*locked, *installed]
     for source, found in (("lockfile", locked), ("package_metadata", installed)):
         if one := _one_version(found, any_build):
             version, path = one
             return {"package": package, "version": version, "version_source": source}, path
-    return {"package": package, "version": None, "version_source": "UNKNOWN"}, None
+    return unknown_version, None
 
 
 def version_conflict(root: Path, package: str) -> str | None:

@@ -28,11 +28,10 @@ baselines:
     value: 0.852            # [0, 1], not percent
     source: runs/detect/baseline/results.csv
     evaluation:
-      evaluator: { package: ultralytics, version: 8.3.40 }   # exact version; ranges are rejected
+      evaluator: { package: ultralytics, version: 8.3.40 }   # exact version of three numbers (0.6 is 0.6.0); ranges are rejected
       imgsz: 640           # compared after raising both sizes to a multiple of 32, as Ultralytics does
       split_hash: "sha256:…" # data_profile.val_split_hash from the report of the baseline's evaluation set
       box_type: axis_aligned # or oriented for an obb baseline; absent means axis_aligned
-      # A run whose dataset YAML does not name every class id in the validation labels is not compared (PARTIAL).
       # classes: [0, 2]      # only if the baseline was run with Ultralytics' classes filter; absent, or all ids, means every class
       # single_cls: true     # only if it was run with single_cls, which merges every class into one
     seed_sd: 0.0073          # optional: standard deviation of this metric over runs of the baseline's setup that
@@ -66,6 +65,8 @@ leakage:
 ## Getting the split hash
 
 Run the skill with `--json` and copy `data_profile.val_split_hash` (also shown in the Markdown Data Profile). Record it under `training_runs` right after each training run, before the dataset changes. The hash covers every validation image's path relative to the dataset root, its bytes, and its label content, so it changes whenever an image or label is added, removed, renamed, or edited. An image that a list file names more than once enters the hash that often, because it is evaluated that often. A hash recorded by 0.13.0 or earlier for such a split no longer matches; record it again only if the list has not changed since the run.
+
+A validation label file with a class id that the dataset YAML does not name is marked in the hash, because training leaves its image out of validation. A run and a baseline that left out the same images have the same hash; if only one of them did, the hashes differ and the two are not compared. Correcting the labels or naming the missing classes later does not change what a trained run was evaluated on, so keep the hash recorded for it, then train again and record the new run's hash. Hashes recorded by 0.13.0 or earlier have no such marks. If yours equals `data_profile.earlier_val_split_hash`, which the report gives when there are files to mark, the comparison is `PARTIAL`: record `val_split_hash` instead, but only if neither the labels nor the dataset YAML have changed since the run, and give the baseline the hash of the dataset YAML it was measured with.
 
 ## scaling_runs.yaml
 
@@ -122,7 +123,7 @@ No configuration is needed. The skill looks for these run files and analyzes the
 | Detectron2 | `metrics.json` (written to `OUTPUT_DIR`) | `bbox/AP` and `bbox/AP50` from every evaluation line (the report's metrics use the last), on Detectron2's 0–100 scale |
 | MMDetection 3.x | `vis_data/scalars.json` (under the run's `work_dir`) | `coco/bbox_mAP` and `coco/bbox_mAP_50` from every evaluation line (the report's metrics use the last), on MMDetection's 0–1 scale |
 
-- The evaluator version comes from pinned `detectron2==` or `mmdet==` versions in `requirements*.txt` or a lockfile, or from a project-local virtualenv. When these files name different versions, none is taken from them, except the one of several locked versions that is installed in the virtualenv. A requirements line without a pinned version does not disagree with a lockfile, and `8.4.0` and `8.4.0.0` are one version.
+- The evaluator version comes from pinned `detectron2==` or `mmdet==` versions in `requirements*.txt` or a lockfile, or from a project-local virtualenv. When these files name different versions, none is taken from them, except the one of several locked versions that is installed in the virtualenv; when any virtualenv of the project holds a version that no lockfile names, the version is unknown. A requirements line without a pinned version does not disagree with a lockfile, and `8.4.0` and `8.4.0.0` are one version. Detectron2's `0.6` is read as `0.6.0`; write it so in `evaluations.json` too. With `0.6+cu113` installed the version is `0.6.0+cu113`, build included, so a baseline needs the same.
 - Every evaluation line is added to the Evaluations section as a record: the last as `detectron2-final` or `mmdetection-final`, earlier ones as `detectron2-line-<n>` or `mmdetection-line-<n>`, where `<n>` is the line number. The diagnostic rules read them as a series, so an `evaluations.json` holding only `diagnostics` is enough to diagnose a log; declare `convergence` in `iteration` for Detectron2 and in `evaluation_index` for MMDetection. To compare with a baseline, add it with the same evaluator package. Do not use these IDs for your own records. A log with more than 500 evaluations keeps its last 500.
 - Python config files are never read, so the input size is not known, and the dataset is read only when `coco` names it (below). The convergence check and training bar are `UNKNOWN` for these frameworks in this version.
 

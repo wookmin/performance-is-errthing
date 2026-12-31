@@ -25,6 +25,7 @@ from common import (
     contained_file,
     is_exact_version,
     load_json,
+    release_version,
     relpath,
     schema_errors,
     sha256_file,
@@ -152,13 +153,14 @@ def _evaluator(spec: str, root: Path, notes: list[str]) -> dict[str, Any]:
     package, separator, version = spec.partition("==")
     if separator:
         if not is_exact_version(version):
-            raise ConfigError("--evaluator gives a version that is not an exact release (major.minor.patch)")
+            raise ConfigError("--evaluator gives a version that is not an exact release (major.minor.patch; write 0.6 as "
+                              "0.6.0)")
         return {"package": package, "version": version}
     try:
-        installed: str | None = metadata.version(package)
+        installed = release_version(metadata.version(package))
     except (metadata.PackageNotFoundError, ValueError):
         installed = None
-    if is_exact_version(installed):
+    if installed is not None:
         notes.append(f"evaluator version {installed} read from the package installed in the running Python")
         return {"package": package, "version": installed}
     found, path = find_package_version(root, package)

@@ -54,7 +54,7 @@ The reason is in the Source column. For an Ultralytics run, its `results.csv` is
 
 ### A baseline comparison is `PARTIAL`
 
-Something could not be verified, and the observation lists what. Most often no validation split hash is recorded for the run under `training_runs`, or the evaluator version is unknown or differs. See [interpreting results](skills/performance-is-errthing/references/interpreting-results.md).
+Something could not be verified, and the observation lists what. Most often no validation split hash is recorded for the run under `training_runs`, or the evaluator version is unknown or differs. If the reason names a split hash recorded before 0.14.0, record it again as [Getting the split hash](skills/performance-is-errthing/references/configuration.md#getting-the-split-hash) says. See [interpreting results](skills/performance-is-errthing/references/interpreting-results.md).
 
 ### `run_search_incomplete` appears
 

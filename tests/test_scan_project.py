@@ -78,6 +78,15 @@ class TestInspectorConfig:
         assert scan.config["primary_metric"] == "box_map50"
         assert scan.config_path == root / "inspector.yaml"
 
+    def test_a_version_of_two_numbers_is_refused_with_the_way_to_write_it(self, make_project) -> None:
+        """8.4 may be meant as any 8.4 release, so a version a person writes needs three numbers."""
+        root = make_project()
+        evaluation = {"evaluator": {"package": "ultralytics", "version": "8.4"}, "imgsz": 640}
+        (root / "inspector.yaml").write_text(yaml.safe_dump({"version": 1, "baselines": [
+            {"metric_id": "box_map50_95", "value": 0.8, "source": "paper", "evaluation": evaluation}]}))
+        with pytest.raises(ConfigError, match="evaluator/version: .*0.6 as 0.6.0"):
+            scan_project(root)
+
     def test_invalid_config_raises(self, make_project) -> None:
         root = make_project(inspector_config={"version": 1, "api_key": "x"})
         with pytest.raises(ConfigError, match="inspector.yaml"):
@@ -202,7 +211,10 @@ class TestPackageVersion:
     @pytest.mark.parametrize(("locked", "installed", "expected"), [
         (("8.3.40",), ("8.4.226",), (None, "UNKNOWN")), (("8.3.40", "8.4.0"), ("8.4.226",), (None, "UNKNOWN")),
         (("8.3.40",), ("8.3.40",), ("8.3.40", "lockfile")), (("8.3.40",), ("8.3.40.0",), ("8.3.40", "lockfile")),
-        (("8.3.40",), ("8.3.40", "8.4.226"), ("8.3.40", "lockfile")), (("8.3.40",), ("8.3.40+fork",), (None, "UNKNOWN")),
+        (("8.3.40",), ("8.3.40", "8.4.226"), (None, "UNKNOWN")), (("8.3.40", "8.4.0"), ("8.4.0", "8.4.226"), (None, "UNKNOWN")),
+        (("8.3.40",), ("8.3.40+fork",), ("8.3.40+fork", "package_metadata")),
+        (("8.3.40+fork",), ("8.3.40",), (None, "UNKNOWN")),
+        (("8.3.40",), ("8.3.40+fork", "8.3.40"), (None, "UNKNOWN")),
         (("8.3.40", "8.4.226"), ("8.4.226",), ("8.4.226", "package_metadata")),
         (("8.3.40", "8.4.226"), ("8.3.40", "8.4.226"), (None, "UNKNOWN")),
         ((), ("8.4.226",), ("8.4.226", "package_metadata"))])
@@ -215,6 +227,25 @@ class TestPackageVersion:
             self._install(root, "ultralytics", version, venv)
         found = resolve_package_version(root, "ultralytics")
         assert (found["version"], found["version_source"]) == expected
+
+    @pytest.mark.parametrize(("pinned", "installed", "expected"), [
+        ("0.6", None, "0.6.0"), (None, "0.6", "0.6.0"), ("0.6", "0.6", "0.6.0"), ("0.6.0", "0.6", "0.6.0"),
+        ("0.6", "0.6+cu113", "0.6.0+cu113"), (None, "0.6+cu113", "0.6.0+cu113"), ("0.6rc1", None, "0.6.0rc1"),
+        ("0.6", "0.5", None), ("0.*", None, None), ("0.6.*", None, None)])
+    def test_a_release_of_two_numbers_is_read_as_one_of_three(self, make_project, pinned: str | None,
+                                                              installed: str | None, expected: str | None) -> None:
+        """Detectron2 releases are written 0.5 and 0.6, which PEP 440 takes as 0.5.0 and 0.6.0."""
+        root = make_project(lockfile=None)
+        if pinned:
+            (root / "requirements.txt").write_text(f"detectron2=={pinned}\n")
+        if installed:
+            self._install(root, "detectron2", installed)
+        assert resolve_package_version(root, "detectron2")["version"] == expected
+
+    def test_a_lock_file_may_name_a_release_of_two_numbers(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        (root / "uv.lock").write_text(self.LOCK.format("8.4"))
+        assert resolve_package_version(root, "ultralytics")["version"] == "8.4.0"
 
     def test_an_installed_version_that_no_lock_file_names_is_listed(self, make_project) -> None:
         root = make_project(lockfile=None)

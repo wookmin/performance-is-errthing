@@ -312,6 +312,15 @@ def is_exact_version(version: str | None) -> bool:
     return version is not None and EXACT_VERSION_RE.match(version) is not None
 
 
+def release_version(version: str | None) -> str | None:
+    """A version from a package's own files, which is exact however few numbers it has, written with the three that every
+    recorded version has (0.6 as 0.6.0, the same to PEP 440), or None when it is a range or no version."""
+    text = version or ""
+    if short := re.match(r"\d+(\.\d+)?(?![\d.])", text):
+        text = short[0] + ".0" * (2 - short[0].count(".")) + text[short.end():]
+    return text if is_exact_version(text) else None
+
+
 def version_key(version: str) -> tuple[tuple[str, ...], str, str]:
     """A version as PEP 440 compares it, where 8.4.0 and 8.4.0.0 are one: release, suffix, and build (+cu118)."""
     public, _, build = version.partition("+")
@@ -365,7 +374,9 @@ def _describe_error(error: Any) -> str:
     if keyword == "dependentRequired":
         return "; ".join(f"{name} requires {', '.join(needed)}" for name, needed in expected.items()
                          if name in error.instance and any(n not in error.instance for n in needed))
-    return f"fails the '{keyword}' constraint"
+    allowed = next((cause.schema["description"] for cause in (error, *error.context)
+                    if {"pattern", "description"} <= cause.schema.keys()), None)
+    return f"fails the '{keyword}' constraint" + (f": {allowed}" if allowed else "")
 
 
 def within(first: float, second: float, limit: float) -> bool:

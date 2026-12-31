@@ -68,6 +68,13 @@ def _inspect(root: Path) -> dict:
                            sleep=lambda _: None, system="Linux")
 
 
+@pytest.mark.parametrize("version", ["0.6", 0.6])
+def test_a_version_of_two_numbers_is_refused_with_the_way_to_write_it(tmp_path: Path, version: Any) -> None:
+    baseline = _baseline(evaluator={"package": "detectron2", "version": version})
+    with pytest.raises(ConfigError, match="baselines/0/evaluator/version: .*0.6 as 0.6.0"):
+        analyze_evaluations(_write(tmp_path, [_record()], [baseline]))
+
+
 class TestReading:
     def test_missing_file_is_unavailable_with_required_inputs(self, tmp_path: Path) -> None:
         section = analyze_evaluations(tmp_path)

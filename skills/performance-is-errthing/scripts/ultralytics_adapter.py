@@ -190,14 +190,8 @@ def _with_schedule(convergence: dict[str, Any], args: dict[str, Any], epochs_log
     return {**convergence, "provenance": {**provenance, "conditions": conditions}}
 
 
-def _unnamed_val_labels(scan: ProjectScan, dataset: DatasetAnalysis) -> int:
-    """How many validation label files of the analyzed run's dataset hold a class id its YAML does not name."""
-    splits = dataset.profile["splits"] if scan.data_linked and dataset.profile else {}
-    return splits.get("val", {}).get("unnamed_class_labels", 0)
-
-
 def _training(scan: ProjectScan, primary: str,
-              unnamed_val_labels: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+              earlier_hash: str | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Accuracy and convergence metrics, and the training bar, from the selected run's results.csv."""
     task = run_task(scan.run)
     refusal = task_refusal(task)
@@ -224,7 +218,7 @@ def _training(scan: ProjectScan, primary: str,
                                  params["window"])
     metrics = [
         *accuracy_metrics(scan, rows, primary, recorded_split_hash(scan), scan.config.get("baselines", []),
-                          unnamed_val_labels),
+                          earlier_hash),
         convergence,
     ]
     state = convergence["value"] if convergence["status"] == "MEASURED" else "UNKNOWN"
@@ -269,7 +263,8 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None,
     config = metric_config(scan.config, scan.config_path, scan.root)
     scaling = analyze_scaling(scan.root, convergence={**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})})
     dataset = dataset or _dataset(scan)
-    training_metrics, training_bar = _training(scan, config["primary_metric"], _unnamed_val_labels(scan, dataset))
+    earlier_hash = dataset.earlier_val_split_hash if scan.data_linked else None
+    training_metrics, training_bar = _training(scan, config["primary_metric"], earlier_hash)
     return UltralyticsResult(
         root=scan.root,
         config=config,

@@ -757,7 +757,7 @@
     "ratio": { "type": "number", "minimum": 0, "maximum": 1 },
     "exact_version": {
       "type": "string",
-      "description": "An exact PEP 440 release with at least major.minor.patch. Ranges, wildcards and partial versions are rejected.",
+      "description": "An exact PEP 440 release with at least major.minor.patch. Ranges, wildcards and partial versions are rejected; write a release such as 0.6 as 0.6.0.",
       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(\\.[0-9]+)*((a|b|rc)[0-9]+)?(\\.post[0-9]+)?(\\.dev[0-9]+)?(\\+[A-Za-z0-9]+(\\.[A-Za-z0-9]+)*)?$"
     },
     "accuracy_metric_id": { "enum": ["box_map50_95", "box_map50"] },
@@ -1327,7 +1327,11 @@
         "source": { "type": "string", "minLength": 1 },
         "val_split_hash": {
           "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }],
-          "description": "Hash of the current validation split. Record it under training_runs right after training, and use it for baselines."
+          "description": "Hash of the current validation split. Record it under training_runs right after training, and use it for baselines. A label file with a class id that the dataset YAML does not name is marked in it, since training leaves its image out."
+        },
+        "earlier_val_split_hash": {
+          "$ref": "#/$defs/sha256",
+          "description": "The val_split_hash that versions before 0.14.0 computed for the same files. Absent when it is the same, that is, when no validation label file holds a class id that the dataset YAML does not name. A hash recorded under training_runs that equals it does not show which images training left out; record val_split_hash instead."
         },
         "splits": {
           "type": "object",
@@ -1384,7 +1388,7 @@
           "minimum": 1,
           "description": "How many more times the split lists images it already lists. Every other count holds an image once; the split hash, training and validation use each listing. Absent when there are none."
         },
-        "unnamed_class_labels": { "type": "integer", "minimum": 1, "description": "Label files with a class id that the dataset YAML does not name. They are counted in malformed_labels too, and training leaves their images out. Absent when there are none and in reports before 0.14.0." },
+        "unnamed_class_labels": { "type": "integer", "minimum": 1, "description": "Label files with a class id that the dataset YAML does not name. They are counted in malformed_labels too. Training leaves their images out, except with single_cls since Ultralytics 8.3.181. Absent when there are none and in reports before 0.14.0." },
         "unreadable_labels": {
           "type": "integer",
           "minimum": 1,
