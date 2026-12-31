@@ -333,7 +333,8 @@ def _comparison_observations(metrics: list[dict[str, Any]]) -> list[dict[str, An
 
 
 def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """The val split changed since training. Nothing is said of a run validated on another split, or perhaps on one."""
+    """The val split changed since training. Nothing is said of a run validated on another split, or perhaps on one; of
+    a run that may have been validated on part of its split, not which images it was scored on."""
     current = (profile or {}).get("val_split_hash")
     if not current:
         return []
@@ -345,11 +346,23 @@ def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] |
     ]
     if not stale:
         return []
+    causes = ["validation images or labels were added, removed, or edited after training"]
+    issue = next((found for m in metrics if m["metric_id"] in stale
+                  and (found := m["provenance"].get("conditions", {}).get("evaluation_split_issue"))), None)
+    if issue:
+        return [observation(
+            "validation_split_changed", "WARNING",
+            (f"The validation split recorded for the analyzed run differs from the current one. Besides, {issue}, so "
+             f"neither is known to hold just the images that {', '.join(stale)} were computed on."), causes,
+            ("check which images the run was validated on before using either split; a run validated on the whole current "
+             "split, with its own split hash recorded under training_runs, can be compared on it"),
+            stale,
+        )]
     return [observation(
         "validation_split_changed", "WARNING",
         f"The validation split recorded for the analyzed run differs from the current one; "
         f"{', '.join(stale)} were computed on the recorded split, not the current split.",
-        ["validation images or labels were added, removed, or edited after training"],
+        causes,
         ("train a new run on the current split and record that run's split hash under training_runs; "
          "keep the hash recorded for this run, since a standalone validation does not update its results.csv"),
         stale,

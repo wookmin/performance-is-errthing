@@ -15,6 +15,7 @@ from common import (
     TOOL_VERSION,
     agreeing,
     beyond,
+    decimals,
     early_best_note,
     fixed,
     percents,
@@ -91,7 +92,7 @@ def _sign(value: float) -> str:
 
 
 def _signed(value: float, digits: int = 1) -> str:
-    return f"{_sign(value)}{abs(value):.{digits}f}"
+    return f"{_sign(value)}{decimals(abs(value), digits)}"
 
 
 def _format_value(value: Any, unit: str) -> str:
@@ -354,7 +355,7 @@ def _gap(comparison: dict[str, Any]) -> str:
     suffix = {"pp": "pp", "unitless": ""}.get(unit, f" {unit}")
     limit = spread["limit"] if spread else 0.0
     digits, show = ((1, 2), fixed) if unit == "pp" else ((6, 6), significant)
-    shown, shown_limit = agreeing(beyond, (abs(gap), limit), digits, show) if spread else (show(abs(gap), digits[0]), "")
+    shown, shown_limit = agreeing(beyond, (abs(gap), limit), digits, show)
     text = f"{_sign(gap)}{shown}{suffix}"
     if not spread:
         return f"{text} ({comparison['change']})"
@@ -454,13 +455,16 @@ def _diagnostic_rows(diagnostics: list[dict[str, Any]]) -> list[str]:
     return rows
 
 
-def saturation_bar(observed: float | None, saturation: float, asymptote: float) -> str:
-    """█ up to the current measurement, │ at the saturation point, ┊ at the asymptote, ░ elsewhere."""
+def saturation_bar(observed: float | None, saturation: float | None, asymptote: float) -> str:
+    """█ up to the current measurement, │ at the saturation point when it is read, ┊ at the asymptote, ░ elsewhere."""
     cells = ["░"] * BAR_WIDTH
     filled = 0 if observed is None else min(BAR_WIDTH, round(observed * BAR_WIDTH))
     cells[:filled] = ["█"] * filled
-    marker = min(round(saturation * BAR_WIDTH), BAR_WIDTH - 1)
     reference = min(round(asymptote * BAR_WIDTH), BAR_WIDTH - 1)
+    if saturation is None:
+        cells[reference] = "┊"
+        return "".join(cells)
+    marker = min(round(saturation * BAR_WIDTH), BAR_WIDTH - 1)
     if reference <= marker:
         marker, reference = (marker, marker + 1) if marker < BAR_WIDTH - 1 else (BAR_WIDTH - 2, BAR_WIDTH - 1)
     cells[marker], cells[reference] = "│", "┊"
@@ -534,9 +538,12 @@ def _saturation_rows(progress: dict[str, Any]) -> list[str]:
         f"0% {saturation_bar(observed and observed['value'], point['value'], asymptote['value'])} 100%",
         "```",
         "",
-        "█ current measurement · │ saturation point · ┊ A∞ (reference)",
+        f"█ current measurement · {'│ saturation point · ' if point['value'] is not None else ''}┊ A∞ (reference)",
     ]
-    saturation_text = f"saturation point {_percent(point['value'])} ({_percent_range(point['interval'])})"
+    saturation_text = (f"saturation point not read: on the curve, {point['unavailable']}" if point["value"] is None else
+                       f"saturation point {_percent(point['value'])} ({_percent_range(point['interval'])})")
+    if bar["accuracy_gap_pp"] is not None:
+        saturation_text += f", gap {_signed(bar['accuracy_gap_pp'])}pp"
     if observed is None:
         rows += [f"- current measurement not shown: {bar['observed_unavailable']}",
                  f"- Accuracy: {saturation_text}",
@@ -547,7 +554,7 @@ def _saturation_rows(progress: dict[str, Any]) -> list[str]:
                       if curve else f"{OUT_OF_RANGE} at this data size")
         rows += [
             (f"- Accuracy: current {_percent(observed['value'])} (`{observed['source']}`) · {curve_text} · "
-             f"{saturation_text}, gap {_signed(bar['accuracy_gap_pp'])}pp"),
+             f"{saturation_text}"),
             (f"- Data: current {observed['images']:,} images · D* {_d_star_text(point['images'])}, "
              f"{DATA_STATUS[bar['data_status']]}"),
         ]
@@ -637,18 +644,19 @@ def _environment_rows(environment: dict[str, Any]) -> list[str]:
     if "reason" in environment:
         return [(f"Environment best not evaluated: {environment['reason']}. "
                 f"Needs: {'; '.join(environment['required_inputs'])}")]
-    declared = {c["metric_id"]: c for c in environment["constraints"]}
-    accuracy_unit = environment["accuracy_unit"]
-    constraints = ", ".join(map(_constraint_text, environment["constraints"])) or "none"
+    declared, accuracy_unit = environment["constraints"], environment["accuracy_unit"]
+    named = [c["metric_id"] for c in declared]
+    headers = [_constraint_text(c) if named.count(c["metric_id"]) > 1 else c["metric_id"] for c in declared]
+    constraints = ", ".join(map(_constraint_text, declared)) or "none"
     rows = [
         f"Deployment device: {environment['device']} · constraints: {constraints}",
         "",
-        _table_row("Setting", environment["accuracy_metric"], *declared, "Status"),
+        _table_row("Setting", environment["accuracy_metric"], *headers, "Status"),
         "|" + "---|" * (3 + len(declared)),
     ]
     for setting in environment["settings"]:
         cells = [f"`{setting['setting_id']}`", _environment_value(setting["accuracy"]["value"], accuracy_unit)]
-        cells += [_constraint_cell(c, declared[c["metric_id"]]) for c in setting["constraints"]]
+        cells += [_constraint_cell(measured, c) for measured, c in zip(setting["constraints"], declared)]
         cells.append("eligible" if setting["eligible"] else f"not ranked: {setting['reason']}")
         rows.append(_table_row(*cells))
     rankings = environment["rankings"]

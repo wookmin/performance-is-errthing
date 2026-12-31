@@ -22,7 +22,7 @@ GOLDEN = Path(__file__).parent / "golden"
 FIXTURES = Path(__file__).parent / "fixtures" / "reports"
 NOW = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
 ENGINE_MODULES = ["common.py", "evaluations.py", "environment_best.py", "saturation.py", "scaling_fit.py",
-                  "seed_noise.py", "scaling_rules.py", "generate_report.py"]
+                  "seed_noise.py", "scaling_rules.py", "evaluation_conditions.py", "generate_report.py"]
 FRAMEWORK_NAMES = ["ultralytics", "results.csv", "box_map"]
 
 
@@ -43,7 +43,8 @@ def test_engine_module_has_no_framework_names(module: str) -> None:
 @pytest.mark.parametrize("module", ENGINE_MODULES)
 def test_engine_module_imports_no_adapter(module: str) -> None:
     source = (SCRIPTS / module).read_text(encoding="utf-8")
-    for adapter in ("scan_project", "run_conditions", "analyze_training", "analyze_scaling", "ultralytics_adapter",
+    for adapter in ("scan_project", "run_conditions", "analyze_training", "analyze_scaling", "training_images",
+                    "ultralytics_adapter",
                     "detection_rules", "framework_logs", "evaluation_rules"):
         assert f"import {adapter}" not in source and f"from {adapter} " not in source, f"{module} imports {adapter}"
 

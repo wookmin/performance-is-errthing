@@ -619,3 +619,43 @@ def test_missing_properties_are_reported_once(tmp_path: Path) -> None:
     with pytest.raises(ConfigError) as caught:
         analyze_evaluations(tmp_path)
     assert str(caught.value).count("missing required properties") == 1
+
+
+class TestSameConditionsHoweverWritten:
+    @staticmethod
+    def _comparison(root: Path, ours: dict[str, Any], theirs: dict[str, Any]) -> dict[str, Any]:
+        base = {"input_size": 224}
+        _write(root, [_record(conditions=base | ours)], [_baseline(conditions=base | theirs)])
+        return _metric(analyze_evaluations(root))["comparisons"][0]
+
+    @pytest.mark.parametrize(("ours", "theirs"), [
+        ({"classes": 0}, {"classes": "0"}), ({"classes": "0,2"}, {"classes": "[2, 0]"}), ({"single_cls": False}, {}),
+        ({"single_cls": "true"}, {"single_cls": True}), ({}, {"single_cls": "False"}),
+        ({"classes": "car, person"}, {"classes": "person,car"})])
+    def test_equal_conditions_are_compared(self, tmp_path: Path, ours: dict, theirs: dict) -> None:
+        found = self._comparison(tmp_path, ours, theirs)
+        assert (found["comparability"], found["reasons"]) == ("SAME_CONDITIONS", [])
+
+    @pytest.mark.parametrize(("ours", "theirs", "level", "said"), [
+        ({"classes": "1 2"}, {"classes": "12"}, "NOT_COMPARABLE", "classes differs (1 2 vs 12)"),
+        ({"classes": "car"}, {"classes": "Car"}, "NOT_COMPARABLE", "classes differs (car vs Car)"),
+        ({"single_cls": True}, {"single_cls": False}, "NOT_COMPARABLE", "single_cls differs (True vs False)"),
+        ({"single_cls": True}, {}, "PARTIAL", "single_cls is not declared for the baseline"),
+        ({"classes": 0}, {}, "PARTIAL", "classes is not declared for the baseline")])
+    def test_other_conditions_are_not(self, tmp_path: Path, ours: dict, theirs: dict, level: str, said: str) -> None:
+        found = self._comparison(tmp_path, ours, theirs)
+        assert (found["comparability"], found["reasons"]) == (level, [said])
+
+    def test_train_and_val_records_and_series_read_conditions_the_same_way(self, tmp_path: Path) -> None:
+        def record(evaluation_id: str, split: str, epoch: int, value: float, classes: Any) -> dict[str, Any]:
+            return _record(evaluation_id=evaluation_id, split=split, training_run="run",
+                           model={"id": "m", "version": "v", "checkpoint": {
+                               "name": f"e{epoch}.pt", "sha256": f"sha256:{epoch:064d}"}},
+                           step={"value": epoch, "unit": "epoch"}, conditions={"input_size": 224, "classes": classes},
+                           metrics=[{"metric_id": "top1_accuracy", "raw_value": value}])
+
+        _write(tmp_path, [record("a", "val", 1, 0.9, "0,1"), record("b", "val", 2, 0.8, "1, 0"),
+                          record("t", "train", 2, 0.95, "[0,1]")],
+               diagnostics=[{"metric_id": "top1_accuracy", "degradation_tolerance": 0.01, "train_val_gap": 0.05}])
+        observed = {d["rule"] for d in _inspect(tmp_path)["evaluations"]["diagnostics"] if d["status"] == "observed"}
+        assert {"performance_degradation", "train_val_gap"} <= observed

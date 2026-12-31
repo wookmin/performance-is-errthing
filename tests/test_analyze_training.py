@@ -189,18 +189,26 @@ class TestBaselineComparison:
 
     @pytest.mark.parametrize(("args", "evaluation"), [
         ({"classes": [1, 0, 1]}, {"classes": [0, 1]}), ({"classes": None, "single_cls": False}, {}),
-        ({"single_cls": True}, {"single_cls": True})])
+        ({"single_cls": True}, {"single_cls": True}), ({"classes": [1]}, {"classes": [1.0]}),
+        ({"classes": 1.0}, {"classes": [1]}), ({"single_cls": None}, {})])
     def test_the_same_classes_are_comparable(self, make_project, args: dict, evaluation: dict) -> None:
         root = make_project()
         _with_args(root, **args)
         assert _accuracy(root, baselines=[_baseline(**evaluation)])["box_map50_95"]["comparability"] == "SAME_CONDITIONS"
 
-    def test_classes_that_are_not_ids_leave_the_comparison_open(self, make_project) -> None:
+    @pytest.mark.parametrize("classes", [["person"], [], [-1], [0, -1], [0.5], [True], "0,1", {"0": 1}])
+    def test_classes_that_are_not_ids_leave_the_comparison_open(self, make_project, classes: object) -> None:
         root = make_project()
-        _with_args(root, classes=["person"])
+        _with_args(root, classes=classes)
         metric = _accuracy(root, baselines=[_baseline()])["box_map50_95"]
         assert metric["comparability"] == "PARTIAL" and "class ids" in metric["reason"]
         assert "person" not in metric["reason"]
+
+    @pytest.mark.parametrize("value", [1, 0, "true", "false", [True]])
+    def test_a_single_cls_that_is_not_true_or_false_leaves_the_comparison_open(self, make_project, value: object) -> None:
+        metric = _accuracy(_with_args(make_project(), single_cls=value), baselines=[_baseline()])["box_map50_95"]
+        assert (metric["comparability"], metric["gap_pp"]) == ("PARTIAL", None)
+        assert "single_cls in args.yaml is not true or false" in metric["reason"]
 
     def test_a_version_that_trained_without_split_was_validated_on_val(self, make_project) -> None:
         metric = _accuracy(_with_args(make_project(), split="test"), baselines=[_baseline()])["box_map50_95"]

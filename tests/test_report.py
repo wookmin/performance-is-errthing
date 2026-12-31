@@ -7,6 +7,7 @@ import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -150,6 +151,21 @@ class TestObservations:
         assert "keep the hash recorded for this run" in observation["verification"]
         assert schema_errors("report.schema.json", report) == []
         assert "validation_split_changed" in render_markdown(report)
+
+    @pytest.mark.parametrize(("fraction", "known"), [([1, 0.5], False), ([1, 1], True), (0.5, True)])
+    def test_a_run_validated_on_part_of_its_split_is_not_said_to_be_scored_on_the_recorded_one(
+            self, make_project, fraction: Any, known: bool) -> None:
+        root = make_project()
+        args = root / "runs/detect/train/args.yaml"
+        args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "fraction": fraction}))
+        self._record_split(root, analyze_dataset(root, root / "data.yaml").val_split_hash)
+        next((root / "datasets/robot/images/val").glob("*.jpg")).unlink()
+        observation = next(o for o in _inspect(root)["observations"] if o["id"] == "validation_split_changed")
+        assert ("were computed on the recorded split" in observation["fact"]) is known
+        assert ("train a new run" in observation["verification"]) is known
+        if not known:
+            assert "part of its evaluation split" in observation["fact"]
+            assert "check which images" in observation["verification"]
 
     @pytest.mark.parametrize(("version", "warned"), [("8.4.226", False), (None, False), ("8.3.40", True)])
     def test_a_changed_val_split_is_not_what_a_run_validated_on_test_was_scored_on(

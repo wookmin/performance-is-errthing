@@ -9,7 +9,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from common import exact_decimal, exceeds, metric, relpath, unknown
+from common import exact_decimal, exact_difference, exceeds, metric, relpath, settled, unknown
+from evaluation_conditions import class_ids
 from run_conditions import TASK_COLUMNS, run_conditions, trained_input_sizes
 from scan_project import ProjectScan, TrainingRun, run_task
 from seed_noise import SeedSd, seed_spread, stated_runs
@@ -136,7 +137,7 @@ def _class_issues(conditions: dict[str, Any], evaluation: dict[str, Any]) -> tup
         return [], [issue]
 
     def named(classes: list[int] | None) -> str:
-        return "all" if classes is None else ", ".join(map(str, sorted(set(classes))))
+        return "all" if classes is None else ", ".join(map(str, class_ids(classes) or ()))
 
     def unstated(name: str) -> str:
         return "" if name in evaluation else f", as a baseline without {name} is taken"
@@ -245,20 +246,19 @@ def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]]) -> d
         comparability = "PARTIAL"
         issues = [f"{matching} baselines match every condition; keep one per metric and conditions"]
     same = comparability == "SAME_CONDITIONS"
-    gap = round(100 * (result["value"] - baseline["value"]), 4) if same else None
-    compared_result = {
-        **result,
-        "comparability": comparability,
-        "baseline": _baseline_record(baseline),
-        "gap_pp": gap,
-        "reason": "; ".join(issues) or None,
-    }
-    if same and "seed_sd" in baseline:
-        seed = SeedSd(baseline["seed_sd"], stated_runs(baseline))
-        limit, within = seed_spread(result["value"], baseline["value"], seed)
-        compared_result["seed_spread"] = {"sd_pp": round(100 * seed.sd, 4), "sd_runs": seed.runs,
-                                          "limit_pp": round(100 * limit, 4), "within": within}
-    return compared_result
+    compared_result = {**result, "comparability": comparability, "baseline": _baseline_record(baseline), "gap_pp": None,
+                       "reason": "; ".join(issues) or None}
+    if not same:
+        return compared_result
+    difference = 100 * exact_difference(result["value"], baseline["value"])
+    if "seed_sd" not in baseline:
+        return {**compared_result, "gap_pp": settled(difference, 0.0)[0]}
+    seed = SeedSd(baseline["seed_sd"], stated_runs(baseline))
+    limit, within = seed_spread(result["value"], baseline["value"], seed)
+    gap, limit_pp = settled(difference, 100 * limit)
+    return {**compared_result, "gap_pp": gap,
+            "seed_spread": {"sd_pp": settled(100 * seed.sd, 0.0)[0], "sd_runs": seed.runs, "limit_pp": limit_pp,
+                            "within": within}}
 
 
 def accuracy_metrics(

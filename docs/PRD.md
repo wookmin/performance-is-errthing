@@ -225,7 +225,7 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 | 평가 데이터셋과 split | 동일한 평가 세트 (`split_hash`: val 이미지의 상대 경로·이미지 바이트·라벨 내용을 목록에 적힌 횟수대로 넣은 해시). 지금 계산한 해시는 과거 실행이 어떤 파일로 평가됐는지 증명하지 못하므로, `inspector.yaml`의 `training_runs`에 해당 실행의 해시가 기록된 경우에만 학습 실행의 지표에 해시를 붙인다(`split_hash_source: USER_SPECIFIED`). 그렇지 않으면 비교는 `PARTIAL`이다. 실행이 val이 아닌 split으로 검증했거나 그랬을 수 있으면, 또는 `fraction`이 평가 세트의 일부를 뺐을 수 있으면([8.4.2](#842-scaling_runsyaml)) 해시가 평가한 이미지를 가리키지 못하므로 역시 `PARTIAL`이고, 사유를 `provenance.conditions.evaluation_split_issue`에 기록한다. `provenance.target.split`은 실행이 검증한 split이다. Ultralytics 8.4.159부터는 args.yaml의 `split`(없으면 `val`)이고, 그 전 버전은 학습에 `split`을 쓰지 않으므로 항상 `val`이다. 버전을 모르는데 `split`이 val이 아니면 적지 않는다. 현재 해시는 `data_profile.val_split_hash`로 보고한다 |
 | 입력 크기 | `imgsz=640`. Ultralytics는 `imgsz`를 32의 배수로 올려(목록이면 가장 큰 값을) 쓰지만 args.yaml에는 올리기 전 값을 남기므로, 실행과 기준값을 올린 뒤의 크기로 비교한다. 620과 640은 같은 크기다 |
 | 평가기와 버전 | `ultralytics==8.3.40` |
-| 평가한 클래스 | 모든 클래스를 그대로 평가하거나, args.yaml의 `classes`가 남긴 클래스만 평가하거나, `single_cls`로 모두 하나로 합쳐 평가한다. Ultralytics는 둘 다 검증에도 적용하므로 같은 이미지에서 mAP가 달라진다. 기준값은 `classes`와 `single_cls`로 밝히고, 없으면 모든 클래스를 합치지 않고 평가한 것으로 본다. 서로 다르면 `NOT_COMPARABLE`, `classes`가 클래스 id가 아니면 `PARTIAL`이다 |
+| 평가한 클래스 | 모든 클래스를 그대로 평가하거나, args.yaml의 `classes`가 남긴 클래스만 평가하거나, `single_cls`로 모두 하나로 합쳐 평가한다. Ultralytics는 둘 다 검증에도 적용하므로 같은 이미지에서 mAP가 달라진다. 기준값은 `classes`와 `single_cls`로 밝히고, 없으면 모든 클래스를 합치지 않고 평가한 것으로 본다. 서로 다르면 `NOT_COMPARABLE`, `classes`가 클래스 id의 목록이 아니거나(빈 목록과 음수 포함) `single_cls`가 참·거짓이 아니면 `PARTIAL`이다. `1`과 `1.0`은 같은 id다 |
 | 박스 종류 | 축 정렬 박스(detect, segment, pose)와 회전 박스(obb)는 매칭 방식이 다르다. 실행의 종류는 task(args.yaml, 또는 그 task만 기록하는 results.csv 열)로 정하고, 기준값은 `box_type`으로 밝힌다. `box_type`이 없는 기준값은 축 정렬로 본다. 종류가 다르면 `NOT_COMPARABLE`, 실행의 task를 알 수 없거나 results.csv에 다른 박스 종류의 task만 기록하는 열이 있으면 `PARTIAL`이다. 한 지표에 기준값이 여럿이면 순서와 관계없이 조건이 가장 가까운 것을 쓰고, 모든 조건이 맞는 기준값이 둘 이상이면 `PARTIAL`이다 |
 
 처리속도 기준값은 장치, 입력 크기, 정밀도(FP32/FP16/INT8), batch 크기, 전·후처리 포함 여부가 모두 일치해야 한다.
@@ -241,7 +241,7 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 버전은 다음 우선순위로 확인하며, 사용한 출처를 기록한다.
 
 1. 학습 결과물에 기록된 버전 — 체크포인트를 로딩하지 않고 읽을 수 있는 경우에 한한다. Ultralytics 결과물에는 해당 정보가 없으므로 사용하지 않는다.
-2. 잠금 파일(`uv.lock`, `poetry.lock`, 고정된 `requirements.txt` 등). 조건부 고정처럼 버전이 여럿이면 줄이나 파일의 순서와 관계없이 여기서 버전을 정하지 않는다(MUST)
+2. 잠금 파일(`uv.lock`, `poetry.lock`, `Pipfile.lock`)과 버전을 고정한 `requirements*.txt`. 있는 파일을 모두 읽어 버전이 하나일 때만 쓴다. 조건부 고정이나 서로 어긋난 파일처럼 버전이 여럿이면 무엇으로 설치했는지 알 수 없으므로 파일의 종류나 줄의 순서로 고르지 않는다(MUST). 버전을 고정하지 않은 requirements 줄은 잠금 파일과 어긋난 것으로 보지 않는다
 3. 설치된 패키지의 메타데이터(`*.dist-info/METADATA`) — 파일 읽기만 허용하며 import는 하지 않는다
 4. 위 방법으로 확인할 수 없으면 `UNKNOWN`
 
@@ -417,7 +417,7 @@ runs:
   # … 규모마다 반복
 ```
 
-- 각 실험의 학습 데이터량 $D$는 파일에 적지 않는다. 도구가 실험의 `args.yaml` `data`가 가리키는 데이터셋 YAML에서 train 이미지 수를 직접 세고 `fraction`을 Ultralytics와 같게 적용한다. 값은 (0, 1]의 비율(1은 전체), 1보다 큰 개수, 또는 이들의 `[train, val, test]` 목록이며, 정렬한 목록의 앞에서부터 쓴다. 두 번 적힌 이미지는 두 자리를 차지하지만 $D$에는 한 번만 센다. 그 밖의 값이면 `unreadable_run`이다. 목록에서 val의 값이 1이 아니면 그 실행은 평가 세트의 일부로만 검증됐을 수 있어 `split_hash`가 평가한 이미지를 가리키지 못하므로 `incomparable_runs`다. 개수로 적은 값은 split 크기와 대조하지 않고 일부로 본다. val이 아닌 split으로 검증한 실행도 같은 이유로 `incomparable_runs`다. 학습이 args.yaml의 `split`을 쓰는 것은 Ultralytics 8.4.159부터이므로 `evaluator`에 적은 버전으로 판단하고, 그 전 버전의 실행은 `split`과 관계없이 val로 검증한 것으로 본다. 따라서 규모별 data YAML과 부분집합 목록 파일은 프로젝트 안에 있어야 한다. train 이미지 중 읽을 수 없는 것이 하나라도 있으면 $D$를 알 수 없으므로 `unreadable_run`이다.
+- 각 실험의 학습 데이터량 $D$는 파일에 적지 않는다. 도구가 실험의 `args.yaml` `data`가 가리키는 데이터셋 YAML에서 train 이미지 수를 직접 세고 `fraction`을 Ultralytics와 같게 적용한다. 값은 (0, 1]의 비율(1은 전체), 1보다 큰 개수, 또는 이들의 `[train, val, test]` 목록이며, 정렬한 목록의 앞에서부터 쓴다. 두 번 적힌 이미지는 두 자리를 차지하지만 $D$에는 한 번만 센다. 그 밖의 값이면 `unreadable_run`이다. 이렇게 고른 이미지 중 라벨 파일이 Ultralytics의 검사를 통과하지 못해 학습에서 빠진 것은 $D$와 부분집합에서 뺀다(MUST). 검사는 버전마다 다르므로(박스와 폴리곤이 섞인 파일은 8.4.117부터 빠진다) `evaluator`에 적은 버전을 따르고, 뺀 수를 `left_out_images`와 `training_images_left_out` 관찰(`WARNING`)로 알린다. 버전을 모르는데 버전에 따라 결과가 달라지거나, 라벨 파일을 읽을 수 없으면 `unreadable_run`이다. 이미지 파일은 열지 않으므로 이미지가 깨져서 빠진 것은 알 수 없다. 목록에서 val의 값이 1이 아니면 그 실행은 평가 세트의 일부로만 검증됐을 수 있어 `split_hash`가 평가한 이미지를 가리키지 못하므로 `incomparable_runs`다. 개수로 적은 값은 split 크기와 대조하지 않고 일부로 본다. val이 아닌 split으로 검증한 실행도 같은 이유로 `incomparable_runs`다. 학습이 args.yaml의 `split`을 쓰는 것은 Ultralytics 8.4.159부터이므로 `evaluator`에 적은 버전으로 판단하고, 그 전 버전의 실행은 `split`과 관계없이 val로 검증한 것으로 본다. 따라서 규모별 data YAML과 부분집합 목록 파일은 프로젝트 안에 있어야 한다. train 이미지 중 읽을 수 없는 것이 하나라도 있으면 $D$를 알 수 없으므로 `unreadable_run`이다.
 - 각 실험의 성능은 `results.csv`에서 `metric_id`의 최고 epoch 값을 사용한다.
 - `split_hash`는 학습 시점의 평가 세트 근거이며, 모든 실험에서 같아야 한다.
 - `evaluator`는 그 실험의 검증 지표를 만든 패키지와 정확한 버전이다. `args.yaml`에는 기록되지 않으므로 직접 적는다. 하나라도 없거나 서로 다르면 `incomparable_runs`다.
@@ -428,7 +428,7 @@ runs:
 | 조건 | 결과 |
 |---|---|
 | 데이터 규모 수 < `min_sizes` | `UNKNOWN` (`insufficient_scales`) |
-| 필수 학습 조건 또는 실험별 평가기 버전 누락, 평가 세트·프로토콜·지표·평가기 버전 불일치, `classes`를 읽을 수 없음, 또는 args.yaml의 task와 results.csv의 열이 가리키는 박스 종류가 다름(예: `task: detect`에 `val/angle_loss`). 분석 대상 실행도 포화 막대에 표시하거나 목표 달성을 말하기 전에 똑같이 확인한다 | `UNKNOWN` (`incomparable_runs`) |
+| 필수 학습 조건 또는 실험별 평가기 버전 누락, 평가 세트·프로토콜·지표·평가기 버전 불일치, `classes`나 `single_cls`를 읽을 수 없음, 또는 args.yaml의 task와 results.csv의 열이 가리키는 박스 종류가 다름(예: `task: detect`에 `val/angle_loss`). 분석 대상 실행도 포화 막대에 표시하거나 목표 달성을 말하기 전에 똑같이 확인한다 | `UNKNOWN` (`incomparable_runs`) |
 | $a > 0$, $A_\infty \le 1$(부동소수점 허용 오차 $10^{-9}$, 허용 시 1로 정규화)이고 $b$가 $[0.01, 5]$ 내부에 있는 최소제곱 해가 없거나, bootstrap 재적합의 20% 초과가 실패 | 곡선을 내지 않는다(`fit_unavailable`이 `unstable_fit`으로 시작). $D^*$는 [8.7](#87-측정한-두-배-향상으로-읽는-d)로 그대로 판정한다 |
 | 두 규모 중 하나가 1회만 실행된 하락(`not_judged`, [9.5](#95-성능-하락-감지-v04)) | 곡선을 내지 않는다(`fit_unavailable`이 `unjudged_drop`으로 시작). $D^*$는 [8.7](#87-측정한-두-배-향상으로-읽는-d)로 그대로 판정한다 |
 | 나열된 `results.csv`, 그 `args.yaml`, 데이터셋 YAML이 없거나 프로젝트 밖에 있거나 지표 열이 없음, 또는 train 이미지 일부를 읽을 수 없음 | `UNKNOWN` (`unreadable_run`) |
@@ -538,6 +538,7 @@ $$s_p^2 = \frac{\sum_i (n_i - 1)\, s_i^2}{\sum_i (n_i - 1)}$$
 - 데이터를 두 배로 늘렸을 때의 향상을 곡선으로 예측해 표시하지 않는다(MUST NOT). 향상은 실측한 `doubling_gain`([8.7](#87-측정한-두-배-향상으로-읽는-d))으로만 보인다. VOC에서 곡선이 나온 묶음 106개의 구간이 모두 실측 향상보다 작았다(real-cases.md 25절).
 - 현재 실행의 데이터 규모가 곡선의 지원 범위(관측 최소 규모부터 최대 규모의 `max_extrapolation`배까지) 밖이면 그 규모에서의 곡선 값, 예측 구간, 곡선 아래 여부를 내지 않는다. 정확도 격차와 데이터 상태는 곡선을 그 규모에서 읽지 않으므로 그대로 낸다.
 - $D^*$가 관측 최소 규모보다 작으면 곡선을 데이터 아래로 외삽하지 않고, 관측 최소 규모에서의 곡선 값을 포화 지점 성능으로 쓴다. 부트스트랩 적합에도 같은 규칙을 적용한다.
+- 곡선의 $D^*$가 최대 규모의 `max_extrapolation`배를 넘으면 $A(D^*)$와 정확도 격차를 내지 않고 그 이유를 적는다(`saturation.unavailable`, MUST). 막대에는 포화 지점 표시를 그리지 않는다. 포화 지점 순위([9.9.3](#993-순위))와 같은 기준이다. 실행에서 읽은 $D^*$ 진술과 $A_\infty$는 그대로 낸다.
 
 ### 9.5 성능 하락 감지 (v0.4)
 
@@ -614,7 +615,7 @@ box_map50_95 포화 막대 · yolo11n 320 · 데이터를 두 배로 늘려도 +
 |---|---|
 | `device` | 배포 장치 이름. 측정 기록의 `conditions.device`가 이 값과 같아야 그 장치의 측정으로 인정한다 |
 | `accuracy_metric` | 설정을 비교할 정확도 지표. 정의된 지표여야 한다 |
-| `constraints` | 제약 지표와 한계값. 한계값의 의미는 지표의 `direction`이 정한다: `lower_is_better`는 이하, `higher_is_better`는 이상이어야 통과 |
+| `constraints` | 제약 지표와 한계값. 한계값의 의미는 지표의 `direction`이 정한다: `lower_is_better`는 이하, `higher_is_better`는 이상이어야 통과. 비율 지표의 한계값은 [0, 1]로 적고(60%는 0.6), 벗어나면 설정 오류다. 한 지표에 한계값을 둘 이상 적으면 표에 열이 따로 생긴다 |
 | `settings[].accuracy` | `accuracy_metric` 값을 담은 평가 기록의 `evaluation_id` |
 | `settings[].measurements` | 배포 장치에서 제약 지표를 측정한 평가 기록의 `evaluation_id` 목록 |
 | `settings[].scaling_runs` | 선택. 그 설정의 포화 실험을 기록한 `scaling_runs.yaml` 형식 파일의 프로젝트 상대 경로 |
@@ -628,11 +629,12 @@ box_map50_95 포화 막대 · yolo11n 320 · 데이터를 두 배로 늘려도 +
 |---|---|
 | `pass` | 배포 장치에서 측정한 값이 한계값을 만족한다 |
 | `fail` | 배포 장치에서 측정한 값이 한계값을 만족하지 않는다 |
-| `unmeasured` | 배포 장치에서 측정한 값이 없거나(다른 장치의 측정, `conditions.device` 없음 포함), 측정 기록이 정확도 기록과 같은 설정임을 확인할 수 없거나, 제약 지표의 필수 조건이 없거나, 같은 지표가 둘 이상 측정되어 하나로 정할 수 없다 |
+| `unmeasured` | 배포 장치에서 측정한 값이 없거나(다른 장치의 측정, `conditions.device` 없음 포함), 측정 기록이 정확도 기록과 같은 설정임을 확인할 수 없거나, 품질 지표를 정확도 기록과 같은 평가에서 잰 것이 아니거나, 제약 지표의 필수 조건이 없거나, 같은 지표가 둘 이상 측정되어 하나로 정할 수 없다 |
 
 - 모든 제약이 `pass`이고 정확도가 `MEASURED`인 설정만 순위 후보가 된다. `unmeasured`를 통과로 간주하지 않는다(MUST NOT). 값과 한계값은 적힌 그대로의 십진수(유효숫자 12자리)로 비교하므로, 40.3 percent는 한계값 0.403을 만족한다.
 - 측정 기록은 정확도 기록과 같은 설정이어야 한다(MUST). 모델 id와 버전이 같고, 정확도 지표의 필수 조건(예: `input_size`)을 양쪽이 같은 값으로 적어야 한다. 측정 기록이 적은 그 밖의 조건(예: `precision`)은 정확도 기록도 같은 값으로 적어야 한다. 정밀도를 모르는 정확도를 INT8 측정과 묶지 않기 위해서다. 정확도에 영향을 주지 않는 `device`, `batch_size`, `includes_pre_post`는 이 비교에서 뺀다. 체크포인트는 배포용 변환으로 달라지므로 비교하지 않는다.
 - 측정 기록은 제약 지표의 필수 조건을 모두 적어야 한다. 예를 들어 `latency_p95`는 `includes_pre_post`가 없으면 `unmeasured`다.
+- 속도와 메모리는 다른 벤치마크의 기록에서 와도 된다. 품질 지표(`kind`가 `quality`, 예: `box_map50`)의 측정 기록은 정확도 기록과 같은 평가여야 한다(MUST). 평가기 패키지와 정확한 버전, `split`, `split_hash`, 부분집합이 같고 알려져 있어야 하며, 장치·배치 크기·전후처리 범위를 뺀 조건은 어느 한쪽만 적어도 같아야 한다. 정확도 기록 자신의 지표는 그대로 쓴다. 아니면 train split에서 잰 mAP50이 제약을 통과시켜 추천을 바꾼다.
 
 #### 9.9.3 순위
 
@@ -738,6 +740,7 @@ flowchart LR
 **비교 조건.** 기준값과 비교하려면 `metric_id`와 정의, 평가기 패키지와 정확한 버전, `split_hash`, 지표의 `required_conditions`가 모두 일치해야 한다. 모델이나 학습 프레임워크가 달라도 이 조건이 같으면 비교할 수 있지만, 평가기가 다르면 비교할 수 없다. 예를 들어 Ultralytics의 mAP와 pycocotools의 COCO AP는 같은 모델에서도 값이 다르므로 `NOT_COMPARABLE`이다.
 
 - 어느 한쪽이라도 기재한 조건은 양쪽 값이 같아야 한다. 값이 다르면 `NOT_COMPARABLE`, 한쪽에만 있거나 `required_conditions`가 양쪽 모두에 없으면 `PARTIAL`이다.
+- `classes`와 `single_cls`는 기록을 비교하는 모든 곳에서 한 가지 규칙으로 읽는다(MUST). `0`, `0.0`, `"0"`, `"[0]"`은 같고 `"0,2"`와 `"2, 0"`도 같다. `true`, `"true"`, `1`은 같고, `single_cls: false`는 적지 않은 것과 같다. 뜻이 하나로 정해지지 않는 표기는 합치지 않는다. `"1 2"`는 `"12"`가 아니고, 클래스 이름은 대소문자를 구분한다. 포화 실험끼리도 적은 모양이 아니라 평가한 라벨로 비교한다.
 - 평가기 버전이나 `split_hash`를 알 수 없으면 `PARTIAL`, 평가기 패키지나 `split_hash`가 다르면 `NOT_COMPARABLE`이다. 평가기 버전만 다르면 v0.2 정확도 비교와 같이 `PARTIAL`이다.
 - `PARTIAL`과 `NOT_COMPARABLE`에는 격차를 내지 않으며, 리포트 스키마가 이를 강제한다.
 
@@ -791,7 +794,7 @@ v0.3에서 구현하는 2·4단계의 기준은 [12.3](#123-v03)에 있다. 이�
 | 범주 | 기준 |
 |---|---|
 | 회귀 | 3단계 후에도 v0.2 골든 fixture의 지표 값, 상태, 비교 가능성, 사유가 v0.2와 같다. 달라지는 것은 스키마 버전과 [10.4](#104-지표-정의와-단위)에서 추가된 필드뿐이다. |
-| 분리 | 공통 엔진 모듈(`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `scaling_rules`, `seed_noise`, `generate_report`)에 `ultralytics`, `results.csv`, `box_map` 문자열이 없고 `metric_definitions` 외의 어댑터·태스크 규칙 모듈을 import하지 않음을 테스트로 확인한다. 지표 정의와 태스크 기본 지표는 `metric_definitions`, 탐지 관찰 규칙은 `detection_rules`, YOLO 실행과 데이터셋 해석은 `ultralytics_adapter`·`scan_project`·`run_conditions`·`analyze_training`·`analyze_scaling`·`analyze_dataset`, COCO 데이터셋 검사는 `coco_dataset`, Detectron2·MMDetection 로그 해석과 프레임워크 감지는 `framework_logs`, 평가 기록 진단 규칙은 `evaluation_rules`, 진단 근거 해석은 `diagnostic_evidence`와 `regression_evidence`가 맡는다. |
+| 분리 | 공통 엔진 모듈(`common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `scaling_rules`, `seed_noise`, `evaluation_conditions`, `generate_report`)에 `ultralytics`, `results.csv`, `box_map` 문자열이 없고 `metric_definitions` 외의 어댑터·태스크 규칙 모듈을 import하지 않음을 테스트로 확인한다. 지표 정의와 태스크 기본 지표는 `metric_definitions`, 탐지 관찰 규칙은 `detection_rules`, YOLO 실행과 데이터셋 해석은 `ultralytics_adapter`·`scan_project`·`run_conditions`·`analyze_training`·`analyze_scaling`·`training_images`·`analyze_dataset`, COCO 데이터셋 검사는 `coco_dataset`, Detectron2·MMDetection 로그 해석과 프레임워크 감지는 `framework_logs`, 평가 기록 진단 규칙은 `evaluation_rules`, 진단 근거 해석은 `diagnostic_evidence`와 `regression_evidence`가 맡는다. |
 | 포화 추정 범위 | `rmse` 등 검증되지 않은 지표로 포화 추정을 요청하면 `UNKNOWN`과 사유를 반환한다. |
 | 커버리지 | 테스트 커버리지 80% 이상 |
 
@@ -929,7 +932,7 @@ coco:
 | JSON 리포트 | JSON Schema로 검증된 구조화 결과. `--json`으로 표준 출력, `--output`으로 지정한 경로에 저장하며, 프로젝트에 자동으로 쓰지 않는다. |
 | Markdown | Claude Code 채팅 창용 요약 리포트. 전반적인 진단 요청에는 출력된 그대로(결과가 없는 섹션은 생략 가능), 구체적인 질문에는 답의 근거가 되는 부분을 표시한다 |
 
-숫자를 그 판정에 쓴 한계와 함께 보일 때는 보이는 자릿수로도 같은 판정이 나와야 한다(MUST). 그럴 때까지 자릿수를 늘리므로, 한계를 넘었다고 한 격차가 한계보다 작게 찍히거나 `relation_gap`을 넘은 격차가 0으로 찍히지 않는다.
+숫자를 그 판정에 쓴 한계와 함께 보일 때는 보이는 자릿수로도 같은 판정이 나와야 한다(MUST). 그럴 때까지 자릿수를 늘리므로, 한계를 넘었다고 한 격차가 한계보다 작게 찍히거나 `relation_gap`을 넘은 격차가 0으로 찍히지 않는다. JSON에 적는 격차와 한계도 같다. pp 소수 넷째 자리로 적고, 반올림이 판정을 바꾸거나 0이 아닌 격차를 0으로 만들면 자릿수를 늘린다.
 
 ### 11.2 구성
 
@@ -1023,7 +1026,7 @@ coco:
 
 | 범주 | 기준 |
 |---|---|
-| 제약 판정 | 배포 장치에서 측정한 값만 제약 판정에 쓰이며, 다른 장치의 측정이나 측정 없음은 `unmeasured`로 순위에서 빠진다. 한계값과 같은 값은 비율과 percent 중 어느 쪽으로 적었든 통과한다. |
+| 제약 판정 | 배포 장치에서 측정한 값만 제약 판정에 쓰이며, 다른 장치의 측정이나 측정 없음은 `unmeasured`로 순위에서 빠진다. 다른 split, `split_hash`, 평가기, 클래스로 잰 품질 지표도 `unmeasured`다. 한계값과 같은 값은 비율과 percent 중 어느 쪽으로 적었든 통과한다. |
 | 측정 정확도 순위 | 제약을 통과한 설정만 정확도 순으로 나열되고, 최선과의 차이가 지표 단위로 표시된다. `rmse`처럼 낮을수록 좋은 지표는 낮은 값이 최선이다. 최선과의 차이가 seed 범위 안인 설정이 있으면 순서가 확정되지 않았다고, `seed_sd`가 없으면 seed 노이즈를 확인하지 않았다고, `seed_sd_runs`가 없으면 `seed_sd`를 정확한 값으로 보았다고 표시된다. |
 | 비교 조건 | 후보 중 하나라도 평가기 버전, `split_hash`, 박스 종류, 평가한 클래스 중 하나가 다르면 측정 정확도 순위는 `UNKNOWN`과 사유를 낸다. |
 | 포화 순위 | 모든 후보에 포화 추정이 있을 때만 $A(D^*)$ 순위가 나오며, 최선과 구간이 겹치는 후보가 있으면 순서가 확정되지 않았다고 표시된다. 하나라도 없거나, `accuracy_metric`이 아닌 지표로 읽었거나, 실행의 입력 크기나 평가한 클래스가 정확도 기록과 다르거나, 규모 쌍의 향상이 엇갈리면 `UNKNOWN`과 사유를 낸다. |
@@ -1046,6 +1049,7 @@ coco:
 | train 평가·클래스별 근거 | 위 4회의 체크포인트 44개와 VOC crop 분류기(사전학습 없이 60 epoch) 7개를 train·val에서 평가한 기록 102개 | `train_val_gap`은 체크포인트마다 하나씩 판정되며, 간격이 epoch 1의 8~13%p에서 마지막 64~83%p로 커진다. 분류기는 마지막에 19.4%p. 혼동행렬 근거로 top-1 74.6%와 macro-F1 65.4%의 차이를 클래스 불균형(지원 가중 F1 74.1%)으로 설명한다 |
 | 누수·비교 | VOC 부분집합에 val 중복 5장 주입 | `exact_duplicate` 5건, 제거 후 0건과 `validation_split_changed`, 평가기 버전이 다른 기준값은 `PARTIAL` |
 | YOLO 데이터셋 읽기 | 무작위 데이터셋 300개(링크, 목록, `validation`, `nc`, `../` 경로, 반복·오류 라벨 포함) | 이미지·라벨·빈 라벨·오류 라벨·클래스별 개수가 300개 모두 Ultralytics 8.4.226이 읽은 결과와 같다(real-cases.md 24절) |
+| 학습에서 빠지는 이미지 | 무작위 라벨 파일 72,000개(박스·폴리곤·키포인트, 경계값, 잘못된 값) | 빠지는 이미지가 72,000개 모두 Ultralytics 8.4.226의 라벨 검사와 같다. 다른 버전은 공개 소스로 경계만 확인했다(real-cases.md 34절) |
 | 포화 | VOC 10회 | 홀드아웃 오차 +0.35pp, 90% 구간 포함 ([12.2](#122-v02)와 같음) |
 | 포화, yolo11s | VOC 10회 | 곡선 없음(`unstable_fit`): 가장 작은 규모의 최고값이 epoch 1에 있다. 사전학습 시작점에 가까운 값일 가능성이 크다. 측정한 D*는 > 2,004장(real-cases.md 8, 16절) |
 | 포화, yolov8n | VOC 10회 | 곡선 없음(`unstable_fit`): 데이터가 두 배가 될 때의 상승폭이 줄지 않는다. 측정한 D*는 > 2,004장(real-cases.md 8, 16절) |

@@ -28,10 +28,10 @@ The skill directory must stay self-contained: it is copied as-is when installed 
 
 | Layer | Modules | Rule |
 |---|---|---|
-| Common engine | `common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `scaling_rules`, `seed_noise`, `generate_report` | No framework names (`ultralytics`, `results.csv`, `box_map`) and no imports of adapter or rule modules, other than the definitions in `metric_definitions`. `tests/test_adapter_separation.py` enforces this. |
+| Common engine | `common`, `evaluations`, `environment_best`, `saturation`, `scaling_fit`, `scaling_rules`, `seed_noise`, `evaluation_conditions`, `generate_report` | No framework names (`ultralytics`, `results.csv`, `box_map`) and no imports of adapter or rule modules, other than the definitions in `metric_definitions`. `tests/test_adapter_separation.py` enforces this. |
 | Statistics | `student_t` | Student t quantiles for `scaling_fit` and `seed_noise`, with the standard library only |
 | Task rules | `metric_definitions`, `detection_rules`, `evaluation_rules`, `diagnostic_evidence`, `regression_evidence` | Fixed metric definitions, each task's default metrics, detection observations, diagnostic rules for evaluation records, and the causes their evidence supports |
-| Ultralytics adapter | `ultralytics_adapter`, `scan_project`, `run_conditions`, `analyze_training`, `analyze_scaling`, `analyze_dataset` | Reads YOLO runs, datasets, and scaling runs, and hands the engine plain values |
+| Ultralytics adapter | `ultralytics_adapter`, `scan_project`, `run_conditions`, `analyze_training`, `analyze_scaling`, `training_images`, `analyze_dataset` | Reads YOLO runs, datasets, and scaling runs, and hands the engine plain values |
 | Detectron2 and MMDetection adapter | `framework_logs` | Detects the framework from the newest run file and reads the last COCO evaluation from `metrics.json` or `vis_data/scalars.json` |
 | COCO datasets | `coco_dataset` | Profiles and checks the COCO annotation files named under `coco` in `inspector.yaml`, for any framework |
 | Hardware | `profile_hardware` | Allowlisted system queries |

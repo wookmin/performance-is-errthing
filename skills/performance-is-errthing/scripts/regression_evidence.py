@@ -850,9 +850,10 @@ def _held(text: str, count: Count, checked: Checked, gaps: int, item: dict[str, 
 
 
 def _rest_gaps(region_: Region, count: int, removed: list[Fraction], whole: float) -> list[tuple[float, float]]:
-    """RMSE − MAE without the 1, 2, … largest errors. What is left of a gap that closed is rounding, shown as 0."""
+    """RMSE − MAE without the 1, 2, … largest errors. A gap that may have closed, with nothing but rounding above 0, is
+    shown as 0; one that is above 0 whatever the rounding is shown however small it is."""
     gaps = [spread(region_, gap_at(count, removed, k)) for k in range(1, len(removed) + 1)]
-    return [(0.0 if low <= REST_NOISE * whole else low, 0.0 if high <= REST_NOISE * whole else high) for low, high in gaps]
+    return [(0.0, 0.0) if low <= 0 and high <= REST_NOISE * whole else (max(low, 0.0), high) for low, high in gaps]
 
 
 def error_cause(evidence: dict[str, Any], rmse: float, mae: float) -> Verdict:

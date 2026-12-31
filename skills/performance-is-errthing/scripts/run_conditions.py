@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from common import is_exact_version
+from evaluation_conditions import class_ids
 
 SPLIT_USED_IN_TRAINING_SINCE = (8, 4, 159)
 MAX_STRIDE = 32
@@ -52,7 +53,7 @@ def run_conditions(args: dict[str, Any], task: str | None, rows: Sequence[Mappin
         split=validated_split(args, version),
         split_issue=evaluation_split_issue(args, version),
         classes=classes,
-        classes_issue=classes_issue,
+        classes_issue=classes_issue or _merged_classes_issue(args.get("single_cls")),
         single_cls=args.get("single_cls") is True,
         box_type=box_type,
         box_type_issue=box_type_issue,
@@ -64,10 +65,17 @@ def _evaluated_classes(value: Any) -> tuple[tuple[int, ...] | None, str | None]:
     """The class ids that training and validation keep, None for all of them, and why they are not known."""
     if value is None:
         return None, None
-    ids = value if isinstance(value, list) else [value]
-    if any(isinstance(i, bool) or not isinstance(i, int) for i in ids):
+    ids = class_ids(value if isinstance(value, list) else [value])
+    if not ids:
         return None, "classes in args.yaml does not hold class ids, so which labels were evaluated is not known"
-    return tuple(sorted(set(ids))), None
+    return ids, None
+
+
+def _merged_classes_issue(value: Any) -> str | None:
+    """Ultralytics refuses a single_cls that is not a boolean, so another value was not written by a run."""
+    if value is None or isinstance(value, bool):
+        return None
+    return "single_cls in args.yaml is not true or false, so which labels were evaluated is not known"
 
 
 def _box_type(task: str | None, rows: Sequence[Mapping[str, float | None]]) -> tuple[str | None, str | None]:

@@ -28,6 +28,11 @@ class TestTQuantile:
     def test_matches_the_table(self, dof: int, table: float) -> None:
         assert t_quantile(0.95, dof) == pytest.approx(table, abs=1e-6)
 
+    @pytest.mark.parametrize("pairs", [156, 190, 4950, 10 ** 6])
+    def test_a_quantile_far_out_is_not_cut_off(self, pairs: int) -> None:
+        level = 1 - 0.05 / pairs
+        assert t_quantile(level, 1) == pytest.approx(math.tan(math.pi * (level - 0.5)), rel=1e-6)
+
 
 class TestMeasuredDStar:
     def test_a_doubling_that_still_gains_more_than_epsilon_puts_d_star_above_its_start(self) -> None:

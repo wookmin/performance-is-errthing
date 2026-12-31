@@ -213,6 +213,24 @@ class TestRegression:
         assert result["cause"] is None and "does not match" in result["evidence"]
 
 
+    @pytest.mark.parametrize("unit", [1.0, 1000.0])
+    def test_a_small_gap_that_is_left_is_not_shown_as_none(self, unit: float) -> None:
+        """Without the far error, 18 errors one unit around a million of them still have a gap: 5e-13 of the whole one."""
+        rest = [(1e6 + sign) * unit for sign in (-1, 1) for _ in range(9)]
+        mean, mean_square = sum(map(Fraction, rest)) / 18, sum(Fraction(e) ** 2 for e in rest) / 18
+        found = re.search(r"without the k largest: 1: ([\d.e+-]+)", self._text([1e7 * unit, *rest]))
+        assert found and float(found.group(1)) == pytest.approx(float((mean_square - mean ** 2) / (2 * mean)), rel=0.01)
+
+    @staticmethod
+    def _text(errors: list[float]) -> str:
+        ranked = sorted(errors, reverse=True)
+        exact = [Fraction(e) for e in errors]
+        rmse = math.sqrt(sum(e * e for e in exact) / len(exact))
+        quantiles = {"p50": statistics.median(errors), "p90": ranked[1], "p99": ranked[0], "max": ranked[0]}
+        evidence = {"abs_error": {"count": len(errors), "quantiles": quantiles, "largest": [
+            {"sample": f"s{i}", "abs_error": e} for i, e in enumerate(ranked)]}}
+        return _error_cause(evidence, rmse, float(sum(exact) / len(exact)))[0]
+
     def test_normal_p_counts_ties(self) -> None:
         assert _normal_p(10, 1) > 0.05
         assert 1 / 1001 <= _normal_p(47, 1) < _normal_p(47, 5) < _normal_p(47, 20) <= 1

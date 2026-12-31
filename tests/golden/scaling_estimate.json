@@ -74,6 +74,7 @@
       "predicted": 0.458579
     },
     "holdout_unavailable": null,
+    "left_out_images": [],
     "max_extrapolation": 10,
     "max_observed_images": 200,
     "metric_id": "box_map50_95",

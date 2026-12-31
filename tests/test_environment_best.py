@@ -666,3 +666,111 @@ class TestCompatibility:
             report = json.loads(path.read_text(encoding="utf-8"))
             assert "environment_best" not in report
             assert schema_errors("report.schema.json", report) == [], path.name
+
+
+def _latency_verdict(root: Path, accuracy: dict, measured: dict) -> dict:
+    records = [_accuracy("a", 0.47), _bench("a-hw", latency_p95=20, extra=measured)]
+    records[0]["conditions"].update(accuracy)
+    environment = _environment(_write(root, records, [_setting("a", "a", "a-hw")],
+                                      constraints=[{"metric_id": "latency_p95", "limit": 50}]))
+    return _setting_out(environment, "a")["constraints"][0]
+
+
+class TestOneReadingOfConditions:
+    @pytest.mark.parametrize(("accuracy", "measured"), [
+        ({"classes": "0,2"}, {"classes": "2, 0"}), ({"classes": 0}, {"classes": "0"}), ({"classes": 0}, {"classes": 0.0}),
+        ({"classes": "0,2"}, {"classes": "[0, 2, 2]"}), ({}, {"single_cls": False}), ({"single_cls": "false"}, {}),
+        ({"single_cls": True}, {"single_cls": "True"}), ({}, {"box_type": "axis_aligned"})])
+    def test_a_measurement_of_the_same_setup_counts_however_it_is_written(self, tmp_path: Path, accuracy: dict,
+                                                                          measured: dict) -> None:
+        assert _latency_verdict(tmp_path, accuracy, measured)["status"] == "pass"
+
+    @pytest.mark.parametrize(("accuracy", "measured"), [
+        ({"classes": "0,2"}, {"classes": "0,1"}), ({"classes": "1 2"}, {"classes": "12"}), ({}, {"single_cls": True}),
+        ({}, {"classes": "0"}), ({"classes": "car"}, {"classes": "Car"}), ({}, {"box_type": "oriented"})])
+    def test_another_or_unclear_condition_does_not(self, tmp_path: Path, accuracy: dict, measured: dict) -> None:
+        verdict = _latency_verdict(tmp_path, accuracy, measured)
+        assert verdict["status"] == "unmeasured" and verdict["reason"]
+
+    @pytest.mark.parametrize(("first", "second", "ranked"), [
+        ({"classes": 0}, {"classes": 0.0}, True), ({"classes": "1 2"}, {"classes": "12"}, False),
+        ({"single_cls": "false"}, {}, True), ({"classes": "car,person"}, {"classes": "Car,Person"}, False)])
+    def test_the_accuracy_ranking_reads_them_the_same_way(self, tmp_path: Path, first: dict, second: dict,
+                                                          ranked: bool) -> None:
+        records = [_accuracy("a", 0.56), _accuracy("b", 0.52)]
+        for record, conditions in zip(records, (first, second)):
+            record["conditions"].update(conditions)
+        environment = _environment(_write(tmp_path, records, [_setting("a", "a"), _setting("b", "b")], constraints=[]))
+        assert ("ranked" in environment["rankings"]["measured_accuracy"]) is ranked
+
+
+class TestQualityConstraints:
+    """A quality value vouches for the setup only when it comes from the evaluation the accuracy record describes."""
+
+    @staticmethod
+    def _verdict(root: Path, change: dict, conditions: dict | None = None) -> dict:
+        accuracy, measured = _accuracy("a", 0.47), _bench("a-hw", box_map50=0.61, extra=conditions)
+        measured |= {"evaluator": dict(ACCURACY_EVALUATOR), **change}
+        environment = _environment(_write(root, [accuracy, measured], [_setting("a", "a", "a-hw")],
+                                          constraints=[{"metric_id": "box_map50", "limit": 0.6}]))
+        return _setting_out(environment, "a")["constraints"][0]
+
+    def test_the_same_evaluation_passes(self, tmp_path: Path) -> None:
+        assert self._verdict(tmp_path, {})["status"] == "pass"
+
+    @pytest.mark.parametrize(("change", "conditions", "fragment"), [
+        ({"dataset": {"id": "parts", "split_hash": OTHER_HASH}}, None, "split"),
+        ({"dataset": {"id": "parts", "split_hash": None}}, None, "split"),
+        ({"split": "train"}, None, "split"),
+        ({"dataset": {"id": "parts", "split_hash": HASH, "subset": "night"}}, None, "subset"),
+        ({"evaluator": BENCH_EVALUATOR}, None, "evaluator"),
+        ({"evaluator": {"package": "ultralytics", "version": "8.4.225"}}, None, "evaluator"),
+        ({"evaluator": {"package": "ultralytics", "version": None}}, None, "evaluator"),
+        ({}, {"classes": "0"}, "classes"), ({}, {"box_type": "oriented"}, "box_type")])
+    def test_another_evaluation_is_unmeasured(self, tmp_path: Path, change: dict, conditions: dict | None,
+                                              fragment: str) -> None:
+        verdict = self._verdict(tmp_path, change, conditions)
+        assert verdict["status"] == "unmeasured" and fragment in verdict["reason"]
+
+    def test_the_accuracy_record_itself_vouches_for_its_other_metrics(self, tmp_path: Path) -> None:
+        record = _accuracy("a", 0.47, split_hash=None, evaluator={"package": "own", "version": None})
+        record["conditions"]["device"] = DEVICE
+        record["metrics"].append({"metric_id": "box_map50", "raw_value": 0.61})
+        environment = _environment(_write(tmp_path, [record], [_setting("a", "a", "a")],
+                                          constraints=[{"metric_id": "box_map50", "limit": 0.6}]))
+        assert _setting_out(environment, "a")["constraints"][0]["status"] == "pass"
+
+    def test_a_class_filter_only_the_accuracy_record_states_is_another_evaluation(self, tmp_path: Path) -> None:
+        accuracy, measured = _accuracy("a", 0.47), _bench("a-hw", box_map50=0.61)
+        accuracy["conditions"]["classes"] = "0,2"
+        measured["evaluator"] = dict(ACCURACY_EVALUATOR)
+        environment = _environment(_write(tmp_path, [accuracy, measured], [_setting("a", "a", "a-hw")],
+                                          constraints=[{"metric_id": "box_map50", "limit": 0.6}]))
+        assert _setting_out(environment, "a")["constraints"][0]["status"] == "unmeasured"
+
+    def test_speed_may_come_from_another_benchmark(self, tmp_path: Path) -> None:
+        accuracy, measured = _accuracy("a", 0.47), _bench("a-hw", latency_p95=20)
+        measured["dataset"] = {"id": "other", "split_hash": OTHER_HASH}
+        environment = _environment(_write(tmp_path, [accuracy, measured], [_setting("a", "a", "a-hw")],
+                                          constraints=[{"metric_id": "latency_p95", "limit": 50}]))
+        assert _setting_out(environment, "a")["constraints"][0]["status"] == "pass"
+
+
+class TestConstraintLimits:
+    @pytest.mark.parametrize("limit", [1e308, 60, 1.0001, -0.1])
+    def test_a_ratio_limit_outside_0_to_1_is_refused(self, tmp_path: Path, limit: float) -> None:
+        root = _write(tmp_path, [_accuracy("a", 0.55)], [_setting("a", "a")],
+                      constraints=[{"metric_id": "box_map50_95", "limit": limit}])
+        with pytest.raises(ConfigError, match="constraints/0/limit"):
+            _report(root)
+
+    @pytest.mark.parametrize("limits", [(40, 50), (50, 40)])
+    def test_two_limits_on_one_metric_get_a_column_each(self, tmp_path: Path, limits: tuple[int, int]) -> None:
+        records = [_accuracy("a", 0.6), _bench("a-hw", latency_p95=45)]
+        text = render_markdown(_report(_write(tmp_path, records, [_setting("a", "a", "a-hw")], constraints=[
+            {"metric_id": "latency_p95", "limit": limit} for limit in limits])))
+        header, rule, row = [line for line in text.split("## Environment Best")[-1].splitlines() if line.startswith("|")][:3]
+        assert header.count("|") == rule.count("|") == row.count("|") == 6
+        for limit in limits:
+            column = header.split("|").index(f" latency_p95 ≤ {limit} ms ")
+            assert row.split("|")[column].strip() == f"45 ms {'pass' if limit == 50 else 'fail'}"

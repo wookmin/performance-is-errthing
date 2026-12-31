@@ -164,6 +164,40 @@ class TestPackageVersion:
         (root / "requirements.txt").write_text("ultralytics==8.3.40\n")
         assert resolve_package_version(root, "ultralytics")["version"] is None
 
+    LOCK = '[[package]]\nname = "ultralytics"\nversion = "{}"\n'
+    PIPFILE = '{{"default": {{"ultralytics": {{"version": "=={}"}}}}}}'
+    PINNED = "ultralytics=={}\n"
+
+    @pytest.mark.parametrize(("first", "second"), [
+        (("uv.lock", LOCK), ("poetry.lock", LOCK)), (("uv.lock", LOCK), ("requirements-prod.txt", PINNED)),
+        (("poetry.lock", LOCK), ("Pipfile.lock", PIPFILE)), (("Pipfile.lock", PIPFILE), ("requirements.txt", PINNED))])
+    def test_files_of_different_kinds_that_disagree_settle_none(self, make_project, first: tuple[str, str],
+                                                                second: tuple[str, str]) -> None:
+        root = make_project(lockfile=None)
+        for (name, text), version in ((first, "8.3.40"), (second, "8.4.226")):
+            (root / name).write_text(text.format(version))
+        found = resolve_package_version(root, "ultralytics")
+        assert (found["version"], found["version_source"]) == (None, "UNKNOWN")
+        (root / second[0]).write_text(second[1].format("8.3.40"))
+        assert resolve_package_version(root, "ultralytics")["version"] == "8.3.40"
+
+    def test_files_that_disagree_leave_the_installed_version(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        (root / "uv.lock").write_text(self.LOCK.format("8.3.40"))
+        (root / "requirements.txt").write_text("ultralytics==8.4.226\n")
+        meta = root / ".venv/lib/python3.11/site-packages/ultralytics-8.4.226.dist-info/METADATA"
+        meta.parent.mkdir(parents=True)
+        meta.write_text("Metadata-Version: 2.1\nName: ultralytics\nVersion: 8.4.226\n")
+        found = resolve_package_version(root, "ultralytics")
+        assert (found["version"], found["version_source"]) == ("8.4.226", "package_metadata")
+
+    @pytest.mark.parametrize("line", ["ultralytics>=8.0", 'ultralytics>=8.0; python_version >= "3.9"', "ultralytics"])
+    def test_a_requirement_without_a_version_does_not_contradict_the_lockfile(self, make_project, line: str) -> None:
+        root = make_project(lockfile=None)
+        (root / "uv.lock").write_text(self.LOCK.format("8.3.40"))
+        (root / "requirements.txt").write_text(line + "\n")
+        assert resolve_package_version(root, "ultralytics")["version"] == "8.3.40"
+
     def test_the_installed_version_is_read_when_the_requirements_name_several(self, make_project) -> None:
         root = make_project(lockfile=None)
         (root / "requirements.txt").write_text('ultralytics==8.3.40; python_version < "3.10"\nultralytics==8.4.226\n')

@@ -6,6 +6,8 @@ from typing import Any
 
 from common import agreeing, beyond, fixed, observation, percents
 
+LISTED_RUNS = 5
+
 
 def _early_cause(scaling: dict[str, Any], reference: int) -> list[str]:
     """What a run at the reference scale that peaked early means for the drop, if there is one."""
@@ -21,9 +23,29 @@ def _early_cause(scaling: dict[str, Any], reference: int) -> list[str]:
                       "may come from the starting weights rather than what its data teaches")]
 
 
+def _left_out_observations(scaling: dict[str, Any]) -> list[dict[str, Any]]:
+    runs = scaling.get("left_out_images") or []
+    if not runs:
+        return []
+    listed = ", ".join(f"{run['results']}: {run['images']}" for run in runs[:LISTED_RUNS])
+    more = f", and {len(runs) - LISTED_RUNS} more run(s)" if len(runs) > LISTED_RUNS else ""
+    return [observation(
+        "training_images_left_out", "WARNING",
+        (f"{len(runs)} scaling run(s) did not train on every image selected for them: the training code leaves out an "
+         f"image whose label file fails its check ({listed}{more}). Their data scales count the images trained on."),
+        ["malformed label lines, coordinates or class ids out of range, or box and polygon lines in one file"],
+        "correct those label files and train those runs again to reach the scales they were meant for",
+        ["data_sufficiency"],
+    )]
+
+
 def scaling_observations(scaling: dict[str, Any] | None) -> list[dict[str, Any]]:
-    decline = (scaling or {}).get("decline")
-    if not scaling or not decline:
+    return [*_left_out_observations(scaling), *_decline_observations(scaling)] if scaling else []
+
+
+def _decline_observations(scaling: dict[str, Any]) -> list[dict[str, Any]]:
+    decline = scaling.get("decline")
+    if not decline:
         return []
     early_cause = _early_cause(scaling, decline["reference_images"])
     verdict = decline.get("verdict", "decline")

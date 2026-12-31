@@ -1062,6 +1062,12 @@ Not fixed in advance: the 11 VOC runs that are `NOT_MET` gain 1.42pp on average.
 
 This shows that it can happen, not how often: the two setups were picked for their gain among the 12 steps of section 31, where 13 of 23 such `MET` runs gained nothing. It is one model, one image size and about 1,000 images, at a learning rate lower than most people choose and with mosaic kept to the end, which is not the default. Only 13 VOC runs were `MET`, one more than needed.
 
+## 34. Which images a scaling run leaves out
+
+The data scale of a scaling run no longer counts images that Ultralytics leaves out for their label file. The rule that decides this was compared with `verify_image_label` of the installed Ultralytics 8.4.226 on 72,000 random label files of boxes, polygons and keypoints: wrong numbers of values, values at the edges of the range, `nan`, `inf`, class ids out of range, blank lines, byte order marks, with and without `single_cls`. Both leave out the same 41,067 images. The comparison was made once, after the rule was written; no criterion was fixed before.
+
+The check changed in nine releases from 8.3.66 to 8.4.198. Those releases were not run: the first release with each change was found by reading `verify_image_label` in the published sources, and a test holds each boundary. Images that Ultralytics leaves out because the image file itself is corrupt are still counted.
+
 ## Partial IoU evidence from real logs
 
 Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a record with the last evaluation's `box_map50` and `box_map50_95` and `ap_by_iou` of AP50 and AP75 gives an observed `metric_relation` (relation gap 10pp) with a cause. The evidence agrees with the recorded metrics, and the fall is reported as lying between IoU 0.50 and 0.75 with no AP given in between, without claiming where. With AP50 taken from another run (RTMDet-l for RTMDet-s), the evidence does not match and no cause is given.
@@ -1092,6 +1098,7 @@ Every log records AP50 and AP75 at each evaluation. For each of the 9 logs, a re
 - **The limit for a decline** (section 28). With 2 runs per scale the seed alone gave a decline in 18 to 28% of flat groups, and in most when only some scales were repeated. The limit now follows from the spread and number of the repeats and the number of comparisons. A drop within it is shown as `data_scale_drop_within_spread`, a drop at a scale with one run is not judged, and D* is given in both cases if the runs allow it.
 - **"< Dmax" from runs that peak early** (section 29). On scales whose runs mostly peak within the first convergence window, D* said "< N" in up to 49% of groups while larger scales still gained 2.4 to 2.8pp per doubling. It is now undetermined there. Leaving such scales out of D*, the rule tested first, failed its criteria and was not adopted.
 - **Convergence, what `MET` means** (section 33). The guide said for `NOT_MET` only that it does not answer whether more epochs help. It now says the same for `MET`: in two setups runs judged `MET` gained 0.73 and 1.14pp from twice the epochs.
+- **Images left out of training** (section 34). An image whose label file fails Ultralytics' check no longer counts in a scaling run's data scale. Runs whose added images were all left out had looked like runs at a larger scale.
 - **Scales run a different number of times** (section 32). With 10 runs at one scale and 2 at the other, the 90% interval behind D* held the true gain in 47% of simulated draws. The interval and the limit for a decline are now never narrower than Welch's when the numbers of runs differ.
 - **`performance_degradation`, possible causes.** The causes named only overfitting and a late schedule change. On real logs, almost every drop before the end of training recovered. The first cause is now a temporary dip that later evaluations may recover from, which is likely if training had not finished. The check starts by asking whether training had finished.
 

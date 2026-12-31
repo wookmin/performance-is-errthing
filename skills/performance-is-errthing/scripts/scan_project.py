@@ -308,17 +308,23 @@ def _one_version(found: list[tuple[str, Path]]) -> tuple[str, Path] | None:
 
 
 def _lockfile_version(root: Path, package: str) -> tuple[str, Path] | None:
-    """The version from the first kind of lock file that names the package. The requirement files are read as one, so
-    neither their names nor the order of their lines chooses between versions they disagree on."""
-    for name, reader in (*((name, _versions_in_lockfile) for name in LOCKFILES), ("Pipfile.lock", _versions_in_pipfile_lock)):
+    """The version every lock file and pinning requirement file names. Which of them the environment was installed from
+    is not known, so neither the kind of file, its name, nor the order of its lines chooses between versions."""
+    found = _pinned_in_requirements(root, package)
+    for name, reader in (("Pipfile.lock", _versions_in_pipfile_lock), *((name, _versions_in_lockfile) for name in LOCKFILES)):
         path = root / name
-        if contained_file(path, root) and (versions := reader(_read_or_empty(path), package)):
-            return _one_version([(version, path) for version in versions])
+        if contained_file(path, root):
+            found = [*((version, path) for version in reader(_read_or_empty(path), package)), *found]
+    return _one_version(found) if found else None
+
+
+def _pinned_in_requirements(root: Path, package: str) -> list[tuple[str, Path]]:
+    """The versions the requirement files pin, read as one file; none when no line pins one."""
     files = [path for path in sorted(root.glob("requirements*.txt")) if contained_file(path, root)]
     texts = {path: _read_or_empty(path) for path in files}
     versions = _versions_in_requirements("\n".join(texts.values()), package)
     pinning = next((path for path, text in texts.items() if _versions_in_requirements(text, package) - {""}), None)
-    return _one_version([(version, pinning) for version in versions]) if pinning else None
+    return [(version, pinning) for version in versions] if pinning else []
 
 
 def _metadata_version(root: Path, package: str) -> tuple[str, Path] | None:

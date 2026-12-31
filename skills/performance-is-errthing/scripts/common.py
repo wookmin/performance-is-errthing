@@ -390,9 +390,16 @@ def agreeing(verdict: Callable[..., Any], numbers: Sequence[float], digits: Sequ
     return texts
 
 
-def beyond(value: Any, limit: Any) -> bool:
-    """Whether the value is above the limit, as a verdict for agreeing."""
-    return bool(value > limit)
+def beyond(value: Any, limit: Any) -> tuple[bool, bool]:
+    """Whether a size is above the limit, and above 0, as a verdict for agreeing."""
+    return bool(value > limit), bool(value > 0)
+
+
+def settled(value: float, limit: float) -> tuple[float, float]:
+    """A signed difference and the limit it was judged by, as the report records them: 4 decimals, and more while the
+    recorded ones would put the difference on the other side of the limit or at 0."""
+    size, bound = agreeing(beyond, (abs(value), limit), (4, 4), fixed)
+    return math.copysign(float(size), value) if float(size) else 0.0, float(bound)
 
 
 def pp(value: float) -> str:

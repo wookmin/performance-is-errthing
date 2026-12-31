@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from common import ConfigError, contained_file, exact_decimal, exact_difference, within
+from evaluation_conditions import comparable, read_condition
 from evaluations import EVALUATIONS_FILE, GAP_UNITS, check_seed_sd, seed_sd_in_unit
 from metric_definitions import HIGHER
 from saturation import saturation_point
@@ -17,6 +18,8 @@ ScalingReader = Callable[[Path, str], ScalingAnalysis]
 SETUP_INDEPENDENT = {"device", "batch_size", "includes_pre_post"}
 DEFAULT_BOX_TYPE = "axis_aligned"  # as for an inspector.yaml baseline without box_type
 LABEL_CONDITIONS = ("classes", "single_cls")
+# What a record without one of these conditions says: axis-aligned boxes, and every class as it is.
+UNSTATED = {"box_type": DEFAULT_BOX_TYPE, "classes": None, "single_cls": False}
 
 ENVIRONMENT_INPUTS = [
     (f"a deployment section in {EVALUATIONS_FILE} naming the device, the accuracy metric, the constraints, and the "
@@ -35,6 +38,9 @@ def _validate(root: Path, deployment: dict[str, Any], definitions: dict[str, Any
                             *((f"constraints/{i}", c["metric_id"]) for i, c in enumerate(deployment["constraints"]))]:
         if metric_id not in definitions:
             raise _fail(f"{name} uses a metric_id with no definition")
+    for index, constraint in enumerate(deployment["constraints"]):
+        if definitions[constraint["metric_id"]]["unit"] == "ratio" and not 0 <= constraint["limit"] <= 1:
+            raise _fail(f"constraints/{index}/limit is not a ratio in [0, 1]; 60% is 0.6")
     seen: set[str] = set()
     for index, setting in enumerate(deployment["settings"]):
         where = f"settings/{index}"
@@ -64,16 +70,20 @@ def _passes(value: float, limit: float, direction: str) -> bool:
     return actual >= bound if direction == HIGHER else actual <= bound
 
 
-def _setup_difference(record: dict[str, Any], accuracy: dict[str, Any], required: list[str]) -> str | None:
-    """Why a linked record may describe a different setup than the accuracy record, or None. Every condition the
-    record declares must be declared with the same value by the accuracy record, so an INT8 measurement is never
-    paired with an accuracy of unknown precision. The device, batch size, and timing scope are left out: they do not
-    change accuracy, and the accuracy may be measured on another machine than the deployment device."""
+def _stated(record: dict[str, Any]) -> dict[str, Any]:
+    """The conditions a record states, by declaring them or by leaving out one whose absence says something."""
+    return UNSTATED | {name: read_condition(name, value) for name, value in record.get("conditions", {}).items()}
+
+
+def _setup_difference(record: dict[str, Any], accuracy: dict[str, Any], names: set[str]) -> str | None:
+    """Why a linked record may describe a different setup than the accuracy record, or None. Each named condition must
+    be stated by both with the same value, so an INT8 measurement is never paired with an accuracy of unknown
+    precision."""
     if (record["model"]["id"], record["model"].get("version")) != (accuracy["model"]["id"],
                                                                    accuracy["model"].get("version")):
         return "is for a different model or model version than the accuracy record"
-    mine, theirs = record.get("conditions", {}), accuracy.get("conditions", {})
-    for name in sorted(set(required) | (set(mine) - SETUP_INDEPENDENT)):
+    mine, theirs = _stated(record), _stated(accuracy)
+    for name in sorted(names):
         if name not in theirs:
             return f"declares {name}, but the accuracy record does not, so they may describe different setups"
         if name not in mine:
@@ -83,12 +93,32 @@ def _setup_difference(record: dict[str, Any], accuracy: dict[str, Any], required
     return None
 
 
+def _evaluation_difference(record: dict[str, Any], accuracy: dict[str, Any]) -> str | None:
+    """Why a quality value was not computed on what the accuracy record was, or None: mAP50 on the train split says
+    nothing about the setup the accuracy record describes, however good it is."""
+    if record["evaluator"] != accuracy["evaluator"] or record["evaluator"]["version"] is None:
+        return "does not have the same evaluator package and known exact version as the accuracy record"
+    hashes = {record["dataset"]["split_hash"], accuracy["dataset"]["split_hash"]}
+    if record["split"] != accuracy["split"] or len(hashes) > 1 or None in hashes:
+        return "is not known to be on the same evaluation split as the accuracy record (split and split_hash)"
+    if record["dataset"].get("subset") != accuracy["dataset"].get("subset"):
+        return "is for another subset of the evaluation split than the accuracy record"
+    return None
+
+
 def _measurement_issue(record: dict[str, Any], metric_id: str, device: str, accuracy: dict[str, Any],
                        definitions: dict[str, Any], accuracy_metric: str) -> str | None:
+    """Why a linked record's value cannot be held against a constraint. The device, batch size, and timing scope need not
+    match the accuracy record: they do not change accuracy, which may be measured on another machine. Speed and memory may
+    come from a benchmark that states less than the accuracy record; a quality value must come from the same evaluation."""
     conditions = record.get("conditions", {})
     if conditions.get("device") != device:
         return f"{metric_id} was measured on another device or without conditions.device"
-    difference = _setup_difference(record, accuracy, definitions[accuracy_metric]["required_conditions"])
+    quality = definitions[metric_id]["kind"] == "quality" and record is not accuracy
+    names = set(definitions[accuracy_metric]["required_conditions"]) | (set(conditions) - SETUP_INDEPENDENT)
+    if quality:
+        names |= set(accuracy.get("conditions", {})) - SETUP_INDEPENDENT
+    difference = _setup_difference(record, accuracy, names) or (_evaluation_difference(record, accuracy) if quality else None)
     if difference:
         return f"the {metric_id} record {difference}"
     missing = [name for name in definitions[metric_id]["required_conditions"] if name not in conditions]
@@ -153,7 +183,7 @@ def _saturation(root: Path, path: str | None, read_scaling: ScalingReader) -> di
             "epsilon": config["epsilon"], "reason": None, "metric_id": metric_id,
             "key": (config["epsilon"], run.evaluator, run.split_hash),
             "box_type": box_types.pop() if len(box_types) == 1 else None, "input_sizes": run.input_sizes,
-            "labels": run.evaluated_labels}
+            "labels": _label_conditions(run.evaluated_labels)}
 
 
 def _setting(root: Path, setting: dict[str, Any], deployment: dict[str, Any], raw: dict[str, Any],
@@ -227,7 +257,7 @@ def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], defin
         issues.append("the accuracy records do not share one known split_hash")
     if len(box_types) > 1:
         issues.append("the accuracy records do not share one box_type (absent means axis_aligned)")
-    if len({tuple(_label_conditions(r).items()) for r in keys.values()}) > 1:
+    if len({tuple(_label_conditions(r.get("conditions", {})).items()) for r in keys.values()}) > 1:
         issues.append("the accuracy records were not evaluated on the same classes (conditions classes and single_cls; "
                       "absent means every class)")
     if issues:
@@ -266,15 +296,9 @@ def _box_type(record: dict[str, Any]) -> str:
     return record.get("conditions", {}).get("box_type", DEFAULT_BOX_TYPE)
 
 
-def _label_conditions(record: dict[str, Any]) -> dict[str, str]:
-    """The class filter or merged classes a record declares, written as the runs' evaluated_labels are."""
-    conditions = record.get("conditions", {})
-    declared = {name: str(conditions[name]).replace(" ", "").lower() for name in LABEL_CONDITIONS
-                if name in conditions and conditions[name] is not False}
-    if "classes" in declared:
-        ids = sorted(set(declared["classes"].split(",")), key=lambda i: (len(i), i))
-        return {**declared, "classes": ",".join(ids)}
-    return declared
+def _label_conditions(conditions: dict[str, Any]) -> dict[str, Any]:
+    """The class filter or merged classes among a record's conditions or a run's evaluated_labels."""
+    return comparable({name: conditions[name] for name in LABEL_CONDITIONS if name in conditions})
 
 
 def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], accuracy_metric: str) -> dict[str, Any]:
@@ -297,7 +321,8 @@ def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], acc
            not in s["saturation"]["input_sizes"] for s in eligible):
         return {"reason": ("the runs behind a saturation estimate were trained at another input size than the setting's "
                            "accuracy record declares (conditions.input_size), so they may be another setup's")}
-    if any(s["saturation"]["labels"] != _label_conditions(raw[s["accuracy"]["evaluation_id"]]) for s in eligible):
+    if any(s["saturation"]["labels"] != _label_conditions(raw[s["accuracy"]["evaluation_id"]].get("conditions", {}))
+           for s in eligible):
         return {"reason": ("the runs behind a saturation estimate were evaluated on other classes than the setting's "
                            "accuracy record declares (conditions classes and single_cls; absent means every class)")}
     if len({tuple(sorted(s["saturation"]["labels"].items())) for s in eligible}) > 1:

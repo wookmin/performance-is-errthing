@@ -11,10 +11,16 @@ from typing import ClassVar
 import pytest
 import yaml
 from analyze_dataset import DatasetRefused, analyze_dataset, split_hash
-from analyze_scaling import ScalingUnavailable, count_train_images
+from analyze_scaling import ScalingUnavailable
 from detection_rules import _data_observations
+from training_images import TrainingImages, count_train_images
 
 STANDARD = "train: images/train\nval: images/val\nnames: [person, cup]\n"
+
+
+def _trained_images(root: Path, args: dict) -> TrainingImages:
+    return count_train_images(root, args, "results.csv", "detect", "8.4.226", {})
+
 
 
 def _fill(images: Path, labels: Path, numbers: range, suffix: str = ".jpg") -> None:
@@ -261,7 +267,7 @@ class TestFilesWithoutPermission:
         _write(_standard(tmp_path))
         deny(tmp_path / "images/train/im0.jpg")
         with pytest.raises(ScalingUnavailable, match="1 train image"):
-            count_train_images(tmp_path, {"data": "data.yaml"}, "results.csv")
+            _trained_images(tmp_path, {"data": "data.yaml"})
 
     @pytest.mark.parametrize("mode", [0, 0o600])
     def test_labels_in_a_closed_directory_are_not_missing_labels(self, tmp_path: Path, deny, mode: int) -> None:
@@ -315,7 +321,7 @@ class TestDataScale:
 
     def test_images_are_counted_through_links(self, tmp_path: Path) -> None:
         _linked_images(tmp_path)
-        assert count_train_images(tmp_path, self.ARGS, "results.csv")[0] == 6
+        assert _trained_images(tmp_path, self.ARGS)[0] == 6
 
     @pytest.mark.parametrize("change", ["deleted", "outside"])
     def test_a_run_whose_images_cannot_all_be_read_is_refused(self, tmp_path: Path, change: str) -> None:
@@ -329,7 +335,7 @@ class TestDataScale:
         if change == "outside":
             image.symlink_to(tmp_path / "im0.jpg")
         with pytest.raises(ScalingUnavailable, match="1 train image") as refusal:
-            count_train_images(project, self.ARGS, "results.csv")
+            _trained_images(project, self.ARGS)
         assert refusal.value.code == "unreadable_run"
 
     def test_two_directories_of_links_to_the_same_images_are_one_subset(self, tmp_path: Path) -> None:
@@ -340,7 +346,7 @@ class TestDataScale:
             for number in range(4):
                 (tmp_path / "images" / name / f"{name}{number}.jpg").symlink_to(Path(f"../../pool/im{number}.jpg"))
             _write(tmp_path, yaml.safe_dump({"train": f"images/{name}", "val": "pool", "names": ["x"]}))
-            subsets.append(count_train_images(tmp_path, self.ARGS, "results.csv"))
+            subsets.append(_trained_images(tmp_path, self.ARGS))
         assert subsets[0] == subsets[1] and subsets[0][0] == 4
 
     def test_a_fraction_takes_the_first_images_by_their_link_names(self, tmp_path: Path) -> None:
@@ -350,9 +356,9 @@ class TestDataScale:
             (tmp_path / "images/train" / f"{9 - number}.jpg").symlink_to(Path(f"../../pool/im{number}.jpg"))
         (tmp_path / "last.txt").write_text("./pool/im2.jpg\n./pool/im3.jpg\n")
         _write(tmp_path, "train: images/train\nval: pool\nnames: [x]\n")
-        half = count_train_images(tmp_path, {**self.ARGS, "fraction": 0.5}, "results.csv")
+        half = _trained_images(tmp_path, {**self.ARGS, "fraction": 0.5})
         _write(tmp_path, "train: last.txt\nval: pool\nnames: [x]\n")
-        assert half == count_train_images(tmp_path, self.ARGS, "results.csv")
+        assert half == _trained_images(tmp_path, self.ARGS)
 
 
 class TestRepeatedListings:
@@ -386,10 +392,10 @@ class TestRepeatedListings:
     def test_a_fraction_is_taken_of_the_listings_and_the_scale_counts_images(self, tmp_path: Path) -> None:
         """Half of the sorted listings 0, 0, 0, 1, 2, 3 are three listings of one image."""
         self._project(tmp_path, train=(0, 1, 2, 3, 0, 0))
-        images, subset = count_train_images(tmp_path, {"data": "data.yaml", "fraction": 0.5}, "r")
+        images, subset, _ = _trained_images(tmp_path, {"data": "data.yaml", "fraction": 0.5})
         assert images == 1
         self._project(tmp_path / "once", train=(0,))
-        assert subset != count_train_images(tmp_path / "once", {"data": "data.yaml"}, "r")[1]
+        assert subset != _trained_images(tmp_path / "once", {"data": "data.yaml"})[1]
 
 
 class TestMixedLabelFiles:

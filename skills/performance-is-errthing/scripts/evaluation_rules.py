@@ -21,6 +21,7 @@ from common import (
     significant,
 )
 from diagnostic_evidence import EVIDENCE_NEEDS, check_evidence, explain, guidance
+from evaluation_conditions import comparable
 from metric_definitions import HIGHER
 from regression_evidence import INCONSISTENT_NEED, Relation, relation, sums_need
 
@@ -110,7 +111,7 @@ def _setup_key(record: dict[str, Any], step_unit: str) -> tuple[Any, ...]:
     model, dataset, evaluator = record["model"], record["dataset"], record["evaluator"]
     return (model["id"], model.get("version"), *(record.get(k) for k in SETUP_KEYS), dataset["id"],
             dataset["split_hash"], evaluator["package"], evaluator["version"],
-            tuple(sorted(record.get("conditions", {}).items())), step_unit)
+            tuple(sorted(comparable(record.get("conditions", {})).items())), step_unit)
 
 
 def _series_key(record: dict[str, Any], metric_id: str, step_unit: str) -> tuple[Any, ...]:
@@ -293,7 +294,7 @@ def _pair_issue(train: dict[str, Any], val: dict[str, Any], definition: dict[str
         return "the evaluator package and exact version are not the same known version"
     if train["dataset"]["id"] != val["dataset"]["id"]:
         return "the dataset ids differ"
-    if train.get("conditions", {}) != val.get("conditions", {}):
+    if comparable(train.get("conditions", {})) != comparable(val.get("conditions", {})):
         return "the evaluation conditions differ"
     missing = _missing_conditions((train, val), definition)
     return f"the records do not record the required conditions ({', '.join(missing)})" if missing else None

@@ -455,9 +455,13 @@
           "properties": {
             "images": { "description": "D* as data_sufficiency gives it; null when the runs do not determine it.", "oneOf": [{ "$ref": "#/$defs/image_count" }, { "type": "null" }] },
             "images_interval": { "$ref": "#/$defs/image_interval" },
-            "value": { "type": "number" },
-            "interval": { "$ref": "#/$defs/value_interval" }
-          }
+            "value": { "description": "The curve's accuracy at its D*; null when that D* is beyond the supported range.", "type": ["number", "null"] },
+            "interval": { "oneOf": [{ "$ref": "#/$defs/value_interval" }, { "type": "null" }] },
+            "unavailable": { "description": "Why value and interval are null; absent when they are read.", "type": "string", "minLength": 1 }
+          },
+          "if": { "properties": { "value": { "type": "null" } } },
+          "then": { "required": ["unavailable"], "properties": { "interval": { "type": "null" } } },
+          "else": { "not": { "required": ["unavailable"] }, "properties": { "interval": { "type": "object" } } }
         },
         "asymptote": { "$ref": "#/$defs/estimated_value" },
         "curve_at_observed": { "oneOf": [{ "$ref": "#/$defs/estimated_value" }, { "type": "null" }] },
@@ -532,9 +536,11 @@
       },
       "else": {
         "properties": {
-          "observed_unavailable": { "type": "null" }, "accuracy_gap_pp": { "type": "number" },
-          "data_status": { "type": "string" }
-        }
+          "observed_unavailable": { "type": "null" }, "data_status": { "type": "string" }
+        },
+        "if": { "properties": { "saturation": { "properties": { "value": { "type": "null" } } } } },
+        "then": { "properties": { "accuracy_gap_pp": { "type": "null" } } },
+        "else": { "properties": { "accuracy_gap_pp": { "type": "number" } } }
       }
     },
     "evaluations_section": {
@@ -1150,6 +1156,16 @@
         "metric_id": { "type": "string", "minLength": 1 },
         "epsilon": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
         "decline_tolerance": { "type": "number", "minimum": 0, "maximum": 1 },
+        "left_out_images": {
+          "description": "The runs that did not train on every image selected for them, with the number of images left out for their label files. Their points count the images trained on. Absent in reports before 0.14.0.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["results", "images"],
+            "additionalProperties": false,
+            "properties": { "results": { "type": "string", "minLength": 1 }, "images": { "type": "integer", "minimum": 1 } }
+          }
+        },
         "decline": {
           "description": "A scale whose mean accuracy is below a smaller scale's by more than decline_tolerance; verdict says whether it counts as a decline, and tolerance_pp is the limit it was compared with (PRD §9.5).",
           "oneOf": [

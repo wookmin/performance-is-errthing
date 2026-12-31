@@ -1023,3 +1023,26 @@ class TestDecline:
         del report["data_scaling"]["decline"]["verdict"]
         assert schema_errors("report.schema.json", report) == []
         assert [o["id"] for o in scaling_observations(report["data_scaling"])] == ["data_scale_decline"]
+
+
+class TestSameClassesHoweverWritten:
+    @pytest.mark.parametrize("args", [{"classes": 0}, {"classes": [0, 0]}, {"classes": [0.0]},
+                                      {"classes": [0], "single_cls": False}, {"classes": [0], "single_cls": None}])
+    def test_runs_that_scored_the_same_classes_are_comparable(self, scaling_project, args: dict) -> None:
+        project = scaling_project()
+        for size in SIZES:
+            for seed in range(2):
+                project.add_run(size, seed, value=power_law(size) + seed * 0.001,
+                                args=args if (size, seed) == (SIZES[0], 0) else {"classes": [0]})
+        result = project.analyze()
+        assert result.details["reason_code"] is None, result.metric["reason"]
+
+    @pytest.mark.parametrize(("args", "code"), [({"classes": [1]}, "training conditions differ: classes"), ({}, "classes"),
+                                                ({"classes": []}, "class ids"), ({"single_cls": 1}, "single_cls"),
+                                                ({"classes": [0], "single_cls": True}, "single_cls")])
+    def test_other_or_unclear_classes_are_not(self, scaling_project, args: dict, code: str) -> None:
+        project = scaling_project()
+        for size in SIZES:
+            project.add_run(size, args=args if size == SIZES[0] else {"classes": [0]})
+        result = project.analyze()
+        assert result.details["reason_code"] == "incomparable_runs" and code in result.metric["reason"]

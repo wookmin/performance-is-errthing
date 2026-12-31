@@ -308,6 +308,29 @@ class TestSupportedRange:
         assert "D* > 80 images, below D*" in section
 
 
+class TestBeyondTheSupportedRange:
+    """The runs span 40-200 images and the curve is read up to 4 times that: at epsilon 1pp its D* is near 3,400."""
+
+    def test_accuracy_at_a_d_star_out_of_range_is_not_read(self, tmp_path: Path) -> None:
+        project = _project(tmp_path, repeats=True)
+        project.write_config(epsilon=0.01)
+        report = _report(project)
+        found = report["progress"]["saturation"]
+        assert found["saturation"]["images"] == {"greater_than": 80}
+        assert (found["saturation"]["value"], found["saturation"]["interval"], found["accuracy_gap_pp"]) == (None, None, None)
+        assert "outside the observed range" in found["saturation"]["unavailable"]
+        assert found["asymptote"]["value"] and found["curve_at_observed"]["value"]
+        section = render_markdown(report).split("## Saturation Bar", 1)[1].split("\n## ", 1)[0]
+        assert "saturation point not read" in section and "outside the observed range" in section
+        assert "gap" not in section and "saturation point 5" not in section
+        assert "┊" in section and "│" not in section
+
+    def test_accuracy_at_a_d_star_in_range_is_read(self, tmp_path: Path) -> None:
+        found = _saturation(_project(tmp_path, repeats=True))
+        assert found["saturation"]["value"] == pytest.approx(A_AT_D_STAR, abs=5e-3)
+        assert found["accuracy_gap_pp"] is not None and "unavailable" not in found["saturation"]
+
+
 class TestObservedRange:
     def test_curve_is_not_read_below_the_smallest_scale(self, tmp_path: Path) -> None:
         saturation = _saturation(_project(tmp_path, analyzed_size=20))

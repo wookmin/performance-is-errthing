@@ -8,7 +8,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-from analyze_dataset import UNREADABLE, DatasetRefused, train_split
 from analyze_training import (
     ACCURACY_COLUMNS,
     CONVERGENCE_DEFAULTS,
@@ -41,6 +40,7 @@ from scan_project import (
     task_of_args,
     task_refusal,
 )
+from training_images import LabelCache, count_train_images
 
 SCALING_FILE = "scaling_runs.yaml"
 DEFAULTS = {"epsilon": 0.01, "min_sizes": 4, "max_extrapolation": 4, "decline_tolerance": 0.005}
@@ -53,6 +53,7 @@ OUTPUT_FIELDS = frozenset({
     "vid_stride", "stream_buffer", "embed", "format", "optimize", "dynamic", "simplify", "opset", "workspace",
     "quantize", "keras", "tracker", "cfg",
 })
+LABEL_FIELDS = frozenset({"classes", "single_cls"})  # compared as the labels they select, however they are written
 COMPARED_FIELDS = frozenset({
     "task", "mode", "model", "epochs", "time", "patience", "batch", "imgsz", "pretrained", "cls_remap", "optimizer",
     "deterministic", "single_cls", "rect", "cos_lr", "close_mosaic", "amp", "freeze", "multi_scale", "compile",
@@ -88,7 +89,8 @@ def _run_file(root: Path, relative: str, name: str, results: str) -> Path:
 
 
 def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
-                     convergence: dict[str, Any] = CONVERGENCE_DEFAULTS) -> ScalingRun:
+                     convergence: dict[str, Any] = CONVERGENCE_DEFAULTS, labels: LabelCache | None = None) -> ScalingRun:
+    """One run as a point of the curve. labels keeps what was read of the label files, for runs that share images."""
     results = entry["results"]
     csv_path = _run_file(root, results, "results.csv", results)
     args_path = _run_file(root, str(Path(results).parent / "args.yaml"), "args.yaml", results)
@@ -116,9 +118,11 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
     seed = args.get("seed")
     if seed is not None and (isinstance(seed, bool) or not isinstance(seed, (int, str))):
         raise ScalingUnavailable("unreadable_run", f"the seed in args.yaml for {results} is not an integer or string")
-    images, subset = count_train_images(root, args, results)
-    conditions = {k: v for k, v in args.items() if k not in IDENTITY_FIELDS | OUTPUT_FIELDS}
-    return ScalingRun(results=results, images=images, subset=subset, seed=seed, value=value,
+    images, subset, left_out = count_train_images(root, args, results, task_of_args(args), version,
+                                                  {} if labels is None else labels)
+    stated = {k: v for k, v in args.items() if k not in IDENTITY_FIELDS | OUTPUT_FIELDS | LABEL_FIELDS}
+    conditions = {**stated, **found.evaluated_labels}
+    return ScalingRun(results=results, images=images, subset=subset, left_out=left_out, seed=seed, value=value,
                       best_epoch=_epoch(rows, best), last_epoch=_epoch(rows, scored[-1][1]),
                       split_hash=entry["split_hash"],
                       evaluator=(evaluator["package"], evaluator["version"]) if evaluator else None,
@@ -152,39 +156,6 @@ def _last_near_best(scored: list[tuple[float, int]], best: float, delta: float) 
 def _epoch(rows: list[dict[str, float | None]], index: int) -> int:
     value = rows[index].get("epoch")
     return int(value) if value is not None else index + 1
-
-
-def count_train_images(root: Path, args: dict[str, Any], results: str) -> tuple[int, str]:
-    data_yaml = Path(str(args["data"]))
-    data_yaml = data_yaml if data_yaml.is_absolute() else root / data_yaml
-    if not contained_file(data_yaml, root):
-        raise ScalingUnavailable("unreadable_run", f"the data YAML of {results} is not a readable file inside the project")
-    try:
-        split = train_split(root, data_yaml)
-    except DatasetRefused as refusal:
-        raise ScalingUnavailable("unreadable_run", f"{results}: {refusal}") from refusal
-    if split.unreadable:
-        raise ScalingUnavailable("unreadable_run", f"{split.unreadable} train image(s) of {results} cannot be read "
-                                 f"({UNREADABLE}), so its data scale is unknown")
-    if not split.images:
-        raise ScalingUnavailable("unreadable_run", f"the train split of {results} has no images")
-    used = split.listings[:_images_used(args.get("fraction"), len(split.listings), results)]
-    files = sorted(p.resolve().relative_to(root.resolve()).as_posix() for p in used)
-    return len(set(files)), sha256_lines(files)
-
-
-def _images_used(fraction: Any, available: int, results: str) -> int:
-    """How many of the sorted listings of the train split Ultralytics trains on: fraction is a ratio, a count above 1, or a
-    [train, val, test] list of these, and 1 means all."""
-    train = fraction[0] if isinstance(fraction, list) and fraction else fraction
-    if train is None:
-        return available
-    if isinstance(train, int) and not isinstance(train, bool) and train > 1:
-        return min(train, available)
-    if isinstance(train, bool) or not isinstance(train, (int, float)) or not 0 < train <= 1:
-        raise ScalingUnavailable("unreadable_run", f"the fraction in args.yaml for {results} is not a ratio above 0 and "
-                                 "up to 1, a count above 1, or a list that starts with one")
-    return max(1, round(available * train))
 
 
 def _unrecognized(fields: set[Any]) -> str:
@@ -241,13 +212,14 @@ def analyze_scaling(root: Path, relative: str = SCALING_FILE,
             metric=unknown("data_sufficiency", "images", f"no {SCALING_FILE} with runs at several data scales"),
             details=None)
     runs: list[ScalingRun] = []
+    labels: LabelCache = {}
     try:
         if config["metric_id"] not in ACCURACY_COLUMNS:
             raise ScalingUnavailable(
                 "unsupported_metric", f"{config['metric_id']} is not a validated ratio accuracy metric; the saturation "
                 f"estimate applies only to {', '.join(ACCURACY_COLUMNS)}")
         for entry in config["runs"]:
-            runs.append(read_scaling_run(root, entry, config["metric_id"], convergence))
+            runs.append(read_scaling_run(root, entry, config["metric_id"], convergence, labels))
         _check_comparable(runs)
         return _estimate(config, runs)
     except ScalingUnavailable as unavailable:

@@ -40,6 +40,7 @@
     "from_scratch_runs": [],
     "holdout": null,
     "holdout_unavailable": null,
+    "left_out_images": [],
     "max_extrapolation": 4,
     "max_observed_images": 120,
     "metric_id": "box_map50_95",

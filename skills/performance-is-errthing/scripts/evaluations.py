@@ -16,7 +16,9 @@ from common import (
     exact_difference,
     load_json,
     schema_errors,
+    settled,
 )
+from evaluation_conditions import read_condition, says_nothing
 from metric_definitions import HIGHER, NON_NEGATIVE_METRICS, STANDARD_DEFINITIONS
 from seed_noise import SeedSd, ratio_sd_problem, seed_spread, stated_runs
 
@@ -145,11 +147,12 @@ def _compare_conditions(
     mismatched, unknown = [], []
     for name in sorted(set(current) | set(baseline) | set(required)):
         if name in current and name in baseline:
-            if current[name] != baseline[name]:
+            if read_condition(name, current[name]) != read_condition(name, baseline[name]):
                 mismatched.append(f"{name} differs ({current[name]} vs {baseline[name]})")
         elif name in current or name in baseline:
-            side = "baseline" if name in current else "current evaluation"
-            unknown.append(f"{name} is not declared for the {side}")
+            side, stated = ("baseline", current) if name in current else ("current evaluation", baseline)
+            if not says_nothing(name, stated[name]):
+                unknown.append(f"{name} is not declared for the {side}")
         else:
             unknown.append(f"required condition {name} is declared for neither side")
     return mismatched, unknown
@@ -196,15 +199,16 @@ def compare(
         return {**result, "comparability": "PARTIAL"}
     difference = exact_difference(value, baseline["value"])
     ratio = definition["unit"] == "ratio"
-    gap = round(100 * difference, 4) if ratio else difference
-    result = {**result, "comparability": "SAME_CONDITIONS", "gap": gap, "gap_unit": GAP_UNITS[definition["unit"]],
+    result = {**result, "comparability": "SAME_CONDITIONS", "gap_unit": GAP_UNITS[definition["unit"]],
               "change": _change(difference, definition["direction"])}
-    if baseline.get("seed_sd") is not None:
-        seed = SeedSd(baseline["seed_sd"], stated_runs(baseline))
-        limit, within = seed_spread(value, baseline["value"], seed)
-        shown = (lambda v: round(100 * v, 4)) if ratio else float
-        result["seed_spread"] = {"sd": shown(seed.sd), "sd_runs": seed.runs, "limit": shown(limit), "within": within}
-    return result
+    seed = SeedSd(baseline["seed_sd"], stated_runs(baseline)) if baseline.get("seed_sd") is not None else None
+    limit, within = seed_spread(value, baseline["value"], seed) if seed else (0.0, False)
+    gap, shown_limit = settled(100 * difference, 100 * limit) if ratio else (difference, float(limit))
+    if seed is None:
+        return {**result, "gap": gap}
+    sd = settled(100 * seed.sd, 0.0)[0] if ratio else float(seed.sd)
+    return {**result, "gap": gap,
+            "seed_spread": {"sd": sd, "sd_runs": seed.runs, "limit": shown_limit, "within": within}}
 
 
 def _next_inputs(metric_id: str, definition: dict[str, Any], level: str, reason: str | None) -> list[str]:

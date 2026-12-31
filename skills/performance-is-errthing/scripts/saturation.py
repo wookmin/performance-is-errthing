@@ -4,7 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from scaling_fit import EARLY_PEAKS, PowerLaw, ScalingAnalysis, ScalingFit, ScalingRun, percentile_interval, rounded
+from scaling_fit import (
+    EARLY_PEAKS,
+    PowerLaw,
+    ScalingAnalysis,
+    ScalingFit,
+    ScalingRun,
+    d_star_value,
+    percentile_interval,
+    rounded,
+)
 
 
 def _data_status(images: int, d_star: Any) -> str:
@@ -22,13 +31,13 @@ def _curve_at(curve: ScalingFit, images: int) -> dict[str, Any]:
 
 
 def _observed_effects(curve: ScalingFit, observed: dict[str, Any], scaling: ScalingAnalysis,
-                      saturation_value: float, smallest: int, cap: float) -> dict[str, Any]:
+                      saturation_value: float | None, smallest: int, cap: float) -> dict[str, Any]:
     """Values read from the curve at the observed size exist only inside the supported range [smallest, cap]."""
     images, value = observed["images"], observed["value"]
     curve_value = _curve_at(curve, images) if smallest <= images <= cap else None
     return {
         "curve_at_observed": curve_value,
-        "accuracy_gap_pp": round(100 * (saturation_value - value), 4),
+        "accuracy_gap_pp": None if saturation_value is None else round(100 * (saturation_value - value), 4),
         "data_status": _data_status(images, scaling.metric["value"]),
         "below_scaling_curve": curve_value is not None and round(value, 6) < curve_value["interval"]["lower"],
     }
@@ -62,6 +71,21 @@ def saturation_point(curve: ScalingFit) -> tuple[float, dict[str, float]]:
         return fit.predict(max(fit.d_star(epsilon), smallest))
 
     return at_saturation(curve.fit), rounded(percentile_interval([at_saturation(f) for f in curve.fits]))
+
+
+def beyond_range(curve: ScalingFit) -> str | None:
+    """Why A(D*) is not read from the curve, or None: its D* is more than max_extrapolation times the largest scale."""
+    images, config = [r.images for r in curve.runs], curve.config
+    d_star = curve.fit.d_star(config["epsilon"])
+    return d_star_value(d_star, min(images), max(images), config["max_extrapolation"])[1] if d_star > min(images) else None
+
+
+def _saturation_out(curve: ScalingFit, images: Any) -> dict[str, Any]:
+    """The bar's saturation entry: D* as the runs give it, and the curve's accuracy there when it can be read."""
+    if reason := beyond_range(curve):
+        return {"images": images, "value": None, "interval": None, "unavailable": reason}
+    value, interval = saturation_point(curve)
+    return {"images": images, "value": round(value, 6), "interval": interval}
 
 
 CONTRADICTION_INPUTS = [
@@ -99,7 +123,7 @@ def saturation_progress(scaling: ScalingAnalysis, observed: dict[str, Any] | Non
     epsilon = config["epsilon"]
     cap = config["max_extrapolation"] * max(r.images for r in curve.runs)
     smallest = min(r.images for r in curve.runs)
-    saturation_value, saturation_interval = saturation_point(curve)
+    saturation = _saturation_out(curve, scaling.metric["value"])
     asymptote = {"value": round(fit.a_inf, 6), "interval": rounded(percentile_interval([f.a_inf for f in fits]))}
     reference = curve.runs[0].conditions
     imgsz = reference.get("imgsz")
@@ -112,12 +136,8 @@ def saturation_progress(scaling: ScalingAnalysis, observed: dict[str, Any] | Non
         "imgsz": imgsz if isinstance(imgsz, int) and not isinstance(imgsz, bool) else None,
         "observed": observed,
         "observed_unavailable": None if observed else observed_reason,
-        "saturation": {
-            "images": scaling.metric["value"],
-            "value": round(saturation_value, 6),
-            "interval": saturation_interval,
-        },
+        "saturation": saturation,
         "asymptote": asymptote,
-        **(empty if observed is None else _observed_effects(curve, observed, scaling, saturation_value, smallest, cap)),
+        **(empty if observed is None else _observed_effects(curve, observed, scaling, saturation["value"], smallest, cap)),
         "target": _target(config.get("target_value"), asymptote, curve.runs, observed),
     }

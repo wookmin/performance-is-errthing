@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from common import agreeing, fixed, metric
+from common import agreeing, exceeds, fixed, metric, settled
 from student_t import t_quantile
 
 B_BOUNDS = (0.01, 5.0)
@@ -76,6 +76,7 @@ class ScalingRun:
     digest: str | None = None
     input_sizes: frozenset[int] = frozenset()
     evaluated_labels: dict[str, str] = field(default_factory=dict)  # a class filter or merged classes, if any
+    left_out: int = 0  # images of its train split that it did not train on because of their labels
 
 
 def peaked_early(last_near_best_epoch: int, last_epoch: int, window: int) -> bool:
@@ -166,13 +167,15 @@ def _decline(runs: list[ScalingRun], floor: float) -> dict[str, Any] | None:
         drop, limit = means[small] - means[large], max(floor, limits.get((small, large), floor))
         if round(100 * drop, PP_DIGITS) <= round(100 * floor, PP_DIGITS):
             continue
-        verdict = "not_judged" if (small, large) not in limits else "decline" if drop > limit else "within_spread"
+        above = exceeds(100 * drop, 0, 100 * limit)
+        verdict = "not_judged" if (small, large) not in limits else "decline" if above else "within_spread"
         found.append((DROP_VERDICTS.index(verdict), large, -drop, small, limit))
     if not found:
         return None
     rank, large, negative_drop, small, limit = min(found)
-    return {"images": large, "reference_images": small, "drop_pp": round(-100 * negative_drop, PP_DIGITS),
-            "tolerance_pp": round(100 * limit, PP_DIGITS), "verdict": DROP_VERDICTS[rank]}
+    drop_pp, limit_pp = settled(-100 * negative_drop, 100 * limit)
+    return {"images": large, "reference_images": small, "drop_pp": drop_pp, "tolerance_pp": limit_pp,
+            "verdict": DROP_VERDICTS[rank]}
 
 
 def _welch(low: list[float], high: list[float]) -> tuple[float, int]:
@@ -305,6 +308,8 @@ def _base_details(config: dict[str, Any], runs: list[ScalingRun]) -> dict[str, A
         "blank_tail_runs": [{"results": r.results, "last_epoch": r.last_epoch, "logged_epoch": r.logged_epoch}
                             for r in sorted(runs, key=lambda r: (r.images, r.results))
                             if r.logged_epoch is not None and r.logged_epoch > r.last_epoch],
+        "left_out_images": [{"results": r.results, "images": r.left_out}
+                            for r in sorted(runs, key=lambda r: (r.images, r.results)) if r.left_out],
         "decline": None,
         "doubling_gain": None,
         "fit": None,

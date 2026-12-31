@@ -194,7 +194,7 @@ def _split_path(base: Path, entry: Any) -> Path:
 def _unique_images(images: list[Path]) -> tuple[Path, ...]:
     """The paths in order, one for each image and label file: a file listed twice is one image, while two links to
     one file with a label each are two."""
-    unique = {(os.path.realpath(path), os.path.realpath(_label_path(path))): path
+    unique = {(os.path.realpath(path), os.path.realpath(label_path(path))): path
               for path in sorted(images, key=str, reverse=True)}
     return tuple(sorted(unique.values(), key=str))
 
@@ -231,7 +231,7 @@ def _resolve_split(root: Path, base: Path, name: str, entry: Any, source: str) -
                  unreadable=unreadable)
 
 
-def _label_path(image: Path) -> Path:
+def label_path(image: Path) -> Path:
     parts = list(image.parts)
     for index in range(len(parts) - 1, -1, -1):
         if parts[index] == "images":
@@ -288,23 +288,29 @@ def _mixes_boxes_and_polygons(lines: list[str]) -> bool:
     return BOX_FIELDS in fields and max(fields) > POLYGON_MIN_FIELDS
 
 
-class _UnreadableLabel(Exception):
+class UnreadableLabel(Exception):
     """An image's label file exists but is outside the project, protected, or cannot be read."""
 
 
-def _read_label(image: Path, root: Path) -> str | None:
-    """The text of an image's label file, or None if it has none. Raises _UnreadableLabel."""
-    label = _label_path(image)
+def label_file(image: Path, root: Path) -> Path | None:
+    """An image's label file, or None if it has none. Raises UnreadableLabel."""
+    label = label_path(image)
     if status_denied(label):
-        raise _UnreadableLabel
+        raise UnreadableLabel
     if not os.path.isfile(label):
         return None
     if not contained_file(label, root):
-        raise _UnreadableLabel
+        raise UnreadableLabel
+    return label
+
+
+def _read_label(image: Path, root: Path) -> str | None:
+    """The text of an image's label file, or None if it has none. Raises UnreadableLabel."""
+    label = label_file(image, root)
     try:
-        return read_text(label)
+        return None if label is None else read_text(label)
     except ValueError as error:
-        raise _UnreadableLabel from error
+        raise UnreadableLabel from error
 
 
 def _profile_split(
@@ -314,7 +320,7 @@ def _profile_split(
     for image in split.images:
         try:
             text = _read_label(image, root)
-        except _UnreadableLabel:
+        except UnreadableLabel:
             unreadable += 1
             continue
         if text is None:
@@ -400,7 +406,7 @@ def _split_hash(split: Split, root: Path, cache: dict[Path, str]) -> str:
     for image in split.listings:
         try:
             label = _read_label(image, root)
-        except _UnreadableLabel:
+        except UnreadableLabel:
             unreadable += 1
             continue
         file = image.resolve()
@@ -446,13 +452,14 @@ def _load_splits(root: Path, data_yaml: Path) -> tuple[list[str], list[Split], t
     return names, splits, _keypoint_shape(content, data_yaml.name)
 
 
-def train_split(root: Path, data_yaml: Path) -> Split:
-    """The resolved train split of a dataset YAML. Raises DatasetRefused if it cannot be read or has none."""
-    _, splits, _ = _load_splits(Path(root).resolve(), data_yaml)
+def train_split(root: Path, data_yaml: Path) -> tuple[Split, int, tuple[int, int] | None]:
+    """The resolved train split of a dataset YAML, its number of classes and its kpt_shape. Raises DatasetRefused if it
+    cannot be read or has none."""
+    names, splits, keypoints = _load_splits(Path(root).resolve(), data_yaml)
     train = next((s for s in splits if s.name == "train"), None)
     if train is None:
         raise DatasetRefused(f"{data_yaml.name} has no train split")
-    return train
+    return train, len(names), keypoints
 
 
 def split_hash(root: Path, data_yaml: Path, name: str) -> str:

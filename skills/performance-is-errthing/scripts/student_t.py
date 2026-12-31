@@ -7,7 +7,7 @@ import math
 CONTINUED_FRACTION_TERMS = 300
 CONTINUED_FRACTION_TOLERANCE = 1e-15
 BISECTION_STEPS = 200
-UPPER_SEARCH_BOUND = 1000.0
+FIRST_UPPER_BOUND = 8.0
 
 
 def _continued_fraction(a: float, b: float, x: float) -> float:
@@ -44,7 +44,9 @@ def _cdf(t: float, dof: int) -> float:
 
 def t_quantile(probability: float, dof: int) -> float:
     """The t quantile for probability in (0.5, 1) with dof >= 1 degrees of freedom."""
-    low, high = 0.0, UPPER_SEARCH_BOUND
+    low, high = 0.0, FIRST_UPPER_BOUND
+    while _cdf(high, dof) < probability:
+        low, high = high, 2 * high
     for _ in range(BISECTION_STEPS):
         middle = (low + high) / 2
         low, high = (middle, high) if _cdf(middle, dof) < probability else (low, middle)
