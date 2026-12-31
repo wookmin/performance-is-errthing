@@ -34,7 +34,7 @@ from common import (
 from diagnostic_evidence import check_evidence
 from evaluations import EVALUATIONS_FILE, normalize
 from metric_definitions import STANDARD_DEFINITIONS
-from scan_project import find_package_version
+from scan_project import find_package_version, version_conflict
 
 CONDITION_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 SCALES = ("fraction", "percent")
@@ -166,8 +166,10 @@ def _evaluator(spec: str, root: Path, notes: list[str]) -> dict[str, Any]:
         notes.append(f"evaluator version {found['version']} read from the {found['version_source']} "
                      f"{relpath(path, root)}; give --evaluator PACKAGE==VERSION if the evaluation ran another version")
         return {"package": package, "version": found["version"]}
-    notes.append("the evaluator version is unknown; give --evaluator PACKAGE==VERSION. Comparisons and diagnostics "
-                 "that need the exact version will not apply")
+    conflict = version_conflict(root, package)
+    notes.append("the evaluator version is unknown" + (f": {conflict}" if conflict else "") +
+                 "; give --evaluator PACKAGE==VERSION. Comparisons and diagnostics that need the exact version will not "
+                 "apply")
     return {"package": package, "version": None}
 
 

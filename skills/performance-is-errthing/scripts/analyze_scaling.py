@@ -118,11 +118,12 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
     seed = args.get("seed")
     if seed is not None and (isinstance(seed, bool) or not isinstance(seed, (int, str))):
         raise ScalingUnavailable("unreadable_run", f"the seed in args.yaml for {results} is not an integer or string")
-    images, subset, left_out = count_train_images(root, args, results, task_of_args(args), version,
-                                                  {} if labels is None else labels)
+    trained = count_train_images(root, args, results, task_of_args(args), version, {} if labels is None else labels)
+    evaluated_labels = found.among(trained.class_count).evaluated_labels
     stated = {k: v for k, v in args.items() if k not in IDENTITY_FIELDS | OUTPUT_FIELDS | LABEL_FIELDS}
-    conditions = {**stated, **found.evaluated_labels}
-    return ScalingRun(results=results, images=images, subset=subset, left_out=left_out, seed=seed, value=value,
+    conditions = {**stated, **evaluated_labels}
+    return ScalingRun(results=results, images=trained.images, subset=trained.subset, left_out=trained.left_out,
+                      seed=seed, value=value,
                       best_epoch=_epoch(rows, best), last_epoch=_epoch(rows, scored[-1][1]),
                       split_hash=entry["split_hash"],
                       evaluator=(evaluator["package"], evaluator["version"]) if evaluator else None,
@@ -132,7 +133,7 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
                                               _epoch(rows, scored[-1][1]), convergence["window"]),
                       from_scratch=starts_from_weights(args) is False, logged_epoch=_epoch(rows, len(rows) - 1),
                       box_type=found.box_type, digest=_rows_digest(rows), input_sizes=found.input_sizes,
-                      evaluated_labels=found.evaluated_labels)
+                      evaluated_labels=evaluated_labels, class_count=trained.class_count)
 
 
 def _evaluation_issue(found: RunConditions, args: dict[str, Any]) -> str | None:

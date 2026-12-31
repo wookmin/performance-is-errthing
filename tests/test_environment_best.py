@@ -408,8 +408,10 @@ class TestLinkedSetup:
 class TestSaturationRanking:
     GROWING_GAINS: ClassVar[dict[int, float]] = {40: 0.2909, 80: 0.3833, 120: 0.4092, 160: 0.4451, 200: 0.448}
 
-    def _project(self, tmp_path: Path, shift: float = 0.1, means: dict[int, float] | None = None) -> Path:
+    def _project(self, tmp_path: Path, shift: float = 0.1, means: dict[int, float] | None = None,
+                 classes: int = 1) -> Path:
         project = ScalingProject(tmp_path / "project")
+        project.names = {i: f"class {i}" for i in range(classes)}
         files = {}
         for name, offset, delta in (("a", 0, 0.0), ("b", 1, -shift)):
             project.entries = []
@@ -556,7 +558,7 @@ class TestSaturationRanking:
                                                       ({"single_cls": True}, {"single_cls": True})])
     def test_runs_evaluated_on_other_classes_than_the_accuracy_record_are_not_ranked(
             self, tmp_path: Path, settings: str, args: dict, conditions: dict) -> None:
-        root = self._project(tmp_path)
+        root = self._project(tmp_path, classes=3)
         for name in settings:
             for path in root.glob(f"runs/*_{name}/args.yaml"):
                 path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), **args}))
@@ -570,6 +572,21 @@ class TestSaturationRanking:
         path.write_text(json.dumps(content))
         ranking = _environment(root)["rankings"]["saturation_point"]
         assert ("ranked" in ranking) == (settings == "ab"), ranking
+
+    @pytest.mark.parametrize(("args", "conditions"), [({"classes": [0, 1]}, {}), ({}, {"classes": "0, 1"}),
+                                                      ({"classes": [1, 0]}, {"classes": "0,1"})])
+    def test_a_filter_that_keeps_every_class_is_none(self, tmp_path: Path, args: dict, conditions: dict) -> None:
+        root = self._project(tmp_path, classes=2)
+        for path in root.glob("runs/*_b/args.yaml"):
+            path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), **args}))
+        path = root / EVALUATIONS_FILE
+        content = json.loads(path.read_text())
+        for record in content["evaluations"]:
+            if record["evaluation_id"] in "ab":
+                record["conditions"].update(conditions)
+        path.write_text(json.dumps(content))
+        ranking = _environment(root)["rankings"]["saturation_point"]
+        assert "ranked" in ranking, ranking
 
     def test_rankings_stay_separate(self, tmp_path: Path) -> None:
         rankings = _environment(self._project(tmp_path))["rankings"]
@@ -731,6 +748,18 @@ class TestQualityConstraints:
                                               fragment: str) -> None:
         verdict = self._verdict(tmp_path, change, conditions)
         assert verdict["status"] == "unmeasured" and fragment in verdict["reason"]
+
+    @pytest.mark.parametrize(("conditions", "words"), [
+        ({"classes": "0"}, ("does not have the same classes as the accuracy record (a record without classes is taken "
+                            "as every class)")),
+        ({"single_cls": True}, "(a record without single_cls is taken as classes not merged)"),
+        ({"box_type": "oriented"}, "(a record without box_type is taken as axis_aligned)")])
+    def test_what_a_missing_condition_is_taken_as_is_said(self, tmp_path: Path, conditions: dict, words: str) -> None:
+        assert words in self._verdict(tmp_path, {}, conditions)["reason"]
+
+    def test_a_difference_both_records_state_is_only_named(self, tmp_path: Path) -> None:
+        verdict = self._verdict(tmp_path, {}, {"input_size": 416})
+        assert verdict["reason"].endswith("does not have the same input_size as the accuracy record")
 
     def test_the_accuracy_record_itself_vouches_for_its_other_metrics(self, tmp_path: Path) -> None:
         record = _accuracy("a", 0.47, split_hash=None, evaluator={"package": "own", "version": None})

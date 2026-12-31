@@ -76,6 +76,7 @@ class ScalingRun:
     digest: str | None = None
     input_sizes: frozenset[int] = frozenset()
     evaluated_labels: dict[str, str] = field(default_factory=dict)  # a class filter or merged classes, if any
+    class_count: int | None = None  # of the dataset it trained on
     left_out: int = 0  # images of its train split that it did not train on because of their labels
 
 

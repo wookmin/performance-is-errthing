@@ -9,11 +9,11 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from common import is_exact_version
-from evaluation_conditions import class_ids
+from evaluation_conditions import class_ids, keeps_every_class
 
 SPLIT_USED_IN_TRAINING_SINCE = (8, 4, 159)
 MAX_STRIDE = 32
@@ -41,6 +41,11 @@ class RunConditions:
         merged into one."""
         return {**({} if self.classes is None else {"classes": ",".join(map(str, self.classes))}),
                 **({"single_cls": "true"} if self.single_cls else {})}
+
+    def among(self, class_count: int | None) -> RunConditions:
+        """The conditions on a dataset with this many classes, where a filter that keeps all of them is none."""
+        every = self.classes is not None and keeps_every_class(self.classes, class_count)
+        return replace(self, classes=None) if every else self
 
 
 def run_conditions(args: dict[str, Any], task: str | None, rows: Sequence[Mapping[str, float | None]],

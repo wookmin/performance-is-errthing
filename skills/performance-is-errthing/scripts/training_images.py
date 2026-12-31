@@ -59,6 +59,7 @@ class TrainingImages(NamedTuple):
     images: int
     subset: str
     left_out: int
+    class_count: int  # of the dataset
 
 
 def leaves_out(text: str, context: LabelContext) -> bool | None:
@@ -170,7 +171,8 @@ def _verdicts(images: Sequence[Path], root: Path, context: LabelContext, results
     if undecided:
         raise ScalingUnavailable("unreadable_run", f"whether {results} trained on the images of {undecided} label file(s) "
                                  "depends on the Ultralytics release, and its exact version is not recorded, so its data "
-                                 "scale is unknown; record its evaluator, or correct those label files and train again")
+                                 "scale is unknown; record its evaluator, or correct those label files, train again and "
+                                 "list the new run in place of this one")
     return verdicts
 
 
@@ -200,4 +202,4 @@ def count_train_images(root: Path, args: dict[str, Any], results: str, task: str
         raise ScalingUnavailable("unreadable_run", f"the label file of every train image of {results} fails Ultralytics' "
                                  "check, so there is no image it can have trained on")
     distinct = set(trained)
-    return TrainingImages(len(distinct), sha256_lines(trained), len(set(files.values()) - distinct))
+    return TrainingImages(len(distinct), sha256_lines(trained), len(set(files.values()) - distinct), class_count)

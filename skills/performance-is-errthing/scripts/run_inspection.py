@@ -35,7 +35,7 @@ from generate_report import build_report, render_markdown
 from metric_definitions import REPORT_DEFINITIONS, metric_config
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
 from saturation import data_sufficiency_inputs, saturation_progress
-from scaling_rules import saturation_observations, scaling_observations
+from scaling_rules import left_out_observations, saturation_observations, scaling_observations
 from scan_project import load_config, task_inputs
 from ultralytics_adapter import SATURATION_INPUTS, inspect_ultralytics, read_scaling_runs
 
@@ -194,6 +194,7 @@ def inspect_project(
             "selected_by": selection.selected_by, "unreadable": framework.get("unreadable_paths", [])}
     observations = (
         run_observations(runs)
+        + left_out_observations(adapter.data_scaling, adapter.progress, environment)
         + adapter.run_observations
         + saturation_observations(adapter.progress)
         + detection_observations(metrics, adapter.data_profile, adapter.findings, adapter.profile_of_run,

@@ -10,6 +10,7 @@ from scan_project import (
     resolve_package_version,
     scan_project,
     schedule_end_effects,
+    version_conflict,
 )
 
 
@@ -197,6 +198,56 @@ class TestPackageVersion:
         (root / "uv.lock").write_text(self.LOCK.format("8.3.40"))
         (root / "requirements.txt").write_text(line + "\n")
         assert resolve_package_version(root, "ultralytics")["version"] == "8.3.40"
+
+    def test_a_conditional_requirement_without_a_version_does_not_contradict_the_lockfile(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        (root / "requirements.txt").write_text(
+            'ultralytics==8.3.40; python_version >= "3.9"\nultralytics>=8.0; python_version < "3.9"\n')
+        assert resolve_package_version(root, "ultralytics")["version"] is None
+        (root / "uv.lock").write_text(self.LOCK.format("8.3.40"))
+        assert resolve_package_version(root, "ultralytics")["version"] == "8.3.40"
+        (root / "uv.lock").write_text(self.LOCK.format("8.4.226"))
+        assert resolve_package_version(root, "ultralytics")["version"] is None
+
+    @pytest.mark.parametrize(("locked", "pinned", "expected"), [
+        ("8.4.0", "8.4.0.0", "8.4.0"), ("8.4.0.0", "8.4.0", "8.4.0.0"), ("8.4.0rc1", "8.4.0.0rc1", "8.4.0rc1"),
+        ("8.4.0+Fork", "8.4.0+fork", "8.4.0+Fork"), ("8.4.0", "8.4.0+fork", None), ("8.4.0", "8.4.0rc1", None),
+        ("8.4.0", "8.4.0.1", None), ("8.4.1", "8.4.10", None)])
+    def test_one_version_written_in_two_ways_is_one(self, make_project, locked: str, pinned: str,
+                                                    expected: str | None) -> None:
+        root = make_project(lockfile=None)
+        (root / "uv.lock").write_text(self.LOCK.format(locked))
+        (root / "requirements.txt").write_text(self.PINNED.format(pinned))
+        assert resolve_package_version(root, "ultralytics")["version"] == expected
+
+    @pytest.mark.parametrize(("locked", "pinned", "expected"), [
+        ("2.1.0", "2.1.0+cu118", "2.1.0"), ("2.1.0+cpu", "2.1.0+cu118", "2.1.0"),
+        ("2.1.0+cu118", "2.1.0+cu118", "2.1.0+cu118"), ("2.1.0+cu118", "2.2.0+cu118", None)])
+    def test_builds_of_one_torch_version_are_that_version(self, make_project, locked: str, pinned: str,
+                                                          expected: str | None) -> None:
+        root = make_project(lockfile=None)
+        (root / "uv.lock").write_text(self.LOCK.replace("ultralytics", "torch").format(locked))
+        (root / "requirements.txt").write_text(f"torch=={pinned}\n")
+        assert scan_project(root).torch_version["version"] == expected
+
+    def test_the_files_that_name_several_versions_are_listed(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        assert version_conflict(root, "ultralytics") is None
+        (root / "requirements.txt").write_text("ultralytics>=8.0\n")
+        assert version_conflict(root, "ultralytics") is None
+        (root / "uv.lock").write_text(self.LOCK.format("8.3.40"))
+        assert version_conflict(root, "ultralytics") is None
+        (root / "poetry.lock").write_text(self.LOCK.format("8.4.226") + self.LOCK.format("8.4.0"))
+        conflict = version_conflict(root, "ultralytics")
+        assert conflict is not None
+        assert "uv.lock: 8.3.40; poetry.lock: 8.4.0, 8.4.226" in conflict and "requirements.txt" not in conflict
+
+    def test_a_version_that_is_not_one_is_not_repeated(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        (root / "uv.lock").write_text(self.LOCK.format("SECRET value"))
+        (root / "requirements.txt").write_text("ultralytics==8.3.40\n")
+        conflict = version_conflict(root, "ultralytics")
+        assert conflict is not None and "SECRET" not in conflict and "uv.lock: no exact version" in conflict
 
     def test_the_installed_version_is_read_when_the_requirements_name_several(self, make_project) -> None:
         root = make_project(lockfile=None)

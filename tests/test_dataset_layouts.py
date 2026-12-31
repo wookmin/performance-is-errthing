@@ -392,10 +392,10 @@ class TestRepeatedListings:
     def test_a_fraction_is_taken_of_the_listings_and_the_scale_counts_images(self, tmp_path: Path) -> None:
         """Half of the sorted listings 0, 0, 0, 1, 2, 3 are three listings of one image."""
         self._project(tmp_path, train=(0, 1, 2, 3, 0, 0))
-        images, subset, _ = _trained_images(tmp_path, {"data": "data.yaml", "fraction": 0.5})
-        assert images == 1
+        trained = _trained_images(tmp_path, {"data": "data.yaml", "fraction": 0.5})
+        assert trained.images == 1
         self._project(tmp_path / "once", train=(0,))
-        assert subset != _trained_images(tmp_path / "once", {"data": "data.yaml"})[1]
+        assert trained.subset != _trained_images(tmp_path / "once", {"data": "data.yaml"}).subset
 
 
 class TestMixedLabelFiles:

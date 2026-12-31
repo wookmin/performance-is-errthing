@@ -67,7 +67,8 @@ def _evaluation_issues(scan: ProjectScan, reference: ScalingRun) -> list[str]:
         issues.append("the analyzed run's recorded split hash differs from the scaling runs'")
     evaluator = scan.evaluator
     if evaluator["version"] is None:
-        issues.append("the analyzed run's evaluator version is unknown")
+        issues.append("the analyzed run's evaluator version is unknown"
+                      + (f": {scan.evaluator_conflict}" if scan.evaluator_conflict else ""))
     elif (evaluator["package"], evaluator["version"]) != reference.evaluator:
         package, version = reference.evaluator or ("", "")
         issues.append(f"the evaluator differs ({evaluator['package']} {evaluator['version']} vs {package} {version})")
@@ -97,7 +98,8 @@ def _observed(scan: ProjectScan, curve: ScalingFit) -> tuple[dict[str, Any] | No
         issues.append(f"training conditions differ from the scaling runs: {differing}")
     if issues:
         return None, "; ".join(issues)
-    return {"source": source, "images": run.images, "value": run.value}, None
+    return {"source": source, "images": run.images, "value": run.value,
+            **({"left_out_images": run.left_out} if run.left_out else {})}, None
 
 
 def observed_run(scan: ProjectScan, scaling: ScalingAnalysis) -> tuple[dict[str, Any] | None, str | None]:

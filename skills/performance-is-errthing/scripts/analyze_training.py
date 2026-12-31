@@ -9,8 +9,9 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from analyze_dataset import class_count
 from common import exact_decimal, exact_difference, exceeds, metric, relpath, settled, unknown
-from evaluation_conditions import class_ids
+from evaluation_conditions import class_ids, keeps_every_class
 from run_conditions import TASK_COLUMNS, run_conditions, trained_input_sizes
 from scan_project import ProjectScan, TrainingRun, run_task
 from seed_noise import SeedSd, seed_spread, stated_runs
@@ -102,10 +103,15 @@ def resolved_task(run: TrainingRun | None, rows: list[Row]) -> tuple[str | None,
     return (found[0], "results.csv") if len(found) == 1 else (None, None)
 
 
-def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], epoch: int,
-                         split_hash: str | None) -> dict[str, Any]:
+def _dataset_classes(scan: ProjectScan) -> int | None:
+    """The number of classes of the dataset the analyzed run names, when its YAML was read."""
+    return class_count(scan.data_yaml) if scan.data_linked and scan.data_yaml is not None else None
+
+
+def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], epoch: int, split_hash: str | None,
+                         classes: int | None) -> dict[str, Any]:
     args = run.args
-    found = run_conditions(args, run_task(run), rows, scan.evaluator["version"])
+    found = run_conditions(args, run_task(run), rows, scan.evaluator["version"]).among(classes)
     target: dict[str, Any] = {"split": found.split} if found.split else {}
     if "model" in args:
         target["model"] = str(args["model"])
@@ -130,36 +136,42 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], e
     }
 
 
-def _class_issues(conditions: dict[str, Any], evaluation: dict[str, Any]) -> tuple[list[str], list[str]]:
+def _class_issues(conditions: dict[str, Any], evaluation: dict[str, Any],
+                  count: int | None) -> tuple[list[str], list[str]]:
     """Which of the labels each side scored: the mismatches, and what is not known. A baseline that states nothing is
-    taken as scored on every class as it is."""
+    taken as scored on every class as it is. count is the number of classes of the run's dataset, if known."""
     if issue := conditions.get("evaluated_classes_issue"):
         return [], [issue]
 
     def named(classes: list[int] | None) -> str:
-        return "all" if classes is None else ", ".join(map(str, class_ids(classes) or ()))
+        ids = None if classes is None else class_ids(classes) or ()
+        return "all" if ids is None or keeps_every_class(ids, count) else ", ".join(map(str, ids))
 
     def unstated(name: str) -> str:
         return "" if name in evaluation else f", as a baseline without {name} is taken"
 
-    mismatched = []
+    mismatched, unsettled = [], []
     ours, theirs = named(conditions.get("classes")), named(evaluation.get("classes"))
-    if ours != theirs:
+    if ours != theirs and count is None and "all" in (ours, theirs):
+        unsettled.append(f"whether the evaluated classes differ is not known ({ours} vs {theirs}): the number of classes "
+                        "of the run's dataset could not be read")
+    elif ours != theirs:
         mismatched.append(f"evaluated classes differ ({ours} vs {theirs}{unstated('classes') if theirs == 'all' else ''})")
     merged, baseline_merged = conditions.get("single_cls", False), evaluation.get("single_cls", False)
     if merged != baseline_merged:
         mismatched.append(f"single_cls differs ({str(merged).lower()} vs {str(baseline_merged).lower()}"
                           f"{unstated('single_cls')})")
-    return mismatched, []
+    return mismatched, unsettled
 
 
-def _compare(provenance: dict[str, Any], baseline: dict[str, Any]) -> tuple[str, list[str]]:
+def _compare(provenance: dict[str, Any], baseline: dict[str, Any], version_conflict: str | None,
+             classes: int | None) -> tuple[str, list[str]]:
     evaluation = baseline["evaluation"]
     evaluator = provenance["evaluator"]
     partial, mismatched = [], []
 
     if evaluator["version_source"] == "UNKNOWN":
-        partial.append("project evaluator version is unknown")
+        partial.append("project evaluator version is unknown" + (f": {version_conflict}" if version_conflict else ""))
     elif evaluation["evaluator"]["package"] != evaluator["package"]:
         mismatched.append("evaluator package differs")
     elif evaluation["evaluator"]["version"] != evaluator["version"]:
@@ -181,7 +193,7 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any]) -> tuple[str,
         unstated = "" if "box_type" in evaluation else ", as a baseline without box_type is taken"
         mismatched.append(f"box type differs ({box_type} vs {baseline_box}{unstated})")
 
-    differing, unknown_classes = _class_issues(provenance["conditions"], evaluation)
+    differing, unknown_classes = _class_issues(provenance["conditions"], evaluation, classes)
     mismatched += differing
     partial += unknown_classes
 
@@ -233,10 +245,12 @@ def recorded_split_hash(scan: ProjectScan) -> str | None:
 COMPARABILITY_ORDER = ("SAME_CONDITIONS", "PARTIAL", "NOT_COMPARABLE")
 
 
-def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]]) -> dict[str, Any]:
+def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]], version_conflict: str | None,
+                   classes: int | None) -> dict[str, Any]:
     """The comparison with the baseline whose conditions come closest, so the order of the baselines does not change
     it. When more than one matches every condition, none is chosen: the gap would depend on which."""
-    compared = [(b, *_compare(result["provenance"], b)) for b in baselines if b["metric_id"] == result["metric_id"]]
+    compared = [(b, *_compare(result["provenance"], b, version_conflict, classes)) for b in baselines
+                if b["metric_id"] == result["metric_id"]]
     if not compared:
         return result
     compared.sort(key=lambda item: COMPARABILITY_ORDER.index(item[1]))
@@ -277,16 +291,16 @@ def accuracy_metrics(
         reason = f"primary metric column '{primary_column}' is missing or empty in results.csv"
         return [unknown(metric_id, "ratio", reason) for metric_id in ACCURACY_COLUMNS]
 
-    epoch = _epoch(rows[best], best)
+    epoch, classes = _epoch(rows[best], best), _dataset_classes(scan)
     results = []
     for metric_id, column in ACCURACY_COLUMNS.items():
         value = rows[best].get(column)
         if value is None:
             results.append(unknown(metric_id, "ratio", f"column '{column}' is missing or empty at epoch {epoch}"))
             continue
-        measured = metric(metric_id, "ratio", value, provenance=_accuracy_provenance(scan, run, rows, epoch, split_hash),
-                          raw_scale=RESULTS_CSV_SCALE)
-        results.append(_with_baseline(measured, baselines))
+        provenance = _accuracy_provenance(scan, run, rows, epoch, split_hash, classes)
+        measured = metric(metric_id, "ratio", value, provenance=provenance, raw_scale=RESULTS_CSV_SCALE)
+        results.append(_with_baseline(measured, baselines, scan.evaluator_conflict, classes))
     return results
 
 
@@ -466,9 +480,11 @@ def _version_tuple(version: str) -> tuple[int, ...]:
 def runtime_compatibility_metric(scan: ProjectScan) -> dict[str, Any]:
     ultralytics, torch = scan.evaluator.get("version"), scan.torch_version.get("version")
     if not ultralytics and not torch:
+        conflicts = [conflict for conflict in (scan.evaluator_conflict, scan.torch_conflict) if conflict]
         return unknown(
             "runtime_compatibility",
             "state_by_check",
+            "; ".join(conflicts) or
             "no exact ultralytics or torch version declared in a lockfile, pinned requirements, or project virtualenv",
         )
     checks = {

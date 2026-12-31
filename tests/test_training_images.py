@@ -8,6 +8,8 @@ from typing import Any
 import pytest
 from scaling_fit import ScalingUnavailable
 from test_analyze_scaling import ScalingProject, power_law
+from test_environment_best import _accuracy, _setting, _write
+from test_saturation import _project as _analyzed_project
 from test_saturation import _report
 from training_images import LabelContext, count_train_images, leaves_out
 
@@ -79,6 +81,10 @@ def _project(root: Path, label: str, values: tuple[float, ...] = (0.35, 0.45, 0.
     return project
 
 
+def _left_out(report: dict[str, Any]) -> list[dict[str, Any]]:
+    return [o for o in report["observations"] if o["id"] == "training_images_left_out"]
+
+
 def _d_star(report: dict[str, Any]) -> dict[str, Any]:
     return next(m for m in report["metrics"] if m["metric_id"] == "data_sufficiency")
 
@@ -90,6 +96,40 @@ class TestDataScale:
         assert _d_star(report)["status"] == "UNKNOWN"
         [found] = [o for o in report["observations"] if o["id"] == "training_images_left_out"]
         assert found["severity"] == "WARNING" and "runs/n16_o0_s0/results.csv: 8" in found["fact"]
+
+    def test_the_advice_keeps_old_runs_out_of_a_corrected_dataset(self, tmp_path: Path) -> None:
+        """The count reads the label files as they are now, so a run listed after its labels were corrected would count
+        images it never saw."""
+        report = _report(_project(tmp_path, MIXED))
+        [found] = _left_out(report)
+        assert "as they are now" in found["fact"] and "in place of these" in found["verification"]
+
+    def test_a_deployment_setting_s_own_runs_are_named(self, tmp_path: Path) -> None:
+        project = _project(tmp_path, MIXED)
+        (tmp_path / "scaling_runs.yaml").rename(tmp_path / "a.yaml")
+        _write(tmp_path, [_accuracy("a", 0.5)], [_setting("a", "a", scaling_runs="a.yaml")], constraints=[])
+        report = _report(project)
+        [found] = _left_out(report)
+        assert "runs/n16_o0_s0/results.csv: 8" in found["fact"]
+        saturation = report["environment_best"]["settings"][0]["saturation"]
+        assert saturation["left_out_images"] == [{"results": f"runs/n16_o0_s{s}/results.csv", "images": 8} for s in (0, 1)]
+
+    def test_runs_listed_twice_are_named_once(self, tmp_path: Path) -> None:
+        project = _project(tmp_path, MIXED)
+        _write(tmp_path, [_accuracy("a", 0.5)], [_setting("a", "a", scaling_runs="scaling_runs.yaml")], constraints=[])
+        [found] = _left_out(_report(project))
+        assert found["fact"].startswith("2 training run(s)")
+
+    def test_the_analyzed_run_on_the_bar_is_named(self, tmp_path: Path) -> None:
+        project = _analyzed_project(tmp_path, analyzed_size=120)
+        labels = project.root / "datasets" / "pool" / "labels" / "train"
+        labels.mkdir(parents=True)
+        (labels / "img_0119.txt").write_text(MIXED)
+        report = _report(project)
+        assert report["progress"]["saturation"]["observed"]["images"] == 119
+        assert report["progress"]["saturation"]["observed"]["left_out_images"] == 1
+        [found] = _left_out(report)
+        assert "runs/n120_o0_s7_analyzed/results.csv: 1" in found["fact"]
 
     @pytest.mark.parametrize("label", [BOX, POLYGON, ""])
     def test_labels_that_are_trained_on_keep_the_scale(self, tmp_path: Path, label: str) -> None:

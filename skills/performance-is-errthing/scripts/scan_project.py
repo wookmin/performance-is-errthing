@@ -25,6 +25,7 @@ from common import (
     is_within,
     load_yaml,
     read_text,
+    relpath,
     schema_errors,
     status_denied,
 )
@@ -70,6 +71,8 @@ class ProjectScan:
     torch_version: dict[str, Any]
     data_linked: bool = False
     version_files: tuple[Path, ...] = ()
+    evaluator_conflict: str | None = None  # why the evaluator's version is unknown although files name some
+    torch_conflict: str | None = None
     run_count: int = 0
 
 
@@ -285,14 +288,12 @@ def _versions_in_pipfile_lock(text: str, package: str) -> set[str]:
     return {spec[2:] for spec in specs if isinstance(spec, str) and spec.startswith("==")}
 
 
-def _versions_in_requirements(text: str, package: str) -> set[str]:
-    """The exact versions the requirement lines for a package pin. A line without one adds "" when some line has an
-    environment marker: that line may be the one that applied where the run was trained."""
+def _requirement_lines(text: str, package: str) -> list[tuple[str, bool]]:
+    """For each requirement line for a package, the exact version it pins ("" for none) and whether it has an environment
+    marker."""
     pattern = rf"^\s*{re.escape(package)}(?![\w.-])\s*(?:\[[^\]]*\])?\s*(?:==\s*([^\s;#]+))?[^;#]*(;)?"
     lines = [match.groups() for line in text.splitlines() if (match := re.match(pattern, line, flags=re.IGNORECASE))]
-    pins = {pin for pin, _ in lines if is_exact_version(pin)}
-    conditional = any(marker for _, marker in lines)
-    return pins | {""} if conditional and any(pin not in pins for pin, _ in lines) else pins
+    return [(pin if is_exact_version(pin) else "", bool(marker)) for pin, marker in lines]
 
 
 def _read_or_empty(path: Path) -> str:
@@ -302,32 +303,48 @@ def _read_or_empty(path: Path) -> str:
         return ""
 
 
-def _one_version(found: list[tuple[str, Path]]) -> tuple[str, Path] | None:
-    """The version when every place found names the same one: with several, which was installed is not known."""
-    return found[0] if len({version for version, _ in found}) == 1 and is_exact_version(found[0][0]) else None
+def _version_key(version: str) -> tuple[tuple[str, ...], str, str]:
+    """A version as PEP 440 compares it, where 8.4.0 and 8.4.0.0 are one: release, suffix, and build (+cu118)."""
+    public, _, build = version.partition("+")
+    release = public[:len(public) - len(public.lstrip("0123456789."))].rstrip(".")
+    numbers = re.sub(r"(\.0+)+$", "", release).split(".")
+    return tuple(number.lstrip("0") for number in numbers), public[len(release):], build.lower()
 
 
-def _lockfile_version(root: Path, package: str) -> tuple[str, Path] | None:
-    """The version every lock file and pinning requirement file names. Which of them the environment was installed from
-    is not known, so neither the kind of file, its name, nor the order of its lines chooses between versions."""
-    found = _pinned_in_requirements(root, package)
-    for name, reader in (("Pipfile.lock", _versions_in_pipfile_lock), *((name, _versions_in_lockfile) for name in LOCKFILES)):
-        path = root / name
-        if contained_file(path, root):
-            found = [*((version, path) for version in reader(_read_or_empty(path), package)), *found]
-    return _one_version(found) if found else None
+def _one_version(found: list[tuple[str, Path]], any_build: bool) -> tuple[str, Path] | None:
+    """The version when every place found names the same one: with several, which was installed is not known. any_build
+    takes builds of one version (+cu118, +cpu) as that version."""
+    if not found or not all(is_exact_version(version) for version, _ in found):
+        return None
+    keys = {_version_key(version) for version, _ in found}
+    if len(keys) == 1:
+        return found[0]
+    same_release = len({key[:2] for key in keys}) == 1
+    return (found[0][0].partition("+")[0], found[0][1]) if any_build and same_release else None
 
 
-def _pinned_in_requirements(root: Path, package: str) -> list[tuple[str, Path]]:
-    """The versions the requirement files pin, read as one file; none when no line pins one."""
-    files = [path for path in sorted(root.glob("requirements*.txt")) if contained_file(path, root)]
-    texts = {path: _read_or_empty(path) for path in files}
-    versions = _versions_in_requirements("\n".join(texts.values()), package)
-    pinning = next((path for path, text in texts.items() if _versions_in_requirements(text, package) - {""}), None)
-    return [(version, pinning) for version in versions] if pinning else []
+def _locked_versions(root: Path, package: str) -> list[tuple[str, Path]]:
+    """What the lock files and the pinning requirement files name. Which of them the environment was installed from is
+    not known, so neither the kind of file, its name, nor the order of its lines chooses between versions."""
+    readers = (*((name, _versions_in_lockfile) for name in LOCKFILES), ("Pipfile.lock", _versions_in_pipfile_lock))
+    paths = [(root / name, reader) for name, reader in readers if contained_file(root / name, root)]
+    locked = [(version, path) for path, reader in paths for version in sorted(reader(_read_or_empty(path), package))]
+    return [*locked, *_pinned_in_requirements(root, package, bool(locked))]
 
 
-def _metadata_version(root: Path, package: str) -> tuple[str, Path] | None:
+def _pinned_in_requirements(root: Path, package: str, locked: bool) -> list[tuple[str, Path]]:
+    """The versions the requirement files pin, read as one file; none when no line pins one. Beside conditional lines, a
+    line without a version may be the one that applied where the run was trained: it is "" unless a lock file names the
+    version it was resolved to."""
+    lines = [(pin, marker, path) for path in sorted(root.glob("requirements*.txt")) if contained_file(path, root)
+             for pin, marker in _requirement_lines(_read_or_empty(path), package)]
+    if not any(pin for pin, _, _ in lines):
+        return []
+    open_lines = not locked and any(marker for _, marker, _ in lines)
+    return [(pin, path) for pin, _, path in lines if pin or open_lines]
+
+
+def _installed_versions(root: Path, package: str) -> list[tuple[str, Path]]:
     found = []
     for directory in (f"{venv}/{packages}" for venv in VENV_DIRS for packages in SITE_PACKAGES):
         for meta in sorted(root.glob(f"{directory}/{package}-*.dist-info/METADATA")):
@@ -335,17 +352,30 @@ def _metadata_version(root: Path, package: str) -> tuple[str, Path] | None:
             match = re.search(r"^Version:\s*(\S+)", text, flags=re.MULTILINE)
             if match and is_exact_version(match.group(1)):
                 found.append((match.group(1), meta))
-    return _one_version(found) if found else None
+    return found
 
 
-def find_package_version(root: Path, package: str) -> tuple[dict[str, Any], Path | None]:
+VERSION_SOURCES = (("lockfile", _locked_versions), ("package_metadata", _installed_versions))
+
+
+def find_package_version(root: Path, package: str, any_build: bool = False) -> tuple[dict[str, Any], Path | None]:
     """Return the evaluator record for a package and the file the version was read from."""
-    for source, finder in (("lockfile", _lockfile_version), ("package_metadata", _metadata_version)):
-        found = finder(root, package)
-        if found:
+    for source, finder in VERSION_SOURCES:
+        if found := _one_version(finder(root, package), any_build):
             version, path = found
             return {"package": package, "version": version, "version_source": source}, path
     return {"package": package, "version": None, "version_source": "UNKNOWN"}, None
+
+
+def version_conflict(root: Path, package: str) -> str | None:
+    """Which files name which versions, when files name some and the package's version is still unknown."""
+    if find_package_version(root, package)[1] is not None:
+        return None
+    named: dict[Path, set[str]] = {}
+    for version, path in (entry for _, finder in VERSION_SOURCES for entry in finder(root, package)):
+        named.setdefault(path, set()).add(version if is_exact_version(version) else "no exact version")
+    listed = "; ".join(f"{relpath(path, root)}: {', '.join(sorted(versions))}" for path, versions in named.items())
+    return f"the project's files do not name one {package} version ({listed})" if named else None
 
 
 def resolve_package_version(root: Path, package: str) -> dict[str, Any]:
@@ -374,7 +404,7 @@ def scan_project(root: Path, results_csv: Path | None = None, read_data_yaml: bo
     data_yaml, reason = _choose_data_yaml(run, yaml_files, all_denied) if read_data_yaml else (None, COCO_CHOSEN)
 
     evaluator, evaluator_file = find_package_version(root, "ultralytics")
-    torch_version, torch_file = find_package_version(root, "torch")
+    torch_version, torch_file = find_package_version(root, "torch", any_build=True)
     return ProjectScan(
         root=root,
         data_yaml=data_yaml,
@@ -385,6 +415,8 @@ def scan_project(root: Path, results_csv: Path | None = None, read_data_yaml: bo
         evaluator=evaluator,
         torch_version=torch_version,
         data_linked=run is not None and run.data_path is not None and data_yaml == run.data_path,
+        evaluator_conflict=version_conflict(root, "ultralytics") if evaluator_file is None else None,
+        torch_conflict=version_conflict(root, "torch") if torch_file is None else None,
         version_files=tuple(dict.fromkeys(p for p in (evaluator_file, torch_file) if p)),
         run_count=len(results),
     )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 from typing import Any
 
 from common import agreeing, beyond, fixed, observation, percents
@@ -23,29 +24,40 @@ def _early_cause(scaling: dict[str, Any], reference: int) -> list[str]:
                       "may come from the starting weights rather than what its data teaches")]
 
 
-def _left_out_observations(scaling: dict[str, Any]) -> list[dict[str, Any]]:
-    runs = scaling.get("left_out_images") or []
+def _left_out_runs(scaling: dict[str, Any] | None, progress: dict[str, Any],
+                   environment: dict[str, Any]) -> dict[str, int]:
+    """The images left out by each run whose data scale the report shows: the scaling runs, those of a deployment
+    setting, and the analyzed run on the saturation bar."""
+    settings = [s["saturation"] for s in environment.get("settings", []) if s["saturation"]]
+    listed = [run for source in (scaling or {}, *settings) for run in source.get("left_out_images") or []]
+    observed = progress["saturation"].get("observed") or {}
+    if observed.get("left_out_images"):
+        listed.append({"results": observed["source"], "images": observed["left_out_images"]})
+    return {PurePosixPath(run["results"]).as_posix(): run["images"] for run in listed}
+
+
+def left_out_observations(scaling: dict[str, Any] | None, progress: dict[str, Any],
+                          environment: dict[str, Any]) -> list[dict[str, Any]]:
+    runs = _left_out_runs(scaling, progress, environment)
     if not runs:
         return []
-    listed = ", ".join(f"{run['results']}: {run['images']}" for run in runs[:LISTED_RUNS])
+    listed = ", ".join(f"{results}: {images}" for results, images in list(runs.items())[:LISTED_RUNS])
     more = f", and {len(runs) - LISTED_RUNS} more run(s)" if len(runs) > LISTED_RUNS else ""
     return [observation(
         "training_images_left_out", "WARNING",
-        (f"{len(runs)} scaling run(s) did not train on every image selected for them: the training code leaves out an "
-         f"image whose label file fails its check ({listed}{more}). Their data scales count the images trained on."),
+        (f"{len(runs)} training run(s) did not train on every image selected for them: the training code leaves out an "
+         f"image whose label file fails its check ({listed}{more}). Their data scales count the images trained on, "
+         "judged from the label files as they are now."),
         ["malformed label lines, coordinates or class ids out of range, or box and polygon lines in one file"],
-        "correct those label files and train those runs again to reach the scales they were meant for",
+        ("to reach the scales they were meant for, correct those label files, train again, and list the new runs in "
+         "place of these: once the files are corrected, these runs would be counted with images they never trained on"),
         ["data_sufficiency"],
     )]
 
 
 def scaling_observations(scaling: dict[str, Any] | None) -> list[dict[str, Any]]:
-    return [*_left_out_observations(scaling), *_decline_observations(scaling)] if scaling else []
-
-
-def _decline_observations(scaling: dict[str, Any]) -> list[dict[str, Any]]:
-    decline = scaling.get("decline")
-    if not decline:
+    decline = scaling.get("decline") if scaling else None
+    if scaling is None or not decline:
         return []
     early_cause = _early_cause(scaling, decline["reference_images"])
     verdict = decline.get("verdict", "decline")

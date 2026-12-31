@@ -20,6 +20,9 @@ DEFAULT_BOX_TYPE = "axis_aligned"  # as for an inspector.yaml baseline without b
 LABEL_CONDITIONS = ("classes", "single_cls")
 # What a record without one of these conditions says: axis-aligned boxes, and every class as it is.
 UNSTATED = {"box_type": DEFAULT_BOX_TYPE, "classes": None, "single_cls": False}
+UNSTATED_WORDS = {"box_type": DEFAULT_BOX_TYPE, "classes": "every class", "single_cls": "classes not merged"}
+
+PRIVATE_SATURATION = {"key", "box_type", "input_sizes", "labels", "class_count"}  # read by the ranking only
 
 ENVIRONMENT_INPUTS = [
     (f"a deployment section in {EVALUATIONS_FILE} naming the device, the accuracy metric, the constraints, and the "
@@ -89,7 +92,9 @@ def _setup_difference(record: dict[str, Any], accuracy: dict[str, Any], names: s
         if name not in mine:
             return f"does not declare {name}, which the accuracy record requires"
         if mine[name] != theirs[name]:
-            return f"has a different {name} than the accuracy record"
+            absent = any(name not in r.get("conditions", {}) for r in (record, accuracy))
+            return f"does not have the same {name} as the accuracy record" + (
+                f" (a record without {name} is taken as {UNSTATED_WORDS[name]})" if absent else "")
     return None
 
 
@@ -167,6 +172,7 @@ def _saturation(root: Path, path: str | None, read_scaling: ScalingReader) -> di
     analysis = read_scaling(root, path)
     curve = analysis.curve
     metric_id = (analysis.details or {}).get("metric_id")
+    left_out = (analysis.details or {}).get("left_out_images") or []
     reason = analysis.contradiction or (analysis.details or {}).get("fit_unavailable") or analysis.metric["reason"]
     if curve is not None and analysis.contradiction is None:
         config, images = curve.config, [r.images for r in curve.runs]
@@ -175,7 +181,7 @@ def _saturation(root: Path, path: str | None, read_scaling: ScalingReader) -> di
     if curve is None or reason is not None:
         return {"source": path, "status": "UNKNOWN", "value": None, "interval": None, "epsilon": None,
                 "reason": reason, "metric_id": metric_id, "key": None, "box_type": None, "input_sizes": frozenset(),
-                "labels": {}}
+                "labels": {}, "class_count": None, "left_out_images": left_out}
     value, interval = saturation_point(curve)
     run = curve.runs[0]
     box_types = {r.box_type for r in curve.runs}
@@ -183,7 +189,8 @@ def _saturation(root: Path, path: str | None, read_scaling: ScalingReader) -> di
             "epsilon": config["epsilon"], "reason": None, "metric_id": metric_id,
             "key": (config["epsilon"], run.evaluator, run.split_hash),
             "box_type": box_types.pop() if len(box_types) == 1 else None, "input_sizes": run.input_sizes,
-            "labels": _label_conditions(run.evaluated_labels)}
+            "labels": _label_conditions(run.evaluated_labels), "class_count": run.class_count,
+            "left_out_images": left_out}
 
 
 def _setting(root: Path, setting: dict[str, Any], deployment: dict[str, Any], raw: dict[str, Any],
@@ -296,9 +303,10 @@ def _box_type(record: dict[str, Any]) -> str:
     return record.get("conditions", {}).get("box_type", DEFAULT_BOX_TYPE)
 
 
-def _label_conditions(conditions: dict[str, Any]) -> dict[str, Any]:
-    """The class filter or merged classes among a record's conditions or a run's evaluated_labels."""
-    return comparable({name: conditions[name] for name in LABEL_CONDITIONS if name in conditions})
+def _label_conditions(conditions: dict[str, Any], class_count: int | None = None) -> dict[str, Any]:
+    """The class filter or merged classes among a record's conditions or a run's evaluated_labels, on a dataset with this
+    many classes if known."""
+    return comparable({name: conditions[name] for name in LABEL_CONDITIONS if name in conditions}, class_count)
 
 
 def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], accuracy_metric: str) -> dict[str, Any]:
@@ -321,8 +329,8 @@ def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], acc
            not in s["saturation"]["input_sizes"] for s in eligible):
         return {"reason": ("the runs behind a saturation estimate were trained at another input size than the setting's "
                            "accuracy record declares (conditions.input_size), so they may be another setup's")}
-    if any(s["saturation"]["labels"] != _label_conditions(raw[s["accuracy"]["evaluation_id"]].get("conditions", {}))
-           for s in eligible):
+    if any(s["saturation"]["labels"] != _label_conditions(raw[s["accuracy"]["evaluation_id"]].get("conditions", {}),
+                                                          s["saturation"]["class_count"]) for s in eligible):
         return {"reason": ("the runs behind a saturation estimate were evaluated on other classes than the setting's "
                            "accuracy record declares (conditions classes and single_cls; absent means every class)")}
     if len({tuple(sorted(s["saturation"]["labels"].items())) for s in eligible}) > 1:
@@ -360,8 +368,7 @@ def analyze_environment(root: Path, loaded: tuple[dict[str, Any], dict[str, Any]
         "saturation_point": _saturation_ranking(eligible, raw, deployment["accuracy_metric"]),
     }
     public = [{**s, "saturation": s["saturation"] and {k: v for k, v in s["saturation"].items()
-                                                       if k not in ("key", "box_type", "input_sizes", "labels")}}
-              for s in settings]
+                                                       if k not in PRIVATE_SATURATION}} for s in settings]
     return {
         "device": deployment["device"],
         "accuracy_metric": deployment["accuracy_metric"],

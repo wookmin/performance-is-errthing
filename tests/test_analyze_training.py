@@ -196,6 +196,34 @@ class TestBaselineComparison:
         _with_args(root, **args)
         assert _accuracy(root, baselines=[_baseline(**evaluation)])["box_map50_95"]["comparability"] == "SAME_CONDITIONS"
 
+    @pytest.mark.parametrize(("args", "evaluation"), [
+        ({"classes": [0, 1]}, {}), ({}, {"classes": [0, 1]}), ({"classes": [1, 0]}, {"classes": [0, 1, 2]})])
+    def test_a_filter_that_keeps_every_class_is_none(self, make_project, args: dict, evaluation: dict) -> None:
+        metric = _accuracy(_with_args(make_project(), **args), baselines=[_baseline(**evaluation)])["box_map50_95"]
+        assert metric["comparability"] == "SAME_CONDITIONS", metric["reason"]
+        assert "classes" not in metric["provenance"]["conditions"]
+
+    @pytest.mark.parametrize(("args", "evaluation"), [({"classes": [0, 1]}, {}), ({}, {"classes": [0]})])
+    def test_a_filter_on_a_dataset_that_is_not_read_leaves_the_comparison_open(self, make_project, args: dict,
+                                                                               evaluation: dict) -> None:
+        root = _with_args(make_project(), **args)
+        (root / "data.yaml").write_text("[")
+        metric = _accuracy(root, baselines=[_baseline(**evaluation)])["box_map50_95"]
+        assert (metric["comparability"], metric["gap_pp"]) == ("PARTIAL", None)
+        assert "number of classes" in metric["reason"]
+
+    def test_filters_that_name_other_classes_differ_without_the_dataset(self, make_project) -> None:
+        root = _with_args(make_project(), classes=[0])
+        (root / "data.yaml").write_text("[")
+        assert _accuracy(root, baselines=[_baseline(classes=[1])])["box_map50_95"]["comparability"] == "NOT_COMPARABLE"
+
+    def test_files_that_name_several_versions_are_the_reason(self, make_project) -> None:
+        root = make_project()
+        (root / "requirements.txt").write_text("ultralytics==8.4.226\n")
+        metric = _accuracy(root, baselines=[_baseline()])["box_map50_95"]
+        assert metric["comparability"] == "PARTIAL"
+        assert "uv.lock: 8.3.40; requirements.txt: 8.4.226" in metric["reason"]
+
     @pytest.mark.parametrize("classes", [["person"], [], [-1], [0, -1], [0.5], [True], "0,1", {"0": 1}])
     def test_classes_that_are_not_ids_leave_the_comparison_open(self, make_project, classes: object) -> None:
         root = make_project()
@@ -513,6 +541,13 @@ class TestRuntimeCompatibility:
     def test_no_declared_versions_is_unknown(self, make_project) -> None:
         metric = runtime_compatibility_metric(scan_project(make_project(lockfile=None)))
         assert metric["status"] == "UNKNOWN"
+
+    def test_versions_that_disagree_are_not_called_undeclared(self, make_project) -> None:
+        root = make_project(lockfile=None)
+        (root / "requirements.txt").write_text("ultralytics==8.3.40\n")
+        (root / "requirements-dev.txt").write_text("ultralytics==8.4.226\n")
+        metric = runtime_compatibility_metric(scan_project(root))
+        assert metric["status"] == "UNKNOWN" and "requirements-dev.txt: 8.4.226" in metric["reason"]
 
     def test_unsupported_major(self, make_project) -> None:
         root = make_project(lockfile=None)

@@ -61,6 +61,7 @@ class ScalingProject:
         (val / "v_0001.jpg").write_bytes(b"val")
         self.entries: list[dict] = []
         self.options: dict = {}
+        self.names = {0: "obj"}
 
     def add_run(
         self,
@@ -82,7 +83,7 @@ class ScalingProject:
         data_yaml = self.root / "scaling" / f"data_{size}_{offset}.yaml"
         data_yaml.parent.mkdir(exist_ok=True)
         data_yaml.write_text(yaml.safe_dump({
-            "path": "../datasets/pool", "train": list_name, "val": "images/val", "names": {0: "obj"},
+            "path": "../datasets/pool", "train": list_name, "val": "images/val", "names": self.names,
         }))
         run = self.root / "runs" / f"n{size}_o{offset}_s{seed}{tag}"
         target = power_law(size) if value is None else value
@@ -1042,7 +1043,19 @@ class TestSameClassesHoweverWritten:
                                                 ({"classes": [0], "single_cls": True}, "single_cls")])
     def test_other_or_unclear_classes_are_not(self, scaling_project, args: dict, code: str) -> None:
         project = scaling_project()
+        project.names = {0: "obj", 1: "part"}
         for size in SIZES:
             project.add_run(size, args=args if size == SIZES[0] else {"classes": [0]})
         result = project.analyze()
         assert result.details["reason_code"] == "incomparable_runs" and code in result.metric["reason"]
+
+    @pytest.mark.parametrize("classes", [[0, 1], [1, 0, 1], [0, 1, 2]])
+    def test_a_filter_that_keeps_every_class_is_none(self, scaling_project, classes: list[int]) -> None:
+        project = scaling_project()
+        project.names = {0: "obj", 1: "part"}
+        for size in SIZES:
+            for seed in range(2):
+                project.add_run(size, seed, value=power_law(size) + seed * 0.001,
+                                args={"classes": classes} if (size, seed) == (SIZES[0], 0) else {})
+        result = project.analyze()
+        assert result.details["reason_code"] is None, result.metric["reason"]

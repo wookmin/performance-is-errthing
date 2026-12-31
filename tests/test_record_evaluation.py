@@ -115,6 +115,14 @@ class TestEvaluatorVersion:
         assert record is not None and record["evaluator"]["version"] is None
         assert "version" in err
 
+    def test_files_that_name_several_versions_are_listed(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+        tmp_path.joinpath("requirements.txt").write_text("not-installed-evaluator==1.5.0\n")
+        tmp_path.joinpath("requirements-dev.txt").write_text("not-installed-evaluator==1.6.0\n")
+        args = [a if a != "torchmetrics==1.4.2" else "not-installed-evaluator" for a in BASE]
+        _, record, err = _run(capsys, tmp_path, *args)
+        assert record is not None and record["evaluator"]["version"] is None
+        assert "requirements-dev.txt: 1.6.0; requirements.txt: 1.5.0" in err
+
     def test_inexact_version_is_refused(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         args = [a if a != "torchmetrics==1.4.2" else "torchmetrics==1.4" for a in BASE]
         code, _, err = _run(capsys, tmp_path, *args)

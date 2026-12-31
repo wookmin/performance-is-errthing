@@ -20,6 +20,12 @@ def class_ids(values: list[Any]) -> tuple[int, ...] | None:
     return tuple(sorted({int(v) for v in values}))
 
 
+def keeps_every_class(ids: tuple[Any, ...], class_count: int | None) -> bool:
+    """Whether a class filter keeps every class of a dataset with this many, which is what a record without one says.
+    False when the number is not known."""
+    return class_count is not None and set(range(class_count)) <= set(ids)
+
+
 def _classes(value: Any) -> Any:
     if not isinstance(value, str):
         return class_ids([value]) or value
@@ -48,6 +54,11 @@ def says_nothing(name: str, value: Any) -> bool:
     return name == "single_cls" and read_condition(name, value) is False
 
 
-def comparable(conditions: dict[str, Any]) -> dict[str, Any]:
-    """The conditions to compare as a whole, without those that say nothing."""
-    return {name: read_condition(name, value) for name, value in conditions.items() if not says_nothing(name, value)}
+def comparable(conditions: dict[str, Any], class_count: int | None = None) -> dict[str, Any]:
+    """The conditions to compare as a whole, without those that say nothing, as a filter that keeps every one of
+    class_count classes does."""
+    read = {name: read_condition(name, value) for name, value in conditions.items() if not says_nothing(name, value)}
+    classes = read.get("classes")
+    if isinstance(classes, tuple) and keeps_every_class(classes, class_count):
+        del read["classes"]
+    return read

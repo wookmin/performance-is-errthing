@@ -452,6 +452,16 @@ def _load_splits(root: Path, data_yaml: Path) -> tuple[list[str], list[Split], t
     return names, splits, _keypoint_shape(content, data_yaml.name)
 
 
+def class_count(data_yaml: Path) -> int | None:
+    """The number of classes a dataset YAML declares, or None when it cannot be read or declares none."""
+    try:
+        content = load_yaml(data_yaml)
+    except ValueError:
+        return None
+    names = _class_names(content) if isinstance(content, dict) else None
+    return len(names) if names else None
+
+
 def train_split(root: Path, data_yaml: Path) -> tuple[Split, int, tuple[int, int] | None]:
     """The resolved train split of a dataset YAML, its number of classes and its kpt_shape. Raises DatasetRefused if it
     cannot be read or has none."""
