@@ -25,7 +25,8 @@
         "malformed_labels": 0
       }
     },
-    "val_split_hash": "sha256:5c44097c6e2969307a9bb627698f797d0a6d51eec43427068806880aec1f6a3c"
+    "val_split_hash": "sha256:5c44097c6e2969307a9bb627698f797d0a6d51eec43427068806880aec1f6a3c",
+    "val_unnamed_classes": "none"
   },
   "data_scaling": {
     "blank_tail_runs": [],

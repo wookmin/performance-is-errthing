@@ -348,8 +348,8 @@ def _installed_versions(root: Path, package: str) -> list[tuple[str, Path]]:
         for meta in sorted(root.glob(f"{directory}/{package}-*.dist-info/METADATA")):
             text = _read_or_empty(meta) if contained_file(meta, root) else ""
             match = re.search(r"^Version:\s*(\S+)", text, flags=re.MULTILINE)
-            if match and (version := release_version(match.group(1))):
-                found.append((version, meta))
+            if match:
+                found.append((release_version(match.group(1)) or match.group(1), meta))
     return found
 
 

@@ -804,6 +804,7 @@
       "properties": {
         "evaluator": { "$ref": "#/$defs/resolved_evaluator" },
         "split_hash": { "$ref": "#/$defs/sha256" },
+        "unnamed_classes": { "$ref": "#/$defs/unnamed_classes" },
         "imgsz": { "type": "integer", "minimum": 1 },
         "box_type": { "enum": ["axis_aligned", "oriented"], "description": "As declared in the baseline; absent means axis_aligned." },
         "classes": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "As declared in the baseline: the class ids it was evaluated on; absent means every class." },
@@ -823,6 +824,7 @@
       }
     },
     "sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "unnamed_classes": { "type": "string", "pattern": "^(none|sha256:[0-9a-f]{64})$", "description": "Which label files of the split held class ids that the dataset YAML of the evaluation did not name: none, or the hash that data_profile.val_unnamed_classes gives." },
 
     "provenance": {
       "type": "object",
@@ -840,6 +842,7 @@
             "dataset": { "type": "string" },
             "split": { "enum": ["train", "val", "test"] },
             "split_hash": { "$ref": "#/$defs/sha256" },
+            "unnamed_classes": { "$ref": "#/$defs/unnamed_classes" },
             "split_hash_source": {
               "enum": ["USER_SPECIFIED"],
               "description": "Origin of the training-time split hash: inspector.yaml training_runs."
@@ -1327,11 +1330,11 @@
         "source": { "type": "string", "minLength": 1 },
         "val_split_hash": {
           "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }],
-          "description": "Hash of the current validation split. Record it under training_runs right after training, and use it for baselines. A label file with a class id that the dataset YAML does not name is marked in it, since training leaves its image out."
+          "description": "Hash of the current validation split. Record it under training_runs right after training, and use it for baselines."
         },
-        "earlier_val_split_hash": {
-          "$ref": "#/$defs/sha256",
-          "description": "The val_split_hash that versions before 0.14.0 computed for the same files. Absent when it is the same, that is, when no validation label file holds a class id that the dataset YAML does not name. A hash recorded under training_runs that equals it does not show which images training left out; record val_split_hash instead."
+        "val_unnamed_classes": {
+          "$ref": "#/$defs/unnamed_classes",
+          "description": "Which validation label files hold class ids that the dataset YAML does not name: none, or a hash of them. Record it as unnamed_classes beside val_split_hash, since training leaves their images out of validation and val_split_hash does not show that. Absent for COCO datasets, for a split without a hash and in reports before 0.14.0."
         },
         "splits": {
           "type": "object",

@@ -195,7 +195,9 @@ def _data_rows(
         if not unavailable:
             return ["Dataset could not be profiled."]
         return [f"Dataset could not be profiled: {unavailable['reason']}. Needs: {'; '.join(unavailable['required_inputs'])}"]
-    rows = [f"Source: `{profile['source']}`", f"Validation split hash: `{profile.get('val_split_hash') or '—'}`", "",
+    unnamed = profile.get("val_unnamed_classes")
+    rows = [f"Source: `{profile['source']}`", f"Validation split hash: `{profile.get('val_split_hash') or '—'}`",
+            *([f"Validation label files with unnamed classes (unnamed_classes): `{unnamed}`"] if unnamed else []), "",
             *(_coco_split_rows(profile) if profile.get("format") == "coco" else _yolo_split_rows(profile))]
     counts = ", ".join(f"{name}: {count}" for name, count in profile["class_counts"].items())
     rows += ["", f"Instances per class: {counts}"]

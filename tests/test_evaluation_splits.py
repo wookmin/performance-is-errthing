@@ -1,0 +1,260 @@
+"""Which images an evaluation left out, as recorded beside its split hash (PRD 6.3).
+
+Training leaves an image out of validation when its label file holds a class id that the dataset YAML does not name. The
+split hash covers the files and not the class names, so unnamed_classes is recorded with it."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from analyze_dataset import split_hash
+from common import schema_errors
+from conftest import FakeRunner
+from evaluations import EVALUATIONS_FILE
+from generate_report import render_markdown
+from run_inspection import inspect_project
+
+NOW = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
+RESULTS = "runs/detect/train/results.csv"
+EVALUATOR = {"package": "ultralytics", "version": "8.3.40"}
+ALL, ONE = ["person", "cup"], ["person"]  # the validation labels hold both classes
+STRAY = "0 0.5 0.5 0.2 0.2\n7 0.5 0.5 0.2 0.2\n"
+
+
+def _name(root: Path, names: list[str], **changes: object) -> dict[str, str]:
+    """Name these classes in the dataset YAML and return what is then recorded for its val split."""
+    data = yaml.safe_load((root / "data.yaml").read_text())
+    (root / "data.yaml").write_text(yaml.safe_dump({**data, "names": names}))
+    found = split_hash(root, root / "data.yaml", "val")
+    (root / "data.yaml").write_text(yaml.safe_dump({**data, "names": names, **changes}))
+    return {"split_hash": found.value, "unnamed_classes": found.unnamed_classes}
+
+
+def _earlier(record: dict[str, str]) -> dict[str, str]:
+    """The same record from before 0.14.0."""
+    return {"split_hash": record["split_hash"]}
+
+
+def _with_args(root: Path, **args: object) -> None:
+    path = root / "runs/detect/train/args.yaml"
+    path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), **args}))
+
+
+def _label(root: Path) -> Path:
+    return next(path for path in sorted(root.rglob("labels/val/*.txt")) if "1 " in path.read_text())
+
+
+def _inspect(root: Path) -> dict:
+    report = inspect_project(root, runner=FakeRunner({}), reader=lambda _: None, now=lambda: NOW,
+                             sleep=lambda _: None, system="Linux")
+    assert schema_errors("report.schema.json", report) == []
+    return report
+
+
+def _compared(root: Path, run: dict, baseline: dict, **evaluation: object) -> tuple[dict, dict[str, dict]]:
+    """The run's accuracy against a baseline, each with its recorded split, and the report's observations."""
+    (root / "inspector.yaml").write_text(yaml.safe_dump({
+        "version": 1, "training_runs": [{"results": RESULTS, **run}],
+        "baselines": [{"metric_id": "box_map50_95", "value": 0.852, "source": "paper",
+                       "evaluation": {"evaluator": EVALUATOR, "imgsz": 640, **baseline, **evaluation}}]}))
+    report = _inspect(root)
+    metric = next(m for m in report["metrics"] if m["metric_id"] == "box_map50_95")
+    return metric, {o["id"]: o for o in report["observations"]}
+
+
+class TestRunAgainstABaseline:
+    def test_a_side_that_left_images_out_is_not_compared_with_one_that_did_not(self, make_project) -> None:
+        root = make_project()
+        whole, part = _name(root, ALL), _name(root, ONE)
+        for run, baseline in ((part, whole), (whole, part)):
+            metric, _ = _compared(root, run, baseline)
+            assert (metric["comparability"], metric["gap_pp"]) == ("NOT_COMPARABLE", None)
+            assert metric["reason"] == "unnamed_classes differs, so other images may have been left out"
+
+    def test_sides_that_left_the_same_images_out_are_compared(self, make_project) -> None:
+        root = make_project()
+        _label(root).write_text(STRAY)
+        recorded = _name(root, ALL)
+        assert recorded["unnamed_classes"] != "none"
+        assert _compared(root, recorded, recorded)[0]["gap_pp"] == -3.2
+
+    def test_what_was_recorded_holds_when_the_labels_change_later(self, make_project) -> None:
+        root = make_project()
+        whole, part = _name(root, ALL), _name(root, ONE)
+        label = _label(root)
+        label.write_text("0 0.5 0.5 0.2 0.2\n")
+        assert _compared(root, part, whole)[0]["comparability"] == "NOT_COMPARABLE"
+        label.write_text(STRAY)
+        metric, observations = _compared(root, whole, whole)
+        assert metric["gap_pp"] == -3.2
+        assert "added, removed, or edited" in observations["validation_split_changed"]["possible_causes"][0]
+
+    @pytest.mark.parametrize("then, now", [(ALL, ONE), (ONE, ALL)])
+    def test_what_was_recorded_holds_when_the_class_names_change_later(self, make_project, then: list[str],
+                                                                       now: list[str]) -> None:
+        root = make_project()
+        recorded = _name(root, then)
+        _name(root, now)
+        metric, observations = _compared(root, recorded, recorded)
+        assert (metric["comparability"], metric["gap_pp"]) == ("SAME_CONDITIONS", -3.2)
+        [cause] = observations["validation_split_changed"]["possible_causes"]
+        assert "class names in the dataset YAML" in cause and "edited" not in cause
+        assert "split_hash and unnamed_classes" in observations["validation_split_changed"]["verification"]
+
+    def test_merged_classes_leave_the_same_images_out_whatever_is_named(self, make_project) -> None:
+        root = make_project()
+        _with_args(root, single_cls=True)
+        whole, part = _name(root, ALL), _name(root, ONE)
+        for run, baseline in ((part, whole), (whole, part), (_earlier(part), _earlier(whole))):
+            metric, observations = _compared(root, run, baseline, single_cls=True)
+            assert (metric["comparability"], metric["gap_pp"]) == ("SAME_CONDITIONS", -3.2)
+            assert "validation_split_changed" not in observations
+
+
+class TestRecordsFromBeforeUnnamedClasses:
+    @pytest.mark.parametrize("changes", [{}, {"test": "images/test"}, {"train": "images/moved"}])
+    def test_they_are_partial_when_label_files_hold_unnamed_classes(self, make_project, changes: dict) -> None:
+        root = make_project()
+        earlier = _earlier(_name(root, ONE, **changes))
+        metric, observations = _compared(root, earlier, earlier)
+        assert (metric["comparability"], metric["gap_pp"]) == ("PARTIAL", None)
+        assert "the run's record has no unnamed_classes" in metric["reason"]
+        assert "the baseline's record has no unnamed_classes" in metric["reason"]
+        advice = observations["baseline_partial_box_map50_95"]
+        assert advice["possible_causes"] == ["the records of the run and the baseline are from before 0.14.0"]
+        assert "data_profile.val_unnamed_classes" in advice["verification"]
+        assert ("first correct the paths" in advice["verification"]) is bool(changes)
+
+    def test_the_advice_names_the_side_whose_record_is_short(self, make_project) -> None:
+        root = make_project()
+        whole, part = _name(root, ALL), _name(root, ONE)
+        _, observations = _compared(root, part, _earlier(whole))
+        baseline = observations["baseline_partial_box_map50_95"]["verification"]
+        assert "measure the baseline again" in baseline and "train again" not in baseline
+        _, observations = _compared(root, _earlier(part), whole)
+        run = observations["baseline_partial_box_map50_95"]["verification"]
+        assert "train again" in run and "measure the baseline" not in run
+
+    def test_the_other_side_can_show_that_label_files_hold_unnamed_classes(self, make_project) -> None:
+        root = make_project()
+        part, whole = _name(root, ONE), _name(root, ALL)
+        assert _compared(root, _earlier(whole), part)[0]["comparability"] == "PARTIAL"
+        assert _compared(root, part, _earlier(whole))[0]["comparability"] == "PARTIAL"
+
+    def test_they_are_compared_when_every_class_is_named(self, make_project) -> None:
+        root = make_project()
+        whole = _name(root, ALL)
+        for run, baseline in ((_earlier(whole), _earlier(whole)), (whole, _earlier(whole)), (_earlier(whole), whole)):
+            assert _compared(root, run, baseline)[0]["comparability"] == "SAME_CONDITIONS"
+
+    def test_a_dataset_that_is_not_the_runs_says_nothing_about_them(self, make_project) -> None:
+        root = make_project()
+        _with_args(root, data="/elsewhere/data.yaml")
+        earlier = _earlier(_name(root, ONE))
+        assert _compared(root, earlier, earlier)[0]["comparability"] == "SAME_CONDITIONS"
+
+    def test_label_files_edited_since_say_nothing_about_them(self, make_project) -> None:
+        root = make_project()
+        earlier = _earlier(_name(root, ALL))
+        _label(root).write_text(STRAY)
+        metric, observations = _compared(root, earlier, earlier)
+        assert metric["comparability"] == "SAME_CONDITIONS" and "validation_split_changed" in observations
+
+    def test_other_differences_are_advised_on_too(self, make_project) -> None:
+        root = make_project()
+        earlier = _earlier(_name(root, ONE))
+        _, observations = _compared(root, earlier, earlier, imgsz=320)
+        advice = observations["baseline_not_comparable_box_map50_95"]
+        assert len(advice["possible_causes"]) == 2
+        assert "measure the baseline with the same" in advice["verification"]
+
+
+class TestEvaluationRecords:
+    @staticmethod
+    def _record(evaluation_id: str, value: float, split: dict, **conditions: object) -> dict[str, Any]:
+        return {"evaluation_id": evaluation_id, "model": {"id": evaluation_id}, "task": "detection", "split": "val",
+                "dataset": {"id": "robot", **split}, "evaluator": EVALUATOR,
+                "conditions": {"input_size": 640, "device": "board", **conditions},
+                "metrics": [{"metric_id": "box_map50_95", "raw_value": value}], "source": {"kind": "USER_DECLARED"}}
+
+    def _comparison(self, root: Path, ours: dict, theirs: dict, **conditions: object) -> dict:
+        record = self._record("mine", 0.55, ours, **conditions)
+        baseline = {"baseline_id": "b", "metric_id": "box_map50_95", "raw_value": 0.6, "source": {
+            "kind": "USER_DECLARED", "reference": "r"}, "dataset": {"id": "robot", **theirs},
+            **{k: record[k] for k in ("evaluator", "conditions")}}
+        (root / EVALUATIONS_FILE).write_text(json.dumps({"version": 1, "evaluations": [record], "baselines": [baseline]}))
+        return _inspect(root)["evaluations"]["records"][0]["metrics"][0]["comparisons"][0]
+
+    def test_records_from_before_are_partial_when_label_files_hold_unnamed_classes(self, make_project) -> None:
+        root = make_project()
+        earlier = _earlier(_name(root, ONE))
+        found = self._comparison(root, earlier, earlier)
+        assert (found["comparability"], found["gap"]) == ("PARTIAL", None)
+        assert [reason.split("'s record")[0] for reason in found["reasons"]] == ["the current evaluation", "the baseline"]
+
+    def test_the_other_record_can_show_that_label_files_hold_unnamed_classes(self, make_project) -> None:
+        root = make_project()
+        part, earlier = _name(root, ONE), _earlier(_name(root, ALL))
+        for ours, theirs, short in ((earlier, part, "the current evaluation"), (part, earlier, "the baseline")):
+            found = self._comparison(root, ours, theirs)
+            assert found["comparability"] == "PARTIAL"
+            assert [reason.split("'s record")[0] for reason in found["reasons"]] == [short]
+
+    def test_recorded_classes_decide(self, make_project) -> None:
+        root = make_project()
+        whole, part = _name(root, ALL), _name(root, ONE)
+        same = self._comparison(root, whole, whole)
+        assert (same["comparability"], same["gap"]) == ("SAME_CONDITIONS", -5.0)
+        other = self._comparison(root, part, whole)
+        assert other["comparability"] == "NOT_COMPARABLE" and other["reasons"][0].startswith("unnamed_classes differs")
+        assert self._comparison(root, part, whole, single_cls=True)["comparability"] == "SAME_CONDITIONS"
+
+    @pytest.mark.parametrize(("splits", "conditions", "ranked"), [
+        (("whole", "whole"), {}, True), (("part", "part"), {}, True), (("part", "whole"), {}, False),
+        (("earlier", "earlier"), {}, False), (("part", "earlier"), {}, False), (("earlier",), {}, True),
+        (("part", "earlier"), {"single_cls": True}, True)])
+    def test_setups_are_ranked_only_when_they_left_the_same_images_out(self, make_project, splits: tuple,
+                                                                       conditions: dict, ranked: bool) -> None:
+        root = make_project()
+        recorded = {"whole": _name(root, ALL), "part": _name(root, ONE)}
+        recorded["earlier"] = _earlier(recorded["whole"])
+        records = [self._record(f"s{i}", 0.5 + i / 10, recorded[kind], **conditions) for i, kind in enumerate(splits)]
+        settings = [{"setting_id": r["evaluation_id"], "accuracy": r["evaluation_id"],
+                     "measurements": [r["evaluation_id"]]} for r in records]
+        deployment = {"device": "board", "accuracy_metric": "box_map50_95", "settings": settings,
+                      "constraints": [{"metric_id": "box_map50_95", "limit": 0.1}]}
+        (root / EVALUATIONS_FILE).write_text(json.dumps({"version": 1, "evaluations": records, "deployment": deployment}))
+        ranking = _inspect(root)["environment_best"]["rankings"]["measured_accuracy"]
+        assert ("ranked" in ranking) is ranked
+        assert ranked or "unnamed_classes" in ranking["reason"]
+
+
+class TestReport:
+    def test_it_gives_what_to_record(self, make_project) -> None:
+        root = make_project()
+        report = _inspect(root)
+        assert report["data_profile"]["val_unnamed_classes"] == "none"
+        assert "Validation label files with unnamed classes (unnamed_classes): `none`" in render_markdown(report)
+        part = _name(root, ONE)
+        profile = _inspect(root)["data_profile"]
+        assert {"split_hash": profile["val_split_hash"], "unnamed_classes": profile["val_unnamed_classes"]} == part
+
+    def test_a_split_without_a_hash_has_none_to_record(self, make_project) -> None:
+        root = make_project()
+        data = yaml.safe_load((root / "data.yaml").read_text())
+        (root / "data.yaml").write_text(yaml.safe_dump({k: v for k, v in data.items() if k != "val"}))
+        report = _inspect(root)
+        assert report["data_profile"]["val_split_hash"] is None and "val_unnamed_classes" not in report["data_profile"]
+        assert "unnamed_classes" not in render_markdown(report)
+
+    def test_unnamed_classes_are_counted_and_need_a_new_run(self, make_project) -> None:
+        root = make_project()
+        _name(root, ONE)
+        observation = next(o for o in _inspect(root)["observations"] if o["id"] == "malformed_labels")
+        assert "2 of them with class ids that the dataset YAML does not name" in observation["fact"]
+        assert "name the missing classes" in observation["verification"] and "train again" in observation["verification"]

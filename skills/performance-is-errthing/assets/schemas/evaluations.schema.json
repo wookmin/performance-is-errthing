@@ -148,6 +148,7 @@
           "description": "Hash of the split recorded when the evaluation ran. A hash computed now must not be attached to a past evaluation.",
           "oneOf": [{"$ref": "https://performance-is-errthing.local/schemas/report.schema.json#/$defs/sha256"}, {"type": "null"}]
         },
+        "unnamed_classes": {"$ref": "https://performance-is-errthing.local/schemas/report.schema.json#/$defs/unnamed_classes"},
         "subset": {"oneOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]}
       }
     },

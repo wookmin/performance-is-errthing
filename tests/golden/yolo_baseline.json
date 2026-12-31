@@ -26,7 +26,8 @@
         "malformed_labels": 0
       }
     },
-    "val_split_hash": "sha256:5199fad4d21e0f9cf897b7369a47dbc546766fca48763e7ac4cf2b2034652d68"
+    "val_split_hash": "sha256:5199fad4d21e0f9cf897b7369a47dbc546766fca48763e7ac4cf2b2034652d68",
+    "val_unnamed_classes": "none"
   },
   "data_scaling": null,
   "devices": [

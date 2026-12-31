@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
 from common import ConfigError, contained_file, evaluator_key, exact_decimal, exact_difference, within
 from evaluation_conditions import comparable, read_condition
-from evaluations import EVALUATIONS_FILE, GAP_UNITS, check_seed_sd, seed_sd_in_unit
+from evaluation_splits import UNNAMED_DIFFER, UNRECORDED, EvaluationSplit, leaves_open, unnamed_differ
+from evaluations import EVALUATIONS_FILE, GAP_UNITS, check_seed_sd, seed_sd_in_unit, split_of
 from metric_definitions import HIGHER
 from saturation import saturation_point
 from scaling_fit import ScalingAnalysis, d_star_value
@@ -256,18 +258,23 @@ def _seed_spread(ordered: list[dict[str, Any]], best: float, seed_sds: dict[str,
 
 
 def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], definition: dict[str, Any],
-                      seed_sds: dict[str, SeedSd | None]) -> dict[str, Any]:
+                      seed_sds: dict[str, SeedSd | None], val_split: EvaluationSplit | None) -> dict[str, Any]:
     if not eligible:
         return {"reason": "no setting meets every constraint with a measured accuracy"}
     keys = {s["setting_id"]: raw[s["accuracy"]["evaluation_id"]] for s in eligible}
     evaluators = _evaluators(keys.values())
-    splits = {r["dataset"]["split_hash"] for r in keys.values()}
+    splits = {split_of(r) for r in keys.values()}
     box_types = {_box_type(r) for r in keys.values()}
     issues = []
     if len(evaluators) > 1 or any(version is None for _, version in evaluators):
         issues.append("the accuracy records do not share one evaluator package and exact version")
-    if len(splits) > 1 or None in splits:
+    hashes = {split.split_hash for split in splits}
+    if len(hashes) > 1 or None in hashes:
         issues.append("the accuracy records do not share one known split_hash")
+    if any(unnamed_differ(first, second) for first, second in itertools.combinations(splits, 2)):
+        issues.append(f"the accuracy records' {UNNAMED_DIFFER}")
+    if len(keys) > 1 and any(leaves_open(split, other) for split in splits for other in (*splits, val_split)):
+        issues.append(f"an accuracy {UNRECORDED}")
     if len(box_types) > 1:
         issues.append("the accuracy records do not share one box_type (absent means axis_aligned)")
     if len({tuple(_label_conditions(r.get("conditions", {})).items()) for r in keys.values()}) > 1:
@@ -355,9 +362,10 @@ def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], acc
 
 
 def analyze_environment(root: Path, loaded: tuple[dict[str, Any], dict[str, Any]] | None,
-                        section: dict[str, Any], read_scaling: ScalingReader) -> dict[str, Any]:
+                        section: dict[str, Any], read_scaling: ScalingReader,
+                        val_split: EvaluationSplit | None = None) -> dict[str, Any]:
     """The report's environment_best section, or what it needs. read_scaling is the input adapter's reader for a
-    setup's scaling_runs file."""
+    setup's scaling_runs file. val_split is the current val split of the project's dataset, if it has one."""
     deployment = loaded[0].get("deployment") if loaded else None
     if loaded is None or deployment is None:
         return {"reason": f"no deployment section in {EVALUATIONS_FILE}", "required_inputs": list(ENVIRONMENT_INPUTS)}
@@ -371,7 +379,7 @@ def analyze_environment(root: Path, loaded: tuple[dict[str, Any], dict[str, Any]
     accuracy_unit = definitions[deployment["accuracy_metric"]]["unit"]
     rankings = {
         "measured_accuracy": _measured_ranking(eligible, raw, definitions[deployment["accuracy_metric"]],
-                                               _seed_sds(deployment, raw, accuracy_unit)),
+                                               _seed_sds(deployment, raw, accuracy_unit), val_split),
         "saturation_point": _saturation_ranking(eligible, raw, deployment["accuracy_metric"]),
     }
     public = [{**s, "saturation": s["saturation"] and {k: v for k, v in s["saturation"].items()

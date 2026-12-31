@@ -112,11 +112,6 @@ def validated_split(args: dict[str, Any], version: str | None) -> str | None:
     return split if used and split in ("train", "test") else None
 
 
-UNMARKED_HASH_ISSUE = (
-    "the run may have been validated without the images of validation label files that hold class ids that its dataset "
-    "YAML does not name, which a split hash recorded with a version before 0.14.0 does not show")
-
-
 def evaluation_split_issue(args: dict[str, Any], version: str | None) -> str | None:
     """Why the split hash recorded for an Ultralytics run, that of its whole val split, may not describe the images it
     was validated on: it used another split, or its val entry of a [train, val, test] fraction is not 1. A single

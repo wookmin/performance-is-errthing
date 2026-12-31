@@ -161,7 +161,8 @@ def test_an_inspector_baseline_gap_and_limit_give_the_recorded_verdict(make_proj
         baseline = {"metric_id": "box_map50_95", "value": value - gap, "source": "paper", "seed_sd": sd,
                     "evaluation": {"evaluator": {"package": "ultralytics", "version": "8.3.40"}, "imgsz": 640,
                                    "split_hash": "sha256:" + "a" * 64}}
-        [found] = [m for m in accuracy_metrics(scan, rows, "box_map50_95", "sha256:" + "a" * 64, [baseline])
+        recorded = {"split_hash": "sha256:" + "a" * 64}
+        [found] = [m for m in accuracy_metrics(scan, rows, "box_map50_95", recorded, [baseline])
                    if m["metric_id"] == "box_map50_95"]
         assert found["value"] == value
         assert (abs(found["gap_pp"]) > found["seed_spread"]["limit_pp"]) is not found["seed_spread"]["within"], (gap, sd)

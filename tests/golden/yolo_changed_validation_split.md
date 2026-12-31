@@ -52,6 +52,7 @@ Environment best not evaluated: no deployment section in evaluations.json. Needs
 
 Source: `data.yaml`
 Validation split hash: `sha256:5199fad4d21e0f9cf897b7369a47dbc546766fca48763e7ac4cf2b2034652d68`
+Validation label files with unnamed classes (unnamed_classes): `none`
 
 | Split | Images | Labels | Empty | Malformed |
 |---|---|---|---|---|
@@ -69,7 +70,7 @@ Convergence: **MET** — over the last 10 epochs: improvement on previous best 0
 ### [WARNING] validation_split_changed
 - Observed: The validation split recorded for the analyzed run differs from the current one; box_map50_95, box_map50 were computed on the recorded split, not the current split.
 - Possible causes: validation images or labels were added, removed, or edited after training
-- Verify by: train a new run on the current split and record that run's split hash under training_runs; keep the hash recorded for this run, since a standalone validation does not update its results.csv
+- Verify by: train a new run on the current split and record that run's split_hash and unnamed_classes under training_runs; keep what is recorded for this run, since a standalone validation does not update its results.csv
 
 ### [INFO] empty_labels
 - Observed: 1 label file(s) are empty.

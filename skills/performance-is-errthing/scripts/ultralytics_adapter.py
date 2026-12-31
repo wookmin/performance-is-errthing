@@ -16,13 +16,14 @@ from analyze_training import (
     accuracy_range_error,
     convergence_metric,
     read_results_csv,
-    recorded_split_hash,
     resolved_task,
     runtime_compatibility_metric,
     throughput_metric,
     training_progress,
+    training_record,
 )
 from common import evaluator_key, relpath, unknown
+from evaluation_splits import EvaluationSplit, evaluation_split
 from metric_definitions import metric_config
 from profile_hardware import deployment_device, training_device
 from run_conditions import validated_split
@@ -60,10 +61,10 @@ def _differing_fields(conditions: dict[str, Any], reference: dict[str, Any]) -> 
 
 def _evaluation_issues(scan: ProjectScan, reference: ScalingRun) -> list[str]:
     issues = []
-    split_hash = recorded_split_hash(scan)
-    if split_hash is None:
+    record = training_record(scan)
+    if record is None:
         issues.append("no split hash is recorded for the analyzed run under training_runs in inspector.yaml")
-    elif split_hash != reference.split_hash:
+    elif record["split_hash"] != reference.split_hash:
         issues.append("the analyzed run's recorded split hash differs from the scaling runs'")
     evaluator = scan.evaluator
     if evaluator["version"] is None:
@@ -115,11 +116,12 @@ def observed_run(scan: ProjectScan, scaling: ScalingAnalysis) -> tuple[dict[str,
 
 
 
-def _recorded_val_split(scan: ProjectScan) -> str | None:
-    """The split hash recorded for the analyzed run, when the run is known to have been validated on val."""
+def _recorded_val_split(scan: ProjectScan) -> EvaluationSplit | None:
+    """The split recorded for the analyzed run, when the run is known to have been validated on val."""
     if scan.run is None or validated_split(scan.run.args, scan.evaluator["version"]) != "val":
         return None
-    return recorded_split_hash(scan)
+    record = training_record(scan)
+    return evaluation_split(record, scan.run.args.get("single_cls") is True) if record else None
 
 
 def _dataset(scan: ProjectScan) -> DatasetAnalysis:
@@ -191,7 +193,7 @@ def _with_schedule(convergence: dict[str, Any], args: dict[str, Any], epochs_log
 
 
 def _training(scan: ProjectScan, primary: str,
-              earlier_hash: str | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+              val_split: EvaluationSplit | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Accuracy and convergence metrics, and the training bar, from the selected run's results.csv."""
     task = run_task(scan.run)
     refusal = task_refusal(task)
@@ -217,8 +219,7 @@ def _training(scan: ProjectScan, primary: str,
     convergence = _with_schedule(convergence_metric(rows, primary, params, source), scan.run.args, len(rows),
                                  params["window"])
     metrics = [
-        *accuracy_metrics(scan, rows, primary, recorded_split_hash(scan), scan.config.get("baselines", []),
-                          earlier_hash),
+        *accuracy_metrics(scan, rows, primary, training_record(scan), scan.config.get("baselines", []), val_split),
         convergence,
     ]
     state = convergence["value"] if convergence["status"] == "MEASURED" else "UNKNOWN"
@@ -252,7 +253,7 @@ class UltralyticsResult:
     task: str | None = None
     framework: dict[str, str] = field(default_factory=dict)
     data_linked: bool = False
-    recorded_split: str | None = None
+    recorded_split: EvaluationSplit | None = None
 
 
 def inspect_ultralytics(root: Path, results_csv: Path | None = None,
@@ -263,8 +264,8 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None,
     config = metric_config(scan.config, scan.config_path, scan.root)
     scaling = analyze_scaling(scan.root, convergence={**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})})
     dataset = dataset or _dataset(scan)
-    earlier_hash = dataset.earlier_val_split_hash if scan.data_linked else None
-    training_metrics, training_bar = _training(scan, config["primary_metric"], earlier_hash)
+    training_metrics, training_bar = _training(scan, config["primary_metric"],
+                                               dataset.val_split if scan.data_linked else None)
     return UltralyticsResult(
         root=scan.root,
         config=config,

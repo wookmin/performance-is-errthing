@@ -12,7 +12,8 @@ from typing import Any
 from analyze_dataset import class_count
 from common import exact_decimal, exact_difference, exceeds, metric, relpath, settled, unknown, version_key
 from evaluation_conditions import class_ids, keeps_every_class
-from run_conditions import TASK_COLUMNS, UNMARKED_HASH_ISSUE, RunConditions, run_conditions, trained_input_sizes
+from evaluation_splits import UNNAMED_DIFFER, UNRECORDED, EvaluationSplit, evaluation_split, leaves_open, unnamed_differ
+from run_conditions import TASK_COLUMNS, run_conditions, trained_input_sizes
 from scan_project import ProjectScan, TrainingRun, run_task
 from seed_noise import SeedSd, seed_spread, stated_runs
 
@@ -108,16 +109,8 @@ def _dataset_classes(scan: ProjectScan) -> int | None:
     return class_count(scan.data_yaml) if scan.data_linked and scan.data_yaml is not None else None
 
 
-def _split_issue(found: RunConditions, split_hash: str | None, earlier_hash: str | None) -> str | None:
-    """Why the split hash of the analyzed run may not describe the images it was validated on. earlier_hash is that of its
-    val split as versions before 0.14.0 computed it, if label files with unnamed classes make it another hash now."""
-    if found.split_issue or found.single_cls or split_hash is None or split_hash != earlier_hash:
-        return found.split_issue
-    return UNMARKED_HASH_ISSUE
-
-
-def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], epoch: int, split_hash: str | None,
-                         classes: int | None, earlier_hash: str | None) -> dict[str, Any]:
+def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], epoch: int, record: dict[str, Any],
+                         classes: int | None) -> dict[str, Any]:
     args = run.args
     found = run_conditions(args, run_task(run), rows, scan.evaluator["version"]).among(classes)
     target: dict[str, Any] = {"split": found.split} if found.split else {}
@@ -125,14 +118,14 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], e
         target["model"] = str(args["model"])
     if scan.data_linked and scan.data_yaml is not None:
         target["dataset"] = relpath(scan.data_yaml, scan.root)
-    if split_hash:
-        target["split_hash"] = split_hash
+    if record:
+        target |= {name: record[name] for name in ("split_hash", "unnamed_classes") if name in record}
         target["split_hash_source"] = "USER_SPECIFIED"
     conditions: dict[str, Any] = {"epoch": epoch}
     if found.input_sizes:
         conditions["imgsz"] = min(found.input_sizes)
     stated = {"box_type": found.box_type, "classes": None if found.classes is None else list(found.classes),
-              "single_cls": found.single_cls or None, "evaluation_split_issue": _split_issue(found, split_hash, earlier_hash),
+              "single_cls": found.single_cls or None, "evaluation_split_issue": found.split_issue,
               "evaluated_classes_issue": found.classes_issue}
     conditions |= {name: value for name, value in stated.items() if value is not None}
     return {
@@ -173,7 +166,7 @@ def _class_issues(conditions: dict[str, Any], evaluation: dict[str, Any],
 
 
 def _compare(provenance: dict[str, Any], baseline: dict[str, Any], version_conflict: str | None,
-             classes: int | None) -> tuple[str, list[str]]:
+             classes: int | None, val_split: EvaluationSplit | None) -> tuple[str, list[str]]:
     evaluation = baseline["evaluation"]
     evaluator = provenance["evaluator"]
     partial, mismatched = [], []
@@ -205,14 +198,19 @@ def _compare(provenance: dict[str, Any], baseline: dict[str, Any], version_confl
     mismatched += differing
     partial += unknown_classes
 
-    project_hash, baseline_hash = provenance["target"].get("split_hash"), evaluation.get("split_hash")
-    if not project_hash:
+    ours = evaluation_split(provenance["target"], provenance["conditions"].get("single_cls", False))
+    theirs = evaluation_split(evaluation, evaluation.get("single_cls", False))
+    if not ours.split_hash:
         partial.append("the evaluation split used by the training run is not recorded; the current dataset files "
                        "may differ from those at training time (record it under training_runs in inspector.yaml)")
-    elif not baseline_hash:
+    elif not theirs.split_hash:
         partial.append("the baseline has no evaluation split hash")
-    elif project_hash != baseline_hash:
+    elif ours.split_hash != theirs.split_hash:
         mismatched.append("evaluation split differs")
+    elif unnamed_differ(ours, theirs):
+        mismatched.append(UNNAMED_DIFFER)
+    partial += [f"the {side}'s {UNRECORDED}" for side, split, other in (("run", ours, theirs), ("baseline", theirs, ours))
+                if split.split_hash and (leaves_open(split, other) or leaves_open(split, val_split))]
 
     if issue := provenance["conditions"].get("evaluation_split_issue"):
         partial.append(f"{issue}, so its split hash does not say which images were evaluated")
@@ -236,28 +234,28 @@ def _baseline_record(baseline: dict[str, Any]) -> dict[str, Any]:
             "evaluator": {**evaluation["evaluator"], "version_source": "USER_SPECIFIED"},
             "split_hash": evaluation["split_hash"],
             "imgsz": evaluation["imgsz"],
-            **{name: evaluation[name] for name in ("box_type", "classes", "single_cls") if name in evaluation},
+            **{name: evaluation[name] for name in ("unnamed_classes", "box_type", "classes", "single_cls")
+               if name in evaluation},
         }
     return record
 
 
-def recorded_split_hash(scan: ProjectScan) -> str | None:
-    """The split hash the user recorded for the selected run when it was trained, if any."""
+def training_record(scan: ProjectScan) -> dict[str, Any] | None:
+    """What the user recorded for the selected run under training_runs when it was trained, with its split hash."""
     if scan.run is None:
         return None
     selected = relpath(scan.run.results_csv, scan.root)
-    record = next((r for r in scan.config.get("training_runs", []) if r["results"] == selected), None)
-    return record["split_hash"] if record else None
+    return next((r for r in scan.config.get("training_runs", []) if r["results"] == selected), None)
 
 
 COMPARABILITY_ORDER = ("SAME_CONDITIONS", "PARTIAL", "NOT_COMPARABLE")
 
 
 def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]], version_conflict: str | None,
-                   classes: int | None) -> dict[str, Any]:
+                   classes: int | None, val_split: EvaluationSplit | None) -> dict[str, Any]:
     """The comparison with the baseline whose conditions come closest, so the order of the baselines does not change
     it. When more than one matches every condition, none is chosen: the gap would depend on which."""
-    compared = [(b, *_compare(result["provenance"], b, version_conflict, classes)) for b in baselines
+    compared = [(b, *_compare(result["provenance"], b, version_conflict, classes, val_split)) for b in baselines
                 if b["metric_id"] == result["metric_id"]]
     if not compared:
         return result
@@ -287,12 +285,12 @@ def accuracy_metrics(
     scan: ProjectScan,
     rows: list[Row],
     primary: str,
-    split_hash: str | None,
+    record: dict[str, Any] | None,
     baselines: list[dict[str, Any]],
-    earlier_hash: str | None = None,
+    val_split: EvaluationSplit | None = None,
 ) -> list[dict[str, Any]]:
-    """The accuracy at the best epoch. earlier_hash is the split hash that versions before 0.14.0 computed for the run's
-    val split, when it is another now."""
+    """The accuracy at the best epoch. record is the run's entry under training_runs; val_split is the current val split of
+    its dataset, if that is known."""
     run = scan.run
     if run is None:
         return [unknown(metric_id, "ratio", "no training run found") for metric_id in ACCURACY_COLUMNS]
@@ -309,9 +307,9 @@ def accuracy_metrics(
         if value is None:
             results.append(unknown(metric_id, "ratio", f"column '{column}' is missing or empty at epoch {epoch}"))
             continue
-        provenance = _accuracy_provenance(scan, run, rows, epoch, split_hash, classes, earlier_hash)
+        provenance = _accuracy_provenance(scan, run, rows, epoch, record or {}, classes)
         measured = metric(metric_id, "ratio", value, provenance=provenance, raw_scale=RESULTS_CSV_SCALE)
-        results.append(_with_baseline(measured, baselines, scan.evaluator_conflict, classes))
+        results.append(_with_baseline(measured, baselines, scan.evaluator_conflict, classes, val_split))
     return results
 
 

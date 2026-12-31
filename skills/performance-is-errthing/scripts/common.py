@@ -314,9 +314,9 @@ def is_exact_version(version: str | None) -> bool:
 
 def release_version(version: str | None) -> str | None:
     """A version from a package's own files, which is exact however few numbers it has, written with the three that every
-    recorded version has (0.6 as 0.6.0, the same to PEP 440), or None when it is a range or no version."""
+    recorded version has (0.6.dev1 as 0.6.0.dev1, the same to PEP 440), or None when it is a range or no version."""
     text = version or ""
-    if short := re.match(r"\d+(\.\d+)?(?![\d.])", text):
+    if short := re.match(r"\d+(\.\d+)?(?!\.?\d)", text):
         text = short[0] + ".0" * (2 - short[0].count(".")) + text[short.end():]
     return text if is_exact_version(text) else None
 
@@ -363,20 +363,21 @@ def schema_errors(schema_file: str, instance: Any) -> list[str]:
 def _describe_error(error: Any) -> str:
     """Describe a validation error from the schema side only, so input values are never echoed."""
     keyword, expected = error.validator, error.validator_value
+    described = next((cause.schema["description"] for cause in (error, *error.context)
+                      if {"pattern", "description"} <= cause.schema.keys()), None)
+    hint = f": {described}" if described else ""
     if keyword == "required":
         missing = [name for name in expected if isinstance(error.instance, dict) and name not in error.instance]
         return f"missing required properties: {', '.join(missing)}"
     if keyword in {"type", "enum", "const", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
                    "minLength", "maxLength", "minItems", "maxItems", "format"}:
-        return f"must satisfy {keyword} {json.dumps(expected)}"
+        return f"must satisfy {keyword} {json.dumps(expected)}{hint}"
     if keyword == "additionalProperties":
         return "contains properties that are not allowed here"
     if keyword == "dependentRequired":
         return "; ".join(f"{name} requires {', '.join(needed)}" for name, needed in expected.items()
                          if name in error.instance and any(n not in error.instance for n in needed))
-    allowed = next((cause.schema["description"] for cause in (error, *error.context)
-                    if {"pattern", "description"} <= cause.schema.keys()), None)
-    return f"fails the '{keyword}' constraint" + (f": {allowed}" if allowed else "")
+    return f"fails the '{keyword}' constraint{hint}"
 
 
 def within(first: float, second: float, limit: float) -> bool:

@@ -140,6 +140,9 @@
           "split_hash": {
             "type": "string",
             "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "unnamed_classes": {
+            "$ref": "report.schema.json#/$defs/unnamed_classes"
           }
         }
       }
@@ -275,6 +278,9 @@
             "split_hash": {
               "type": "string",
               "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "unnamed_classes": {
+              "$ref": "report.schema.json#/$defs/unnamed_classes"
             },
             "dataset": {
               "type": "string"

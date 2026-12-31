@@ -52,6 +52,7 @@ Environment best not evaluated: no deployment section in evaluations.json. Needs
 
 Source: `data.yaml`
 Validation split hash: `sha256:f31d9fb673d450c6bb7b791b6929b7f16d46e559811444f5e9d3fcb478841ead`
+Validation label files with unnamed classes (unnamed_classes): `none`
 
 | Split | Images | Labels | Empty | Malformed |
 |---|---|---|---|---|

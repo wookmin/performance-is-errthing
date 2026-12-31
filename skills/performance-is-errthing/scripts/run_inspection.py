@@ -29,6 +29,7 @@ from common import ConfigError, is_within, relpath, schema_errors, status_denied
 from detection_rules import DATA_PROFILE_INPUTS, REQUIRED_INPUTS, detection_observations, run_observations
 from environment_best import analyze_environment
 from evaluation_rules import apply_rules
+from evaluation_splits import EvaluationSplit
 from evaluations import EVALUATIONS_FILE, add_records, evaluations_section, load_evaluations
 from framework_logs import COMMAND_LINE, FRAMEWORK_LABELS, ULTRALYTICS, Selection, detect_framework, inspect_log
 from generate_report import build_report, render_markdown
@@ -62,7 +63,8 @@ class AdapterOutput:
     required_inputs: dict[str, list[str]]
     run_observations: list[dict[str, Any]]
     profile_of_run: bool = True
-    recorded_split: str | None = None
+    recorded_split: EvaluationSplit | None = None
+    val_split: EvaluationSplit | None = None
 
 
 def _unreadable_paths(root: Path, selection: Selection) -> dict[str, list[str]]:
@@ -120,6 +122,7 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
         run_observations=scaling_observations(yolo.scaling.details),
         profile_of_run=coco is None and yolo.data_linked,
         recorded_split=yolo.recorded_split,
+        val_split=dataset.val_split,
     )
 
 
@@ -182,8 +185,9 @@ def inspect_project(
     loaded = load_evaluations(adapter.root)
     merged = add_records(loaded, adapter.records)
     source = EVALUATIONS_FILE if loaded or not adapter.records else adapter.records[0]["source"]["path"]
-    evaluations, rule_observations = apply_rules(evaluations_section(merged, source), *(merged or (None, None)))
-    environment = analyze_environment(adapter.root, merged, evaluations, read_scaling_runs)
+    evaluations, rule_observations = apply_rules(evaluations_section(merged, source, adapter.val_split),
+                                                 *(merged or (None, None)))
+    environment = analyze_environment(adapter.root, merged, evaluations, read_scaling_runs, adapter.val_split)
     memory, activity = gpu_metrics(runner, samples=gpu_samples, interval=gpu_interval, now=now, sleep=sleep)
 
     metrics = [{**m, "definition": REPORT_DEFINITIONS[m["metric_id"]]}

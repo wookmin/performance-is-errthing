@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -78,10 +79,12 @@ class TestInspectorConfig:
         assert scan.config["primary_metric"] == "box_map50"
         assert scan.config_path == root / "inspector.yaml"
 
-    def test_a_version_of_two_numbers_is_refused_with_the_way_to_write_it(self, make_project) -> None:
-        """8.4 may be meant as any 8.4 release, so a version a person writes needs three numbers."""
+    @pytest.mark.parametrize("version", ["8.4", 8.4, 8])
+    def test_a_version_of_two_numbers_is_refused_with_the_way_to_write_it(self, make_project, version: Any) -> None:
+        """8.4 may be meant as any 8.4 release, so a version a person writes needs three numbers. YAML reads it as a
+        number unless it is quoted."""
         root = make_project()
-        evaluation = {"evaluator": {"package": "ultralytics", "version": "8.4"}, "imgsz": 640}
+        evaluation = {"evaluator": {"package": "ultralytics", "version": version}, "imgsz": 640}
         (root / "inspector.yaml").write_text(yaml.safe_dump({"version": 1, "baselines": [
             {"metric_id": "box_map50_95", "value": 0.8, "source": "paper", "evaluation": evaluation}]}))
         with pytest.raises(ConfigError, match="evaluator/version: .*0.6 as 0.6.0"):
@@ -231,7 +234,9 @@ class TestPackageVersion:
     @pytest.mark.parametrize(("pinned", "installed", "expected"), [
         ("0.6", None, "0.6.0"), (None, "0.6", "0.6.0"), ("0.6", "0.6", "0.6.0"), ("0.6.0", "0.6", "0.6.0"),
         ("0.6", "0.6+cu113", "0.6.0+cu113"), (None, "0.6+cu113", "0.6.0+cu113"), ("0.6rc1", None, "0.6.0rc1"),
-        ("0.6", "0.5", None), ("0.*", None, None), ("0.6.*", None, None)])
+        ("0.6", "0.5", None), ("0.*", None, None), ("0.6.*", None, None),
+        (None, "0.6.dev240101", "0.6.0.dev240101"), (None, "0.6.post1", "0.6.0.post1"), ("0.6", "0.6.dev240101", None),
+        ("0.6.post1", None, "0.6.0.post1"), ("0.6", "1!0.6", None)])
     def test_a_release_of_two_numbers_is_read_as_one_of_three(self, make_project, pinned: str | None,
                                                               installed: str | None, expected: str | None) -> None:
         """Detectron2 releases are written 0.5 and 0.6, which PEP 440 takes as 0.5.0 and 0.6.0."""

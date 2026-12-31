@@ -26,7 +26,8 @@
         "malformed_labels": 0
       }
     },
-    "val_split_hash": "sha256:5199fad4d21e0f9cf897b7369a47dbc546766fca48763e7ac4cf2b2034652d68"
+    "val_split_hash": "sha256:5199fad4d21e0f9cf897b7369a47dbc546766fca48763e7ac4cf2b2034652d68",
+    "val_unnamed_classes": "none"
   },
   "data_scaling": null,
   "devices": [
@@ -405,7 +406,7 @@
         "validation images or labels were added, removed, or edited after training"
       ],
       "severity": "WARNING",
-      "verification": "train a new run on the current split and record that run's split hash under training_runs; keep the hash recorded for this run, since a standalone validation does not update its results.csv"
+      "verification": "train a new run on the current split and record that run's split_hash and unnamed_classes under training_runs; keep what is recorded for this run, since a standalone validation does not update its results.csv"
     },
     {
       "evidence": [

@@ -246,6 +246,7 @@ class TestSplitHash:
                                  sleep=lambda _: None, system="Linux")
         assert record is not None
         assert record["dataset"]["split_hash"] == report["data_profile"]["val_split_hash"]
+        assert record["dataset"]["unnamed_classes"] == report["data_profile"]["val_unnamed_classes"] == "none"
 
     def test_without_a_split_the_hash_is_null_with_a_warning(self, tmp_path: Path,
                                                             capsys: pytest.CaptureFixture) -> None:

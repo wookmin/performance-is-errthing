@@ -175,23 +175,25 @@ def _evaluator(spec: str, root: Path, notes: list[str]) -> dict[str, Any]:
     return {"package": package, "version": None}
 
 
-def _split_hash(args: argparse.Namespace, root: Path, notes: list[str]) -> str | None:
+def _split(args: argparse.Namespace, root: Path, notes: list[str]) -> dict[str, str | None]:
+    """The split hash and, for a YOLO dataset, which label files hold classes that its YAML does not name."""
     if args.data_yaml:
         try:
-            return split_hash(root, args.data_yaml, args.split)
+            found = split_hash(root, args.data_yaml, args.split)
+            return {"split_hash": found.value, "unnamed_classes": found.unnamed_classes}
         except DatasetRefused as error:
             raise ConfigError(f"--data-yaml: {error}") from error
     if not args.split_path:
         notes.append("no --split-path or --data-yaml was given, so split_hash is null; comparisons and diagnostics "
                      "that need it will not apply")
-        return None
+        return {"split_hash": None}
     for index, path in enumerate(args.split_path, start=1):
         _require_access(path, f"--split-path #{index}")
         if not path.exists():
             raise ConfigError(f"--split-path #{index} is not a file or directory")
         if not _files(path):
             raise ConfigError(f"--split-path #{index} holds no files")
-    return directory_split_hash(args.split_path)
+    return {"split_hash": directory_split_hash(args.split_path)}
 
 
 def _checkpoint(path: Path | None) -> dict[str, Any] | None:
@@ -244,7 +246,7 @@ def build_record(args: argparse.Namespace, notes: list[str]) -> dict[str, Any]:
         "task": args.task,
         "evaluated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "split": args.split,
-        "dataset": {"id": args.dataset_id, "split_hash": _split_hash(args, root, notes), "subset": args.subset},
+        "dataset": {"id": args.dataset_id, **_split(args, root, notes), "subset": args.subset},
         "training_run": args.training_run,
         "step": _step(args),
         "evaluator": _evaluator(args.evaluator, root, notes),

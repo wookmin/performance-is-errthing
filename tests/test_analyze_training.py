@@ -7,7 +7,6 @@ from typing import ClassVar
 
 import pytest
 import yaml
-from analyze_dataset import split_hash
 from analyze_training import (
     accuracy_metrics,
     convergence_metric,
@@ -17,7 +16,6 @@ from analyze_training import (
 )
 from conftest import rising_curve
 from scan_project import scan_project
-from ultralytics_adapter import inspect_ultralytics
 
 SPLIT_HASH = "sha256:" + "a" * 64
 EVALUATOR = {"package": "ultralytics", "version": "8.3.40", "version_source": "lockfile"}
@@ -26,87 +24,13 @@ EVALUATOR = {"package": "ultralytics", "version": "8.3.40", "version_source": "l
 def _accuracy(root: Path, primary: str = "box_map50_95", baselines: list | None = None, split_hash: str | None = SPLIT_HASH):
     scan = scan_project(root)
     rows = read_results_csv(scan.run.results_csv)
-    return {m["metric_id"]: m for m in accuracy_metrics(scan, rows, primary, split_hash, baselines or [])}
+    recorded = {"split_hash": split_hash} if split_hash else None
+    return {m["metric_id"]: m for m in accuracy_metrics(scan, rows, primary, recorded, baselines or [])}
 
 
 def _baseline(**evaluation: object) -> dict:
     base = {"evaluator": {"package": "ultralytics", "version": "8.3.40"}, "imgsz": 640, "split_hash": SPLIT_HASH}
     return {"metric_id": "box_map50_95", "value": 0.852, "source": "paper", "evaluation": {**base, **evaluation}}
-
-
-class TestUnnamedClasses:
-    """Training leaves an image out of validation when its label file holds a class id beyond the names of the dataset
-    YAML. The split hash recorded for a run says so, whatever happens to the files later."""
-
-    ALL, ONE = ("person", "cup"), ("person",)
-    STRAY = "0 0.5 0.5 0.2 0.2\n7 0.5 0.5 0.2 0.2\n"
-
-    @staticmethod
-    def _name(root: Path, names: tuple[str, ...], **changes: object) -> str:
-        """Name these classes in the dataset YAML and return the hash of the val split then."""
-        data = yaml.safe_load((root / "data.yaml").read_text())
-        (root / "data.yaml").write_text(yaml.safe_dump({**data, "names": list(names), **changes}))
-        return split_hash(root, root / "data.yaml", "val")
-
-    @staticmethod
-    def _label(root: Path) -> Path:
-        return next(path for path in sorted(root.rglob("labels/val/*.txt")) if "1 " in path.read_text())
-
-    @staticmethod
-    def _compared(root: Path, recorded: str, baseline: str, **evaluation: object) -> dict:
-        (root / "inspector.yaml").write_text(yaml.safe_dump({
-            "version": 1, "baselines": [_baseline(split_hash=baseline, **evaluation)],
-            "training_runs": [{"results": "runs/detect/train/results.csv", "split_hash": recorded}]}))
-        return inspect_ultralytics(root).training_metrics[0]
-
-    def test_a_run_that_left_images_out_is_not_compared(self, make_project) -> None:
-        root = make_project()
-        baseline, recorded = self._name(root, self.ALL), self._name(root, self.ONE)
-        metric = self._compared(root, recorded, baseline)
-        assert (metric["comparability"], metric["gap_pp"]) == ("NOT_COMPARABLE", None)
-
-    def test_naming_the_class_or_correcting_the_label_later_does_not_change_that(self, make_project) -> None:
-        root = make_project()
-        baseline, recorded = self._name(root, self.ALL), self._name(root, self.ONE)
-        self._name(root, self.ALL)
-        assert self._compared(root, recorded, baseline)["comparability"] == "NOT_COMPARABLE"
-        self._name(root, self.ONE)
-        self._label(root).write_text("0 0.5 0.5 0.2 0.2\n")
-        assert self._compared(root, recorded, baseline)["comparability"] == "NOT_COMPARABLE"
-
-    def test_a_run_and_a_baseline_that_left_the_same_images_out_are_compared(self, make_project) -> None:
-        root = make_project()
-        self._label(root).write_text(self.STRAY)
-        recorded = self._name(root, self.ALL)
-        assert self._compared(root, recorded, recorded)["comparability"] == "SAME_CONDITIONS"
-
-    def test_a_label_that_went_wrong_after_training_does_not_hold_the_comparison(self, make_project) -> None:
-        root = make_project()
-        recorded = self._name(root, self.ALL)
-        self._label(root).write_text(self.STRAY)
-        assert self._compared(root, recorded, recorded)["comparability"] == "SAME_CONDITIONS"
-
-    @pytest.mark.parametrize("changes", [{}, {"test": "images/test"}, {"train": "images/moved"}])
-    def test_a_hash_recorded_before_it_marked_the_labels_is_partial(self, make_project, changes: dict) -> None:
-        root = make_project()
-        recorded = self._name(root, self.ALL)
-        (root / "data.yaml").write_text(yaml.safe_dump(
-            {**yaml.safe_load((root / "data.yaml").read_text()), "names": ["person"], **changes}))
-        metric = self._compared(root, recorded, recorded)
-        assert (metric["comparability"], metric["gap_pp"]) == ("PARTIAL", None)
-        assert "class ids that its dataset YAML does not name" in metric["reason"]
-
-    def test_an_earlier_hash_is_enough_when_the_classes_were_merged(self, make_project) -> None:
-        root = _with_args(make_project(), single_cls=True)
-        recorded = self._name(root, self.ALL)
-        self._name(root, self.ONE)
-        assert self._compared(root, recorded, recorded, single_cls=True)["comparability"] == "SAME_CONDITIONS"
-
-    def test_a_dataset_that_is_not_the_runs_says_nothing_about_its_hash(self, make_project) -> None:
-        root = _with_args(make_project(), data="/elsewhere/data.yaml")
-        recorded = self._name(root, self.ALL)
-        self._name(root, self.ONE)
-        assert self._compared(root, recorded, recorded)["comparability"] == "SAME_CONDITIONS"
 
 
 class TestResultsCsv:

@@ -177,7 +177,7 @@ Each report also contains a dataset profile, train/val leakage findings, device 
 ### [WARNING] validation_split_changed
 - Observed: The validation split recorded for the analyzed run differs from the current one; ...
 - Possible causes: validation images or labels were added, removed, or edited after training
-- Verify by: train a new run on the current split and record that run's split hash under training_runs; ...
+- Verify by: train a new run on the current split and record that run's split_hash and unnamed_classes under training_runs; ...
 ```
 
 ### Metrics
@@ -263,7 +263,7 @@ All files are optional and live in the project root. Detectron2 and MMDetection 
 | File | Purpose |
 |---|---|
 | [`evaluations.json`](skills/performance-is-errthing/references/configuration.md#evaluationsjson) | Evaluation results and baselines for any model, including classification and regression, with no YOLO files needed, and setups to compare under a deployment device's latency and memory limits ([examples](skills/performance-is-errthing/examples)) |
-| [`inspector.yaml`](skills/performance-is-errthing/references/configuration.md) | Baselines, the validation split hash recorded for each training run, throughput measurements, and device details |
+| [`inspector.yaml`](skills/performance-is-errthing/references/configuration.md) | Baselines, the validation split recorded for each training run, throughput measurements, and device details |
 | [`scaling_runs.yaml`](skills/performance-is-errthing/references/configuration.md#scaling_runsyaml) | Training runs at several data scales for the saturation estimate |
 
 ## Supported environments

@@ -148,7 +148,7 @@ class TestObservations:
         assert observation["severity"] == "WARNING"
         assert set(observation["evidence"]) == {"box_map50_95", "box_map50"}
         assert "train a new run" in observation["verification"]
-        assert "keep the hash recorded for this run" in observation["verification"]
+        assert "keep what is recorded for this run" in observation["verification"]
         assert schema_errors("report.schema.json", report) == []
         assert "validation_split_changed" in render_markdown(report)
 
@@ -176,55 +176,13 @@ class TestObservations:
             (root / "requirements.txt").write_text(f"ultralytics=={version}\n")
         args = root / "runs/detect/train/args.yaml"
         args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "split": "test"}))
-        self._record_split(root, split_hash(root, root / "data.yaml", "val"))
+        self._record_split(root, split_hash(root, root / "data.yaml", "val").value)
         images = root / "datasets/robot/images"
         (images / "val/copy.jpg").write_bytes((images / "train/s1_0001.jpg").read_bytes())
         report = _inspect(root)
         assert ("validation_split_changed" in _observation_ids(report)) is warned
         cause = next(o for o in report["observations"] if o["id"] == "exact_duplicate")["possible_causes"][0]
         assert ("differs from the current one" in cause) is warned
-
-    @staticmethod
-    def _held_by_unnamed_classes(root: Path, *, recorded_now: bool, **args: object) -> dict:
-        """The report of a project whose dataset YAML names one of the two classes in the val labels. The hash recorded
-        for the run and the baseline is the one of before the label files were marked, or for the run today's."""
-        earlier = split_hash(root, root / "data.yaml", "val")
-        data = yaml.safe_load((root / "data.yaml").read_text())
-        (root / "data.yaml").write_text(yaml.safe_dump({**data, "names": ["person"]}))
-        path = root / "runs/detect/train/args.yaml"
-        path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), **args}))
-        _same_conditions_baseline(root)
-        config = yaml.safe_load((root / "inspector.yaml").read_text())
-        config["baselines"][0]["evaluation"]["split_hash"] = earlier
-        if not recorded_now:
-            config["training_runs"][0]["split_hash"] = earlier
-        (root / "inspector.yaml").write_text(yaml.safe_dump(config))
-        return _inspect(root)
-
-    def test_a_hash_recorded_before_the_labels_were_marked_is_to_be_recorded_again(self, make_project) -> None:
-        report = self._held_by_unnamed_classes(make_project(), recorded_now=False)
-        assert schema_errors("report.schema.json", report) == []
-        observation = next(o for o in report["observations"] if o["id"] == "baseline_partial_box_map50_95")
-        assert "record data_profile.val_split_hash" in observation["verification"]
-        assert "train again" in observation["verification"]
-        assert not any("baseline was measured under" in cause for cause in observation["possible_causes"])
-
-    @pytest.mark.parametrize("args", [{}, {"single_cls": True}])
-    def test_files_that_did_not_change_are_not_said_to_have_changed(self, make_project, args: dict) -> None:
-        root = make_project()
-        images = root / "datasets/robot/images"
-        (images / "val/copy.jpg").write_bytes((images / "train/s1_0001.jpg").read_bytes())
-        report = self._held_by_unnamed_classes(root, recorded_now=False, **args)
-        assert "validation_split_changed" not in _observation_ids(report)
-        cause = next(o for o in report["observations"] if o["id"] == "exact_duplicate")["possible_causes"][0]
-        assert "differs from the current one" not in cause
-
-    def test_label_files_with_unnamed_classes_are_counted_and_need_a_new_run(self, make_project) -> None:
-        report = self._held_by_unnamed_classes(make_project(), recorded_now=True)
-        observation = next(o for o in report["observations"] if o["id"] == "malformed_labels")
-        assert "with class ids that the dataset YAML does not name" in observation["fact"]
-        assert "name the missing classes" in observation["verification"] and "train again" in observation["verification"]
-        assert _metric(report, "box_map50_95")["comparability"] == "NOT_COMPARABLE"
 
     @pytest.mark.parametrize(("args", "imgsz", "baseline_too"), [
         ({"fraction": [1, 0.5]}, 640, False), ({"fraction": [1, 0.5]}, 320, True), ({}, 320, True)])

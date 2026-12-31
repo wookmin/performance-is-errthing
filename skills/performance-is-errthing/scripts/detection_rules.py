@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from common import agreeing, beyond, early_best_note, exceeds, fixed, observation, pp, pp_against
-from run_conditions import UNMARKED_HASH_ISSUE
+from evaluation_splits import UNRECORDED, EvaluationSplit, evaluation_split, unnamed_differ
 from seed_noise import seed_basis, seed_multiplier
 
 IMBALANCE_RATIO = 10
@@ -309,28 +309,36 @@ def _data_observations(profile: dict[str, Any] | None) -> list[dict[str, Any]]:
     return observations
 
 
-def _comparison_advice(item: dict[str, Any]) -> tuple[list[str], str]:
-    """The possible causes of a comparison that was not made, and what to do: about the run when its split hash does not
-    say what it was validated on, since measuring the baseline again would not change that."""
-    causes = ["the baseline was measured under different or unverified conditions"]
-    advice = "measure the baseline with the same evaluator version, evaluation split, and conditions"
+def _unrecorded_advice(run: bool, baseline: bool, profiled: bool) -> tuple[str, str]:
+    """The cause and the remedy when a record does not say which label files held unnamed classes."""
+    sides = [name for name, short in (("the run", run), ("the baseline", baseline)) if short]
+    again = [step for step, short in (("train again", run), ("measure the baseline again", baseline)) if short]
+    first = "" if profiled else "first correct the paths of the dataset YAML, as the report has no data_profile now; "
+    records = "the records of the run and the baseline are" if len(sides) > 1 else f"the record of {sides[0]} is"
+    remedy = (f"{first}add unnamed_classes beside the split_hash of {' and '.join(sides)}: data_profile.val_unnamed_classes "
+              "if its dataset YAML had the class names of the current one, or none if it named every class in the labels; if "
+              f"neither is known, {' and '.join(again)}")
+    return f"{records} from before 0.14.0", remedy
+
+
+def _comparison_advice(item: dict[str, Any], profiled: bool) -> tuple[list[str], str]:
+    """The possible causes of a comparison that was not made, and what to do: about what the records lack when they do not
+    say what was evaluated, since measuring the baseline again would not change that of the run."""
     issue = item["provenance"]["conditions"].get("evaluation_split_issue")
-    if issue is None:
-        return causes, advice
-    if issue == UNMARKED_HASH_ISSUE:
-        cause = "the split hash was recorded before it marked label files with class ids that the dataset YAML does not name"
-        remedy = ("if the run's dataset YAML and validation labels have not changed since training, record "
-                  "data_profile.val_split_hash for it under training_runs, and for the baseline the hash of the dataset YAML "
-                  "it was measured with; otherwise name the missing classes or correct the labels, and train again")
-    else:
-        cause = "the analyzed run was not, or may not have been, validated on the whole val split"
-        remedy = "compare a run validated on the whole val split, with its split hash recorded under training_runs"
-    if item["reason"].startswith(issue):
-        return [cause], remedy
-    return [cause, *causes], f"{remedy}; {advice}"
+    unrecorded = {side: f"the {side}'s {UNRECORDED}" for side in ("run", "baseline")}
+    short = {side: reason in item["reason"] for side, reason in unrecorded.items()}
+    advice = [_unrecorded_advice(**short, profiled=profiled)] if any(short.values()) else []
+    if issue:
+        advice.append(("the analyzed run was not, or may not have been, validated on the whole val split",
+                       "compare a run validated on the whole val split, with its split_hash and unnamed_classes recorded under training_runs"))
+    known = (*unrecorded.values(), *([issue] if issue else []))
+    if not all(reason.startswith(known) for reason in item["reason"].split("; ")):
+        advice.append(("the baseline was measured under different or unverified conditions",
+                       "measure the baseline with the same evaluator version, evaluation split, and conditions"))
+    return [cause for cause, _ in advice], "; ".join(remedy for _, remedy in advice)
 
 
-def _comparison_observations(metrics: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _comparison_observations(metrics: list[dict[str, Any]], profiled: bool) -> list[dict[str, Any]]:
     observations = []
     for item in metrics:
         spread = item.get("seed_spread")
@@ -349,7 +357,7 @@ def _comparison_observations(metrics: list[dict[str, Any]]) -> list[dict[str, An
                 [item["metric_id"]],
             ))
         if item["comparability"] in {"PARTIAL", "NOT_COMPARABLE"}:
-            causes, advice = _comparison_advice(item)
+            causes, advice = _comparison_advice(item, profiled)
             observations.append(observation(
                 f"baseline_{item['comparability'].lower()}_{item['metric_id']}", "INFO",
                 f"The {item['metric_id']} baseline was not compared: {item['reason']}.",
@@ -358,27 +366,33 @@ def _comparison_observations(metrics: list[dict[str, Any]]) -> list[dict[str, An
     return observations
 
 
-def _val_split_hashes(profile: dict[str, Any] | None) -> set[str]:
-    """The hashes a run on the current val split may have recorded: the split's own, and the one of earlier versions."""
-    hashes = [(profile or {}).get(name) for name in ("val_split_hash", "earlier_val_split_hash")]
-    return {value for value in hashes if value is not None}
+FILES_CHANGED = "validation images or labels were added, removed, or edited after training"
+NAMES_CHANGED = "the class names in the dataset YAML were changed after training, so validation now leaves other images out"
+
+
+def _split_change(split: EvaluationSplit, profile: dict[str, Any] | None) -> str | None:
+    """How the current val split is known to differ from the recorded one, if it does."""
+    current = EvaluationSplit((profile or {}).get("val_split_hash"), (profile or {}).get("val_unnamed_classes"), False)
+    if None in (split.split_hash, current.split_hash):
+        return None
+    if split.split_hash != current.split_hash:
+        return FILES_CHANGED
+    return NAMES_CHANGED if not split.merged and unnamed_differ(split, current) else None
 
 
 def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] | None) -> list[dict[str, Any]]:
     """The val split changed since training. Nothing is said of a run validated on another split, or perhaps on one; of
     a run that may have been validated on part of its split, not which images it was scored on."""
-    current = _val_split_hashes(profile)
-    if not current:
-        return []
-    stale = [
-        m["metric_id"] for m in metrics
+    changes = {
+        m["metric_id"]: change for m in metrics
         if m["status"] == "MEASURED"
         and m["provenance"].get("target", {}).get("split") == "val"
-        and m["provenance"]["target"].get("split_hash") not in {None, *current}
-    ]
-    if not stale:
+        and (change := _split_change(evaluation_split(
+            m["provenance"]["target"], m["provenance"].get("conditions", {}).get("single_cls", False)), profile))
+    }
+    if not changes:
         return []
-    causes = ["validation images or labels were added, removed, or edited after training"]
+    stale, causes = list(changes), sorted(set(changes.values()))
     issue = next((found for m in metrics if m["metric_id"] in stale
                   and (found := m["provenance"].get("conditions", {}).get("evaluation_split_issue"))), None)
     if issue:
@@ -387,16 +401,18 @@ def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] |
             (f"The validation split recorded for the analyzed run differs from the current one. Besides, {issue}, so "
              f"neither is known to hold just the images that {', '.join(stale)} were computed on."), causes,
             ("check which images the run was validated on before using either split; a run validated on the whole current "
-             "split, with its own split hash recorded under training_runs, can be compared on it"),
+             "split, with its own split_hash and unnamed_classes recorded under training_runs, can be compared on it"),
             stale,
         )]
     return [observation(
         "validation_split_changed", "WARNING",
-        f"The validation split recorded for the analyzed run differs from the current one; "
-        f"{', '.join(stale)} were computed on the recorded split, not the current split.",
+        (f"The validation split recorded for the analyzed run differs from the current one; "
+         f"{', '.join(stale)} were computed on the recorded split, not the current split.") if causes != [NAMES_CHANGED] else
+        (f"The validation files are those recorded for the analyzed run, but validation now leaves other images out; "
+         f"{', '.join(stale)} were computed on the images left then."),
         causes,
-        ("train a new run on the current split and record that run's split hash under training_runs; "
-         "keep the hash recorded for this run, since a standalone validation does not update its results.csv"),
+        ("train a new run on the current split and record that run's split_hash and unnamed_classes under training_runs; "
+         "keep what is recorded for this run, since a standalone validation does not update its results.csv"),
         stale,
     )]
 
@@ -434,22 +450,21 @@ def detection_observations(
     profile: dict[str, Any] | None,
     findings: list[dict[str, Any]],
     profile_of_run: bool = True,
-    recorded_split: str | None = None,
+    recorded: EvaluationSplit | None = None,
 ) -> list[dict[str, Any]]:
     """Observations from the metrics and the data profile. The profile's val split hash is compared with the run's
-    recorded one (recorded_split, from inspector.yaml) only when the profiled dataset is the run's (profile_of_run): a
+    recorded one (recorded, from inspector.yaml) only when the profiled dataset is the run's (profile_of_run): a
     COCO dataset named in an Ultralytics project is not what its YOLO run trained on. A leak's cause uses the recorded
     hash even when the run has no accuracy to be stale."""
     by_id = {m["metric_id"]: m for m in metrics}
     split_changed = _split_observations(metrics, profile) if profile_of_run else []
-    current = _val_split_hashes(profile)
-    recorded_differs = bool(profile_of_run and recorded_split and current and recorded_split not in current)
+    recorded_differs = profile_of_run and recorded is not None and _split_change(recorded, profile) is not None
     return (
         _leakage_observations(findings, bool(split_changed) or recorded_differs)
         + split_changed
         + _training_observations(by_id)
         + _data_observations(profile)
-        + _comparison_observations(metrics)
+        + _comparison_observations(metrics, profile is not None)
     )
 
 
