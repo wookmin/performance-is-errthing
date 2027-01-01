@@ -22,10 +22,9 @@ def link_issues(measured: Evaluation, accuracy: Evaluation, context: Context, bo
     yield from model_issues(measured, accuracy)
     if measured.conditions.get("device") != context.device:
         yield Issue("device_differs", "conditions.device", Kind.MISMATCH, Side.LEFT)
-    names = set(context.required) | (set(measured.conditions) - SETUP_INDEPENDENT)
-    if both_ways:
-        names |= set(accuracy.conditions) - SETUP_INDEPENDENT
-    yield from condition_issues(stated(measured), stated(accuracy), names)
+    names = set(measured.conditions) | (set(accuracy.conditions) if both_ways else set())
+    yield from condition_issues(measured, accuracy, context.required, context.required)
+    yield from condition_issues(stated(measured), stated(accuracy), names - SETUP_INDEPENDENT - set(context.required))
     yield from (Issue("required_undeclared", f"conditions.{name}", Kind.MISSING, Side.LEFT)
                 for name in context.measured_required if name not in measured.conditions)
 

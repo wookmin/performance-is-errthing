@@ -744,6 +744,7 @@ class TestRejectedInput:
         (lambda d: d["settings"][0].update(measurements=["missing"]), "unknown evaluation_id"),
         (lambda d: d["settings"][0].update(accuracy="n320-hw"), "accuracy_metric"),
         (lambda d: d.update(accuracy_metric="bleu"), "no definition"),
+        (lambda d: d.update(accuracy_metric="throughput"), "accuracy_metric is not a quality metric"),
         (lambda d: d["constraints"].append({"metric_id": "custom.x", "limit": 1}), "no definition"),
         (lambda d: d["settings"][0].update(scaling_runs="experiments/none.yaml"), "scaling_runs"),
     ])

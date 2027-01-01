@@ -23,7 +23,8 @@ class Purpose(Enum):
     OBSERVED_ON_CURVE = "the analyzed run beside a run of the curve"
     QUALITY_LINK = "a quality constraint's measurement against the accuracy record"
     RUNTIME_LINK = "a speed or memory constraint's measurement against the accuracy record"
-    RUNTIME_GROUP = "two such measurements as one configuration"
+    QUALITY_GROUP = "two quality constraints' measurements as one model"
+    RUNTIME_GROUP = "two speed or memory constraints' measurements as one configuration"
     MEASURED_RANK = "the accuracy of two setups"
     CURVE_LINK = "a setup's accuracy record against its own saturation curve"
     SATURATION_RANK = "the saturation points of two setups"
@@ -61,7 +62,7 @@ class Issue:
 FIELD_ORDER = {name: index for index, name in enumerate((
     "model.checkpoint", "model.id", "model.version", "model.training_run", "model.step", "evaluator.package",
     "evaluator.version", "dataset.id", "dataset.split_hash", "dataset.split", "dataset.subset", "dataset.unnamed_classes",
-    "dataset.class_count"))}
+    "dataset.class_count", "dataset.keypoints"))}
 SIDE_ORDER = list(Side)
 
 
@@ -108,6 +109,7 @@ class Evaluation:
     now. What a source cannot state is None, or absent from the conditions.
 
     A condition may be a frozenset of the values it can stand for. labels are the class ids its images are known to hold.
+    keypoints are those its dataset declares for a label, and keypoints_read is whether that decides how a label is read.
     unsettled names the fields whose stated value the adapter found not to hold for certain."""
     evaluator: tuple[str, str | None]
     split: EvaluationSplit
@@ -119,6 +121,8 @@ class Evaluation:
     source: tuple[str, str | None] | None = None
     labels: LabelIds = field(default_factory=LabelIds)
     class_count: int | None = None
+    keypoints: tuple[int, int] | None = None
+    keypoints_read: bool = False
     unsettled: frozenset[str] = field(default_factory=frozenset)
 
     def with_conditions(self, **conditions: Any) -> Evaluation:
@@ -127,8 +131,10 @@ class Evaluation:
 
 @dataclass(frozen=True)
 class Context:
-    """What a purpose needs beside the two evaluations: the split's files as they are now, the conditions its metrics
-    require (measured_required are those of a constraint's own metric), and the deployment device."""
+    """What a purpose needs beside the two evaluations: the split hashes that any record or the files as they are now show to
+    cover label files with unnamed classes (left_out), those files for the runs of a curve, the conditions its metrics require
+    (measured_required are those of a constraint's own metric), and the deployment device."""
+    left_out: frozenset[str] = frozenset()
     current: CurrentSplit | None = None
     required: tuple[str, ...] = ()
     measured_required: tuple[str, ...] = ()

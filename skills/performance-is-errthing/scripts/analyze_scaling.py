@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from analyze_dataset import current_split
+from analyze_dataset import Split, current_split
 from analyze_training import (
     ACCURACY_COLUMNS,
     CONVERGENCE_DEFAULTS,
@@ -79,7 +79,7 @@ class FilesRead:
     """What has been read for runs that share images: the check of each label file, and each val split with the digests of
     its images."""
     labels: LabelCache = field(default_factory=dict)
-    val_splits: dict[tuple[tuple[Path, ...], int], CurrentSplit | None] = field(default_factory=dict)
+    val_splits: dict[tuple[Split | None, int], CurrentSplit | None] = field(default_factory=dict)
     digests: dict[Path, str] = field(default_factory=dict)
 
 
@@ -159,13 +159,14 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
                                               _epoch(rows, scored[-1][1]), convergence["window"]),
                       from_scratch=starts_from_weights(args) is False, logged_epoch=_epoch(rows, len(rows) - 1),
                       box_type=found.box_type, digest=_rows_digest(rows), input_sizes=found.input_sizes,
-                      classes=found.classes, single_cls=found.single_cls, class_count=trained.class_count, labels=labels)
+                      classes=found.classes, single_cls=found.single_cls, class_count=trained.class_count, labels=labels,
+                      keypoints=trained.keypoints, keypoints_read=trained.keypoints_read)
 
 
 def _labels(root: Path, entry: dict[str, Any], merged: bool, trained: TrainingImages, version: str | None,
             files: FilesRead) -> LabelIds:
     """The class ids of the labels a run trained and was validated on: its class filter applied to both."""
-    key = (trained.val.listings if trained.val else (), trained.class_count)
+    key = (trained.val, trained.class_count)
     if key not in files.val_splits:
         files.val_splits[key] = current_split(trained.val, root, trained.class_count, files.digests)
     scored = scored_labels(evaluation_split(entry, merged), files.val_splits[key], class_check(version))
@@ -229,6 +230,9 @@ def _check_evaluations(runs: list[ScalingRun]) -> None:
         counts = sorted({r.scored_classes for r in runs if r.scored_classes is not None})
         raise ScalingUnavailable("incomparable_runs", "the dataset YAMLs of the runs name different numbers of classes "
                                  f"({', '.join(map(str, counts))})")
+    if "keypoints_differ" in codes:
+        raise ScalingUnavailable("incomparable_runs", "the dataset YAMLs of the runs declare different kpt_shape, which "
+                                 "changes the boxes read from their label files")
     unknown_fields = {k for r in runs for k in r.conditions} - COMPARED_FIELDS
     if unknown_fields:
         raise ScalingUnavailable("incomparable_runs", _unrecognized(unknown_fields))

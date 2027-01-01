@@ -15,7 +15,8 @@ from analyze_training import (
     runtime_compatibility_metric,
     throughput_metric,
 )
-from conftest import rising_curve
+from conftest import FakeRunner, rising_curve
+from run_inspection import inspect_project
 from scan_project import scan_project
 
 SPLIT_HASH = "sha256:" + "a" * 64
@@ -616,3 +617,28 @@ class TestThroughput:
         assert metric["comparability"] == "NOT_COMPARABLE"
         assert metric["gap_fps"] is None
         assert "precision" in metric["reason"]
+
+    @pytest.mark.parametrize("turned", [False, True])
+    def test_two_matching_baselines_give_no_gap(self, turned: bool) -> None:
+        baselines = [{**self.MEASUREMENT, "fps": fps, "source": source} for fps, source in ((20, "a"), (30, "b"))]
+        config = {"version": 1, "throughput_measurements": [self.MEASUREMENT],
+                  "throughput_baselines": baselines[::-1] if turned else baselines}
+        metric = throughput_metric(config)
+        assert (metric["comparability"], metric["gap_fps"]) == ("PARTIAL", None)
+        assert metric["reason"] == "2 baselines match every condition; keep one per metric and conditions"
+
+    def test_the_one_matching_baseline_is_used_wherever_it_is_listed(self) -> None:
+        baselines = [{**self.MEASUREMENT, "fps": 60, "precision": "FP16"}, {**self.MEASUREMENT, "fps": 20}]
+        for listed in (baselines, baselines[::-1]):
+            metric = throughput_metric({"version": 1, "throughput_measurements": [self.MEASUREMENT],
+                                        "throughput_baselines": listed})
+            assert (metric["comparability"], metric["gap_fps"]) == ("SAME_CONDITIONS", 5.5)
+
+    def test_the_advice_on_two_matching_baselines_is_to_keep_one(self, make_project) -> None:
+        root = make_project()
+        baselines = [{**self.MEASUREMENT, "fps": fps} for fps in (20, 30)]
+        (root / "inspector.yaml").write_text(yaml.safe_dump({
+            "version": 1, "throughput_measurements": [self.MEASUREMENT], "throughput_baselines": baselines}))
+        report = inspect_project(root, runner=FakeRunner({}), sleep=lambda _: None, system="Linux")
+        [found] = [o for o in report["observations"] if o["id"] == "baseline_partial_throughput"]
+        assert (found["possible_causes"], found["verification"]) == ([], "keep one baseline per metric and conditions")

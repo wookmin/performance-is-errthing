@@ -208,9 +208,9 @@ def _condition_words(name: str, value: Any) -> str:
 
 
 def _compare(run: Evaluation, found: RunConditions, declared: dict[str, Any], version_conflict: str | None,
-             val_split: CurrentSplit | None) -> tuple[str, list[str]]:
+             val_split: CurrentSplit | None, left_out: frozenset[str]) -> tuple[str, list[str]]:
     baseline = _baseline_evaluation(declared, val_split)
-    decision = compare_conditions(run, baseline, purpose=Purpose.BASELINE, context=Context(current=val_split))
+    decision = compare_conditions(run, baseline, purpose=Purpose.BASELINE, context=Context(left_out=left_out))
     conflict = f": {version_conflict}" if version_conflict else ""
     reasons = [_reason(issue, run, baseline, declared, found) + (conflict if issue.code == "version_unknown" else "")
                for issue in decision.issues]
@@ -244,6 +244,8 @@ def training_record(scan: ProjectScan) -> dict[str, Any] | None:
 
 
 COMPARABILITY_ORDER = ("SAME_CONDITIONS", "PARTIAL", "NOT_COMPARABLE")
+KEEP_ONE = "keep one per metric and conditions"
+SEVERAL_MATCH = "{} baselines match every condition; " + KEEP_ONE
 
 
 def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]],
@@ -258,7 +260,7 @@ def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]],
     matching = sum(item[1] == "SAME_CONDITIONS" for item in compared)
     if matching > 1:
         comparability = "PARTIAL"
-        issues = [f"{matching} baselines match every condition; keep one per metric and conditions"]
+        issues = [SEVERAL_MATCH.format(matching)]
     same = comparability == "SAME_CONDITIONS"
     compared_result = {**result, "comparability": comparability, "baseline": _baseline_record(baseline), "gap_pp": None,
                        "reason": "; ".join(issues) or None}
@@ -282,9 +284,10 @@ def accuracy_metrics(
     record: dict[str, Any] | None,
     baselines: list[dict[str, Any]],
     val_split: CurrentSplit | None = None,
+    left_out: frozenset[str] = frozenset(),
 ) -> list[dict[str, Any]]:
     """The accuracy at the best epoch. record is the run's entry under training_runs; val_split is the current val split of
-    its dataset, if that is known."""
+    its dataset, if that is known; left_out holds the split hashes known to cover label files with unnamed classes."""
     run = scan.run
     if run is None:
         return [unknown(metric_id, "ratio", "no training run found") for metric_id in ACCURACY_COLUMNS]
@@ -306,7 +309,7 @@ def accuracy_metrics(
             continue
         measured = metric(metric_id, "ratio", value, provenance=provenance, raw_scale=RESULTS_CSV_SCALE)
         results.append(_with_baseline(measured, baselines, lambda declared: _compare(
-            evaluation, found, declared, scan.evaluator_conflict, val_split)))
+            evaluation, found, declared, scan.evaluator_conflict, val_split, left_out)))
     return results
 
 
@@ -526,12 +529,11 @@ def _differing_throughput(measurement: dict[str, Any], baseline: dict[str, Any])
     return [k for k in THROUGHPUT_CONDITIONS if k in differing]
 
 
-def _pick_baseline(measurement: dict[str, Any], baselines: list[dict[str, Any]]) -> dict[str, Any] | None:
-    if not baselines:
-        return None
+def _pick_baseline(measurement: dict[str, Any], baselines: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, int]:
+    """The closest baseline, and how many match every condition."""
     exact = [b for b in baselines if not _differing_throughput(measurement, b)]
     same_device = [b for b in baselines if b["device"] == measurement["device"]]
-    return (exact or same_device or baselines)[0]
+    return next(iter(exact or same_device or baselines), None), len(exact)
 
 
 def throughput_metric(config: dict[str, Any]) -> dict[str, Any]:
@@ -546,7 +548,7 @@ def throughput_metric(config: dict[str, Any]) -> dict[str, Any]:
         measurement["fps"],
         provenance={"source": measurement["source"], "method": "user_reported", "conditions": conditions},
     )
-    baseline = _pick_baseline(measurement, config.get("throughput_baselines") or [])
+    baseline, matching = _pick_baseline(measurement, config.get("throughput_baselines") or [])
     if baseline is None:
         return result
 
@@ -563,5 +565,7 @@ def throughput_metric(config: dict[str, Any]) -> dict[str, Any]:
             "baseline": record,
             "reason": "conditions differ: " + ", ".join(differing),
         }
+    if matching > 1:
+        return {**result, "comparability": "PARTIAL", "baseline": record, "reason": SEVERAL_MATCH.format(matching)}
     gap = round(measurement["fps"] - baseline["fps"], 4)
     return {**result, "comparability": "SAME_CONDITIONS", "baseline": record, "gap_fps": gap}

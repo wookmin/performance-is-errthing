@@ -83,6 +83,8 @@ class ScalingRun:
     class_count: int | None = None  # of the dataset it trained on
     labels: LabelIds = field(default_factory=LabelIds)  # of the images it trained and was validated on, if read
     left_out: int = 0  # images of its train split that it did not train on because of their labels
+    keypoints: tuple[int, int] | None = None  # per label, as its dataset declares
+    keypoints_read: bool = False  # whether that decides how one of its labels is read
 
     @property
     def scored_classes(self) -> int | None:
@@ -96,7 +98,7 @@ class ScalingRun:
             evaluator=self.evaluator or ("", None), split=EvaluationSplit(self.split_hash, None, self.single_cls),
             conditions={"input_size": self.input_sizes, "box_type": self.box_type, "classes": self.classes,
                         "single_cls": self.single_cls},
-            labels=self.labels, class_count=self.scored_classes,
+            labels=self.labels, class_count=self.scored_classes, keypoints=self.keypoints, keypoints_read=self.keypoints_read,
             unsettled=frozenset({"conditions.box_type"} if self.box_type is None else ()))
 
 

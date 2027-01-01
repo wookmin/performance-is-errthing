@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from analyze_training import KEEP_ONE
 from common import agreeing, beyond, early_best_note, exceeds, fixed, observation, pp, pp_against
 from evaluation_splits import UNRECORDED, EvaluationSplit, evaluation_split, unnamed_differ
 from seed_noise import seed_basis, seed_multiplier
@@ -323,7 +324,10 @@ def _unrecorded_advice(run: bool, baseline: bool, profiled: bool) -> tuple[str, 
 
 def _comparison_advice(item: dict[str, Any], profiled: bool) -> tuple[list[str], str]:
     """The possible causes of a comparison that was not made, and what to do: about what the records lack when they do not
-    say what was evaluated, since measuring the baseline again would not change that of the run."""
+    say what was evaluated, since measuring the baseline again would not change that of the run. When several baselines match,
+    nothing is wrong with how they were measured."""
+    if item["reason"].endswith(KEEP_ONE):
+        return [], KEEP_ONE.replace("one", "one baseline")
     issue = item["provenance"]["conditions"].get("evaluation_split_issue")
     unrecorded = {side: f"the {side}'s {UNRECORDED}" for side in ("run", "baseline")}
     short = {side: reason in item["reason"] for side, reason in unrecorded.items()}

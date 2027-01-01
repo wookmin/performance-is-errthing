@@ -6,7 +6,7 @@ convergence defaults.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Hashable, Iterable
 from typing import Any
 
 from common import (
@@ -25,7 +25,6 @@ from comparison import (
     Decision,
     Evaluation,
     Purpose,
-    Side,
     check_series,
     compare_conditions,
     evaluation_of,
@@ -34,7 +33,7 @@ from comparison import (
     setup_key,
 )
 from diagnostic_evidence import EVIDENCE_NEEDS, check_evidence, explain, guidance
-from evaluation_splits import UNRECORDED, CurrentSplit
+from evaluation_splits import UNRECORDED
 from metric_definitions import HIGHER
 from regression_evidence import INCONSISTENT_NEED, Relation, relation, sums_need
 
@@ -220,9 +219,9 @@ def _unstepped(records: list[dict[str, Any]], values: dict, declared: dict[str, 
 
 
 def _series_rules(records: list[dict[str, Any]], values: dict, definitions: dict[str, Any],
-                  declared: dict[str, dict[str, Any]], val_split: CurrentSplit | None) -> list[dict[str, Any]]:
+                  declared: dict[str, dict[str, Any]], evaluations: dict[str, Evaluation],
+                  left_out: frozenset[str]) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
-    evaluations = {r["evaluation_id"]: evaluation_of(r) for r in records}
     series = _series(records, evaluations, values)
     stepped = {key[0] for key in series}
     for metric_id in sorted(stepped):
@@ -238,8 +237,7 @@ def _series_rules(records: list[dict[str, Any]], values: dict, definitions: dict
         ids = [eid for _, _, eid in points]
         repeated = _repeated_step(points)
         gap, needs = _series_gap(check_series(
-            [evaluations[eid] for eid in ids], required=definitions[metric_id]["required_conditions"],
-            others=evaluations.values(), current=val_split))
+            [evaluations[eid] for eid in ids], required=definitions[metric_id]["required_conditions"], left_out=left_out))
         for rule, field in SERIES_RULES:
             if field not in entry:
                 continue
@@ -284,77 +282,100 @@ PAIR_REASONS = {
 }
 
 
-def _pair_issue(train: dict[str, Any], val: dict[str, Any], definition: dict[str, Any]) -> str | None:
+def _pair_issue(train: Evaluation, val: Evaluation, required: tuple[str, ...]) -> str | None:
     """Why a train and a val record are not known to evaluate one checkpoint in one way, or None."""
-    decision = compare_conditions(evaluation_of(train), evaluation_of(val), purpose=Purpose.TRAIN_VAL,
-                                  context=Context(required=tuple(definition["required_conditions"])))
+    decision = compare_conditions(train, val, purpose=Purpose.TRAIN_VAL, context=Context(required=required))
     if decision.agrees:
         return None
     first = decision.issues[0]
     if first.code != "condition_undeclared":
         return PAIR_REASONS[first.code]
-    missing = [issue.field.removeprefix("conditions.") for issue in decision.issues
-               if issue.code == first.code and issue.side is Side.BOTH]
-    return (f"the records do not record the required conditions ({', '.join(missing)})" if first.side is Side.BOTH else
-            PAIR_REASONS["condition_differs"])
+    missing = [name for name in dict.fromkeys(decision.fields(first.code)) if name in required]
+    return f"the records do not record the required conditions ({', '.join(missing)})" if missing else PAIR_REASONS["condition_differs"]
 
 
 UNMATCHED_TRAIN = "no val record of the same model version evaluates this checkpoint"
 
 
-def _same_checkpoint(train: dict[str, Any], val: dict[str, Any]) -> bool:
-    return train["model"].get("version") == val["model"].get("version") and train["model"].get("checkpoint") == \
-        val["model"].get("checkpoint")
+class _ValRecords:
+    """The val records with a value of one metric for one model, by the checkpoint and the step they evaluate. A train record is
+    compared only with those of its own, as no other can be of the same checkpoint."""
+
+    def __init__(self, evaluations: list[tuple[str, Evaluation]]) -> None:
+        self.all = evaluations
+        self._at: dict[Hashable, list[tuple[str, Evaluation]]] = {}
+        self._of: dict[Hashable, tuple[str, Evaluation]] = {}
+        for entry in evaluations:
+            self._at.setdefault((*self._checkpoint(entry[1])[:2], entry[1].model.step), []).append(entry)
+            self._of.setdefault(self._checkpoint(entry[1]), entry)
+
+    @staticmethod
+    def _checkpoint(evaluation: Evaluation) -> tuple[Hashable, ...]:
+        checkpoint = evaluation.model.checkpoint or {}
+        return evaluation.model.version, checkpoint.get("name"), checkpoint.get("sha256")
+
+    def matching(self, train: Evaluation, required: tuple[str, ...]) -> list[str]:
+        """The records that evaluate the train record's checkpoint in the same way."""
+        found = self._at.get((*self._checkpoint(train)[:2], train.model.step), [])
+        return [evaluation_id for evaluation_id, val in found if _pair_issue(train, val, required) is None]
+
+    def closest(self, train: Evaluation, required: tuple[str, ...]) -> tuple[str, str | None]:
+        """When none matches, the closest record and why it does not."""
+        entry = self.all[0] if len(self.all) == 1 else self._of.get(self._checkpoint(train))
+        return (self.all[0][0], UNMATCHED_TRAIN) if entry is None else (entry[0], _pair_issue(train, entry[1], required))
+
+
+def _val_records(records: list[dict[str, Any]], values: dict, evaluations: dict[str, Evaluation]) -> dict[tuple, _ValRecords]:
+    found: dict[tuple, list[tuple[str, Evaluation]]] = {}
+    for record in records:
+        for item in record["metrics"]:
+            if record["split"] == "val" and values.get((record["evaluation_id"], item["metric_id"])) is not None:
+                found.setdefault((record["model"]["id"], item["metric_id"]), []).append(
+                    (record["evaluation_id"], evaluations[record["evaluation_id"]]))
+    return {key: _ValRecords(entries) for key, entries in found.items()}
+
+
+def _train_val_gap(metric_id: str, train_id: str, val_id: str, values: dict, definition: dict[str, Any],
+                   gap: float) -> dict[str, Any]:
+    train, val, unit = values[(train_id, metric_id)], values[(val_id, metric_id)], definition["unit"]
+    shown, threshold = _amounts_against(gap, unit, _better_by(definition, train, val))
+    fact = (f"{metric_id} is {_value(train, unit)} on train and {_value(val, unit)} on val for the same checkpoint; train is "
+            f"better by {shown} (threshold {threshold})")
+    return _result("train_val_gap", metric_id, [train_id, val_id],
+                   "observed" if _train_better(definition, train, val, gap) else "not_observed", fact=fact)
 
 
 def _train_val_rules(records: list[dict[str, Any]], values: dict, definitions: dict[str, Any],
-                     declared: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+                     declared: dict[str, dict[str, Any]], evaluations: dict[str, Evaluation]) -> list[dict[str, Any]]:
     """Each train record is judged against the val records of the same checkpoint. A train record with none is
     reported once, with the reason its closest val record (same checkpoint, else none) does not qualify. Records are
     taken by id, so their order in the file does not decide which pair is named."""
     results: list[dict[str, Any]] = []
     undeclared: set[str] = set()
     ordered = sorted(records, key=lambda r: r["evaluation_id"])
-    vals = [r for r in ordered if r["split"] == "val"]
+    vals = _val_records(ordered, values, evaluations)
     for train in (r for r in ordered if r["split"] == "train"):
+        train_id = train["evaluation_id"]
         for metric_id in sorted({m["metric_id"] for m in train["metrics"]}):
-            train_value = values.get((train["evaluation_id"], metric_id))
-            candidates = [v for v in vals if v["model"]["id"] == train["model"]["id"]
-                          and values.get((v["evaluation_id"], metric_id)) is not None]
-            if train_value is None or not candidates:
+            candidates = vals.get((train["model"]["id"], metric_id))
+            if values.get((train_id, metric_id)) is None or candidates is None:
                 continue
             gap = declared.get(metric_id, {}).get("train_val_gap")
             if gap is None:
                 if metric_id not in undeclared:
                     undeclared.add(metric_id)
-                    results.append(_result("train_val_gap", metric_id,
-                                           [train["evaluation_id"], candidates[0]["evaluation_id"]], "not_applied",
+                    results.append(_result("train_val_gap", metric_id, [train_id, candidates.all[0][0]], "not_applied",
                                            reason="no train_val_gap is declared",
                                            needs=f"train_val_gap for {metric_id} under diagnostics in {EVALUATIONS_FILE}"))
                 continue
-            issues = [(v, _pair_issue(train, v, definitions[metric_id])) for v in candidates]
-            clean = [v for v, issue in issues if issue is None]
-            if not clean:
-                if len(candidates) == 1:
-                    closest, reason = issues[0]
-                else:
-                    same = [(v, issue) for v, issue in issues if _same_checkpoint(train, v)]
-                    closest, reason = same[0] if same else (candidates[0], UNMATCHED_TRAIN)
-                results.append(_result("train_val_gap", metric_id, [train["evaluation_id"], closest["evaluation_id"]],
-                                       "not_applied", reason=reason,
+            definition, required = definitions[metric_id], tuple(definitions[metric_id]["required_conditions"])
+            matching = candidates.matching(evaluations[train_id], required)
+            if not matching:
+                closest, reason = candidates.closest(evaluations[train_id], required)
+                results.append(_result("train_val_gap", metric_id, [train_id, closest], "not_applied", reason=reason,
                                        needs="train and val records of the same checkpoint, step, evaluator "
                                              "version, and conditions"))
-                continue
-            for val in clean:
-                val_value = values[(val["evaluation_id"], metric_id)]
-                unit = definitions[metric_id]["unit"]
-                difference = _better_by(definitions[metric_id], train_value, val_value)
-                shown, threshold = _amounts_against(gap, unit, difference)
-                fact = (f"{metric_id} is {_value(train_value, unit)} on train and {_value(val_value, unit)} on "
-                        f"val for the same checkpoint; train is better by {shown} (threshold {threshold})")
-                results.append(_result("train_val_gap", metric_id, [train["evaluation_id"], val["evaluation_id"]],
-                                       "observed" if _train_better(definitions[metric_id], train_value, val_value,
-                                                                   gap) else "not_observed", fact=fact))
+            results += [_train_val_gap(metric_id, train_id, val_id, values, definition, gap) for val_id in matching]
     return results
 
 
@@ -483,17 +504,18 @@ def _with_levels(section: dict[str, Any], results: list[dict[str, Any]]) -> dict
 
 def apply_rules(section: dict[str, Any], content: dict[str, Any] | None,
                 definitions: dict[str, dict[str, Any]] | None,
-                val_split: CurrentSplit | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """The evaluations section with diagnostic results and support levels, and the observations of observed rules. val_split
-    is the current val split of the project's dataset, if it has one."""
+                left_out: frozenset[str]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The evaluations section with diagnostic results and support levels, and the observations of observed rules. left_out
+    holds the split hashes known to cover label files with unnamed classes."""
     if "records" not in section or content is None or definitions is None:
         return section, []
     declared = check_declarations(content, definitions)
     check_evidence(content["evaluations"])
     values = _measured(section)
     records = content["evaluations"]
-    results = (_series_rules(records, values, definitions, declared, val_split)
-               + _train_val_rules(records, values, definitions, declared)
+    evaluations = {r["evaluation_id"]: evaluation_of(r) for r in records}
+    results = (_series_rules(records, values, definitions, declared, evaluations, left_out)
+               + _train_val_rules(records, values, definitions, declared, evaluations)
                + _relation_rules(records, values, definitions, declared))
     observed = [_observation(r) for r in results if r["status"] == "observed"]
     return _with_levels(section, results), observed

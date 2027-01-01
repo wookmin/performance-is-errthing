@@ -8,7 +8,7 @@ from typing import Any
 
 from common import evaluator_key
 from evaluation_conditions import read_condition, says_nothing
-from evaluation_splits import CurrentSplit, EvaluationSplit, evaluation_split, leaves_open, unnamed_differ
+from evaluation_splits import EvaluationSplit, evaluation_split, leaves_open, left_out_hashes, unnamed_differ
 
 from .model import record_step, unknown_sides
 from .types import Evaluation, Issue, Kind, Model, Side
@@ -61,9 +61,10 @@ def hash_issues(left: Evaluation, right: Evaluation) -> Iterator[Issue]:
                 for side, evaluation in ((Side.LEFT, left), (Side.RIGHT, right)) if "dataset.split_hash" in evaluation.unsettled)
 
 
-def image_issues(left: Evaluation, right: Evaluation, current: CurrentSplit | None) -> Iterator[Issue]:
-    """Whether two evaluations covered the same images: one split, one subset of it, and the same images left out. current
-    is the split as it is now, which can show that a record leaves something open but never fills it in."""
+def image_issues(left: Evaluation, right: Evaluation, left_out: frozenset[str]) -> Iterator[Issue]:
+    """Whether two evaluations covered the same images: one split, one subset of it, and the same images left out. left_out
+    holds the split hashes that anything else shows to have such images, which can show that a record leaves something open
+    but never fills it in."""
     yield from hash_issues(left, right)
     if None not in (left.split_name, right.split_name) and left.split_name != right.split_name:
         yield Issue("split_differs", "dataset.split", Kind.MISMATCH)
@@ -74,14 +75,19 @@ def image_issues(left: Evaluation, right: Evaluation, current: CurrentSplit | No
         yield Issue("subset_differs", "dataset.subset", Kind.MISMATCH)
     if unnamed_differ(mine, theirs):
         yield Issue("unnamed_differs", "dataset.unnamed_classes", Kind.MISMATCH)
+    yield from open_sides(mine, theirs, left_out)
+
+
+def open_sides(mine: EvaluationSplit, theirs: EvaluationSplit, left_out: frozenset[str]) -> Iterator[Issue]:
+    shown = left_out | left_out_hashes((mine, theirs))
     yield from (Issue("unnamed_unrecorded", "dataset.unnamed_classes", Kind.MISSING, side)
-                for side, split, other in ((Side.LEFT, mine, theirs), (Side.RIGHT, theirs, mine))
-                if leaves_open(split, other) or leaves_open(split, current))
+                for side, split in ((Side.LEFT, mine), (Side.RIGHT, theirs)) if leaves_open(split, shown))
 
 
-def condition_issues(left: Evaluation, right: Evaluation, names: Collection[str]) -> Iterator[Issue]:
-    """Whether the named conditions agree. One that a side does not state is not known, unless the other side states only
-    what leaving it out says."""
+def condition_issues(left: Evaluation, right: Evaluation, names: Collection[str],
+                     required: Collection[str] = ()) -> Iterator[Issue]:
+    """Whether the named conditions agree. One that a side does not state is not known, unless it is not required and the other
+    side states only what leaving it out says."""
     for name in names:
         field = f"conditions.{name}"
         unsettled = [side for side, evaluation in ((Side.LEFT, left), (Side.RIGHT, right)) if field in evaluation.unsettled]
@@ -93,7 +99,7 @@ def condition_issues(left: Evaluation, right: Evaluation, names: Collection[str]
             yield Issue("condition_undeclared", field, Kind.MISSING)
         else:
             side, other = (Side.RIGHT, left) if name in left.conditions else (Side.LEFT, right)
-            if not says_nothing(name, other.conditions[name]):
+            if name in required or not says_nothing(name, other.conditions[name]):
                 yield Issue("condition_undeclared", field, Kind.MISSING, side)
 
 

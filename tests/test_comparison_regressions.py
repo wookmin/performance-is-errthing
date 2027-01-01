@@ -8,12 +8,14 @@ import json
 from pathlib import Path
 from typing import Any
 
+import evaluation_rules
 import pytest
 import test_environment_best as env
 import test_evaluation_rules as rules
 import test_evaluation_splits as splits
 import test_evaluations as evals
 import yaml
+from comparison import compare_conditions
 from conftest import ProjectSpec, build_project
 from evaluations import EVALUATIONS_FILE, analyze_evaluations
 from test_analyze_scaling import EVALUATOR, SIZES, ScalingProject, power_law
@@ -226,6 +228,45 @@ class TestQualityOfTheSameWeights:
         assert status == "fail" or "the accuracy record itself gives" in constraint["reason"]
 
 
+class TestQualityOfOneMoment:
+    """C06. An accuracy record without a step does not join values of two epochs or runs into one model."""
+
+    def _environment(self, root: Path, first: dict, second: dict, values: tuple[float, float] = (0.72, 0.76)) -> dict:
+        recall = {"metric_id": "custom.recall", "kind": "quality", "unit": "ratio", "direction": "higher_is_better",
+                  "aggregation": "mean", "required_conditions": ["input_size"]}
+        records, settings = [env._accuracy("a", 0.47), env._accuracy("b", 0.37)], []
+        for name, stated in (("a", (first, second)), ("b", ({}, {}))):
+            for metric, value, own in zip(("box_map50", "custom.recall"), values if name == "a" else (0.62, 0.76), stated):
+                linked = _map50(f"{name}-{metric}", name, value)
+                records.append({**linked, **own, "metrics": [{"metric_id": metric, "raw_value": value}]})
+            settings.append(env._setting(name, name, f"{name}-box_map50", f"{name}-custom.recall"))
+        env._write(root, records, settings, constraints=[
+            {"metric_id": "box_map50", "limit": 0.6}, {"metric_id": "custom.recall", "limit": 0.7}])
+        content = json.loads((root / EVALUATIONS_FILE).read_text())
+        (root / EVALUATIONS_FILE).write_text(json.dumps({**content, "metric_definitions": [recall]}))
+        return env._environment(root)
+
+    @pytest.mark.parametrize(("first", "second", "named"), [
+        ({"step": {"unit": "epoch", "value": 5}}, {"step": {"unit": "epoch", "value": 100}}, "epoch 5 and epoch 100"),
+        ({"training_run": "r1"}, {"training_run": "r2"}, "training run")])
+    def test_values_of_two_moments_do_not_pass_together(self, tmp_path: Path, first: dict, second: dict, named: str) -> None:
+        environment = self._environment(tmp_path, first, second)
+        constraints = env._setting_out(environment, "a")["constraints"]
+        assert [(c["status"], c["value"], c["evaluation_id"]) for c in constraints] == [("unmeasured", None, None)] * 2
+        assert all(named in c["reason"] and "box_map50 and custom.recall" in c["reason"] for c in constraints)
+        assert _ranked(environment) == ["b"]
+
+    def test_a_value_that_misses_its_limit_still_fails(self, tmp_path: Path) -> None:
+        environment = self._environment(tmp_path, {"step": {"unit": "epoch", "value": 5}}, {
+            "step": {"unit": "epoch", "value": 100}}, (0.55, 0.76))
+        assert [c["status"] for c in env._setting_out(environment, "a")["constraints"]] == ["fail", "unmeasured"]
+
+    @pytest.mark.parametrize("second", [{"step": {"unit": "epoch", "value": 100}, "training_run": "r1"}, {}])
+    def test_values_of_one_moment_or_of_an_unstated_one_do(self, tmp_path: Path, second: dict) -> None:
+        first = {"step": {"unit": "epoch", "value": 100}, "training_run": "r1"}
+        assert _ranked(self._environment(tmp_path, first, second)) == ["a", "b"]
+
+
 class TestCandidatesOnOtherImages:
     """C07. One setup whose link is open leaves only itself out; setups evaluated on other images are not ranked."""
 
@@ -289,6 +330,24 @@ class TestTrainAndVal:
         assert found["status"] == "not_applied" and "training_run" in found["reason"]
 
 
+class TestManyCheckpoints:
+    """Pairs are looked up, not tried out: 500 checkpoints had taken 250,000 comparisons."""
+
+    @pytest.mark.parametrize("name", ["epoch-{}.pt", "best.pt"])
+    def test_each_train_record_is_compared_with_the_records_of_its_checkpoint(self, tmp_path: Path, name: str,
+                                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+        records = [rules._rec(f"{split}-{step}", {"top1_accuracy": value}, step, split=split,
+                              checkpoint={"name": name.format(step)})
+                   for step in range(1, 41) for split, value in (("train", 0.9), ("val", 0.8))]
+        compared = []
+        monkeypatch.setattr(evaluation_rules, "compare_conditions",
+                            lambda *pair, **asked: compared.append(pair) or compare_conditions(*pair, **asked))
+        report = rules._report(tmp_path, records, [{"metric_id": "top1_accuracy", "train_val_gap": 0.05}])
+        pairs = [r["evaluation_ids"] for r in rules._results(report, "train_val_gap") if r["status"] == "observed"]
+        assert sorted(pairs) == sorted([f"train-{step}", f"val-{step}"] for step in range(1, 41))
+        assert len(compared) == 40
+
+
 class TestPointsOnACurve:
     """C09. The analyzed run is placed on the curve by what is recorded for it, and the curves are compared with each other."""
 
@@ -337,6 +396,64 @@ class TestPointsOnACurve:
         assert placed or "unnamed_classes" in saturation["observed_unavailable"]
 
 
+class TestScalingRunsReadAlike:
+    """Runs are points of one curve only when their validation labels were read alike, whatever the order of the list."""
+
+    KEYPOINT_ROW = "0 .5 .5 .2 .2 .4 .4 .6 .6\n"
+
+    def _project(self, root: Path, labels: str, val: str | None = None) -> tuple[ScalingProject, str]:
+        project = ScalingProject(root)
+        project.names = {0: "a", 1: "b"}
+        return project, project.label(labels, val)
+
+    def _add(self, project: ScalingProject, split_hash: str, filtered: tuple[int, ...] = ()) -> None:
+        for size, value in zip((2, 4, 8, 16), (0.35, 0.45, 0.50, 0.53)):
+            for seed in range(2):
+                project.add_run(size, seed, value=value + seed * 0.001, split_hash=split_hash,
+                                args={"classes": [0]} if size in filtered else {})
+
+    def _change(self, project: ScalingProject, size: int, **changes: Any) -> None:
+        path = project.root / f"scaling/data_{size}_0.yaml"
+        path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), **changes}))
+
+    def _statuses(self, project: ScalingProject) -> set[tuple[str, str]]:
+        found = []
+        for _ in range(2):
+            metric = project.analyze(epsilon=0.01).metric
+            found.append((metric["status"], str(metric["reason"])[:60]))
+            project.entries.reverse()
+        return set(found)
+
+    @pytest.mark.parametrize(("changed", "status"), [(None, "ESTIMATED"), ("unreadable", "UNKNOWN"), ("base", "UNKNOWN")])
+    def test_a_split_is_not_taken_for_another_that_lists_the_same_files(self, tmp_path: Path, changed: str | None,
+                                                                        status: str) -> None:
+        project, split_hash = self._project(tmp_path / "project", "0 .5 .5 .2 .2\n")
+        self._add(project, split_hash, filtered=(2, 16))
+        pool = project.root / "datasets/pool"
+        if changed == "unreadable":
+            (pool / "val.txt").write_text("./images/val/v_0001.jpg\n./images/val/missing.jpg\n")
+            self._change(project, 16, val="val.txt")
+        if changed == "base":
+            self._change(project, 16, path="../datasets", train="pool/train_16_0.txt", val="pool/images/val")
+        [(found, reason)] = self._statuses(project)
+        assert found == status and (status == "ESTIMATED" or reason.startswith("incomparable_runs"))
+
+    @pytest.mark.parametrize(("train", "val", "status"), [
+        (KEYPOINT_ROW, KEYPOINT_ROW, "UNKNOWN"), ("0 .5 .5 .2 .2\n", KEYPOINT_ROW, "UNKNOWN"),
+        ("0 .5 .5 .2 .2\n", "0 .5 .5 .2 .2\n", "ESTIMATED")])
+    def test_kpt_shape_counts_where_it_changes_a_box(self, tmp_path: Path, train: str, val: str, status: str) -> None:
+        """Ultralytics 8.4.226 reads the row as a polygon without kpt_shape, and as its first box with [2, 2]."""
+        project, split_hash = self._project(tmp_path / "project", train, val)
+        self._add(project, split_hash)
+        self._change(project, 16, kpt_shape=[2, 2])
+        [(found, _)] = self._statuses(project)
+        assert found == status
+        for size in (2, 4, 8):
+            self._change(project, size, kpt_shape=[2, 2])
+        [(found, _)] = self._statuses(project)
+        assert found == "ESTIMATED"
+
+
 class TestOneMeaningInTwoForms:
     """C10. How a value is written changes no verdict."""
 
@@ -354,6 +471,31 @@ class TestOneMeaningInTwoForms:
         [found] = evals._metric(analyze_evaluations(evals._write(tmp_path, [record], [baseline])))["comparisons"]
         assert found["comparability"] == level
         assert level != "SAME_CONDITIONS" or (found["gap"], found["change"]) == (0.0, "unchanged")
+
+    @pytest.mark.parametrize("name", ["single_cls", "box_type"])
+    @pytest.mark.parametrize(("train", "val", "applied"), [(True, True, True), (True, False, False), (False, True, False),
+                                                           (False, False, False)])
+    def test_a_required_condition_is_stated_on_both_sides(self, tmp_path: Path, name: str, train: bool, val: bool,
+                                                         applied: bool) -> None:
+        """Leaving single_cls out says false only where a metric does not require it."""
+        stated = {name: {"single_cls": False, "box_type": "axis_aligned"}[name]}
+        metric = {"metric_id": "custom.quality", "kind": "quality", "unit": "ratio", "direction": "higher_is_better",
+                  "aggregation": "mean", "required_conditions": [name]}
+        records = [rules._rec(split, {"custom.quality": value}, 1, split=split, checkpoint={"name": "best.pt"},
+                              conditions=stated if declared else {})
+                   for split, value, declared in (("train", 0.95, train), ("val", 0.45, val))]
+        baseline = evals._baseline(metric_id="custom.quality", raw_value=0.4, conditions=stated if train else {},
+                                   dataset=records[1]["dataset"], evaluator=records[1]["evaluator"])
+        env._write(tmp_path, records, [], constraints=[])
+        content = {"version": 1, "evaluations": records, "baselines": [baseline], "metric_definitions": [metric],
+                   "diagnostics": [{"metric_id": "custom.quality", "train_val_gap": 0.05}]}
+        (tmp_path / EVALUATIONS_FILE).write_text(json.dumps(content))
+        report = env._report(tmp_path)
+        [gap] = rules._results(report, "train_val_gap")
+        assert gap["status"] == ("observed" if applied else "not_applied")
+        assert applied or f"required conditions ({name})" in gap["reason"]
+        [found] = report["evaluations"]["records"][1]["metrics"][0]["comparisons"]
+        assert found["comparability"] == ("SAME_CONDITIONS" if applied else "PARTIAL")
 
     def test_a_lower_is_better_metric_of_the_user_keeps_its_direction(self, tmp_path: Path) -> None:
         definition = {"metric_id": "custom.loss", "kind": "quality", "unit": "unitless", "direction": "lower_is_better",

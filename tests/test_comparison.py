@@ -18,8 +18,8 @@ from comparison import (
     Side,
     Status,
     check_group,
-    check_runtime_group,
     check_series,
+    check_together,
     compare_conditions,
     decide,
     evaluation_of,
@@ -27,11 +27,11 @@ from comparison import (
     setup_key,
 )
 from evaluation_conditions import LabelIds
-from evaluation_splits import CurrentSplit, EvaluationSplit, scored_labels
+from evaluation_splits import CurrentSplit, EvaluationSplit, LabelFile, left_out_hashes, scored_labels
 
 HASH, OTHER = "sha256:" + "a" * 64, "sha256:" + "b" * 64
 SYMMETRIC = [Purpose.BASELINE, Purpose.THROUGHPUT_BASELINE, Purpose.TRAIN_VAL, Purpose.SCALING_RUNS, Purpose.QUALITY_LINK,
-             Purpose.RUNTIME_GROUP, Purpose.MEASURED_RANK, Purpose.SATURATION_RANK]
+             Purpose.QUALITY_GROUP, Purpose.RUNTIME_GROUP, Purpose.MEASURED_RANK, Purpose.SATURATION_RANK]
 
 
 def _record(**changes: Any) -> dict[str, Any]:
@@ -193,13 +193,13 @@ class TestFilters:
 class TestScoredLabels:
     """Which labels an evaluation used, from its record and the files as they are now."""
 
-    FILES = frozenset({frozenset({0.0}), frozenset({1.0}), frozenset({0.0, 3.0})})
+    FILES = frozenset(map(LabelFile, map(frozenset, ({0.0}, {1.0}, {0.0, 3.0}))))
     NOW = CurrentSplit(HASH, OTHER, FILES, 1)
     ALL = frozenset({0.0, 1.0, 3.0})
 
     @staticmethod
     def _accepts(limit: float | None, otherwise: bool | None = False) -> Any:
-        return lambda largest, count, merged: True if limit is None or largest <= limit else otherwise
+        return lambda file, count, merged: limit is None or count is None or max(file.class_ids) <= limit or otherwise
 
     @pytest.mark.parametrize(("split", "accepts", "at_least", "at_most"), [
         (EvaluationSplit(OTHER, "none", False), (None,), set(), None),
@@ -288,10 +288,11 @@ class TestSeries:
 
     def test_a_member_that_does_not_say_what_was_left_out_holds_the_series(self) -> None:
         member, telling = evaluation_of(_record()), evaluation_of(_record(dataset={"unnamed_classes": OTHER}))
-        now = CurrentSplit(HASH, OTHER, frozenset(), 1)
+        left_out = left_out_hashes([member.split, telling.split])
         assert check_series([member], required=()).status is Status.SAME_CONDITIONS
-        for known in ({"others": [telling]}, {"current": now}):
-            assert _codes(check_series([member], required=(), **known)) == [("unnamed_unrecorded", "dataset.unnamed_classes")]
+        assert _codes(check_series([member], required=(), left_out=left_out)) == [
+            ("unnamed_unrecorded", "dataset.unnamed_classes")]
+        assert check_series([telling], required=(), left_out=left_out).status is Status.SAME_CONDITIONS
 
 
 class TestRuntimeLink:
@@ -330,7 +331,7 @@ class TestRuntimeGroup:
     @staticmethod
     def _group(*conditions: dict) -> dict[int, int]:
         members = [evaluation_of({**_record(), "conditions": c}) for c in conditions]
-        return {index: other for index, (other, _) in check_runtime_group(members).items()}
+        return {index: other for index, (other, _) in check_together(members, Purpose.RUNTIME_GROUP).items()}
 
     @pytest.mark.parametrize(("first", "second", "differ"), [
         ({"batch_size": 8}, {"batch_size": 1}, True), ({"precision": "fp32"}, {"precision": "int8"}, True),
@@ -355,8 +356,8 @@ class TestGroups:
         assert status({}, {}, {"dataset": {"subset": "day"}}) is Status.NOT_COMPARABLE
         assert status({}, {"conditions": {"box_type": "oriented"}}) is Status.NOT_COMPARABLE
         assert status({}, {"conditions": {"box_type": "axis_aligned"}}) is Status.SAME_CONDITIONS
-        now = CurrentSplit(HASH, OTHER, frozenset(), 1)
-        assert status({}, current=now) is Status.SAME_CONDITIONS and status({}, {}, current=now) is Status.PARTIAL
+        shown = {"left_out": frozenset({HASH})}
+        assert status({}, **shown) is Status.SAME_CONDITIONS and status({}, {}, **shown) is Status.PARTIAL
 
     def test_runs_are_compared_with_each_other_and_not_only_with_the_first(self) -> None:
         """Equal filters agree, and one that keeps every label agrees with none, so both can agree with the first alone."""
@@ -375,6 +376,15 @@ class TestGroups:
         assert check_group([one, unknown], Purpose.SCALING_RUNS).status is Status.SAME_CONDITIONS
 
 
+    @pytest.mark.parametrize(("first", "second", "codes"), [
+        ((None, False), ((2, 2), True), ["keypoints_differ"]), (((2, 2), True), ((4, 2), True), ["keypoints_differ"]),
+        ((None, False), ((2, 2), False), []), (((2, 2), True), ((2, 2), False), [])])
+    def test_declared_keypoints_count_where_a_label_is_read_by_them(self, first: tuple, second: tuple, codes: list) -> None:
+        runs = [replace(evaluation_of(_record()), keypoints=shape, keypoints_read=read) for shape, read in (first, second)]
+        for purpose in (Purpose.SCALING_RUNS, Purpose.SATURATION_RANK):
+            assert [code for code, _ in _codes(check_group(runs, purpose))] == codes
+
+
 class TestOnACurve:
     def _placed(self, run: EvaluationSplit, current: CurrentSplit | None) -> list[str]:
         left = replace(evaluation_of(_record()), split=run)
@@ -391,6 +401,11 @@ class TestOnACurve:
     def test_the_images_left_out_are_those_the_runs_files_show(self, unnamed: str | None, merged: bool,
                                                                current: CurrentSplit | None, codes: list[str]) -> None:
         assert self._placed(EvaluationSplit(HASH, unnamed, merged), current) == codes
+
+    def test_a_record_of_the_split_can_show_it_too(self) -> None:
+        run = evaluation_of(_record())
+        found = compare_conditions(run, run, purpose=Purpose.OBSERVED_ON_CURVE, context=Context(left_out=frozenset({HASH})))
+        assert [(i.code, i.side) for i in found.issues] == [("unnamed_unrecorded", Side.LEFT), ("unnamed_unrecorded", Side.RIGHT)]
 
     def test_its_own_split_and_evaluator_are_needed(self) -> None:
         bare = replace(evaluation_of(_record(evaluator={"version": None})), split=EvaluationSplit(None, None, False))

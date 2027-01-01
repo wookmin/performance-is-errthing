@@ -211,11 +211,13 @@ class TestRecordsFromBeforeUnnamedClasses:
         for run, baseline in ((_earlier(whole), _earlier(whole)), (whole, _earlier(whole)), (_earlier(whole), whole)):
             assert _compared(root, run, baseline)[0]["comparability"] == "SAME_CONDITIONS"
 
-    def test_a_dataset_that_is_not_the_runs_says_nothing_about_them(self, make_project) -> None:
+    def test_a_dataset_that_the_run_does_not_name_tells_it_of_the_same_files_only(self, make_project) -> None:
         root = make_project()
         _with_args(root, data="/elsewhere/data.yaml")
         earlier = _earlier(_name(root, ONE))
-        assert _compared(root, earlier, earlier)[0]["comparability"] == "SAME_CONDITIONS"
+        assert _compared(root, earlier, earlier)[0]["comparability"] == "PARTIAL"
+        other = {"split_hash": "sha256:" + "d" * 64}
+        assert _compared(root, other, other)[0]["comparability"] == "SAME_CONDITIONS"
 
     def test_label_files_edited_since_say_nothing_about_them(self, make_project) -> None:
         root = make_project()
@@ -332,6 +334,74 @@ class TestEvaluationRecords:
         [constraint] = _inspect(root)["environment_best"]["settings"][0]["constraints"]
         assert constraint["status"] == status
         assert status == "pass" or "unnamed_classes" in constraint["reason"]
+
+
+class TestEvidenceOfOtherRecords:
+    """Whatever record of a split hash shows that images were left out, every comparison on that hash takes it into account."""
+
+    def _report(self, root: Path, shown_by: str, split_hash: str | None = None) -> dict:
+        whole = _name(root, ALL)
+        left_out = {"split_hash": split_hash or whole["split_hash"], "unnamed_classes": "sha256:" + "c" * 64}
+        record = TestEvaluationRecords._record
+        records = [record("mine", 0.47, _earlier(whole)), record("other", 0.37, whole)]
+        baselines = [{"baseline_id": "b", "metric_id": "box_map50_95", "raw_value": 0.44, "source": {
+            "kind": "USER_DECLARED", "reference": "r"}, **{k: records[1][k] for k in ("evaluator", "dataset", "conditions")}}]
+        config: dict[str, Any] = {"version": 1, "training_runs": [{"results": RESULTS, **_earlier(whole)}], "baselines": [{
+            "metric_id": "box_map50_95", "value": 0.852, "source": "paper",
+            "evaluation": {"evaluator": EVALUATOR, "imgsz": 640, **whole}}]}
+        if shown_by == "record":
+            records.append(record("third", 0.2, left_out))
+        if shown_by == "baseline":
+            baselines.append({**baselines[0], "baseline_id": "c", "metric_id": "box_map50", "dataset": {"id": "robot", **left_out}})
+        if shown_by == "training_runs":
+            config["training_runs"].append({"results": "runs/detect/old/results.csv", **left_out})
+        if shown_by == "inspector baseline":
+            config["baselines"].append({**config["baselines"][0], "metric_id": "box_map50", "evaluation": {
+                **config["baselines"][0]["evaluation"], **left_out}})
+        deployment = {"device": "board", "accuracy_metric": "box_map50_95", "constraints": [], "settings": [
+            {"setting_id": r["evaluation_id"], "accuracy": r["evaluation_id"], "measurements": []} for r in records[:2]]}
+        (root / "inspector.yaml").write_text(yaml.safe_dump(config))
+        (root / EVALUATIONS_FILE).write_text(json.dumps({
+            "version": 1, "evaluations": records, "baselines": baselines, "deployment": deployment}))
+        return _inspect(root)
+
+    def _verdicts(self, report: dict) -> tuple[str, str, bool]:
+        metric = next(m for m in report["metrics"] if m["metric_id"] == "box_map50_95")
+        compared = report["evaluations"]["records"][0]["metrics"][0]["comparisons"][0]
+        ranking = report["environment_best"]["rankings"]["measured_accuracy"]
+        return metric["comparability"], compared["comparability"], "ranked" in ranking
+
+    @pytest.mark.parametrize("shown_by", ["record", "baseline", "training_runs", "inspector baseline"])
+    def test_it_holds_every_comparison_of_a_record_that_does_not_say(self, make_project, shown_by: str) -> None:
+        report = self._report(make_project(), shown_by)
+        assert self._verdicts(report) == ("PARTIAL", "PARTIAL", False)
+        assert "unnamed_classes" in report["environment_best"]["rankings"]["measured_accuracy"]["reason"]
+
+    @pytest.mark.parametrize(("shown_by", "split_hash"), [("nothing", None), ("record", "sha256:" + "d" * 64)])
+    def test_without_it_or_on_another_split_they_are_made(self, make_project, shown_by: str, split_hash: str | None) -> None:
+        assert self._verdicts(self._report(make_project(), shown_by, split_hash)) == ("SAME_CONDITIONS", "SAME_CONDITIONS", True)
+
+
+class TestByteOrderMark:
+    """Releases 8.4.183 to 8.4.197 read a label file that starts with a byte order mark. All others leave its image out."""
+
+    @pytest.mark.parametrize("marked", [False, True])
+    @pytest.mark.parametrize(("version", "level", "marked_level"), [
+        ("8.4.197", "NOT_COMPARABLE", "NOT_COMPARABLE"), ("8.4.226", "NOT_COMPARABLE", "SAME_CONDITIONS")])
+    def test_its_first_class_counts_where_the_file_is_read(self, make_project, version: str, level: str, marked_level: str,
+                                                          marked: bool) -> None:
+        text = ("\ufeff" if marked else "") + "1 .5 .5 .2 .2\n0 .3 .3 .2 .2\n"
+        root = make_project(val_images={"a.jpg": text, "b.jpg": "0 .5 .5 .2 .2\n"})
+        lock = root / "uv.lock"
+        lock.write_text(lock.read_text().replace("8.3.40", version))
+        recorded = _name(root, ALL)
+        _with_args(root, classes=[0])
+        metric, _ = _compared(root, recorded, recorded, evaluator={"package": "ultralytics", "version": version})
+        assert metric["comparability"] == (marked_level if marked else level)
+
+    def test_an_unnamed_first_class_is_recorded(self, make_project) -> None:
+        root = make_project(val_images={"a.jpg": "\ufeff1 .5 .5 .2 .2\n0 .3 .3 .2 .2\n"})
+        assert _name(root, ALL)["unnamed_classes"] == "none" != _name(root, ONE)["unnamed_classes"]
 
 
 class TestReport:

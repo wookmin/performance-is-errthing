@@ -27,7 +27,7 @@ from common import (
     sha256_lines,
     status_denied,
 )
-from evaluation_splits import NO_UNNAMED_CLASSES, CurrentSplit
+from evaluation_splits import NO_UNNAMED_CLASSES, CurrentSplit, LabelFile
 
 # Every format an Ultralytics release from 8.2 on reads; some releases skip avif, heic, heif, jp2 or pfm.
 IMAGE_SUFFIXES = {".avif", ".bmp", ".dng", ".heic", ".heif", ".jp2", ".jpeg", ".jpg", ".mpo", ".pfm", ".png", ".tif",
@@ -315,10 +315,13 @@ def _read_label(image: Path, root: Path) -> str | None:
         raise UnreadableLabel from error
 
 
+BYTE_ORDER_MARK = "\ufeff"
+
+
 def class_values(label: str) -> frozenset[float]:
-    """The finite numbers that the lines of a label file start with."""
+    """The finite numbers that the lines of a label file start with, after a byte order mark if it has one."""
     found = set()
-    for line in label.splitlines():
+    for line in label.removeprefix(BYTE_ORDER_MARK).splitlines():
         try:
             found.add(float(line.split()[0]))
         except (IndexError, ValueError):
@@ -426,7 +429,7 @@ def _read_split(split: Split, root: Path, class_count: int, cache: dict[Path, st
     own, since training leaves their images out and the files do not show that. Raises DatasetRefused when a file cannot be
     read, since the hash would not say which images and labels were evaluated."""
     entries, unnamed = [], []
-    label_ids: set[frozenset[float]] = set()
+    label_files: set[LabelFile] = set()
     unreadable = split.unreadable
     for image in split.listings:
         try:
@@ -434,19 +437,19 @@ def _read_split(split: Split, root: Path, class_count: int, cache: dict[Path, st
         except UnreadableLabel:
             unreadable += 1
             continue
-        file = image.resolve()
-        rel = file.relative_to(split.base).as_posix() if file.is_relative_to(split.base) else file.name
+        path = image.resolve()
+        rel = path.relative_to(split.base).as_posix() if path.is_relative_to(split.base) else path.name
         label_digest = sha256_lines([label]) if label is not None else "-"
         entries.append(f"{rel}\t{_hash(image, cache)}\t{label_digest}")
-        ids = class_values(label or "")
-        label_ids.add(ids)
-        if mark := _unnamed_class_mark(ids, class_count):
+        file = LabelFile(class_values(label or ""), (label or "").startswith(BYTE_ORDER_MARK))
+        label_files.add(file)
+        if mark := _unnamed_class_mark(file.class_ids, class_count):
             unnamed.append(rel + mark)
     if unreadable:
         raise DatasetRefused(f"{unreadable} file(s) of the {split.name} split cannot be read ({UNREADABLE}), so it has no "
                              "split hash")
     return CurrentSplit(sha256_lines(sorted(entries)), sha256_lines(sorted(unnamed)) if unnamed else NO_UNNAMED_CLASSES,
-                        frozenset(label_ids), class_count)
+                        frozenset(label_files), class_count)
 
 
 def current_split(split: Split | None, root: Path, class_count: int, cache: dict[Path, str]) -> CurrentSplit | None:

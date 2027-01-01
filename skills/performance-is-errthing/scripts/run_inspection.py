@@ -29,8 +29,8 @@ from common import ConfigError, is_within, relpath, schema_errors, status_denied
 from detection_rules import DATA_PROFILE_INPUTS, REQUIRED_INPUTS, detection_observations, run_observations
 from environment_best import analyze_environment
 from evaluation_rules import apply_rules
-from evaluation_splits import CurrentSplit, EvaluationSplit
-from evaluations import EVALUATIONS_FILE, add_records, evaluations_section, load_evaluations
+from evaluation_splits import EvaluationSplit, evaluation_split, left_out_hashes
+from evaluations import EVALUATIONS_FILE, add_records, evaluations_section, load_evaluations, recorded_splits
 from framework_logs import COMMAND_LINE, FRAMEWORK_LABELS, ULTRALYTICS, Selection, detect_framework, inspect_log
 from generate_report import build_report, render_markdown
 from metric_definitions import REPORT_DEFINITIONS, metric_config
@@ -64,7 +64,7 @@ class AdapterOutput:
     run_observations: list[dict[str, Any]]
     profile_of_run: bool = True
     recorded_split: EvaluationSplit | None = None
-    val_split: CurrentSplit | None = None
+    left_out: frozenset[str] = frozenset()
 
 
 def _unreadable_paths(root: Path, selection: Selection) -> dict[str, list[str]]:
@@ -95,9 +95,16 @@ def _with_run_link(findings: list[dict[str, Any]], linked: bool) -> list[dict[st
     return [{**f, "run_dataset": linked} if "splits" in f else f for f in findings]
 
 
-def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
+def _recorded_left_out(config: dict[str, Any], content: dict[str, Any] | None) -> frozenset[str]:
+    """The split hashes that an entry of inspector.yaml or evaluations.json shows to cover label files with unnamed classes.
+    Collected once, so that every comparison of the report takes the same ones into account."""
+    declared = (*config.get("training_runs", []), *(b["evaluation"] for b in config.get("baselines", [])))
+    return left_out_hashes([*map(evaluation_split, declared), *(recorded_splits(content) if content else [])])
+
+
+def _ultralytics(root: Path, selection: Selection, left_out: frozenset[str]) -> AdapterOutput:
     coco = _declared_coco(root)
-    yolo = inspect_ultralytics(root, selection.path, coco)
+    yolo = inspect_ultralytics(root, selection.path, coco, left_out)
     dataset = yolo.dataset
     inputs = task_inputs(yolo.task)
     task_needs = {key: [inputs[0]] for key in BOX_METRICS} if inputs else {}
@@ -122,11 +129,11 @@ def _ultralytics(root: Path, selection: Selection) -> AdapterOutput:
         run_observations=scaling_observations(yolo.scaling.details),
         profile_of_run=coco is None and yolo.data_linked,
         recorded_split=yolo.recorded_split,
-        val_split=dataset.val_split,
+        left_out=yolo.left_out,
     )
 
 
-def _framework_log(root: Path, selection: Selection) -> AdapterOutput:
+def _framework_log(root: Path, selection: Selection, left_out: frozenset[str]) -> AdapterOutput:
     root = Path(root).resolve()
     config, config_path = load_config(root)
     log = inspect_log(root, selection)
@@ -158,6 +165,7 @@ def _framework_log(root: Path, selection: Selection) -> AdapterOutput:
         records=log.records,
         required_inputs={**REQUIRED_INPUTS, **log.required_inputs},
         run_observations=log.observations,
+        left_out=left_out,
     )
 
 
@@ -181,14 +189,15 @@ def inspect_project(
         selection = detect_framework(root, run, COMMAND_LINE)
     else:
         selection = detect_framework(root, config.get("run"))
-    adapter = (_ultralytics if selection.name == ULTRALYTICS else _framework_log)(root, selection)
-    loaded = load_evaluations(adapter.root)
+    loaded = load_evaluations(root)
+    adapter = (_ultralytics if selection.name == ULTRALYTICS else _framework_log)(
+        root, selection, _recorded_left_out(config, loaded[0] if loaded else None))
     merged = add_records(loaded, adapter.records)
     source = EVALUATIONS_FILE if loaded or not adapter.records else adapter.records[0]["source"]["path"]
     content, definitions = merged or (None, None)
-    evaluations, rule_observations = apply_rules(evaluations_section(merged, source, adapter.val_split), content, definitions,
-                                                 adapter.val_split)
-    environment = analyze_environment(adapter.root, merged, evaluations, read_scaling_runs, adapter.val_split)
+    evaluations, rule_observations = apply_rules(evaluations_section(merged, source, adapter.left_out), content, definitions,
+                                                 adapter.left_out)
+    environment = analyze_environment(adapter.root, merged, evaluations, read_scaling_runs, adapter.left_out)
     memory, activity = gpu_metrics(runner, samples=gpu_samples, interval=gpu_interval, now=now, sleep=sleep)
 
     metrics = [{**m, "definition": REPORT_DEFINITIONS[m["metric_id"]]}

@@ -25,7 +25,7 @@ from analyze_training import (
 )
 from common import relpath, unknown
 from comparison import Context, Evaluation, Issue, Purpose, Side, compare_conditions, decide
-from evaluation_splits import UNRECORDED, CurrentSplit, EvaluationSplit, evaluation_split
+from evaluation_splits import UNRECORDED, CurrentSplit, EvaluationSplit, evaluation_split, left_out_hashes
 from metric_definitions import metric_config
 from profile_hardware import deployment_device, training_device
 from run_conditions import validated_split
@@ -69,6 +69,8 @@ CURVE_REASONS = {
                         "the scaling runs' files show now, so they may have left out other images"),
     "filter_scope_unknown": ("whether the analyzed run kept the same classes as the scaling runs is not known: one side has a "
                              "classes filter that is not known to keep every label"),
+    "keypoints_differ": ("its dataset YAML declares another kpt_shape than the scaling runs', which changes the boxes read from "
+                         "the label files"),
 }
 
 
@@ -107,8 +109,8 @@ def _analyzed(scan: ProjectScan, source: str, metric_id: str) -> tuple[ScalingRu
     return run, None, replace(run.evaluation, evaluator=own.evaluator, split=own.split)
 
 
-def _observed(scan: ProjectScan, curve: ScalingFit,
-              val_split: CurrentSplit | None) -> tuple[dict[str, Any] | None, str | None]:
+def _observed(scan: ProjectScan, curve: ScalingFit, val_split: CurrentSplit | None,
+              left_out: frozenset[str]) -> tuple[dict[str, Any] | None, str | None]:
     """The analyzed run's training-set size and best value, only when it matches the scaling runs. The run is read
     the same way as a scaling run, so its size and training conditions are directly comparable."""
     if scan.run is None:
@@ -119,8 +121,9 @@ def _observed(scan: ProjectScan, curve: ScalingFit,
     reference = curve.runs[0]
     source = relpath(scan.run.results_csv, scan.root)
     run, unreadable, own = _analyzed(scan, source, curve.config["metric_id"])
-    beside = [other.evaluation if run else replace(other.evaluation, conditions={}, class_count=None) for other in curve.runs]
-    context = Context(current=val_split)
+    beside = [other.evaluation if run else replace(other.evaluation, conditions={}, class_count=None, keypoints_read=False)
+              for other in curve.runs]
+    context = Context(current=val_split, left_out=left_out)
     decision = decide(issue for other in beside for issue in compare_conditions(
         own, other, purpose=Purpose.OBSERVED_ON_CURVE, context=context).issues)
     reasons = [_curve_reason(issue, scan, run, reference) for issue in decision.issues if issue.code != "condition_differs"]
@@ -135,13 +138,14 @@ def _observed(scan: ProjectScan, curve: ScalingFit,
             **({"left_out_images": run.left_out} if run.left_out else {})}, None
 
 
-def observed_run(scan: ProjectScan, scaling: ScalingAnalysis,
-                 val_split: CurrentSplit | None = None) -> tuple[dict[str, Any] | None, str | None]:
+def observed_run(scan: ProjectScan, scaling: ScalingAnalysis, val_split: CurrentSplit | None,
+                 left_out: frozenset[str]) -> tuple[dict[str, Any] | None, str | None]:
     """The analyzed run as a point on the saturation curve, or why it cannot be placed there. val_split is the current val
-    split of the run's dataset, if that is known."""
+    split of the run's dataset, if that is known; left_out holds the split hashes known to cover label files with unnamed
+    classes."""
     if scaling.curve is None:
         return None, None
-    return _observed(scan, scaling.curve, val_split)
+    return _observed(scan, scaling.curve, val_split, left_out)
 
 
 def _recorded_val_split(scan: ProjectScan) -> EvaluationSplit | None:
@@ -221,7 +225,7 @@ def _with_schedule(convergence: dict[str, Any], args: dict[str, Any], epochs_log
 
 
 def _training(scan: ProjectScan, primary: str,
-              val_split: CurrentSplit | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+              val_split: CurrentSplit | None, left_out: frozenset[str]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Accuracy and convergence metrics, and the training bar, from the selected run's results.csv."""
     task = run_task(scan.run)
     refusal = task_refusal(task)
@@ -247,7 +251,7 @@ def _training(scan: ProjectScan, primary: str,
     convergence = _with_schedule(convergence_metric(rows, primary, params, source), scan.run.args, len(rows),
                                  params["window"])
     metrics = [
-        *accuracy_metrics(scan, rows, primary, training_record(scan), scan.config.get("baselines", []), val_split),
+        *accuracy_metrics(scan, rows, primary, training_record(scan), scan.config.get("baselines", []), val_split, left_out),
         convergence,
     ]
     state = convergence["value"] if convergence["status"] == "MEASURED" else "UNKNOWN"
@@ -282,18 +286,21 @@ class UltralyticsResult:
     framework: dict[str, str] = field(default_factory=dict)
     data_linked: bool = False
     recorded_split: EvaluationSplit | None = None
+    left_out: frozenset[str] = frozenset()
 
 
-def inspect_ultralytics(root: Path, results_csv: Path | None = None,
-                        dataset: DatasetAnalysis | None = None) -> UltralyticsResult:
+def inspect_ultralytics(root: Path, results_csv: Path | None = None, dataset: DatasetAnalysis | None = None,
+                        left_out: frozenset[str] = frozenset()) -> UltralyticsResult:
     """The project read as an Ultralytics project. A dataset given here replaces the YOLO dataset, which is then not
-    read."""
+    read. left_out holds the split hashes that the project's records show to cover label files with unnamed classes; the
+    dataset as it is now can add its own."""
     scan = scan_project(root, results_csv, read_data_yaml=dataset is None)
     config = metric_config(scan.config, scan.config_path, scan.root)
     scaling = analyze_scaling(scan.root, convergence={**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})})
     dataset = dataset or _dataset(scan)
     val_split = dataset.val_split if scan.data_linked else None
-    training_metrics, training_bar = _training(scan, config["primary_metric"], val_split)
+    left_out |= left_out_hashes([dataset.val_split])
+    training_metrics, training_bar = _training(scan, config["primary_metric"], val_split, left_out)
     return UltralyticsResult(
         root=scan.root,
         config=config,
@@ -304,12 +311,13 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None,
         project_metrics=[throughput_metric(scan.config), runtime_compatibility_metric(scan)],
         devices=[_training_device(scan), deployment_device(scan.config)],
         runs={"count": scan.run_count, "selected": relpath(scan.run.results_csv, scan.root) if scan.run else None},
-        observed=observed_run(scan, scaling, val_split),
+        observed=observed_run(scan, scaling, val_split, left_out),
         saturation_inputs=list(SATURATION_INPUTS),
         task=run_task(scan.run),
         framework=framework_task(scan),
         data_linked=scan.data_linked,
         recorded_split=_recorded_val_split(scan),
+        left_out=left_out,
     )
 
 

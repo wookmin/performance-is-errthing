@@ -14,6 +14,7 @@ from typing import Any, NamedTuple
 
 from analyze_dataset import (
     BOX_FIELDS,
+    BYTE_ORDER_MARK,
     POLYGON_MIN_FIELDS,
     UNREADABLE,
     DatasetRefused,
@@ -24,7 +25,7 @@ from analyze_dataset import (
     training_splits,
 )
 from common import contained_file, is_exact_version, sha256_lines
-from evaluation_splits import ClassCheck
+from evaluation_splits import ClassCheck, LabelFile
 from scaling_fit import ScalingUnavailable
 
 Release = tuple[int, int, int]
@@ -58,6 +59,7 @@ class LabelContext:
 class LabelCheck(NamedTuple):
     left_out: bool | None  # None when that depends on the release and the run's is not known
     class_ids: frozenset[float]
+    keypoints_read: bool = False  # whether the dataset's kpt_shape decides, or may decide, how it is read
 
 
 LabelCache = dict[tuple[Path, LabelContext], LabelCheck]
@@ -70,6 +72,8 @@ class TrainingImages(NamedTuple):
     class_count: int  # of the dataset
     class_ids: frozenset[float]  # in the labels of the images it trained on
     val: Split | None
+    keypoints: tuple[int, int] | None  # the dataset's kpt_shape
+    keypoints_read: bool  # whether that decides how a label it trained or was validated on is read
 
 
 def leaves_out(text: str, context: LabelContext) -> bool | None:
@@ -80,11 +84,28 @@ def leaves_out(text: str, context: LabelContext) -> bool | None:
 
 
 def class_check(version: str | None) -> ClassCheck:
-    """Whether the release keeps an image by the largest class id of its label file."""
-    def keeps(largest: float, class_count: int, merged: bool) -> bool | None:
-        verdicts = {_knows_class(largest, class_count, merged, release) for release in _releases(version)}
+    """Whether the release keeps an image by the largest class id of its label file and a byte order mark before it."""
+    def keeps(file: LabelFile, class_count: int | None, merged: bool) -> bool | None:
+        largest = max(file.class_ids, default=0)
+        verdicts = {(_reads_mark(release) or not file.marked)
+                    and (class_count is None or _knows_class(largest, class_count, merged, release))
+                    for release in _releases(version)}
         return verdicts.pop() if len(verdicts) == 1 else None
     return keeps
+
+
+def _reads_mark(release: Release) -> bool:
+    return BYTE_ORDER_MARK_READ <= release < BYTE_ORDER_MARK_REFUSED
+
+
+def _reads_keypoints(text: str, context: LabelContext) -> bool:
+    """Whether kpt_shape decides how the label text is read: a pose task reads its keypoints, and since 8.4.164 a box task
+    reads the box of a row with that many fields, which is a polygon otherwise."""
+    if context.keypoints is None or context.pose:
+        return context.pose and context.keypoints is not None
+    fields = BOX_FIELDS + context.keypoints[0] * context.keypoints[1]
+    return (fields > BOX_FIELDS and any(release >= KEYPOINTS_TRIMMED for release in _releases(context.version))
+            and any(len(line.split()) == fields for line in text.splitlines()))
 
 
 def _releases(version: str | None) -> Sequence[Release]:
@@ -94,8 +115,8 @@ def _releases(version: str | None) -> Sequence[Release]:
 
 
 def _fails(text: str, context: LabelContext, release: Release) -> bool:
-    if BYTE_ORDER_MARK_READ <= release < BYTE_ORDER_MARK_REFUSED:
-        text = text.removeprefix("\ufeff")
+    if _reads_mark(release):
+        text = text.removeprefix(BYTE_ORDER_MARK)
     rows = [line.split() for line in text.strip().splitlines() if line]
     if release >= BLANK_ROWS_SKIPPED:
         rows = [row for row in rows if row]
@@ -151,8 +172,7 @@ def _knows_class(class_id: float, class_count: int, merged: bool, release: Relea
 
 
 def _checked_label(image: Path, root: Path, context: LabelContext) -> LabelCheck:
-    """Whether the image's label file, if it has one, keeps it out of training, and its class ids. Raises
-    UnreadableLabel."""
+    """What the image's label file, if it has one, says of its use. Raises UnreadableLabel."""
     label = label_file(image, root)
     if label is None:
         return LabelCheck(False, frozenset())
@@ -162,7 +182,7 @@ def _checked_label(image: Path, root: Path, context: LabelContext) -> LabelCheck
         return LabelCheck(True, frozenset())
     except OSError as error:
         raise UnreadableLabel from error
-    return LabelCheck(leaves_out(text, context), class_values(text))
+    return LabelCheck(leaves_out(text, context), class_values(text), _reads_keypoints(text, context))
 
 
 def _images_used(fraction: Any, available: int, results: str) -> int:
@@ -203,6 +223,21 @@ def _checked_labels(images: Sequence[Path], root: Path, context: LabelContext, r
     return checks
 
 
+def _val_reads_keypoints(val: Split | None, root: Path, context: LabelContext, cache: LabelCache) -> bool:
+    """Whether kpt_shape decides how a label of the val split is read, or may: one of them cannot be read."""
+    if val is None or context.keypoints is None:
+        return False
+    for image in val.images:
+        if (image, context) not in cache:
+            try:
+                cache[image, context] = _checked_label(image, root, context)
+            except UnreadableLabel:
+                return True
+        if cache[image, context].keypoints_read:
+            return True
+    return False
+
+
 def count_train_images(root: Path, args: dict[str, Any], results: str, task: str | None, version: str | None,
                        cache: LabelCache) -> TrainingImages:
     """The distinct images a run trained on, the hash of its subset, and how many images its label check left out."""
@@ -230,5 +265,6 @@ def count_train_images(root: Path, args: dict[str, Any], results: str, task: str
                                  "check, so there is no image it can have trained on")
     distinct = set(trained)
     class_ids = {value for check in checks.values() if not check.left_out for value in check.class_ids}
+    keypoints_read = any(check.keypoints_read for check in checks.values()) or _val_reads_keypoints(val, root, context, cache)
     return TrainingImages(len(distinct), sha256_lines(trained), len(set(files.values()) - distinct), class_count,
-                          frozenset(class_ids), val)
+                          frozenset(class_ids), val, keypoints, keypoints_read)

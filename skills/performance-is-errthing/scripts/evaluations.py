@@ -18,8 +18,15 @@ from common import (
     schema_errors,
     settled,
 )
-from comparison import Context, Issue, Purpose, Side, compare_conditions, evaluation_of
-from evaluation_splits import UNNAMED_DIFFER, UNRECORDED, WHOLE_SPLIT, CurrentSplit
+from comparison import Context, Issue, Purpose, Side, compare_conditions, evaluation_of, record_step
+from evaluation_splits import (
+    UNNAMED_DIFFER,
+    UNRECORDED,
+    WHOLE_SPLIT,
+    EvaluationSplit,
+    evaluation_split,
+    left_out_hashes,
+)
 from metric_definitions import HIGHER, NON_NEGATIVE_METRICS, STANDARD_DEFINITIONS
 from seed_noise import SeedSd, ratio_sd_problem, seed_spread, stated_runs
 
@@ -175,10 +182,9 @@ def _change(gap: float, direction: str) -> str:
 
 
 def compare(
-    record: dict[str, Any], value: float, definition: dict[str, Any], baseline: dict[str, Any],
-    val_split: CurrentSplit | None = None
+    record: dict[str, Any], value: float, definition: dict[str, Any], baseline: dict[str, Any], left_out: frozenset[str]
 ) -> dict[str, Any]:
-    context = Context(current=val_split, required=tuple(definition["required_conditions"]))
+    context = Context(left_out=left_out, required=tuple(definition["required_conditions"]))
     decision = compare_conditions(evaluation_of(record), evaluation_of(baseline), purpose=Purpose.BASELINE, context=context)
     reasons = list(dict.fromkeys(_reason(issue, record, baseline) for issue in decision.issues))
     refused = baseline["value"] is None
@@ -216,12 +222,12 @@ def _next_inputs(metric_id: str, definition: dict[str, Any], level: str, reason:
 
 def _metric(
     record: dict[str, Any], item: dict[str, Any], definition: dict[str, Any], baselines: list[dict[str, Any]],
-    val_split: CurrentSplit | None
+    left_out: frozenset[str]
 ) -> dict[str, Any]:
     metric_id = item["metric_id"]
     value, reason = normalize(metric_id, item["raw_value"], item.get("raw_scale"), definition["unit"])
     comparisons = [] if value is None else [
-        compare(record, value, definition, baseline, val_split) for baseline in baselines if baseline["metric_id"] == metric_id
+        compare(record, value, definition, baseline, left_out) for baseline in baselines if baseline["metric_id"] == metric_id
     ]
     if value is None:
         level = "none"
@@ -269,7 +275,7 @@ def seed_sd_in_unit(seed_sd: float, raw_scale: str | None, unit: str) -> float:
 
 
 def _record(record: dict[str, Any], definitions: dict[str, Any], baselines: list[dict[str, Any]],
-            val_split: CurrentSplit | None) -> dict[str, Any]:
+            left_out: frozenset[str]) -> dict[str, Any]:
     return {
         "evaluation_id": record["evaluation_id"],
         "model": record["model"],
@@ -278,12 +284,12 @@ def _record(record: dict[str, Any], definitions: dict[str, Any], baselines: list
         "split": record["split"],
         "dataset": record["dataset"],
         "training_run": record.get("training_run"),
-        "step": record.get("step"),
+        "step": record_step(record),
         "evaluator": record["evaluator"],
         "conditions": record.get("conditions", {}),
         "source": record["source"],
         "evidence": list(record.get("evidence", {})),
-        "metrics": [_metric(record, item, definitions[item["metric_id"]], baselines, val_split)
+        "metrics": [_metric(record, item, definitions[item["metric_id"]], baselines, left_out)
                     for item in record["metrics"]],
     }
 
@@ -321,12 +327,17 @@ def add_records(loaded: tuple[dict[str, Any], dict[str, dict[str, Any]]] | None,
     return merged, definitions
 
 
-def build_section(content: dict[str, Any], definitions: dict[str, dict[str, Any]],
-                  source: str = EVALUATIONS_FILE, val_split: CurrentSplit | None = None) -> dict[str, Any]:
+def recorded_splits(content: dict[str, Any]) -> list[EvaluationSplit]:
+    """The splits that the records and baselines name."""
+    return [evaluation_split(entry["dataset"]) for entry in (*content["evaluations"], *content.get("baselines", []))]
+
+
+def build_section(content: dict[str, Any], definitions: dict[str, dict[str, Any]], source: str,
+                  left_out: frozenset[str]) -> dict[str, Any]:
     baselines = [_baseline(b, definitions) for b in content.get("baselines", [])]
     return {
         "source": source,
-        "records": [_record(r, definitions, baselines, val_split) for r in content["evaluations"]],
+        "records": [_record(r, definitions, baselines, left_out) for r in content["evaluations"]],
         "baselines": baselines,
     }
 
@@ -336,17 +347,17 @@ def unavailable_section(reason: str | None = None) -> dict[str, Any]:
 
 
 def evaluations_section(loaded: tuple[dict[str, Any], dict[str, dict[str, Any]]] | None,
-                        source: str = EVALUATIONS_FILE, val_split: CurrentSplit | None = None) -> dict[str, Any]:
-    """The report's evaluations section, or why there are no records to show. val_split is the current val split
-    of the project's dataset, if it has one."""
+                        source: str, left_out: frozenset[str]) -> dict[str, Any]:
+    """The report's evaluations section, or why there are no records to show. left_out holds the split hashes known to
+    cover label files with unnamed classes."""
     if loaded is None:
         return unavailable_section()
     if not loaded[0]["evaluations"]:
         return unavailable_section(f"{EVALUATIONS_FILE} has no evaluation records, and no training log provided one")
-    return build_section(*loaded, source=source, val_split=val_split)
+    return build_section(*loaded, source, left_out)
 
 
 def analyze_evaluations(root: Path) -> dict[str, Any]:
     """The report's evaluations section: the records with their comparisons, or why there are none."""
     loaded = load_evaluations(root)
-    return evaluations_section(loaded)
+    return evaluations_section(loaded, EVALUATIONS_FILE, left_out_hashes(recorded_splits(loaded[0]) if loaded else []))

@@ -351,6 +351,13 @@ class TestSteps:
         assert out["step"] == {"value": 5000, "unit": "iteration"}
         assert "epoch" not in json.dumps(out)
 
+    def test_a_step_stated_by_the_metrics_is_shown_for_the_record(self, tmp_path: Path) -> None:
+        step = {"value": 5, "unit": "epoch"}
+        root = _write(tmp_path, [_record(metrics=[{"metric_id": "top1_accuracy", "raw_value": 0.9, "step": step}])])
+        report = _inspect(root)
+        assert report["evaluations"]["records"][0]["step"] == step
+        assert "· val split · epoch 5" in render_markdown(report)
+
     def test_metric_from_another_step_is_refused(self, tmp_path: Path) -> None:
         record = _record(step={"value": 10, "unit": "epoch"}, metrics=[
             {"metric_id": "top1_accuracy", "raw_value": 0.9, "step": {"value": 12, "unit": "epoch"}},
