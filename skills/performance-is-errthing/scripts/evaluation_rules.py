@@ -28,6 +28,7 @@ from comparison import (
     check_series,
     compare_conditions,
     evaluation_of,
+    pair_key,
     record_step,
     series_key,
     setup_key,
@@ -298,15 +299,15 @@ UNMATCHED_TRAIN = "no val record of the same model version evaluates this checkp
 
 
 class _ValRecords:
-    """The val records with a value of one metric for one model, by the checkpoint and the step they evaluate. A train record is
-    compared only with those of its own, as no other can be of the same checkpoint."""
+    """The val records with a value of one metric for one model. A train record is compared only with those that share its
+    pair_key, as no other can match it."""
 
     def __init__(self, evaluations: list[tuple[str, Evaluation]]) -> None:
         self.all = evaluations
-        self._at: dict[Hashable, list[tuple[str, Evaluation]]] = {}
+        self._alike: dict[Hashable, list[tuple[str, Evaluation]]] = {}
         self._of: dict[Hashable, tuple[str, Evaluation]] = {}
         for entry in evaluations:
-            self._at.setdefault((*self._checkpoint(entry[1])[:2], entry[1].model.step), []).append(entry)
+            self._alike.setdefault(pair_key(entry[1]), []).append(entry)
             self._of.setdefault(self._checkpoint(entry[1]), entry)
 
     @staticmethod
@@ -316,8 +317,8 @@ class _ValRecords:
 
     def matching(self, train: Evaluation, required: tuple[str, ...]) -> list[str]:
         """The records that evaluate the train record's checkpoint in the same way."""
-        found = self._at.get((*self._checkpoint(train)[:2], train.model.step), [])
-        return [evaluation_id for evaluation_id, val in found if _pair_issue(train, val, required) is None]
+        return [evaluation_id for evaluation_id, val in self._alike.get(pair_key(train), [])
+                if _pair_issue(train, val, required) is None]
 
     def closest(self, train: Evaluation, required: tuple[str, ...]) -> tuple[str, str | None]:
         """When none matches, the closest record and why it does not."""

@@ -11,7 +11,7 @@ from enum import Enum
 from typing import Any, NamedTuple
 
 from evaluation_conditions import LabelIds
-from evaluation_splits import CurrentSplit, EvaluationSplit
+from evaluation_splits import EvaluationSplit
 
 
 class Purpose(Enum):
@@ -109,7 +109,9 @@ class Evaluation:
     now. What a source cannot state is None, or absent from the conditions.
 
     A condition may be a frozenset of the values it can stand for. labels are the class ids its images are known to hold.
-    keypoints are those its dataset declares for a label, and keypoints_read is whether that decides how a label is read.
+    keypoints are those its dataset declares for a label, and keypoints_read is whether that decides, or may, how a label is read.
+    unnamed_now is given for a run of a curve whose unnamed_classes is not recorded: what its files, still those of its split
+    hash, show now.
     unsettled names the fields whose stated value the adapter found not to hold for certain."""
     evaluator: tuple[str, str | None]
     split: EvaluationSplit
@@ -123,6 +125,7 @@ class Evaluation:
     class_count: int | None = None
     keypoints: tuple[int, int] | None = None
     keypoints_read: bool = False
+    unnamed_now: str | None = None
     unsettled: frozenset[str] = field(default_factory=frozenset)
 
     def with_conditions(self, **conditions: Any) -> Evaluation:
@@ -132,10 +135,9 @@ class Evaluation:
 @dataclass(frozen=True)
 class Context:
     """What a purpose needs beside the two evaluations: the split hashes that any record or the files as they are now show to
-    cover label files with unnamed classes (left_out), those files for the runs of a curve, the conditions its metrics require
-    (measured_required are those of a constraint's own metric), and the deployment device."""
+    cover label files with unnamed classes (left_out), the conditions its metrics require (measured_required are those of a
+    constraint's own metric), and the deployment device."""
     left_out: frozenset[str] = frozenset()
-    current: CurrentSplit | None = None
     required: tuple[str, ...] = ()
     measured_required: tuple[str, ...] = ()
     device: str | None = None

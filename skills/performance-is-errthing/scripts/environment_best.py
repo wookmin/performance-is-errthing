@@ -317,10 +317,16 @@ RANK_REASONS = {
 }
 
 
-def _rank_reasons(decision: Decision) -> str:
-    by_condition = {"conditions.box_type": "the accuracy records do not share one box_type (absent means axis_aligned)"}
-    return "; ".join(dict.fromkeys(RANK_REASONS.get(issue.code) or by_condition.get(issue.field, RANK_CLASSES)
-                                   for issue in decision.issues))
+RANK_CONDITIONS = {"conditions.box_type": "the accuracy records do not share one box_type (absent means axis_aligned)",
+                   "conditions.classes": RANK_CLASSES, "conditions.single_cls": RANK_CLASSES}
+
+
+def _rank_reason(issue: Issue) -> str:
+    name = issue.field.removeprefix("conditions.")
+    if issue.code == "condition_undeclared":
+        return f"an accuracy record does not declare {name}, which the accuracy metric requires"
+    return RANK_REASONS.get(issue.code) or RANK_CONDITIONS.get(issue.field) or (
+        f"the accuracy records differ in {name}, which the accuracy metric requires")
 
 
 def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], definition: dict[str, Any],
@@ -328,9 +334,10 @@ def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], defin
     if not eligible:
         return {"reason": "no setting meets every constraint with a measured accuracy"}
     records = {s["accuracy"]["evaluation_id"]: raw[s["accuracy"]["evaluation_id"]] for s in eligible}
-    decision = check_group(map(evaluation_of, records.values()), Purpose.MEASURED_RANK, Context(left_out=left_out))
+    decision = check_group(map(evaluation_of, records.values()), Purpose.MEASURED_RANK,
+                           Context(left_out=left_out, required=tuple(definition["required_conditions"])))
     if not decision.agrees:
-        return {"reason": _rank_reasons(decision)}
+        return {"reason": "; ".join(dict.fromkeys(map(_rank_reason, decision.issues)))}
     sign = -1 if definition["direction"] == HIGHER else 1
     ordered = sorted(eligible, key=lambda s: (sign * exact_decimal(s["accuracy"]["value"]), s["setting_id"]))
     best = ordered[0]["accuracy"]["value"]
@@ -376,12 +383,14 @@ CURVE_BASIS = "the saturation estimates differ in epsilon, evaluator version, or
 BETWEEN_CURVES = {
     "conditions.classes": CURVE_CLASSES, "conditions.single_cls": CURVE_CLASSES, "dataset.class_count": CURVE_CLASSES,
     "conditions.box_type": "the saturation estimates differ in box type",
-    "dataset.keypoints": ("the dataset YAMLs behind the saturation estimates declare different kpt_shape, which changes the boxes "
-                          "read from their label files"),
+    "dataset.keypoints": ("the dataset YAMLs behind the saturation estimates declare different kpt_shape, which can change the "
+                          "boxes read from their label files"),
+    "dataset.unnamed_classes": ("the runs behind the saturation estimates are not known to have left the same images out of their "
+                                "evaluation (unnamed_classes, recorded under training_runs in inspector.yaml)"),
 }
 
 
-def _curve_gap(eligible: list[dict[str, Any]], raw: dict[str, Any]) -> str | None:
+def _curve_gap(eligible: list[dict[str, Any]], raw: dict[str, Any], left_out: frozenset[str]) -> str | None:
     """Why the curves do not stand for the setups they are listed for, or are not comparable with each other; None when they
     are. The accuracy record may be of another split, so its class filter is read on the labels of the runs."""
     for setting in eligible:
@@ -391,11 +400,12 @@ def _curve_gap(eligible: list[dict[str, Any]], raw: dict[str, Any]) -> str | Non
             if not link.agrees:
                 return LINKED_CURVE[link.issues[0].field]
     runs = [run for setting in eligible for run in setting["saturation"]["evaluations"]]
-    between = check_group(runs, Purpose.SATURATION_RANK)
+    between = check_group(runs, Purpose.SATURATION_RANK, Context(left_out=left_out))
     return None if between.agrees else BETWEEN_CURVES.get(between.issues[0].field, CURVE_BASIS)
 
 
-def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], accuracy_metric: str) -> dict[str, Any]:
+def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], accuracy_metric: str,
+                        left_out: frozenset[str]) -> dict[str, Any]:
     if not eligible:
         return {"reason": "no setting meets every constraint with a measured accuracy"}
     missing = [s["setting_id"] for s in eligible if s["saturation"] is None]
@@ -409,7 +419,7 @@ def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], acc
     if others:
         return {"reason": (f"the scaling runs were read on {', '.join(others)}, not on the deployment's accuracy_metric "
                            f"{accuracy_metric}")}
-    if reason := _curve_gap(eligible, raw):
+    if reason := _curve_gap(eligible, raw, left_out):
         return {"reason": reason}
     ranking = rank_saturation([{"setting_id": s["setting_id"], **{k: s["saturation"][k] for k in ("value", "interval")}}
                                for s in eligible])
@@ -435,7 +445,7 @@ def analyze_environment(root: Path, loaded: tuple[dict[str, Any], dict[str, Any]
     rankings = {
         "measured_accuracy": _measured_ranking(eligible, raw, definitions[deployment["accuracy_metric"]],
                                                _seed_sds(deployment, raw, accuracy_unit), left_out),
-        "saturation_point": _saturation_ranking(eligible, raw, deployment["accuracy_metric"]),
+        "saturation_point": _saturation_ranking(eligible, raw, deployment["accuracy_metric"], left_out),
     }
     public = [{**s, "saturation": s["saturation"] and {k: v for k, v in s["saturation"].items()
                                                        if k not in PRIVATE_SATURATION}} for s in settings]

@@ -8,11 +8,11 @@ from dataclasses import replace
 
 from common import evaluator_key
 from evaluation_conditions import comparable
-from evaluation_splits import NO_UNNAMED_CLASSES, leaves_open, unnamed_differ
+from evaluation_splits import NO_UNNAMED_CLASSES, leaves_open
 
-from .evaluation import condition_issues, evaluator_issues, hash_issues, image_issues, open_sides, stated
+from .evaluation import condition_issues, evaluator_issues, hash_issues, image_issues, left_out_issues, stated
 from .model import checkpoint_issues, model_issues, weights_issues
-from .runtime import configuration_issues, link_issues
+from .runtime import CONFIGURATION, configuration_issues, link_issues
 from .types import Context, Decision, Evaluation, Issue, Kind, Purpose, Side, decide
 
 Check = Callable[[Evaluation, Evaluation, Context], Iterator[Issue]]
@@ -44,22 +44,12 @@ def _train_val(left: Evaluation, right: Evaluation, context: Context) -> Iterato
 def _one_curve(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
     yield from evaluator_issues(left, right)
     yield from hash_issues(left, right)
+    yield from left_out_issues(left, right, context.left_out)
     if None not in (left.class_count, right.class_count) and left.class_count != right.class_count:
         yield Issue("class_count_differs", "dataset.class_count", Kind.MISMATCH)
     if left.keypoints != right.keypoints and (left.keypoints_read or right.keypoints_read):
         yield Issue("keypoints_differ", "dataset.keypoints", Kind.MISMATCH)
     yield from condition_issues(stated(left), stated(right), SCORED_LABELS)
-
-
-def _observed(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
-    """scaling_runs.yaml has no unnamed_classes, so the images its runs left out are those their files show now."""
-    yield from _one_curve(left, right, context)
-    shown = context.current.unnamed_classes if context.current and (
-        context.current.split_hash == right.split.split_hash) else None
-    reference = right.split._replace(unnamed_classes=right.split.unnamed_classes or shown)
-    if unnamed_differ(left.split, reference):
-        yield Issue("unnamed_differs", "dataset.unnamed_classes", Kind.UNCERTAIN)
-    yield from open_sides(left.split, reference, context.left_out)
 
 
 def _quality_link(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
@@ -83,8 +73,12 @@ def _runtime_group(left: Evaluation, right: Evaluation, context: Context) -> Ite
 
 
 def _measured_rank(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
+    """What the metric requires decides how the setups were scored, except what a setup can be configured with, which is what
+    is being ranked."""
+    scoring = [name for name in context.required if name not in CONFIGURATION]
     yield from evaluator_issues(left, right)
     yield from image_issues(left, right, context.left_out)
+    yield from condition_issues(left, right, scoring, scoring)
     yield from condition_issues(stated(left), stated(right), SCORED_LABELS)
 
 
@@ -99,7 +93,7 @@ def _saturation_rank(left: Evaluation, right: Evaluation, context: Context) -> I
 
 CHECKS: dict[Purpose, Check] = {
     Purpose.BASELINE: _baseline, Purpose.THROUGHPUT_BASELINE: _throughput_baseline, Purpose.TRAIN_VAL: _train_val,
-    Purpose.SCALING_RUNS: _one_curve, Purpose.OBSERVED_ON_CURVE: _observed, Purpose.QUALITY_LINK: _quality_link,
+    Purpose.SCALING_RUNS: _one_curve, Purpose.OBSERVED_ON_CURVE: _one_curve, Purpose.QUALITY_LINK: _quality_link,
     Purpose.RUNTIME_LINK: _runtime_link, Purpose.QUALITY_GROUP: _quality_group, Purpose.RUNTIME_GROUP: _runtime_group,
     Purpose.MEASURED_RANK: _measured_rank, Purpose.CURVE_LINK: _curve_link, Purpose.SATURATION_RANK: _saturation_rank,
 }
@@ -145,6 +139,15 @@ def setup_key(evaluation: Evaluation) -> tuple[Hashable, ...]:
     return (model.id, model.version, evaluation.task, evaluation.split_name, model.training_run, evaluation.dataset_id,
             split.split_hash, split.subset, left_out, evaluator_key(*evaluation.evaluator),
             tuple(sorted(comparable(dict(evaluation.conditions)).items())), model.step and model.step[0])
+
+
+def pair_key(evaluation: Evaluation) -> tuple[Hashable, ...]:
+    """What a train and a val record share when they agree, so that only records with one key need be compared."""
+    model, checkpoint = evaluation.model, evaluation.model.checkpoint or {}
+    digest = checkpoint.get("sha256")
+    return (model.id, model.version, checkpoint.get("name"), digest, None if digest else model.training_run, model.step,
+            evaluation.dataset_id, evaluator_key(*evaluation.evaluator),
+            tuple(sorted(comparable(dict(evaluation.conditions)).items())))
 
 
 def series_key(evaluation: Evaluation, metric_id: str) -> tuple[Hashable, ...]:

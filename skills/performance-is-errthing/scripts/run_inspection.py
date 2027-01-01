@@ -20,10 +20,12 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from analyze_dataset import DatasetAnalysis
+from analyze_scaling import RecordedSplits
 from coco_dataset import COCO_INPUT, analyze_coco
 from common import ConfigError, is_within, relpath, schema_errors, status_denied
 from detection_rules import DATA_PROFILE_INPUTS, REQUIRED_INPUTS, detection_observations, run_observations
@@ -37,7 +39,7 @@ from metric_definitions import REPORT_DEFINITIONS, metric_config
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
 from saturation import data_sufficiency_inputs, saturation_progress
 from scaling_rules import left_out_observations, saturation_observations, scaling_observations
-from scan_project import load_config, task_inputs
+from scan_project import load_config, recorded_runs, task_inputs
 from ultralytics_adapter import SATURATION_INPUTS, inspect_ultralytics, read_scaling_runs
 
 LOG_DATA_PROFILE_INPUTS = [COCO_INPUT]
@@ -197,7 +199,8 @@ def inspect_project(
     content, definitions = merged or (None, None)
     evaluations, rule_observations = apply_rules(evaluations_section(merged, source, adapter.left_out), content, definitions,
                                                  adapter.left_out)
-    environment = analyze_environment(adapter.root, merged, evaluations, read_scaling_runs, adapter.left_out)
+    read_scaling = partial(read_scaling_runs, recorded=RecordedSplits(recorded_runs(adapter.root, config), adapter.left_out))
+    environment = analyze_environment(adapter.root, merged, evaluations, read_scaling, adapter.left_out)
     memory, activity = gpu_metrics(runner, samples=gpu_samples, interval=gpu_interval, now=now, sleep=sleep)
 
     metrics = [{**m, "definition": REPORT_DEFINITIONS[m["metric_id"]]}

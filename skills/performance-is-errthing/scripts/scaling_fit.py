@@ -84,7 +84,9 @@ class ScalingRun:
     labels: LabelIds = field(default_factory=LabelIds)  # of the images it trained and was validated on, if read
     left_out: int = 0  # images of its train split that it did not train on because of their labels
     keypoints: tuple[int, int] | None = None  # per label, as its dataset declares
-    keypoints_read: bool = False  # whether that decides how one of its labels is read
+    keypoints_read: bool = False  # whether that decides, or may, how one of its labels is read
+    unnamed_classes: str | None = None  # as recorded for the run
+    unnamed_now: str | None = None  # where none is recorded, what the files of its split_hash show now, if that was needed
 
     @property
     def scored_classes(self) -> int | None:
@@ -95,7 +97,8 @@ class ScalingRun:
     def evaluation(self) -> Evaluation:
         """What the run's accuracy was computed on."""
         return Evaluation(
-            evaluator=self.evaluator or ("", None), split=EvaluationSplit(self.split_hash, None, self.single_cls),
+            evaluator=self.evaluator or ("", None),
+            split=EvaluationSplit(self.split_hash, self.unnamed_classes, self.single_cls), unnamed_now=self.unnamed_now,
             conditions={"input_size": self.input_sizes, "box_type": self.box_type, "classes": self.classes,
                         "single_cls": self.single_cls},
             labels=self.labels, class_count=self.scored_classes, keypoints=self.keypoints, keypoints_read=self.keypoints_read,

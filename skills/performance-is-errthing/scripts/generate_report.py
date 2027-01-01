@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import re
 from datetime import datetime, timezone
 from statistics import fmean
@@ -23,6 +22,7 @@ from common import (
     pp_against,
     significant,
 )
+from comparison import evaluation_of, setup_key
 from seed_noise import seed_basis
 
 NOTES = (
@@ -412,8 +412,9 @@ def _evaluation_record_rows(record: dict[str, Any]) -> list[str]:
     return [*rows, "", *notes, ""]
 
 
-def _earlier_rows(records: list[dict[str, Any]]) -> list[str]:
-    rows = [f"Earlier evaluations in `{records[0]['source']['path']}` ({len(records)}); the last one follows in full.",
+def _earlier_rows(records: list[dict[str, Any]], last: int) -> list[str]:
+    follows = "the last one follows" if last == 1 else f"the last {last} follow"
+    rows = [f"Earlier evaluations in `{records[0]['source']['path']}` ({len(records)}); {follows} in full.",
             "", "| Evaluation | Step | Values | Level |", "|---|---|---|---|"]
     for record in records:
         values = " · ".join(f"{m['metric_id']} {_evaluation_value(m, None)}" for m in record["metrics"])
@@ -423,9 +424,28 @@ def _earlier_rows(records: list[dict[str, Any]]) -> list[str]:
     return [*rows, ""]
 
 
-def _series_file(record: dict[str, Any]) -> str | None:
-    source = record["source"]
-    return source["path"] if source["kind"] == "FILE" and record["step"] else None
+def _by_last_evaluation(records: list[dict[str, Any]]) -> list[tuple[list[dict[str, Any]], list[dict[str, Any]]]]:
+    """The records that a file gives for one setup over its training, whatever their order: the earlier evaluations by step,
+    and those that are the last of one of their metrics. Any other record stands alone."""
+    groups: dict[Any, list[dict[str, Any]]] = {}
+    for index, record in enumerate(records):
+        over_training = record["source"]["kind"] == "FILE" and record["step"]
+        key = (record["source"]["path"], setup_key(evaluation_of(record))) if over_training else index
+        groups.setdefault(key, []).append(record)
+    return [_split_at_last(group) for group in groups.values()]
+
+
+def _split_at_last(group: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if len(group) == 1:
+        return [], group
+    ordered = sorted(group, key=lambda record: record["step"]["value"])
+    last = {m["metric_id"]: record["step"]["value"] for record in ordered for m in record["metrics"]}
+    earlier: list[dict[str, Any]] = []
+    latest: list[dict[str, Any]] = []
+    for record in ordered:
+        is_last = any(last[m["metric_id"]] == record["step"]["value"] for m in record["metrics"])
+        (latest if is_last else earlier).append(record)
+    return earlier, latest
 
 
 def _evaluation_rows(evaluations: dict[str, Any]) -> list[str]:
@@ -433,12 +453,10 @@ def _evaluation_rows(evaluations: dict[str, Any]) -> list[str]:
         return [(f"Evaluation records not read: {evaluations['reason']}. "
                 f"Needs: {'; '.join(evaluations['required_inputs'])}")]
     rows = []
-    for path, group in itertools.groupby(evaluations["records"], key=_series_file):
-        records = list(group)
-        if path is not None and len(records) > 1:
-            rows += _earlier_rows(records[:-1])
-            records = records[-1:]
-        for record in records:
+    for earlier, latest in _by_last_evaluation(evaluations["records"]):
+        if earlier:
+            rows += _earlier_rows(earlier, len(latest))
+        for record in latest:
             rows += _evaluation_record_rows(record)
     return rows[:-1] + _diagnostic_rows(evaluations.get("diagnostics", []))
 

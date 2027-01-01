@@ -73,7 +73,7 @@ class TrainingImages(NamedTuple):
     class_ids: frozenset[float]  # in the labels of the images it trained on
     val: Split | None
     keypoints: tuple[int, int] | None  # the dataset's kpt_shape
-    keypoints_read: bool  # whether that decides how a label it trained or was validated on is read
+    keypoints_read: bool  # whether that decides how a label it trained on, or one of the val split as it is now, is read
 
 
 def leaves_out(text: str, context: LabelContext) -> bool | None:
@@ -101,11 +101,15 @@ def _reads_mark(release: Release) -> bool:
 def _reads_keypoints(text: str, context: LabelContext) -> bool:
     """Whether kpt_shape decides how the label text is read: a pose task reads its keypoints, and since 8.4.164 a box task
     reads the box of a row with that many fields, which is a polygon otherwise."""
-    if context.keypoints is None or context.pose:
-        return context.pose and context.keypoints is not None
+    if context.keypoints is None or not may_read_keypoints(context.pose, context.version):
+        return False
     fields = BOX_FIELDS + context.keypoints[0] * context.keypoints[1]
-    return (fields > BOX_FIELDS and any(release >= KEYPOINTS_TRIMMED for release in _releases(context.version))
-            and any(len(line.split()) == fields for line in text.splitlines()))
+    return context.pose or any(len(line.split()) == fields for line in text.splitlines())
+
+
+def may_read_keypoints(pose: bool, version: str | None) -> bool:
+    """Whether there are labels that the release reads by kpt_shape."""
+    return pose or any(release >= KEYPOINTS_TRIMMED for release in _releases(version))
 
 
 def _releases(version: str | None) -> Sequence[Release]:

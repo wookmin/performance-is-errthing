@@ -254,7 +254,28 @@ def load_config(root: Path) -> tuple[dict[str, Any], Path | None]:
         raise ConfigError("inspector.yaml is invalid:\n  " + "\n  ".join(errors))
     _check_session_pattern(config.get("leakage", {}).get("session_pattern"))
     _check_seed_sds(config.get("baselines", []))
+    _check_recorded_runs(root, config.get("training_runs", []))
     return config, path
+
+
+def run_path(root: Path, results: str) -> str:
+    """The path of a run's results.csv, alike for every way to write it."""
+    return os.path.normcase(os.path.normpath(root / results))
+
+
+def recorded_runs(root: Path, config: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The entries of training_runs by the run_path of their run."""
+    return {run_path(root, entry["results"]): entry for entry in config.get("training_runs", [])}
+
+
+def _check_recorded_runs(root: Path, entries: list[dict[str, Any]]) -> None:
+    seen: dict[str, tuple[int, dict[str, Any]]] = {}
+    for index, entry in enumerate(entries):
+        recorded = {name: value for name, value in entry.items() if name != "results"}
+        first, other = seen.setdefault(run_path(root, entry["results"]), (index, recorded))
+        if other != recorded:
+            raise ConfigError(f"inspector.yaml: training_runs/{index} names the run of training_runs/{first} with another "
+                              "split_hash or unnamed_classes; keep the entry recorded right after that run")
 
 
 def _check_seed_sds(baselines: list[dict[str, Any]]) -> None:

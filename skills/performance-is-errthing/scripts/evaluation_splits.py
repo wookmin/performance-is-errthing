@@ -82,12 +82,12 @@ def scored_labels(split: EvaluationSplit, current: CurrentSplit | None, keeps: C
     """The class ids among the labels of the images an evaluation used, as far as its own record settles them. The files show
     them only while they are those of the recorded hash, and the names in the dataset YAML not at all, since they can change
     after the evaluation: when the record does not say which images were left out, any may have been. keeps is the check of
-    the evaluator's release."""
+    the evaluator's release. An image that it leaves out whatever the names are adds no class ids."""
     if current is None or split.split_hash is None or split.split_hash != current.split_hash:
         return LabelIds()
     all_named = not split.merged and split.unnamed_classes == NO_UNNAMED_CLASSES
     if not split.merged and not all_named and split.unnamed_classes != current.unnamed_classes:
-        return LabelIds(frozenset(), _together(current.label_files))
+        return LabelIds(frozenset(), _together(f for f in current.label_files if keeps(f, None, False) is not False))
     kept = {file: keeps(file, None if all_named else current.class_count, split.merged) for file in current.label_files}
     return LabelIds(_together(file for file, found in kept.items() if found),
                     _together(file for file, found in kept.items() if found is not False))

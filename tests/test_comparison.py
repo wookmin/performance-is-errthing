@@ -97,6 +97,13 @@ class TestReading:
         assert (found.model.id, found.split_name) == (None, None)
 
 
+# A train and a val record are of other images by design, and the speed of a setup does not depend on them.
+SAME_IMAGES = {Purpose.BASELINE, Purpose.SCALING_RUNS, Purpose.OBSERVED_ON_CURVE, Purpose.QUALITY_LINK, Purpose.MEASURED_RANK,
+               Purpose.SATURATION_RANK}
+READS_REQUIRED = {Purpose.BASELINE, Purpose.THROUGHPUT_BASELINE, Purpose.TRAIN_VAL, Purpose.QUALITY_LINK, Purpose.RUNTIME_LINK,
+                  Purpose.MEASURED_RANK}
+
+
 class TestEveryPurpose:
     @pytest.mark.parametrize("purpose", list(Purpose))
     def test_one_record_agrees_with_itself(self, purpose: Purpose) -> None:
@@ -114,6 +121,32 @@ class TestEveryPurpose:
         two = _compared(_record(**change), _record(), purpose, required=("input_size",), device="board")
         assert one.status is two.status
         assert {replace(i, side=turned.get(i.side, i.side)) for i in one.issues} == set(two.issues)
+
+    @pytest.mark.parametrize("purpose", list(Purpose))
+    def test_images_left_out(self, purpose: Purpose) -> None:
+        def codes(first: str | None, second: str | None, **context: Any) -> set[str]:
+            left, right = (replace(evaluation_of(_record()), split=EvaluationSplit(HASH, unnamed, False))
+                           for unnamed in (first, second))
+            return {issue.code for issue in compare_conditions(left, right, purpose=purpose, context=Context(**context)).issues}
+
+        counts = purpose in SAME_IMAGES
+        assert ("unnamed_differs" in codes("none", OTHER)) is counts
+        assert ("unnamed_unrecorded" in codes(None, OTHER)) is counts
+        assert ("unnamed_unrecorded" in codes(None, None, left_out=frozenset({HASH}))) is counts
+        assert not {"unnamed_differs", "unnamed_unrecorded"} & codes(OTHER, OTHER)
+
+    @pytest.mark.parametrize("purpose", list(Purpose))
+    def test_what_the_metric_requires(self, purpose: Purpose) -> None:
+        def found(first: dict, second: dict) -> set[str]:
+            left, right = (evaluation_of(_record(conditions=conditions)) for conditions in (first, second))
+            context = Context(required=("single_cls", "iou_threshold"))
+            return {i.field for i in compare_conditions(left, right, purpose=purpose, context=context).issues}
+
+        stated = {"single_cls": False, "iou_threshold": 0.5}
+        names = {"conditions.single_cls", "conditions.iou_threshold"} if purpose in READS_REQUIRED else set()
+        assert names <= found({}, stated) and names <= found({}, {})
+        assert ("conditions.iou_threshold" in found(stated, {**stated, "iou_threshold": 0.75})) is bool(names)
+        assert not {"conditions.single_cls", "conditions.iou_threshold"} & found(stated, stated)
 
 
 class TestBaseline:
@@ -386,21 +419,26 @@ class TestGroups:
 
 
 class TestOnACurve:
-    def _placed(self, run: EvaluationSplit, current: CurrentSplit | None) -> list[str]:
-        left = replace(evaluation_of(_record()), split=run)
-        right = replace(evaluation_of(_record()), split=EvaluationSplit(HASH, None, run.merged))
-        found = compare_conditions(left, right, purpose=Purpose.OBSERVED_ON_CURVE, context=Context(current=current))
-        return [issue.code for issue in found.issues]
+    def _issues(self, unnamed: str | None, merged: bool, recorded: str | None, now: str | None) -> list[tuple[str, Kind]]:
+        left = replace(evaluation_of(_record()), split=EvaluationSplit(HASH, unnamed, merged))
+        right = replace(evaluation_of(_record()), split=EvaluationSplit(HASH, recorded, merged), unnamed_now=now)
+        found = compare_conditions(left, right, purpose=Purpose.OBSERVED_ON_CURVE)
+        return [(issue.code, issue.kind) for issue in found.issues]
 
-    WHOLE, PART = CurrentSplit(HASH, "none", frozenset(), 1), CurrentSplit(HASH, OTHER, frozenset(), 1)
+    DIFFERS, OPEN = ("unnamed_differs", Kind.UNCERTAIN), ("unnamed_unrecorded", Kind.MISSING)
 
-    @pytest.mark.parametrize(("unnamed", "merged", "current", "codes"), [
-        ("none", False, WHOLE, []), (None, False, WHOLE, []), (None, False, None, []), ("none", False, None, []),
-        (OTHER, False, PART, []), (OTHER, False, WHOLE, ["unnamed_differs"]), (OTHER, False, None, ["unnamed_unrecorded"]),
-        ("none", False, PART, ["unnamed_differs"]), (None, False, PART, ["unnamed_unrecorded"]), (OTHER, True, WHOLE, [])])
-    def test_the_images_left_out_are_those_the_runs_files_show(self, unnamed: str | None, merged: bool,
-                                                               current: CurrentSplit | None, codes: list[str]) -> None:
-        assert self._placed(EvaluationSplit(HASH, unnamed, merged), current) == codes
+    @pytest.mark.parametrize(("unnamed", "merged", "now", "issues"), [
+        ("none", False, "none", []), (None, False, "none", []), (None, False, None, []), ("none", False, None, []),
+        (OTHER, False, OTHER, []), (OTHER, False, "none", [DIFFERS]), (OTHER, False, None, [OPEN]),
+        ("none", False, OTHER, [DIFFERS]), (None, False, OTHER, [OPEN]), (OTHER, True, "none", [])])
+    def test_the_images_left_out_are_those_the_runs_files_show(self, unnamed: str | None, merged: bool, now: str | None,
+                                                               issues: list[tuple[str, Kind]]) -> None:
+        assert self._issues(unnamed, merged, None, now) == issues
+
+    @pytest.mark.parametrize("now", [None, "none", OTHER])
+    def test_a_record_of_the_run_comes_before_its_files(self, now: str | None) -> None:
+        assert self._issues(OTHER, False, OTHER, now) == []
+        assert self._issues("none", False, OTHER, now) == [("unnamed_differs", Kind.MISMATCH)]
 
     def test_a_record_of_the_split_can_show_it_too(self) -> None:
         run = evaluation_of(_record())

@@ -15,7 +15,7 @@ from comparison import DEFAULT_BOX_TYPE, Context, Evaluation, Issue, Kind, Purpo
 from evaluation_conditions import class_ids
 from evaluation_splits import UNNAMED_DIFFER, UNRECORDED, CurrentSplit, evaluation_split, scored_labels
 from run_conditions import TASK_COLUMNS, RunConditions, run_conditions, trained_input_sizes
-from scan_project import ProjectScan, TrainingRun, run_task
+from scan_project import ProjectScan, TrainingRun, recorded_runs, run_path, run_task
 from seed_noise import SeedSd, seed_spread, stated_runs
 from training_images import class_check
 
@@ -239,8 +239,8 @@ def training_record(scan: ProjectScan) -> dict[str, Any] | None:
     """What the user recorded for the selected run under training_runs when it was trained, with its split hash."""
     if scan.run is None:
         return None
-    selected = relpath(scan.run.results_csv, scan.root)
-    return next((r for r in scan.config.get("training_runs", []) if r["results"] == selected), None)
+    selected = run_path(scan.root, relpath(scan.run.results_csv, scan.root))
+    return recorded_runs(scan.root, scan.config).get(selected)
 
 
 COMPARABILITY_ORDER = ("SAME_CONDITIONS", "PARTIAL", "NOT_COMPARABLE")
