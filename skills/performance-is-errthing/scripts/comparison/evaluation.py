@@ -73,23 +73,14 @@ def image_issues(left: Evaluation, right: Evaluation, left_out: frozenset[str]) 
         return
     if mine.subset != theirs.subset:
         yield Issue("subset_differs", "dataset.subset", Kind.MISMATCH)
-    if unnamed_differ(mine, theirs):
-        yield Issue("unnamed_differs", "dataset.unnamed_classes", Kind.MISMATCH)
-    yield from open_sides(mine, theirs, left_out)
+    yield from left_out_issues(left, right, left_out)
 
 
 def left_out_issues(left: Evaluation, right: Evaluation, left_out: frozenset[str]) -> Iterator[Issue]:
-    """Whether two runs of a curve left the same images out. What the files show now stands in for a record that a run does
-    not have, and never settles a difference."""
-    mine, theirs = (evaluation.split._replace(unnamed_classes=evaluation.split.unnamed_classes or evaluation.unnamed_now)
-                    for evaluation in (left, right))
+    """Whether two evaluations left the same images of a split out, as far as they record it."""
+    mine, theirs = left.split, right.split
     if unnamed_differ(mine, theirs):
-        recorded = None not in (left.split.unnamed_classes, right.split.unnamed_classes)
-        yield Issue("unnamed_differs", "dataset.unnamed_classes", Kind.MISMATCH if recorded else Kind.UNCERTAIN)
-    yield from open_sides(mine, theirs, left_out)
-
-
-def open_sides(mine: EvaluationSplit, theirs: EvaluationSplit, left_out: frozenset[str]) -> Iterator[Issue]:
+        yield Issue("unnamed_differs", "dataset.unnamed_classes", Kind.MISMATCH)
     shown = left_out | left_out_hashes((mine, theirs))
     yield from (Issue("unnamed_unrecorded", "dataset.unnamed_classes", Kind.MISSING, side)
                 for side, split in ((Side.LEFT, mine), (Side.RIGHT, theirs)) if leaves_open(split, shown))

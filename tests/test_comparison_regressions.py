@@ -387,6 +387,8 @@ class TestPointsOnACurve:
         split_hash = project.label("0 .5 .5 .2 .2\n")
         unnamed = {} if recorded is None else {"unnamed_classes": "none" if recorded == "none" else env.OTHER_HASH}
         config["training_runs"][0] |= {"split_hash": split_hash, **unnamed}
+        config["training_runs"] += [{"results": entry["results"], "split_hash": split_hash, "unnamed_classes": "none"}
+                                    for entry in project.entries]
         (project.root / "inspector.yaml").write_text(yaml.safe_dump(config))
         for entry in project.entries:
             entry["split_hash"] = split_hash

@@ -25,7 +25,8 @@ class Purpose(Enum):
     RUNTIME_LINK = "a speed or memory constraint's measurement against the accuracy record"
     QUALITY_GROUP = "two quality constraints' measurements as one model"
     RUNTIME_GROUP = "two speed or memory constraints' measurements as one configuration"
-    MEASURED_RANK = "the accuracy of two setups"
+    RUNTIME_LIMIT = "two setups' speed or memory against one limit"
+    MEASURED_RANK = "the accuracy, or another quality value, of two setups"
     CURVE_LINK = "a setup's accuracy record against its own saturation curve"
     SATURATION_RANK = "the saturation points of two setups"
 
@@ -110,8 +111,6 @@ class Evaluation:
 
     A condition may be a frozenset of the values it can stand for. labels are the class ids its images are known to hold.
     keypoints are those its dataset declares for a label, and keypoints_read is whether that decides, or may, how a label is read.
-    unnamed_now is given for a run of a curve whose unnamed_classes is not recorded: what its files, still those of its split
-    hash, show now.
     unsettled names the fields whose stated value the adapter found not to hold for certain."""
     evaluator: tuple[str, str | None]
     split: EvaluationSplit
@@ -125,7 +124,6 @@ class Evaluation:
     class_count: int | None = None
     keypoints: tuple[int, int] | None = None
     keypoints_read: bool = False
-    unnamed_now: str | None = None
     unsettled: frozenset[str] = field(default_factory=frozenset)
 
     def with_conditions(self, **conditions: Any) -> Evaluation:

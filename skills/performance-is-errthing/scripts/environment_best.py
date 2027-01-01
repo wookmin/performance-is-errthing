@@ -20,6 +20,7 @@ from comparison import (
     check_together,
     compare_conditions,
     evaluation_of,
+    unheld_conditions,
 )
 from evaluation_splits import UNNAMED_DIFFER, UNRECORDED, WHOLE_SPLIT
 from evaluations import EVALUATIONS_FILE, GAP_UNITS, check_seed_sd, seed_sd_in_unit
@@ -329,6 +330,50 @@ def _rank_reason(issue: Issue) -> str:
         f"the accuracy records differ in {name}, which the accuracy metric requires")
 
 
+def _judged(settings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The settings whose limits decide whether they are ranked: an unmeasured value or accuracy keeps the others out anyway."""
+    return [s for s in settings if s["accuracy"]["status"] == "MEASURED"
+            and all(c["status"] != "unmeasured" for c in s["constraints"])]
+
+
+def _measured_alike(settings: list[dict[str, Any]], index: int, deployment: Deployment) -> Decision:
+    """Whether the values held against one limit were measured in one way. One that several settings share is a single one."""
+    definition = deployment.definitions[deployment.declared["constraints"][index]["metric_id"]]
+    purpose = Purpose.MEASURED_RANK if definition["kind"] == "quality" else Purpose.RUNTIME_LIMIT
+    records = dict.fromkeys(s["constraints"][index]["evaluation_id"] for s in settings)
+    return check_group([evaluation_of(deployment.raw[i]) for i in records] if len(records) > 1 else [], purpose,
+                       Context(left_out=deployment.left_out, required=tuple(definition["required_conditions"])))
+
+
+def _limits_apart(settings: list[dict[str, Any]], deployment: Deployment) -> str | None:
+    """Why the limits do not judge the setups alike, or None. A setup that fails a limit measured in one way is out whatever
+    its other values are, so those are not asked about."""
+    judged, constraints = _judged(settings), deployment.declared["constraints"]
+    while True:
+        apart = {index: decision for index in range(len(constraints))
+                 if not (decision := _measured_alike(judged, index, deployment)).agrees}
+        left = [s for s in judged if not any(c["status"] == "fail" and index not in apart
+                                             for index, c in enumerate(s["constraints"]))]
+        if len(left) == len(judged):
+            break
+        judged = left
+    found = []
+    for index, decision in apart.items():
+        names = dict.fromkeys(issue.field.removeprefix("conditions.").removeprefix("dataset.") for issue in decision.issues)
+        found.append(f"the {constraints[index]['metric_id']} values held against one limit were not measured in one way: they "
+                     f"differ in, or do not all state, {', '.join(names)}")
+    return "; ".join([*dict.fromkeys(found), "measure every setup in the same way"]) if found else None
+
+
+def _unheld(settings: list[dict[str, Any]], deployment: Deployment) -> list[str]:
+    """The conditions that differ between the accuracy records, of the ranked setups and of those that a quality limit put out,
+    although the accuracy metric does not require them."""
+    scored = [s for s in _judged(settings) if s["eligible"] or any(
+        c["status"] == "fail" and deployment.definitions[c["metric_id"]]["kind"] == "quality" for c in s["constraints"])]
+    return unheld_conditions([evaluation_of(deployment.raw[s["accuracy"]["evaluation_id"]]) for s in scored],
+                             deployment.definitions[deployment.accuracy_metric]["required_conditions"])
+
+
 def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], definition: dict[str, Any],
                       seed_sds: dict[str, SeedSd | None], left_out: frozenset[str]) -> dict[str, Any]:
     if not eligible:
@@ -426,6 +471,18 @@ def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], acc
     return {"metric_id": accuracy_metric, **ranking}
 
 
+def _rankings(settings: list[dict[str, Any]], found: Deployment) -> dict[str, Any]:
+    eligible = [s for s in settings if s["eligible"]]
+    if eligible and (apart := _limits_apart(settings, found)):
+        return {"measured_accuracy": {"reason": apart}, "saturation_point": {"reason": apart}}
+    definition = found.definitions[found.accuracy_metric]
+    measured = _measured_ranking(eligible, found.raw, definition, _seed_sds(found.declared, found.raw, definition["unit"]),
+                                 found.left_out)
+    unheld = _unheld(settings, found) if "ranked" in measured else []
+    return {"measured_accuracy": {**measured, **({"differing_conditions": unheld} if unheld else {})},
+            "saturation_point": _saturation_ranking(eligible, found.raw, found.accuracy_metric, found.left_out)}
+
+
 def analyze_environment(root: Path, loaded: tuple[dict[str, Any], dict[str, Any]] | None,
                         section: dict[str, Any], read_scaling: ScalingReader, left_out: frozenset[str]) -> dict[str, Any]:
     """The report's environment_best section, or what it needs. read_scaling is the input adapter's reader for a
@@ -440,13 +497,6 @@ def analyze_environment(root: Path, loaded: tuple[dict[str, Any], dict[str, Any]
     _validate(root, deployment, definitions, raw)
     found = Deployment(deployment, raw, out, definitions, left_out)
     settings = [_setting(root, s, found, read_scaling) for s in deployment["settings"]]
-    eligible = [s for s in settings if s["eligible"]]
-    accuracy_unit = definitions[deployment["accuracy_metric"]]["unit"]
-    rankings = {
-        "measured_accuracy": _measured_ranking(eligible, raw, definitions[deployment["accuracy_metric"]],
-                                               _seed_sds(deployment, raw, accuracy_unit), left_out),
-        "saturation_point": _saturation_ranking(eligible, raw, deployment["accuracy_metric"], left_out),
-    }
     public = [{**s, "saturation": s["saturation"] and {k: v for k, v in s["saturation"].items()
                                                        if k not in PRIVATE_SATURATION}} for s in settings]
     return {
@@ -456,5 +506,5 @@ def analyze_environment(root: Path, loaded: tuple[dict[str, Any], dict[str, Any]
         "constraints": [{**c, "direction": definitions[c["metric_id"]]["direction"],
                          "unit": definitions[c["metric_id"]]["unit"]} for c in deployment["constraints"]],
         "settings": public,
-        "rankings": rankings,
+        "rankings": _rankings(settings, found),
     }

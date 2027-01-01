@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import itertools
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import analyze_scaling
 import comparison
 import evaluation_rules
 import pytest
@@ -52,11 +54,11 @@ class _Pool(ScalingProject):
         found = split_hash(self.root, data, "val")
         return {"split_hash": found.split_hash, "unnamed_classes": found.unnamed_classes}
 
-    def add_repeats(self, recorded: str, filtered: int | None = None, **run: Any) -> None:
+    def add_repeats(self, recorded: str, filtered: int | None = None, args: dict | None = None, **run: Any) -> None:
         for size, value in MEANS.items():
             for seed in (0, 1):
                 self.add_run(size, seed, value=value + 0.001 * seed, split_hash=recorded,
-                             args={"classes": [0]} if size == filtered else {}, **run)
+                             args={**(args or {}), **({"classes": [0]} if size == filtered else {})}, **run)
 
     def record(self, records: list[dict[str, str]]) -> None:
         (self.root / "inspector.yaml").write_text(yaml.safe_dump({"version": 1, "training_runs": records}))
@@ -87,7 +89,7 @@ class TestImagesLeftOutOfAScalingRun:
         (None, "whole", "ESTIMATED"), (None, "part", "UNKNOWN")])
     def test_runs_that_left_out_other_images_give_no_estimate(self, tmp_path: Path, others: str | None, last: str, status: str,
                                                               spelled: str) -> None:
-        """A run without a record is taken to have left out what its files, still those of its hash, show now."""
+        """A run without a record says nothing of what it left out, which counts once a record shows that there are such images."""
         project, whole, part = self._project(tmp_path)
         kinds = {"whole": whole, "part": part}
         *first, final = project.entries
@@ -107,12 +109,53 @@ class TestImagesLeftOutOfAScalingRun:
 
     @pytest.mark.parametrize("changed", [False, True])
     def test_a_record_of_another_run_counts_too(self, tmp_path: Path, changed: bool) -> None:
-        """The files are checked against what it shows, as long as they are those of the hash."""
+        """That the YAML names every class now does not show that it did when the runs without a record were evaluated."""
         project, _, part = self._project(tmp_path)
         if changed:
             project.second.write_text(BOX)
         project.record([{"results": "runs/another/results.csv", **part}])
-        assert project.statuses() == {"UNKNOWN" if changed else "ESTIMATED"}
+        assert project.statuses() == {"UNKNOWN"}
+        assert f"no unnamed_classes for {len(project.entries)} run(s)" in _sufficiency(_report(project))["reason"]
+
+    @pytest.mark.parametrize("unnamed", [True, False])
+    def test_an_evaluation_record_counts_too(self, tmp_path: Path, unnamed: bool) -> None:
+        """For the project's own curve and for that of a deployment setting."""
+        project, whole, part = self._project(tmp_path)
+        project.write_config(epsilon=0.01)
+        (tmp_path / "a.yaml").write_text((tmp_path / "scaling_runs.yaml").read_text())
+        record = env._accuracy("a", 0.5)
+        record["dataset"] |= part if unnamed else whole
+        report = env._report(env._write(tmp_path, [record], [env._setting("a", "a", scaling_runs="a.yaml")], constraints=[]))
+        found = [_sufficiency(report), report["environment_best"]["settings"][0]["saturation"]]
+        assert [one["status"] for one in found] == ["UNKNOWN" if unnamed else "ESTIMATED"] * 2
+        assert not unnamed or all("no unnamed_classes for 8 run(s)" in one["reason"] for one in found)
+
+    @pytest.mark.parametrize(("recorded", "state", "status"), [
+        (False, "same", "UNKNOWN"), (True, "same", "ESTIMATED"), (False, "changed", "ESTIMATED"), (False, "merged", "ESTIMATED")])
+    def test_the_files_of_a_run_can_show_it_but_not_what_was_left_out(self, tmp_path: Path, recorded: bool, state: str,
+                                                                     status: str) -> None:
+        """The YAML may have named every class for some of the runs. Nothing else is recorded, and the analyzed dataset is
+        another one."""
+        project = _Pool(tmp_path, "1 .4 .4 .2 .2\n", ("part",))
+        part = project.split("part")
+        project.add_repeats(part["split_hash"], args={"single_cls": True} if state == "merged" else {})
+        (project.pool / "data.yaml").unlink()
+        if state == "changed":
+            project.second.write_text(BOX)
+        project.record([{"results": entry["results"], **part} for entry in project.entries] if recorded else [])
+        assert project.statuses() == {status}
+
+    def test_images_are_read_only_where_their_labels_raise_the_question(self, tmp_path: Path,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+        read = []
+        original = analyze_scaling.current_split
+        monkeypatch.setattr(analyze_scaling, "current_split", lambda *args: read.append(args) or original(*args))
+        for names, expected in ((("part", "cup"), 0), (("part",), 1)):
+            project = _Pool(tmp_path / str(expected), "1 .4 .4 .2 .2\n", names)
+            project.add_repeats(project.split(*names)["split_hash"])
+            project.write_config(epsilon=0.01)
+            analyze_scaling.analyze_scaling(project.root)
+            assert len(read) == expected
 
     def test_two_records_of_one_run_must_name_one_split(self, tmp_path: Path) -> None:
         project, whole, _ = self._project(tmp_path)
@@ -288,6 +331,13 @@ class TestLatestEvaluationOfAFile:
         full, text = self._shown(tmp_path, records[::-1] if turned else records)
         assert sorted(full) == ["mine", "other"] and "Earlier evaluations" not in text and "+7.3pp" in text
 
+    @pytest.mark.parametrize("turned", [False, True])
+    def test_the_last_value_is_shown_in_full_beside_a_later_one_that_was_refused(self, tmp_path: Path, turned: bool) -> None:
+        records = [self._record("first", 5, 0.8), self._record("valued", 10, 0.97), self._record("refused", 15, 97.0)]
+        full, text = self._shown(tmp_path, records[::-1] if turned else records)
+        assert full == ["valued", "refused"] and "+7.3pp" in text
+        assert "| `first`" in text and "(1); the last 2 follow in full" in text
+
     def test_files_named_by_turns_keep_their_own_last(self, tmp_path: Path) -> None:
         full, _ = self._shown(tmp_path, [self._record(f"{path[0]}{epoch}", epoch, 0.9, path=path)
                                          for epoch in (5, 0) for path in ("a.log", "b.log")])
@@ -319,6 +369,35 @@ class TestTrainAndValCandidates:
         assert sorted(found) == sorted([f"train-{i}", f"val-{i}"] for i in range(40))
         assert len(calls) <= 2 * 40
 
+    @pytest.mark.parametrize("turned", [False, True])
+    @pytest.mark.parametrize(("train", "val", "closest", "words"), [
+        ({}, {"conditions": {"input_size": 320}}, "val-1", "evaluation conditions differ"),
+        ({}, {"step": {"unit": "epoch", "value": 50}}, "val-1", "at different steps"),
+        ({"training_run": "fit-9"}, {}, "val-0", "training_run of the records differs"),
+        ({"training_run": None}, {}, "val-0", "do not both record the training_run")])
+    def test_the_reason_is_that_of_the_closest_record(self, tmp_path: Path, turned: bool, train: dict, val: dict,
+                                                      closest: str, words: str) -> None:
+        """Every run has a best.pt, and that of another run says nothing of why this one's did not match."""
+        records = self._records(3, training_run=lambda i: f"fit-{i}", conditions=lambda i: {"input_size": 224})
+        for record in records:
+            for changed in ({"train-1": train, "val-1": val}.get(record["evaluation_id"], {}),):
+                record |= changed
+        records = [{k: v for k, v in record.items() if v is not None} for record in records]
+        report = env._report(evals._write(tmp_path, records[::-1] if turned else records, diagnostics=[
+            {"metric_id": "top1_accuracy", "train_val_gap": 0.05}]))
+        [found] = [d for d in report["evaluations"]["diagnostics"]
+                   if d["rule"] == "train_val_gap" and d["status"] == "not_applied"]
+        assert found["evaluation_ids"] == ["train-1", closest] and words in found["reason"]
+
+    def test_a_record_of_the_same_step_is_closer(self, tmp_path: Path) -> None:
+        records = self._records(1, training_run=lambda i: "fit", conditions=lambda i: {"input_size": 224})
+        early = {**records[1], "evaluation_id": "val-early", "step": {"unit": "epoch", "value": 50}}
+        late = {**records[1], "evaluation_id": "val-late", "conditions": {"input_size": 320}}
+        report = env._report(evals._write(tmp_path, [records[0], early, late], diagnostics=[
+            {"metric_id": "top1_accuracy", "train_val_gap": 0.05}]))
+        [found] = [d for d in report["evaluations"]["diagnostics"] if d["rule"] == "train_val_gap"]
+        assert found["evaluation_ids"] == ["train-0", "val-late"] and "evaluation conditions differ" in found["reason"]
+
     def test_no_pair_is_lost(self) -> None:
         """Every two records that agree are candidates of each other."""
         named = [{"name": "best.pt"}, {"name": "last.pt"}, {"name": "best.pt", "sha256": env.HASH}]
@@ -346,10 +425,61 @@ def test_a_run_recorded_twice_must_be_recorded_alike(tmp_path: Path) -> None:
             load_config(tmp_path)
 
 
-@pytest.mark.parametrize("spelled", ["{}", "./{}", "runs/../{}"])
+@pytest.mark.parametrize("spelled", ["{}", "./{}", "runs/../{}", "gone/../{}"])
 def test_the_analyzed_run_is_found_however_its_path_is_written(tmp_path: Path, spelled: str) -> None:
     root = build_project(tmp_path, ProjectSpec())
     (root / "inspector.yaml").write_text(json.dumps({"version": 1, "training_runs": [
         {"results": spelled.format("runs/detect/train/results.csv"), "split_hash": env.HASH}]}))
     metric = next(m for m in env._report(root)["metrics"] if m["metric_id"] == "box_map50_95")
     assert metric["provenance"]["target"]["split_hash"] == env.HASH
+
+
+def _linked(root: Path, results: str) -> str:
+    (root / "latest").symlink_to(root / "runs", target_is_directory=True)
+    return results.replace("runs/", "latest/", 1)
+
+
+def _in_capitals(root: Path, results: str) -> str:
+    if not (root / results.upper()).is_file():
+        pytest.skip("the file system tells letter cases apart")
+    return results.upper()
+
+
+@pytest.mark.parametrize("spelled", [_linked, _in_capitals])
+class TestOneFileUnderAnotherName:
+    def test_the_analyzed_run_keeps_its_record(self, tmp_path: Path, spelled: Callable[[Path, str], str]) -> None:
+        root = build_project(tmp_path, ProjectSpec())
+        (root / "inspector.yaml").write_text(json.dumps({"version": 1, "training_runs": [
+            {"results": spelled(root, "runs/detect/train/results.csv"), "split_hash": env.HASH}]}))
+        metric = next(m for m in env._report(root)["metrics"] if m["metric_id"] == "box_map50_95")
+        assert metric["provenance"]["target"]["split_hash"] == env.HASH
+
+    def test_a_scaling_run_keeps_its_record(self, tmp_path: Path, spelled: Callable[[Path, str], str]) -> None:
+        project = _Pool(tmp_path, "1 .4 .4 .2 .2\n")
+        whole, part = project.split("part", "cup"), project.split("part")
+        project.add_repeats(whole["split_hash"])
+        *first, last = project.entries
+        project.record([*({"results": e["results"], **part} for e in first), {"results": spelled(tmp_path, last["results"]), **part}])
+        assert project.statuses() == {"ESTIMATED"}
+
+    def test_it_must_be_recorded_alike(self, tmp_path: Path, spelled: Callable[[Path, str], str]) -> None:
+        root = build_project(tmp_path, ProjectSpec())
+        results = "runs/detect/train/results.csv"
+        (root / "inspector.yaml").write_text(json.dumps({"version": 1, "training_runs": [
+            {"results": results, "split_hash": env.HASH}, {"results": spelled(root, results), "split_hash": env.OTHER_HASH}]}))
+        with pytest.raises(ConfigError, match="training_runs/1"):
+            load_config(root)
+
+
+def test_an_entry_of_training_runs_that_names_no_file_is_pointed_out(tmp_path: Path) -> None:
+    """A mistyped path had left the run without its record, and nothing said so."""
+    root = build_project(tmp_path / "project", ProjectSpec())
+    (tmp_path / "results.csv").write_text("epoch\n")
+    for names in ([], ["runs/detect/trian/results.csv", "../results.csv"]):
+        (root / "inspector.yaml").write_text(json.dumps({"version": 1, "training_runs": [
+            {"results": name, "split_hash": env.HASH} for name in ("runs/detect/train/results.csv", *names)]}))
+        found = [o for o in env._report(root)["observations"] if o["id"] == "recorded_run_not_found"]
+        assert len(found) == bool(names)
+    [notice] = found
+    assert "training_runs/1, training_runs/2" in notice["fact"] and notice["severity"] == "INFO"
+    assert "trian" not in json.dumps(notice) and "../" not in json.dumps(notice)

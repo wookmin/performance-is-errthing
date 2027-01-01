@@ -436,6 +436,23 @@ def _incomplete_search(unreadable: list[str], selected: str | None) -> list[dict
     )]
 
 
+def recorded_run_observations(unfound: list[int]) -> list[dict[str, Any]]:
+    """The entries of training_runs, by index, that name no file. Their paths are not shown, as they may lie outside the project."""
+    if not unfound:
+        return []
+    listed = ", ".join(f"training_runs/{index}" for index in unfound[:LISTED_PATHS])
+    more = f" and {len(unfound) - LISTED_PATHS} more" if len(unfound) > LISTED_PATHS else ""
+    return [observation(
+        "recorded_run_not_found", "INFO",
+        (f"{len(unfound)} item(s) listed under training_runs in inspector.yaml name no results.csv that can be read in the project: "
+         f"{listed}{more}. What they record is taken as the record of no run in this report."),
+        ["a mistyped path, or a run that was moved or deleted"],
+        ("correct the path of a run that is still there; the entry of a deleted run can stay, as its split_hash and "
+         "unnamed_classes still tell about that split"),
+        ["box_map50_95", "data_sufficiency"],
+    )]
+
+
 def _run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:
     if runs["count"] < 2 or runs["selected_by"] != "newest_modified":
         return []

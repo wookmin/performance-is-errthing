@@ -461,6 +461,19 @@ def current_split(split: Split | None, root: Path, class_count: int, cache: dict
         return None
 
 
+def holds_unnamed_classes(split: Split | None, root: Path, class_count: int) -> bool:
+    """Whether a label file of a split holds a class id that the dataset YAML does not name. No image is read, and a label file
+    that cannot be read shows nothing."""
+    for image in split.images if split else ():
+        try:
+            text = _read_label(image, root)
+        except UnreadableLabel:
+            continue
+        if _unnamed_class_mark(class_values(text or ""), class_count):
+            return True
+    return False
+
+
 def _named(splits: Sequence[Split], name: str) -> Split | None:
     return next((split for split in splits if split.name == name), None)
 

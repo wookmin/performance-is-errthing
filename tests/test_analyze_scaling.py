@@ -11,13 +11,14 @@ from typing import Any
 import pytest
 import yaml
 from analyze_dataset import split_hash
-from analyze_scaling import analyze_scaling
+from analyze_scaling import RecordedSplits, analyze_scaling
 from common import ConfigError, schema_errors
 from conftest import FakeRunner
 from generate_report import render_markdown
 from run_inspection import inspect_project
 from scaling_fit import fit_power_law
 from scaling_rules import scaling_observations
+from scan_project import recorded_runs
 from student_t import t_quantile
 
 SPLIT_HASH = "sha256:" + "a" * 64
@@ -1105,15 +1106,32 @@ class TestSameClassesHoweverWritten:
         assert result.details["reason_code"] == code, result.metric["reason"]
         assert code is None or "training conditions differ: classes" in result.metric["reason"]
 
-    def test_a_filter_is_kept_when_the_yaml_names_fewer_classes_than_the_labels_hold(self, scaling_project) -> None:
-        """The validation label holds only class 1, which one named class leaves out: whether it was is not recorded."""
+    @pytest.mark.parametrize("recorded", [True, False])
+    def test_a_filter_when_the_yaml_names_fewer_classes_than_the_labels_hold(self, scaling_project, recorded: bool) -> None:
+        """The validation label holds only class 1. With one named class its image is left out, so the filter drops nothing, but
+        only a record shows that the runs had one named class."""
         project = scaling_project()
-        split_hash = project.label("0 .5 .5 .2 .2\n", val="1 .3 .3 .2 .2\n")
+        project.label("0 .5 .5 .2 .2\n", val="1 .3 .3 .2 .2\n")
+        found = split_hash(project.root, project.root / "datasets/pool/data.yaml", "val")
         for size in SIZES:
-            project.add_run(size, split_hash=split_hash, args={"classes": [0]} if size == SIZES[-1] else {})
-        result = project.analyze()
-        assert result.details["reason_code"] == "incomparable_runs"
-        assert "whether the runs kept the same classes is not known" in result.metric["reason"]
+            project.add_run(size, split_hash=found.split_hash, args={"classes": [0]} if size == SIZES[-1] else {})
+        records = [{"results": entry["results"], "split_hash": found.split_hash, "unnamed_classes": found.unnamed_classes}
+                   for entry in project.entries]
+        project.write_config()
+        result = analyze_scaling(project.root, recorded=RecordedSplits(
+            recorded_runs(project.root, {"training_runs": records}) if recorded else {}))
+        assert found.unnamed_classes != "none"
+        assert (result.details["reason_code"] == "incomparable_runs") is not recorded
+        assert recorded or "records no unnamed_classes for 5 run(s)" in result.metric["reason"]
+
+    def test_a_filter_is_kept_when_the_labels_are_no_longer_those_evaluated(self, scaling_project) -> None:
+        project = scaling_project()
+        recorded = project.label("0 .5 .5 .2 .2\n")
+        for size in SIZES:
+            project.add_run(size, split_hash=recorded, args={"classes": [0]} if size == SIZES[-1] else {})
+        assert project.analyze().details["reason_code"] != "incomparable_runs"
+        project.label("0 .5 .5 .2 .2\n", val="0 .3 .3 .2 .2\n")
+        assert "whether the runs kept the same classes is not known" in project.analyze().metric["reason"]
 
     def test_a_filter_that_drops_a_class_of_the_training_images_is_not_every_class(self, scaling_project) -> None:
         """The evaluated labels hold class 0 alone, but the run trained without the class 1 labels that the others saw."""

@@ -31,7 +31,8 @@ from evaluation_splits import CurrentSplit, EvaluationSplit, LabelFile, left_out
 
 HASH, OTHER = "sha256:" + "a" * 64, "sha256:" + "b" * 64
 SYMMETRIC = [Purpose.BASELINE, Purpose.THROUGHPUT_BASELINE, Purpose.TRAIN_VAL, Purpose.SCALING_RUNS, Purpose.QUALITY_LINK,
-             Purpose.QUALITY_GROUP, Purpose.RUNTIME_GROUP, Purpose.MEASURED_RANK, Purpose.SATURATION_RANK]
+             Purpose.QUALITY_GROUP, Purpose.RUNTIME_GROUP, Purpose.RUNTIME_LIMIT, Purpose.MEASURED_RANK,
+             Purpose.SATURATION_RANK]
 
 
 def _record(**changes: Any) -> dict[str, Any]:
@@ -101,7 +102,7 @@ class TestReading:
 SAME_IMAGES = {Purpose.BASELINE, Purpose.SCALING_RUNS, Purpose.OBSERVED_ON_CURVE, Purpose.QUALITY_LINK, Purpose.MEASURED_RANK,
                Purpose.SATURATION_RANK}
 READS_REQUIRED = {Purpose.BASELINE, Purpose.THROUGHPUT_BASELINE, Purpose.TRAIN_VAL, Purpose.QUALITY_LINK, Purpose.RUNTIME_LINK,
-                  Purpose.MEASURED_RANK}
+                  Purpose.RUNTIME_LIMIT, Purpose.MEASURED_RANK}
 
 
 class TestEveryPurpose:
@@ -419,26 +420,15 @@ class TestGroups:
 
 
 class TestOnACurve:
-    def _issues(self, unnamed: str | None, merged: bool, recorded: str | None, now: str | None) -> list[tuple[str, Kind]]:
-        left = replace(evaluation_of(_record()), split=EvaluationSplit(HASH, unnamed, merged))
-        right = replace(evaluation_of(_record()), split=EvaluationSplit(HASH, recorded, merged), unnamed_now=now)
+    @pytest.mark.parametrize(("unnamed", "recorded", "merged", "issues"), [
+        ("none", "none", False, []), (OTHER, OTHER, False, []), (None, None, False, []), ("none", None, False, []),
+        (OTHER, "none", False, [("unnamed_differs", Kind.MISMATCH)]), (OTHER, None, False, [("unnamed_unrecorded", Kind.MISSING)]),
+        (OTHER, "none", True, [])])
+    def test_the_images_left_out_are_those_recorded(self, unnamed: str | None, recorded: str | None, merged: bool,
+                                                    issues: list[tuple[str, Kind]]) -> None:
+        left, right = (replace(evaluation_of(_record()), split=EvaluationSplit(HASH, value, merged)) for value in (unnamed, recorded))
         found = compare_conditions(left, right, purpose=Purpose.OBSERVED_ON_CURVE)
-        return [(issue.code, issue.kind) for issue in found.issues]
-
-    DIFFERS, OPEN = ("unnamed_differs", Kind.UNCERTAIN), ("unnamed_unrecorded", Kind.MISSING)
-
-    @pytest.mark.parametrize(("unnamed", "merged", "now", "issues"), [
-        ("none", False, "none", []), (None, False, "none", []), (None, False, None, []), ("none", False, None, []),
-        (OTHER, False, OTHER, []), (OTHER, False, "none", [DIFFERS]), (OTHER, False, None, [OPEN]),
-        ("none", False, OTHER, [DIFFERS]), (None, False, OTHER, [OPEN]), (OTHER, True, "none", [])])
-    def test_the_images_left_out_are_those_the_runs_files_show(self, unnamed: str | None, merged: bool, now: str | None,
-                                                               issues: list[tuple[str, Kind]]) -> None:
-        assert self._issues(unnamed, merged, None, now) == issues
-
-    @pytest.mark.parametrize("now", [None, "none", OTHER])
-    def test_a_record_of_the_run_comes_before_its_files(self, now: str | None) -> None:
-        assert self._issues(OTHER, False, OTHER, now) == []
-        assert self._issues("none", False, OTHER, now) == [("unnamed_differs", Kind.MISMATCH)]
+        assert [(issue.code, issue.kind) for issue in found.issues] == issues
 
     def test_a_record_of_the_split_can_show_it_too(self) -> None:
         run = evaluation_of(_record())

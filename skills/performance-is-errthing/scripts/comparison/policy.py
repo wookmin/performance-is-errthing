@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import itertools
-from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Sequence
 from dataclasses import replace
 
 from common import evaluator_key
@@ -12,7 +12,7 @@ from evaluation_splits import NO_UNNAMED_CLASSES, leaves_open
 
 from .evaluation import condition_issues, evaluator_issues, hash_issues, image_issues, left_out_issues, stated
 from .model import checkpoint_issues, model_issues, weights_issues
-from .runtime import CONFIGURATION, configuration_issues, link_issues
+from .runtime import CONFIGURATION, configuration_issues, limit_issues, link_issues
 from .types import Context, Decision, Evaluation, Issue, Kind, Purpose, Side, decide
 
 Check = Callable[[Evaluation, Evaluation, Context], Iterator[Issue]]
@@ -72,6 +72,10 @@ def _runtime_group(left: Evaluation, right: Evaluation, context: Context) -> Ite
     yield from configuration_issues(left, right)
 
 
+def _runtime_limit(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
+    yield from limit_issues(left, right, context)
+
+
 def _measured_rank(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
     """What the metric requires decides how the setups were scored, except what a setup can be configured with, which is what
     is being ranked."""
@@ -95,7 +99,8 @@ CHECKS: dict[Purpose, Check] = {
     Purpose.BASELINE: _baseline, Purpose.THROUGHPUT_BASELINE: _throughput_baseline, Purpose.TRAIN_VAL: _train_val,
     Purpose.SCALING_RUNS: _one_curve, Purpose.OBSERVED_ON_CURVE: _one_curve, Purpose.QUALITY_LINK: _quality_link,
     Purpose.RUNTIME_LINK: _runtime_link, Purpose.QUALITY_GROUP: _quality_group, Purpose.RUNTIME_GROUP: _runtime_group,
-    Purpose.MEASURED_RANK: _measured_rank, Purpose.CURVE_LINK: _curve_link, Purpose.SATURATION_RANK: _saturation_rank,
+    Purpose.RUNTIME_LIMIT: _runtime_limit, Purpose.MEASURED_RANK: _measured_rank, Purpose.CURVE_LINK: _curve_link,
+    Purpose.SATURATION_RANK: _saturation_rank,
 }
 
 
@@ -117,6 +122,14 @@ def check_group(evaluations: Iterable[Evaluation], purpose: Purpose, context: Co
     if not pairs:
         pairs, context = [(evaluation, evaluation) for evaluation in distinct], replace(context, left_out=frozenset())
     return decide(issue for pair in pairs for issue in CHECKS[purpose](*pair, context))
+
+
+def unheld_conditions(evaluations: Sequence[Evaluation], required: Collection[str]) -> list[str]:
+    """The conditions that differ between setups, or that only some state, and that a ranking is not held to: the metric does
+    not require them, and they are not what a setup is known to be configured with."""
+    stated_by = [comparable(dict(evaluation.conditions)) for evaluation in evaluations]
+    names = {name for conditions in stated_by for name in conditions} - {*CONFIGURATION, *SCORED_LABELS, *required}
+    return sorted(name for name in names if len({(name in conditions, conditions.get(name)) for conditions in stated_by}) > 1)
 
 
 def check_together(measurements: Sequence[Evaluation], purpose: Purpose) -> dict[int, tuple[int, Decision]]:

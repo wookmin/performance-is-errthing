@@ -10,7 +10,7 @@ import json
 import math
 import os
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Hashable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -258,21 +258,37 @@ def load_config(root: Path) -> tuple[dict[str, Any], Path | None]:
     return config, path
 
 
-def run_path(root: Path, results: str) -> str:
-    """The path of a run's results.csv, alike for every way to write it."""
-    return os.path.normcase(os.path.normpath(root / results))
+def _results_file(root: Path, results: str) -> Path | None:
+    """The file of the project that a recorded path names, as written or, where it goes up from a folder that is not there, once
+    that is left out."""
+    written = Path(root) / results
+    return next((path for path in (written, Path(os.path.normpath(written))) if contained_file(path, root)), None)
 
 
-def recorded_runs(root: Path, config: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """The entries of training_runs by the run_path of their run."""
-    return {run_path(root, entry["results"]): entry for entry in config.get("training_runs", [])}
+def run_key(root: Path, results: str) -> Hashable:
+    """What tells the results.csv of a run from another, however its path is written: the file itself where there is one in the
+    project, which a symlink, or other letter cases on some systems, also name. Else the path."""
+    path = _results_file(root, results)
+    found = path.stat() if path else None
+    return (found.st_dev, found.st_ino) if found and found.st_ino else os.path.normcase(os.path.normpath(root / results))
+
+
+def recorded_runs(root: Path, config: dict[str, Any]) -> dict[Hashable, dict[str, Any]]:
+    """The entries of training_runs by the run_key of their run."""
+    return {run_key(root, entry["results"]): entry for entry in config.get("training_runs", [])}
+
+
+def unfound_recorded_runs(root: Path, config: dict[str, Any]) -> list[int]:
+    """The entries of training_runs, by index, that name no file of the project."""
+    return [index for index, entry in enumerate(config.get("training_runs", []))
+            if _results_file(root, entry["results"]) is None]
 
 
 def _check_recorded_runs(root: Path, entries: list[dict[str, Any]]) -> None:
-    seen: dict[str, tuple[int, dict[str, Any]]] = {}
+    seen: dict[Hashable, tuple[int, dict[str, Any]]] = {}
     for index, entry in enumerate(entries):
         recorded = {name: value for name, value in entry.items() if name != "results"}
-        first, other = seen.setdefault(run_path(root, entry["results"]), (index, recorded))
+        first, other = seen.setdefault(run_key(root, entry["results"]), (index, recorded))
         if other != recorded:
             raise ConfigError(f"inspector.yaml: training_runs/{index} names the run of training_runs/{first} with another "
                               "split_hash or unnamed_classes; keep the entry recorded right after that run")

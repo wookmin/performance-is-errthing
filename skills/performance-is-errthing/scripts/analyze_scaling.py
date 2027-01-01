@@ -5,12 +5,12 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from analyze_dataset import Split, current_split
+from analyze_dataset import Split, current_split, holds_unnamed_classes
 from analyze_training import (
     ACCURACY_COLUMNS,
     CONVERGENCE_DEFAULTS,
@@ -42,7 +42,7 @@ from scaling_fit import (
     peaked_early,
 )
 from scan_project import (
-    run_path,
+    run_key,
     starts_from_weights,
     task_of_args,
     task_refusal,
@@ -81,15 +81,10 @@ COMPARED_FIELDS = frozenset({
 
 @dataclass(frozen=True)
 class RecordedSplits:
-    """What the project's records say of evaluation sets: the entries of training_runs in inspector.yaml by the run_path of
+    """What the project's records say of evaluation sets: the entries of training_runs in inspector.yaml by the run_key of
     their run, and the split hashes that anything shows to cover label files with unnamed classes."""
-    runs: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    runs: Mapping[Hashable, Mapping[str, Any]] = field(default_factory=dict)
     left_out: frozenset[str] = frozenset()
-
-    def tell_images_apart(self, split_hash: str | None) -> bool:
-        """Whether anything is recorded of the images that evaluations on these files left out."""
-        return split_hash in self.left_out or any(
-            entry["split_hash"] == split_hash and "unnamed_classes" in entry for entry in self.runs.values())
 
 
 NO_RECORDS = RecordedSplits()
@@ -97,12 +92,13 @@ NO_RECORDS = RecordedSplits()
 
 @dataclass(frozen=True)
 class FilesRead:
-    """What has been read for runs that share images: the check of each label file, and each val split with the digests of
-    its images."""
+    """What has been read for runs that share images: the check of each label file, and for each val split whether its labels
+    hold unnamed classes, and the split with the digests of its images."""
     root: Path
     labels: LabelCache = field(default_factory=dict)
     val_splits: dict[tuple[Split | None, int], CurrentSplit | None] = field(default_factory=dict)
     digests: dict[Path, str] = field(default_factory=dict)
+    unnamed: dict[tuple[Split | None, int], bool] = field(default_factory=dict)
 
     def val_split(self, trained: TrainingImages) -> CurrentSplit | None:
         """The val split of a run's dataset as it is now."""
@@ -115,6 +111,14 @@ class FilesRead:
         """The same, if it is still the one that the run was evaluated on."""
         found = self.val_split(trained)
         return found if found is not None and found.split_hash == split_hash else None
+
+    def show_unnamed(self, trained: TrainingImages, split_hash: str | None) -> bool:
+        """Whether the files of a run, still those it was evaluated on, hold class ids that its dataset YAML does not name. The
+        images are read only when a label file does."""
+        key = (trained.val, trained.class_count)
+        if key not in self.unnamed:
+            self.unnamed[key] = holds_unnamed_classes(trained.val, self.root, trained.class_count)
+        return self.unnamed[key] and self.evaluated_split(trained, split_hash) is not None
 
 
 def _load_config(root: Path, relative: str) -> dict[str, Any] | None:
@@ -160,8 +164,8 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
                      convergence: dict[str, Any] = CONVERGENCE_DEFAULTS, files: FilesRead | None = None,
                      read_classes: bool = False, recorded: RecordedSplits = NO_RECORDS) -> ScalingRun:
     """One run as a point of the curve. files keeps what was read, for runs that share images. The class ids of the labels
-    are read for a run with a class filter, or for any run with read_classes. The images that a run without unnamed_classes
-    left out are read from its files when something recorded can tell them apart."""
+    are read for a run with a class filter, or for any run with read_classes. recorded holds what the project's records show, so
+    that the files of a run without unnamed_classes are asked only where nothing does."""
     results = entry["results"]
     rows, args = _read_run_files(root, results)
     column = ACCURACY_COLUMNS[metric_id]
@@ -184,11 +188,11 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
         labels = _labels(entry, found.single_cls, trained, version, files)
     conditions = {k: v for k, v in args.items() if k not in IDENTITY_FIELDS | OUTPUT_FIELDS | LABEL_FIELDS}
     split_hash, unnamed = entry.get("split_hash"), entry.get("unnamed_classes")
-    now = files.evaluated_split(trained, split_hash) if not unnamed and recorded.tell_images_apart(split_hash) else None
+    asked = unnamed is None and not found.single_cls and split_hash not in recorded.left_out
     return ScalingRun(results=results, images=trained.images, subset=trained.subset, left_out=trained.left_out,
                       seed=seed, value=value,
                       best_epoch=_epoch(rows, best), last_epoch=_epoch(rows, scored[-1][1]),
-                      split_hash=split_hash, unnamed_classes=unnamed, unnamed_now=now and now.unnamed_classes,
+                      split_hash=split_hash, unnamed_classes=unnamed, shows_unnamed=asked and files.show_unnamed(trained, split_hash),
                       evaluator=(evaluator["package"], evaluator["version"]) if evaluator else None,
                       missing=tuple(k for k in REQUIRED_FIELDS if args.get(k) is None),
                       conditions=conditions, converged=is_converged(rows[:scored[-1][1] + 1], metric_id, convergence),
@@ -257,7 +261,7 @@ def _check_comparable(runs: list[ScalingRun], left_out: frozenset[str]) -> None:
     if unversioned:
         raise ScalingUnavailable(
             "incomparable_runs", f"the evaluator version is not recorded for {unversioned} run(s) in {SCALING_FILE}")
-    _check_evaluations(runs, left_out)
+    _check_evaluations(runs, left_out | {r.split_hash for r in runs if r.shows_unnamed and r.split_hash is not None})
     _check_repeats(runs)
 
 
@@ -270,10 +274,10 @@ def _check_evaluations(runs: list[ScalingRun], left_out: frozenset[str]) -> None
         raise ScalingUnavailable("incomparable_runs", "the runs were evaluated on different evaluation splits")
     if "unnamed_differs" in codes:
         raise ScalingUnavailable("incomparable_runs", f"the runs' {UNNAMED_DIFFER} of their evaluation (recorded under "
-                                 "training_runs in inspector.yaml, or else shown by their files now)")
+                                 "training_runs in inspector.yaml)")
     if "unnamed_unrecorded" in codes:
         raise ScalingUnavailable("incomparable_runs", LEFT_OUT_UNKNOWN.format(
-            sum(r.unnamed_classes is None and r.unnamed_now is None for r in runs)))
+            sum(r.unnamed_classes is None for r in runs)))
     if "class_count_differs" in codes:
         counts = sorted({r.scored_classes for r in runs if r.scored_classes is not None})
         raise ScalingUnavailable("incomparable_runs", "the dataset YAMLs of the runs name different numbers of classes "
@@ -310,7 +314,7 @@ def _check_repeats(runs: list[ScalingRun]) -> None:
 
 def _with_record(root: Path, entry: dict[str, Any], recorded: RecordedSplits, source: str) -> dict[str, Any]:
     """The entry with the unnamed_classes recorded for its run under training_runs, which has to name the same files."""
-    record = recorded.runs.get(run_path(root, entry["results"]), {})
+    record = recorded.runs.get(run_key(root, entry["results"]), {})
     if record and record["split_hash"] != entry["split_hash"]:
         raise ScalingUnavailable("incomparable_runs", f"training_runs in inspector.yaml records another split_hash for "
                                  f"{entry['results']} than {source}, so which images it was evaluated on is not known")

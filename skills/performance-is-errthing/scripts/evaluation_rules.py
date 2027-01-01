@@ -6,7 +6,7 @@ convergence defaults.
 
 from __future__ import annotations
 
-from collections.abc import Hashable, Iterable
+from collections.abc import Hashable, Iterable, Iterator
 from typing import Any
 
 from common import (
@@ -260,16 +260,15 @@ def _series_rules(records: list[dict[str, Any]], values: dict, definitions: dict
 
 
 CHECKPOINT_HASHES = "the checkpoint hashes differ or one is missing"
-NAMED_CHECKPOINT = ("the checkpoint is known only by name, and the records do not record the same training_run; record its "
-                    "sha256 or the training_run")
 OTHER_EVALUATOR = "the evaluator package and exact version are not the same known version"
 PAIR_REASONS = {
     "checkpoint_unknown": "a checkpoint is not recorded for both records",
     "checkpoint_differs": "the records are for different checkpoints",
     "checkpoint_hash_differs": CHECKPOINT_HASHES,
     "checkpoint_hash_unknown": CHECKPOINT_HASHES,
-    "training_run_differs": NAMED_CHECKPOINT,
-    "training_run_unknown": NAMED_CHECKPOINT,
+    "training_run_differs": "the checkpoint is known only by name, and the training_run of the records differs",
+    "training_run_unknown": ("the checkpoint is known only by name, and the records do not both record the training_run; record "
+                             "its sha256 or the training_run"),
     "step_unknown": ("the checkpoint is known only by name and the records have no step, so a file such as best.pt may have "
                      "changed between the evaluations; record its sha256 or the step"),
     "model_version_differs": "the model versions differ",
@@ -305,15 +304,19 @@ class _ValRecords:
     def __init__(self, evaluations: list[tuple[str, Evaluation]]) -> None:
         self.all = evaluations
         self._alike: dict[Hashable, list[tuple[str, Evaluation]]] = {}
-        self._of: dict[Hashable, tuple[str, Evaluation]] = {}
+        self._near: dict[Hashable, tuple[str, Evaluation]] = {}
         for entry in evaluations:
             self._alike.setdefault(pair_key(entry[1]), []).append(entry)
-            self._of.setdefault(self._checkpoint(entry[1]), entry)
+            for key in self._checkpoint(entry[1]):
+                self._near.setdefault(key, entry)
 
     @staticmethod
-    def _checkpoint(evaluation: Evaluation) -> tuple[Hashable, ...]:
-        checkpoint = evaluation.model.checkpoint or {}
-        return evaluation.model.version, checkpoint.get("name"), checkpoint.get("sha256")
+    def _checkpoint(evaluation: Evaluation) -> Iterator[tuple[Hashable, ...]]:
+        """What says which checkpoint a record evaluates, from the most to the least exact: one file name stands for a checkpoint
+        of every run."""
+        model, checkpoint = evaluation.model, evaluation.model.checkpoint or {}
+        file = (model.version, checkpoint.get("name"), checkpoint.get("sha256"))
+        yield from ((*file, model.training_run, model.step), (*file, model.training_run), file)
 
     def matching(self, train: Evaluation, required: tuple[str, ...]) -> list[str]:
         """The records that evaluate the train record's checkpoint in the same way."""
@@ -322,7 +325,8 @@ class _ValRecords:
 
     def closest(self, train: Evaluation, required: tuple[str, ...]) -> tuple[str, str | None]:
         """When none matches, the closest record and why it does not."""
-        entry = self.all[0] if len(self.all) == 1 else self._of.get(self._checkpoint(train))
+        near = (self._near[key] for key in self._checkpoint(train) if key in self._near)
+        entry = self.all[0] if len(self.all) == 1 else next(near, None)
         return (self.all[0][0], UNMATCHED_TRAIN) if entry is None else (entry[0], _pair_issue(train, entry[1], required))
 
 

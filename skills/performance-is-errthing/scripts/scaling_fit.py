@@ -86,7 +86,7 @@ class ScalingRun:
     keypoints: tuple[int, int] | None = None  # per label, as its dataset declares
     keypoints_read: bool = False  # whether that decides, or may, how one of its labels is read
     unnamed_classes: str | None = None  # as recorded for the run
-    unnamed_now: str | None = None  # where none is recorded, what the files of its split_hash show now, if that was needed
+    shows_unnamed: bool = False  # where none is recorded, whether the files of its split_hash show now that images may be missing
 
     @property
     def scored_classes(self) -> int | None:
@@ -98,7 +98,7 @@ class ScalingRun:
         """What the run's accuracy was computed on."""
         return Evaluation(
             evaluator=self.evaluator or ("", None),
-            split=EvaluationSplit(self.split_hash, self.unnamed_classes, self.single_cls), unnamed_now=self.unnamed_now,
+            split=EvaluationSplit(self.split_hash, self.unnamed_classes, self.single_cls),
             conditions={"input_size": self.input_sizes, "box_type": self.box_type, "classes": self.classes,
                         "single_cls": self.single_cls},
             labels=self.labels, class_count=self.scored_classes, keypoints=self.keypoints, keypoints_read=self.keypoints_read,

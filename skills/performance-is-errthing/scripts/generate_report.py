@@ -426,7 +426,7 @@ def _earlier_rows(records: list[dict[str, Any]], last: int) -> list[str]:
 
 def _by_last_evaluation(records: list[dict[str, Any]]) -> list[tuple[list[dict[str, Any]], list[dict[str, Any]]]]:
     """The records that a file gives for one setup over its training, whatever their order: the earlier evaluations by step,
-    and those that are the last of one of their metrics. Any other record stands alone."""
+    and those that are the last of one of their metrics, or the last with a value of it. Any other record stands alone."""
     groups: dict[Any, list[dict[str, Any]]] = {}
     for index, record in enumerate(records):
         over_training = record["source"]["kind"] == "FILE" and record["step"]
@@ -435,15 +435,22 @@ def _by_last_evaluation(records: list[dict[str, Any]]) -> list[tuple[list[dict[s
     return [_split_at_last(group) for group in groups.values()]
 
 
+def _last_steps(records: list[dict[str, Any]]) -> set[tuple[str, int]]:
+    """Each metric with the step of its last record, and with that of its last record with a value. The records are in order."""
+    steps = [(m["metric_id"], record["step"]["value"], m["status"] == "MEASURED") for record in records for m in record["metrics"]]
+    return {*{metric_id: step for metric_id, step, _ in steps}.items(),
+            *{metric_id: step for metric_id, step, valued in steps if valued}.items()}
+
+
 def _split_at_last(group: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     if len(group) == 1:
         return [], group
     ordered = sorted(group, key=lambda record: record["step"]["value"])
-    last = {m["metric_id"]: record["step"]["value"] for record in ordered for m in record["metrics"]}
+    last = _last_steps(ordered)
     earlier: list[dict[str, Any]] = []
     latest: list[dict[str, Any]] = []
     for record in ordered:
-        is_last = any(last[m["metric_id"]] == record["step"]["value"] for m in record["metrics"])
+        is_last = any((m["metric_id"], record["step"]["value"]) in last for m in record["metrics"])
         (latest if is_last else earlier).append(record)
     return earlier, latest
 
@@ -633,6 +640,10 @@ def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
         if entry.get("within_seed_spread"):
             note += f", within the seed spread of the best (±{shown_limit}{suffix})"
         rows.append(f"{position}. `{entry['setting_id']}` {_measured(entry['value'], unit)} ({note})")
+    if differing := ranking.get("differing_conditions"):
+        rows.append(f"- The accuracy records differ in, or do not all state, {', '.join(f'`{name}`' for name in differing)}, which "
+                    "the accuracy metric does not require. Where it says how accuracy is scored, and not what a setup is, the "
+                    "values are not comparable.")
     if "order_established" not in ranking:
         return rows
     if ranking["order_established"] is False:

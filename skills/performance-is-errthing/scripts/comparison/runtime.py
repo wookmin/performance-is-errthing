@@ -12,8 +12,10 @@ from .types import Context, Evaluation, Issue, Kind, Side
 # What a setup may be measured at beside the conditions of its accuracy record: they do not change accuracy, which may be
 # measured on another machine.
 SETUP_INDEPENDENT = frozenset({"device", "batch_size", "includes_pre_post"})
+# What a setup is configured with, which is what sets the setups apart.
+CONFIGURED = ("device", "input_size", "batch_size", "precision")
 # What the measurements of one configuration share, where they state it.
-CONFIGURATION = ("device", "input_size", "batch_size", "precision", "includes_pre_post")
+CONFIGURATION = (*CONFIGURED, "includes_pre_post")
 
 
 def link_issues(measured: Evaluation, accuracy: Evaluation, context: Context, both_ways: bool) -> Iterator[Issue]:
@@ -27,6 +29,15 @@ def link_issues(measured: Evaluation, accuracy: Evaluation, context: Context, bo
     yield from condition_issues(stated(measured), stated(accuracy), names - SETUP_INDEPENDENT - set(context.required))
     yield from (Issue("required_undeclared", f"conditions.{name}", Kind.MISSING, Side.LEFT)
                 for name in context.measured_required if name not in measured.conditions)
+
+
+def limit_issues(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
+    """Whether one limit can judge the speed or memory of two setups: what the metric requires beside their configuration says
+    what was measured, and so does includes_pre_post where both state it."""
+    names = {name for name in context.required if name not in CONFIGURED}
+    if "includes_pre_post" in left.conditions and "includes_pre_post" in right.conditions:
+        names.add("includes_pre_post")
+    yield from condition_issues(left, right, names, names)
 
 
 def configuration_issues(first: Evaluation, second: Evaluation) -> Iterator[Issue]:

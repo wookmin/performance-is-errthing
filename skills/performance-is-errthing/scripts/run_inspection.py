@@ -28,7 +28,13 @@ from analyze_dataset import DatasetAnalysis
 from analyze_scaling import RecordedSplits
 from coco_dataset import COCO_INPUT, analyze_coco
 from common import ConfigError, is_within, relpath, schema_errors, status_denied
-from detection_rules import DATA_PROFILE_INPUTS, REQUIRED_INPUTS, detection_observations, run_observations
+from detection_rules import (
+    DATA_PROFILE_INPUTS,
+    REQUIRED_INPUTS,
+    detection_observations,
+    recorded_run_observations,
+    run_observations,
+)
 from environment_best import analyze_environment
 from evaluation_rules import apply_rules
 from evaluation_splits import EvaluationSplit, evaluation_split, left_out_hashes
@@ -39,7 +45,7 @@ from metric_definitions import REPORT_DEFINITIONS, metric_config
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
 from saturation import data_sufficiency_inputs, saturation_progress
 from scaling_rules import left_out_observations, saturation_observations, scaling_observations
-from scan_project import load_config, recorded_runs, task_inputs
+from scan_project import load_config, recorded_runs, task_inputs, unfound_recorded_runs
 from ultralytics_adapter import SATURATION_INPUTS, inspect_ultralytics, read_scaling_runs
 
 LOG_DATA_PROFILE_INPUTS = [COCO_INPUT]
@@ -128,7 +134,8 @@ def _ultralytics(root: Path, selection: Selection, left_out: frozenset[str]) -> 
         data_scaling=yolo.scaling.details,
         records=[],
         required_inputs={**REQUIRED_INPUTS, **task_needs, **({"data_sufficiency": data_needs} if data_needs else {})},
-        run_observations=scaling_observations(yolo.scaling.details),
+        run_observations=[*recorded_run_observations(unfound_recorded_runs(yolo.root, load_config(yolo.root)[0])),
+                          *scaling_observations(yolo.scaling.details)],
         profile_of_run=coco is None and yolo.data_linked,
         recorded_split=yolo.recorded_split,
         left_out=yolo.left_out,
