@@ -1,23 +1,27 @@
-"""Whether two evaluations were computed on the same images and labels, as far as their records tell (PRD §6.3).
+"""What an evaluation record and the files of its split tell of the images and labels it was computed on (PRD §6.3).
 
 A split hash covers the files of a split. Training also leaves an image out when its label file holds a class id that the
 dataset YAML does not name, which the files alone do not show. Since version 0.14.0 unnamed_classes, recorded beside the
 hash, tells which label files these were. An evaluation may also have covered only a named subset of the split.
 
-Baseline comparisons, series, scaling runs and deployment setups all ask here, so that a difference known to one of them
-is known to each.
+The comparison package decides from this whether two evaluations covered the same images.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, NamedTuple
+
+from evaluation_conditions import LabelIds
 
 NO_UNNAMED_CLASSES = "none"
 UNRECORDED = ("record has no unnamed_classes, so it does not show whether the images of label files with class ids that its "
               "dataset YAML does not name were left out")
 UNNAMED_DIFFER = "unnamed_classes differs, so other images may have been left out"
 WHOLE_SPLIT = "the whole split"
+# Whether an evaluation keeps an image whose largest class id is the first argument when the dataset names so many classes, and
+# whether it merges them; None when that is not known.
+ClassCheck = Callable[[float, int, bool], "bool | None"]
 
 
 class EvaluationSplit(NamedTuple):
@@ -30,12 +34,12 @@ class EvaluationSplit(NamedTuple):
 
 
 class CurrentSplit(NamedTuple):
-    """The files of a split as they are now: what an evaluation on them would record, and the class ids in its label files,
-    in all of them and in those without unnamed classes."""
+    """The files of a split as they are now: what an evaluation on them would record, the class ids that occur together in
+    its label files, and how many classes the dataset YAML names."""
     split_hash: str
     unnamed_classes: str
-    class_ids: frozenset[float]
-    named_class_ids: frozenset[float]
+    label_ids: frozenset[frozenset[float]]
+    class_count: int
 
 
 def evaluation_split(record: Mapping[str, Any], merged: bool = False) -> EvaluationSplit:
@@ -56,28 +60,22 @@ def unnamed_differ(first: EvaluationSplit, second: EvaluationSplit) -> bool:
     return first.split_hash == second.split_hash is not None and first.unnamed_classes != second.unnamed_classes
 
 
-def image_issues(first: EvaluationSplit, second: EvaluationSplit, current: CurrentSplit | None,
-                 names: tuple[str, str]) -> tuple[list[str], list[str]]:
-    """What the records show of two evaluations beside their split hashes: that they covered other images of the split, and
-    what is not known. names says whose record each is."""
-    differing = []
-    if first.subset != second.subset:
-        differing.append(f"subset differs ({first.subset or WHOLE_SPLIT} vs {second.subset or WHOLE_SPLIT})")
-    if unnamed_differ(first, second):
-        differing.append(UNNAMED_DIFFER)
-    return differing, [f"the {name}'s {UNRECORDED}"
-                       for name, split, other in ((names[0], first, second), (names[1], second, first))
-                       if leaves_open(split, other) or leaves_open(split, current)]
+def _together(label_ids: Iterable[frozenset[float]]) -> frozenset[float]:
+    return frozenset().union(*label_ids)
 
 
-def scored_class_ids(split: EvaluationSplit, current: CurrentSplit | None) -> frozenset[float] | None:
-    """The class ids among the labels of the images an evaluation used, or None when they are not known: the files are no
-    longer those it was recorded on, or which images were left out is not known. The names in the dataset YAML do not
-    tell them, since they can change after the evaluation."""
-    if current is None or split.split_hash != current.split_hash:
-        return None
-    left_out = split.unnamed_classes
-    if split.merged or left_out == NO_UNNAMED_CLASSES or (left_out is None
-                                                          and current.unnamed_classes == NO_UNNAMED_CLASSES):
-        return current.class_ids
-    return current.named_class_ids if left_out == current.unnamed_classes else None
+def scored_labels(split: EvaluationSplit, current: CurrentSplit | None, keeps: ClassCheck) -> LabelIds:
+    """The class ids among the labels of the images an evaluation used, as far as its own record settles them. The files show
+    them only while they are those of the recorded hash, and the names in the dataset YAML not at all, since they can change
+    after the evaluation: when the record does not say which images were left out, any may have been. keeps is the class
+    check of the evaluator's release."""
+    if current is None or split.split_hash is None or split.split_hash != current.split_hash:
+        return LabelIds()
+    every = _together(current.label_ids)
+    if not split.merged and split.unnamed_classes == NO_UNNAMED_CLASSES:
+        return LabelIds(every, every)
+    if not split.merged and split.unnamed_classes != current.unnamed_classes:
+        return LabelIds(frozenset(), every)
+    kept = {ids: keeps(max(ids, default=0), current.class_count, split.merged) for ids in current.label_ids}
+    return LabelIds(_together(ids for ids, found in kept.items() if found),
+                    _together(ids for ids, found in kept.items() if found is not False))

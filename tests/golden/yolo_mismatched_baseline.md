@@ -73,7 +73,7 @@ Convergence: **MET** — over the last 10 epochs: improvement on previous best 0
 - Verify by: confirm that empty label files are intended as background
 
 ### [INFO] baseline_not_comparable_box_map50_95
-- Observed: The box_map50_95 baseline was not compared: imgsz differs (640 vs 320); the evaluation split used by the training run is not recorded; the current dataset files may differ from those at training time (record it under training_runs in inspector.yaml).
+- Observed: The box_map50_95 baseline was not compared: imgsz differs (640 vs 320); the evaluation split used by the training run is not recorded; the current dataset files may differ from those at training time (record it under training_runs in inspector.yaml); the baseline has no evaluation split hash.
 - Possible causes: the baseline was measured under different or unverified conditions
 - Verify by: measure the baseline with the same evaluator version, evaluation split, and conditions
 

@@ -17,10 +17,9 @@ from common import (
     load_json,
     schema_errors,
     settled,
-    version_key,
 )
-from evaluation_conditions import read_condition, says_nothing
-from evaluation_splits import CurrentSplit, EvaluationSplit, evaluation_split, image_issues
+from comparison import Context, Issue, Purpose, Side, compare_conditions, evaluation_of
+from evaluation_splits import UNNAMED_DIFFER, UNRECORDED, WHOLE_SPLIT, CurrentSplit
 from metric_definitions import HIGHER, NON_NEGATIVE_METRICS, STANDARD_DEFINITIONS
 from seed_noise import SeedSd, ratio_sd_problem, seed_spread, stated_runs
 
@@ -143,51 +142,30 @@ def normalize(metric_id: str, raw: float, scale: str | None, unit: str) -> tuple
     return None, f"ratio value is outside [0, 1] after applying the declared raw_scale '{scale}'"
 
 
-def _compare_conditions(
-    current: dict[str, Any], baseline: dict[str, Any], required: list[str]
-) -> tuple[list[str], list[str]]:
-    mismatched, unknown = [], []
-    for name in sorted(set(current) | set(baseline) | set(required)):
-        if name in current and name in baseline:
-            if read_condition(name, current[name]) != read_condition(name, baseline[name]):
-                mismatched.append(f"{name} differs ({current[name]} vs {baseline[name]})")
-        elif name in current or name in baseline:
-            side, stated = ("baseline", current) if name in current else ("current evaluation", baseline)
-            if not says_nothing(name, stated[name]):
-                unknown.append(f"{name} is not declared for the {side}")
-        else:
-            unknown.append(f"required condition {name} is declared for neither side")
-    return mismatched, unknown
+SIDE_NAMES = {Side.LEFT: "current evaluation", Side.RIGHT: "baseline"}
 
 
-def _evaluator_issues(current: dict[str, Any], baseline: dict[str, Any]) -> tuple[list[str], list[str]]:
-    if current["package"] != baseline["package"]:
-        return [f"evaluator package differs ({current['package']} vs {baseline['package']})"], []
-    if current["version"] is None or baseline["version"] is None:
-        return [], ["evaluator version is unknown for one side"]
-    if version_key(current["version"]) != version_key(baseline["version"]):
-        return [], [f"evaluator version differs ({current['version']} vs {baseline['version']})"]
-    return [], []
-
-
-def record_step(record: dict[str, Any]) -> dict[str, Any] | None:
-    """The record's evaluation point: its own step, or the step its metrics share (one per record, PRD §10.5)."""
-    return record.get("step") or next((m["step"] for m in record["metrics"] if "step" in m), None)
-
-
-def split_of(record: dict[str, Any]) -> EvaluationSplit:
-    """The split of an evaluation record or baseline."""
-    merged = read_condition("single_cls", record.get("conditions", {}).get("single_cls", False)) is True
-    return evaluation_split(record["dataset"], merged)
-
-
-def _split_issues(record: EvaluationSplit, baseline: EvaluationSplit,
-                  val_split: CurrentSplit | None) -> tuple[list[str], list[str]]:
-    if None not in (record.split_hash, baseline.split_hash) and record.split_hash != baseline.split_hash:
-        return ["split_hash differs"], []
-    differing, unknown = image_issues(record, baseline, val_split, ("current evaluation", "baseline"))
-    unhashed = ["split_hash is unknown for one side"] if None in (record.split_hash, baseline.split_hash) else []
-    return differing, unhashed + unknown
+def _reason(issue: Issue, record: dict[str, Any], baseline: dict[str, Any]) -> str:
+    """One reason for the report, with the two values as they were declared."""
+    if issue.field.startswith("conditions."):
+        name = issue.field.removeprefix("conditions.")
+        if issue.code == "condition_differs":
+            return f"{name} differs ({record['conditions'][name]} vs {baseline['conditions'][name]})"
+        return (f"required condition {name} is declared for neither side" if issue.side is Side.BOTH else
+                f"{name} is not declared for the {SIDE_NAMES[issue.side]}")
+    (package, version), (other_package, others) = (
+        (side["evaluator"]["package"], side["evaluator"]["version"]) for side in (record, baseline))
+    subset, other_subset = (side["dataset"].get("subset") or WHOLE_SPLIT for side in (record, baseline))
+    return {
+        "package_differs": f"evaluator package differs ({package} vs {other_package})",
+        "version_unknown": "evaluator version is unknown for one side",
+        "version_differs": f"evaluator version differs ({version} vs {others})",
+        "split_hash_differs": "split_hash differs",
+        "split_hash_unknown": "split_hash is unknown for one side",
+        "subset_differs": f"subset differs ({subset} vs {other_subset})",
+        "unnamed_differs": UNNAMED_DIFFER,
+        "unnamed_unrecorded": f"the {SIDE_NAMES.get(issue.side)}'s {UNRECORDED}",
+    }[issue.code]
 
 
 def _change(gap: float, direction: str) -> str:
@@ -200,20 +178,16 @@ def compare(
     record: dict[str, Any], value: float, definition: dict[str, Any], baseline: dict[str, Any],
     val_split: CurrentSplit | None = None
 ) -> dict[str, Any]:
-    evaluator = _evaluator_issues(record["evaluator"], baseline["evaluator"])
-    split = _split_issues(split_of(record), split_of(baseline), val_split)
-    conditions = _compare_conditions(record.get("conditions", {}), baseline.get("conditions", {}),
-                                     definition["required_conditions"])
-    mismatched = evaluator[0] + split[0] + conditions[0]
-    unknown = evaluator[1] + split[1] + conditions[1]
-    if baseline["value"] is None:
-        mismatched.insert(0, f"baseline value was refused: {baseline['reason']}")
+    context = Context(current=val_split, required=tuple(definition["required_conditions"]))
+    decision = compare_conditions(evaluation_of(record), evaluation_of(baseline), purpose=Purpose.BASELINE, context=context)
+    reasons = list(dict.fromkeys(_reason(issue, record, baseline) for issue in decision.issues))
+    refused = baseline["value"] is None
+    if refused:
+        reasons.insert(0, f"baseline value was refused: {baseline['reason']}")
     result: dict[str, Any] = {"baseline_id": baseline["baseline_id"], "baseline_value": baseline["value"],
-                              "gap": None, "gap_unit": None, "change": None, "reasons": mismatched + unknown}
-    if mismatched:
-        return {**result, "comparability": "NOT_COMPARABLE"}
-    if unknown:
-        return {**result, "comparability": "PARTIAL"}
+                              "gap": None, "gap_unit": None, "change": None, "reasons": reasons}
+    if refused or not decision.agrees:
+        return {**result, "comparability": "NOT_COMPARABLE" if refused else decision.status.value}
     difference = exact_difference(value, baseline["value"])
     ratio = definition["unit"] == "ratio"
     result = {**result, "comparability": "SAME_CONDITIONS", "gap_unit": GAP_UNITS[definition["unit"]],

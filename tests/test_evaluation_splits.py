@@ -137,11 +137,15 @@ class TestClassFilters:
             _name(root, now)
             assert _compared(root, recorded, recorded)[0]["comparability"] == "SAME_CONDITIONS"
 
-    def test_labels_that_were_left_out_do_not_count(self, make_project) -> None:
+    @pytest.mark.parametrize(("version", "level"), [("8.3.66", "SAME_CONDITIONS"), ("8.3.65", "NOT_COMPARABLE")])
+    def test_labels_that_were_left_out_do_not_count(self, make_project, version: str, level: str) -> None:
+        """One class is named, and before 8.3.66 the images with class 1 were kept beside it."""
         root = make_project()
+        (root / "uv.lock").write_text((root / "uv.lock").read_text().replace("8.3.40", version))
         _with_args(root, classes=[0])
         recorded = _name(root, ONE)
-        assert _compared(root, recorded, recorded)[0]["comparability"] == "SAME_CONDITIONS"
+        evaluator = {"package": "ultralytics", "version": version}
+        assert _compared(root, recorded, recorded, evaluator=evaluator)[0]["comparability"] == level
 
     @pytest.mark.parametrize("recorded_with", [ALL, ONE])
     def test_it_is_open_when_the_evaluated_labels_are_not_known(self, make_project, recorded_with: list[str]) -> None:
@@ -300,6 +304,15 @@ class TestEvaluationRecords:
         ranking = _inspect(root)["environment_best"]["rankings"]["measured_accuracy"]
         assert ("ranked" in ranking) is ranked
         assert ranked or ("subset" if "day" in splits else "unnamed_classes") in ranking["reason"]
+
+    def test_setups_that_share_one_accuracy_record_are_ranked(self, make_project) -> None:
+        root = make_project()
+        record = self._record("shared", 0.5, _earlier(_name(root, ONE)))
+        deployment = {"device": "board", "accuracy_metric": "box_map50_95", "settings": [
+            {"setting_id": name, "accuracy": "shared", "measurements": ["shared"]} for name in ("a", "b")],
+            "constraints": [{"metric_id": "box_map50_95", "limit": 0.1}]}
+        (root / EVALUATIONS_FILE).write_text(json.dumps({"version": 1, "evaluations": [record], "deployment": deployment}))
+        assert _inspect(root)["environment_best"]["rankings"]["measured_accuracy"]["best"] == ["a", "b"]
 
     @pytest.mark.parametrize(("accuracy", "quality", "status"), [
         ("whole", "whole", "pass"), ("whole", "part", "unmeasured"), ("part", "earlier", "unmeasured"),

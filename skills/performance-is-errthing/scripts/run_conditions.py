@@ -9,11 +9,11 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 from common import is_exact_version
-from evaluation_conditions import class_ids, keeps_every_label
+from evaluation_conditions import class_ids
 
 SPLIT_USED_IN_TRAINING_SINCE = (8, 4, 159)
 MAX_STRIDE = 32
@@ -34,18 +34,6 @@ class RunConditions:
     box_type: str | None
     box_type_issue: str | None
     input_sizes: frozenset[int]
-
-    @property
-    def evaluated_labels(self) -> dict[str, str]:
-        """Which of the split's labels were scored, when not all of them as they are: a class filter, or every class
-        merged into one."""
-        return {**({} if self.classes is None else {"classes": ",".join(map(str, self.classes))}),
-                **({"single_cls": "true"} if self.single_cls else {})}
-
-    def among(self, labelled: frozenset[float] | None) -> RunConditions:
-        """The conditions on images whose labels hold these class ids, where a filter that keeps all of them is none."""
-        every = self.classes is not None and keeps_every_label(self.classes, labelled)
-        return replace(self, classes=None) if every else self
 
 
 def run_conditions(args: dict[str, Any], task: str | None, rows: Sequence[Mapping[str, float | None]],

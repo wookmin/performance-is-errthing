@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +23,9 @@ from analyze_training import (
     training_progress,
     training_record,
 )
-from common import evaluator_key, relpath, unknown
-from evaluation_splits import CurrentSplit, EvaluationSplit, evaluation_split
+from common import relpath, unknown
+from comparison import Context, Evaluation, Issue, Purpose, Side, compare_conditions, decide
+from evaluation_splits import UNRECORDED, CurrentSplit, EvaluationSplit, evaluation_split
 from metric_definitions import metric_config
 from profile_hardware import deployment_device, training_device
 from run_conditions import validated_split
@@ -49,9 +51,10 @@ SATURATION_INPUTS = [
 ]
 
 
-def _differing_fields(conditions: dict[str, Any], reference: dict[str, Any]) -> str | None:
-    differing = {k for k in set(conditions) | set(reference)
-                 if canonical(conditions.get(k)) != canonical(reference.get(k))}
+def _differing_fields(conditions: dict[str, Any], reference: dict[str, Any], scored: Iterable[str]) -> str | None:
+    """The training conditions that differ, with those of the scored labels that were found to."""
+    differing = {*scored, *(k for k in set(conditions) | set(reference)
+                            if canonical(conditions.get(k)) != canonical(reference.get(k)))}
     if not differing:
         return None
     named = sorted(k for k in differing if isinstance(k, str) and SAFE_FIELD_NAME.match(k))
@@ -59,25 +62,53 @@ def _differing_fields(conditions: dict[str, Any], reference: dict[str, Any]) -> 
     return ", ".join(named + ([f"{unnamed} field(s) with unusual names"] if unnamed else []))
 
 
-def _evaluation_issues(scan: ProjectScan, reference: ScalingRun) -> list[str]:
-    issues = []
-    record = training_record(scan)
-    if record is None:
-        issues.append("no split hash is recorded for the analyzed run under training_runs in inspector.yaml")
-    elif record["split_hash"] != reference.split_hash:
-        issues.append("the analyzed run's recorded split hash differs from the scaling runs'")
-    evaluator = scan.evaluator
-    if evaluator["version"] is None:
-        issues.append("the analyzed run's evaluator version is unknown"
-                      + (f": {scan.evaluator_conflict}" if scan.evaluator_conflict else ""))
-    else:
-        package, version = reference.evaluator or ("", "")
-        if evaluator_key(evaluator["package"], evaluator["version"]) != evaluator_key(package, version):
-            issues.append(f"the evaluator differs ({evaluator['package']} {evaluator['version']} vs {package} {version})")
-    return issues
+CURVE_REASONS = {
+    "split_hash_unknown": "no split hash is recorded for the analyzed run under training_runs in inspector.yaml",
+    "split_hash_differs": "the analyzed run's recorded split hash differs from the scaling runs'",
+    "unnamed_differs": ("the label files with unnamed classes (unnamed_classes) recorded for the analyzed run are not those that "
+                        "the scaling runs' files show now, so they may have left out other images"),
+    "filter_scope_unknown": ("whether the analyzed run kept the same classes as the scaling runs is not known: one side has a "
+                             "classes filter that is not known to keep every label"),
+}
 
 
-def _observed(scan: ProjectScan, curve: ScalingFit) -> tuple[dict[str, Any] | None, str | None]:
+def _curve_reason(issue: Issue, scan: ProjectScan, run: ScalingRun | None, reference: ScalingRun) -> str:
+    """Why the analyzed run is not placed on the curve."""
+    if words := CURVE_REASONS.get(issue.code):
+        return words
+    package, version = scan.evaluator["package"], scan.evaluator["version"]
+    if issue.code == "version_unknown":
+        return "the analyzed run's evaluator version is unknown" + (
+            f": {scan.evaluator_conflict}" if scan.evaluator_conflict else "")
+    if issue.field.startswith("evaluator."):
+        return f"the evaluator differs ({package} {version} vs {' '.join(reference.evaluator or ())})"
+    if issue.code == "unnamed_unrecorded":
+        return f"the analyzed run's {UNRECORDED}" if issue.side is Side.LEFT else (
+            "images were left out of the analyzed run's evaluation (unnamed_classes), and scaling_runs.yaml does not say whether "
+            "they were left out for the scaling runs")
+    if issue.code == "class_count_differs":
+        return ("the number of classes in its dataset YAML differs from the scaling runs' "
+                f"({run and run.scored_classes} vs {reference.scored_classes})")
+    return "the analyzed run's box type is unknown"
+
+
+def _analyzed(scan: ProjectScan, source: str, metric_id: str) -> tuple[ScalingRun | None, str | None, Evaluation]:
+    """The analyzed run read as a scaling run, or why it cannot be, and its evaluation as recorded for it: nothing is taken
+    from the scaling runs."""
+    record = training_record(scan) or {}
+    package, version = scan.evaluator["package"], scan.evaluator["version"]
+    merged = scan.run is not None and scan.run.args.get("single_cls") is True
+    entry = {**record, "results": source, **({"evaluator": {"package": package, "version": version}} if version else {})}
+    own = Evaluation(evaluator=(package, version), split=evaluation_split(record, merged), conditions={})
+    try:
+        run = read_scaling_run(scan.root, entry, metric_id)
+    except ScalingUnavailable as unavailable:
+        return None, str(unavailable), own
+    return run, None, replace(run.evaluation, evaluator=own.evaluator, split=own.split)
+
+
+def _observed(scan: ProjectScan, curve: ScalingFit,
+              val_split: CurrentSplit | None) -> tuple[dict[str, Any] | None, str | None]:
     """The analyzed run's training-set size and best value, only when it matches the scaling runs. The run is read
     the same way as a scaling run, so its size and training conditions are directly comparable."""
     if scan.run is None:
@@ -87,33 +118,30 @@ def _observed(scan: ProjectScan, curve: ScalingFit) -> tuple[dict[str, Any] | No
         return None, f"{refusal}: it is not placed on a detection saturation curve"
     reference = curve.runs[0]
     source = relpath(scan.run.results_csv, scan.root)
-    issues = _evaluation_issues(scan, reference)
-    try:
-        package, version = reference.evaluator or ("", "")
-        entry = {"results": source, "split_hash": reference.split_hash,
-                 "evaluator": {"package": package, "version": version}}
-        run = read_scaling_run(scan.root, entry, curve.config["metric_id"])
-    except ScalingUnavailable as unavailable:
-        return None, "; ".join([*issues, str(unavailable)])
-    differing = _differing_fields(run.conditions, reference.conditions)
+    run, unreadable, own = _analyzed(scan, source, curve.config["metric_id"])
+    beside = [other.evaluation if run else replace(other.evaluation, conditions={}, class_count=None) for other in curve.runs]
+    context = Context(current=val_split)
+    decision = decide(issue for other in beside for issue in compare_conditions(
+        own, other, purpose=Purpose.OBSERVED_ON_CURVE, context=context).issues)
+    reasons = [_curve_reason(issue, scan, run, reference) for issue in decision.issues if issue.code != "condition_differs"]
+    if run is None:
+        return None, "; ".join([*dict.fromkeys(reasons), str(unreadable)])
+    differing = _differing_fields(run.conditions, reference.conditions, decision.fields("condition_differs"))
     if differing:
-        issues.append(f"training conditions differ from the scaling runs: {differing}")
-    if None not in (run.scored_classes, reference.scored_classes) and run.scored_classes != reference.scored_classes:
-        issues.append("the number of classes in its dataset YAML differs from the scaling runs' "
-                      f"({run.scored_classes} vs {reference.scored_classes})")
-    if issues:
-        return None, "; ".join(issues)
+        reasons.append(f"training conditions differ from the scaling runs: {differing}")
+    if reasons:
+        return None, "; ".join(dict.fromkeys(reasons))
     return {"source": source, "images": run.images, "value": run.value,
             **({"left_out_images": run.left_out} if run.left_out else {})}, None
 
 
-def observed_run(scan: ProjectScan, scaling: ScalingAnalysis) -> tuple[dict[str, Any] | None, str | None]:
-    """The analyzed run as a point on the saturation curve, or why it cannot be placed there."""
+def observed_run(scan: ProjectScan, scaling: ScalingAnalysis,
+                 val_split: CurrentSplit | None = None) -> tuple[dict[str, Any] | None, str | None]:
+    """The analyzed run as a point on the saturation curve, or why it cannot be placed there. val_split is the current val
+    split of the run's dataset, if that is known."""
     if scaling.curve is None:
         return None, None
-    return _observed(scan, scaling.curve)
-
-
+    return _observed(scan, scaling.curve, val_split)
 
 
 def _recorded_val_split(scan: ProjectScan) -> EvaluationSplit | None:
@@ -264,8 +292,8 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None,
     config = metric_config(scan.config, scan.config_path, scan.root)
     scaling = analyze_scaling(scan.root, convergence={**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})})
     dataset = dataset or _dataset(scan)
-    training_metrics, training_bar = _training(scan, config["primary_metric"],
-                                               dataset.val_split if scan.data_linked else None)
+    val_split = dataset.val_split if scan.data_linked else None
+    training_metrics, training_bar = _training(scan, config["primary_metric"], val_split)
     return UltralyticsResult(
         root=scan.root,
         config=config,
@@ -276,7 +304,7 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None,
         project_metrics=[throughput_metric(scan.config), runtime_compatibility_metric(scan)],
         devices=[_training_device(scan), deployment_device(scan.config)],
         runs={"count": scan.run_count, "selected": relpath(scan.run.results_csv, scan.root) if scan.run else None},
-        observed=observed_run(scan, scaling),
+        observed=observed_run(scan, scaling, val_split),
         saturation_inputs=list(SATURATION_INPUTS),
         task=run_task(scan.run),
         framework=framework_task(scan),

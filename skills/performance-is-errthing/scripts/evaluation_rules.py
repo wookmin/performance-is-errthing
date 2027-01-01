@@ -12,7 +12,6 @@ from typing import Any
 from common import (
     ConfigError,
     agreeing,
-    evaluator_key,
     exact_decimal,
     exact_difference,
     exceeds,
@@ -21,10 +20,21 @@ from common import (
     pp_against,
     significant,
 )
+from comparison import (
+    Context,
+    Decision,
+    Evaluation,
+    Purpose,
+    Side,
+    check_series,
+    compare_conditions,
+    evaluation_of,
+    record_step,
+    series_key,
+    setup_key,
+)
 from diagnostic_evidence import EVIDENCE_NEEDS, check_evidence, explain, guidance
-from evaluation_conditions import comparable
-from evaluation_splits import NO_UNNAMED_CLASSES, UNRECORDED, CurrentSplit, leaves_open
-from evaluations import record_step, split_of
+from evaluation_splits import UNRECORDED, CurrentSplit
 from metric_definitions import HIGHER
 from regression_evidence import INCONSISTENT_NEED, Relation, relation, sums_need
 
@@ -34,7 +44,6 @@ RELATIONS = {
     "box_map50_95": ("box_map50", "mAP50 − mAP50-95", "AP at each IoU threshold"),
     "mae": ("rmse", "RMSE − MAE", "the error distribution and the samples with the largest errors"),
 }
-SETUP_KEYS = ("task", "split", "training_run")
 
 
 def check_declarations(content: dict[str, Any], definitions: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -105,58 +114,38 @@ def _measured(section: dict[str, Any]) -> dict[tuple[str, str], float]:
             if m["status"] == "MEASURED"}
 
 
-def _setup_key(record: dict[str, Any], step_unit: str) -> tuple[Any, ...]:
-    model, dataset, evaluator, split = record["model"], record["dataset"], record["evaluator"], split_of(record)
-    left_out = None if split.merged or split.unnamed_classes == NO_UNNAMED_CLASSES else split.unnamed_classes
-    return (model["id"], model.get("version"), *(record.get(k) for k in SETUP_KEYS), dataset["id"],
-            split.split_hash, split.subset, left_out, evaluator_key(evaluator["package"], evaluator["version"]),
-            tuple(sorted(comparable(record.get("conditions", {})).items())), step_unit)
+SERIES_SETUP = ("training_run, exact evaluator version, split_hash, and required conditions on each record, "
+                "or records read from one log file")
+SERIES_REASONS = {
+    "training_run_unknown": "the records do not record a training_run, so evaluations of different runs could be mixed",
+    "version_unknown": "the records do not record the exact evaluator version",
+    "split_hash_unknown": "the records do not record the split_hash of the evaluation set",
+    "condition_undeclared": "the records do not record the required conditions ({fields})",
+    "unnamed_unrecorded": f"a {UNRECORDED}",
+}
 
 
-def _series_key(record: dict[str, Any], metric_id: str, step_unit: str) -> tuple[Any, ...]:
-    return (metric_id, *_setup_key(record, step_unit))
+def _series_gap(decision: Decision) -> tuple[str | None, str]:
+    """Why records with an equal setup are still not known to be one series, and what would show it."""
+    if decision.agrees:
+        return None, SERIES_SETUP
+    code = decision.issues[0].code
+    reason = SERIES_REASONS[code].format(fields=", ".join(decision.fields(code)))
+    return reason, "unnamed_classes beside the split_hash of each record" if code == "unnamed_unrecorded" else SERIES_SETUP
 
 
-def _missing_conditions(records: Iterable[dict[str, Any]], definition: dict[str, Any]) -> list[str]:
-    return sorted({c for r in records for c in definition["required_conditions"] if c not in r.get("conditions", {})})
-
-
-def _setup_gap(records: list[dict[str, Any]], definition: dict[str, Any]) -> str | None:
-    """Why records with an equal setup key are still not known to be one series. An unknown evaluator version,
-    split_hash, or condition is accepted only when every record was read from the same log file."""
-    if any(r.get("training_run") is None for r in records):
-        return "the records do not record a training_run, so evaluations of different runs could be mixed"
-    sources = {(r["source"]["kind"], r["source"].get("path")) for r in records}
-    if len(sources) == 1 and next(iter(sources))[0] == "FILE":
-        return None
-    if any(r["evaluator"]["version"] is None for r in records):
-        return "the records do not record the exact evaluator version"
-    if any(r["dataset"]["split_hash"] is None for r in records):
-        return "the records do not record the split_hash of the evaluation set"
-    missing = _missing_conditions(records, definition)
-    return f"the records do not record the required conditions ({', '.join(missing)})" if missing else None
-
-
-def _left_out_gap(series: list[dict[str, Any]], records: list[dict[str, Any]],
-                  val_split: CurrentSplit | None) -> str | None:
-    """Why the records of a series may not all cover the same images: one does not say which were left out, although another
-    record of the same files or the files themselves show that some may have been."""
-    known = [*map(split_of, records), val_split]
-    open_ended = any(leaves_open(split_of(record), other) for record in series for other in known)
-    return f"a {UNRECORDED}" if open_ended else None
-
-
-def _series(records: list[dict[str, Any]], values: dict[tuple[str, str], float]) -> dict[tuple, list]:
+def _series(records: list[dict[str, Any]], evaluations: dict[str, Evaluation],
+            values: dict[tuple[str, str], float]) -> dict[tuple, list]:
     groups: dict[tuple, list[tuple[int, float, str]]] = {}
     for record in records:
-        step = record_step(record)
-        if not step:
+        evaluation = evaluations[record["evaluation_id"]]
+        if evaluation.model.step is None:
             continue
         for item in record["metrics"]:
             value = values.get((record["evaluation_id"], item["metric_id"]))
             if value is not None:
-                key = _series_key(record, item["metric_id"], step["unit"])
-                groups.setdefault(key, []).append((step["value"], value, record["evaluation_id"]))
+                groups.setdefault(series_key(evaluation, item["metric_id"]), []).append(
+                    (evaluation.model.step[1], value, record["evaluation_id"]))
     return {key: sorted(points) for key, points in groups.items()}
 
 
@@ -213,8 +202,6 @@ def _still_improving(metric_id: str, points: list, unit: str, definition: dict[s
 
 
 SERIES_RULES = (("performance_degradation", "degradation_tolerance"), ("still_improving", "convergence"))
-SERIES_SETUP = ("training_run, exact evaluator version, split_hash, and required conditions on each record, "
-                "or records read from one log file")
 
 
 def _unstepped(records: list[dict[str, Any]], values: dict, declared: dict[str, dict[str, Any]],
@@ -235,8 +222,8 @@ def _unstepped(records: list[dict[str, Any]], values: dict, declared: dict[str, 
 def _series_rules(records: list[dict[str, Any]], values: dict, definitions: dict[str, Any],
                   declared: dict[str, dict[str, Any]], val_split: CurrentSplit | None) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
-    series = _series(records, values)
-    by_id = {r["evaluation_id"]: r for r in records}
+    evaluations = {r["evaluation_id"]: evaluation_of(r) for r in records}
+    series = _series(records, evaluations, values)
     stepped = {key[0] for key in series}
     for metric_id in sorted(stepped):
         entry = declared.get(metric_id, {})
@@ -250,10 +237,9 @@ def _series_rules(records: list[dict[str, Any]], values: dict, definitions: dict
         metric_id, unit, entry = key[0], key[-1], declared.get(key[0], {})
         ids = [eid for _, _, eid in points]
         repeated = _repeated_step(points)
-        members = [by_id[eid] for eid in ids]
-        gap, needs = _setup_gap(members, definitions[metric_id]), SERIES_SETUP
-        if gap is None:
-            gap, needs = _left_out_gap(members, records, val_split), "unnamed_classes beside the split_hash of each record"
+        gap, needs = _series_gap(check_series(
+            [evaluations[eid] for eid in ids], required=definitions[metric_id]["required_conditions"],
+            others=evaluations.values(), current=val_split))
         for rule, field in SERIES_RULES:
             if field not in entry:
                 continue
@@ -274,44 +260,43 @@ def _series_rules(records: list[dict[str, Any]], values: dict, definitions: dict
     return results
 
 
-def _checkpoint_issue(train_record: dict[str, Any], val_record: dict[str, Any]) -> str | None:
-    train, val = train_record["model"].get("checkpoint"), val_record["model"].get("checkpoint")
-    if not train or not val:
-        return "a checkpoint is not recorded for both records"
-    if train["name"] != val["name"]:
-        return "the records are for different checkpoints"
-    if "sha256" in train or "sha256" in val:
-        return "the checkpoint hashes differ or one is missing" if train.get("sha256") != val.get("sha256") else None
-    run = train_record.get("training_run")
-    if run is None or run != val_record.get("training_run"):
-        return ("the checkpoint is known only by name, and the records do not record the same training_run; "
-                "record its sha256 or the training_run")
-    if record_step(train_record) is None:
-        return ("the checkpoint is known only by name and the records have no step, so a file such as best.pt may "
-                "have changed between the evaluations; record its sha256 or the step")
-    return None
+CHECKPOINT_HASHES = "the checkpoint hashes differ or one is missing"
+NAMED_CHECKPOINT = ("the checkpoint is known only by name, and the records do not record the same training_run; record its "
+                    "sha256 or the training_run")
+OTHER_EVALUATOR = "the evaluator package and exact version are not the same known version"
+PAIR_REASONS = {
+    "checkpoint_unknown": "a checkpoint is not recorded for both records",
+    "checkpoint_differs": "the records are for different checkpoints",
+    "checkpoint_hash_differs": CHECKPOINT_HASHES,
+    "checkpoint_hash_unknown": CHECKPOINT_HASHES,
+    "training_run_differs": NAMED_CHECKPOINT,
+    "training_run_unknown": NAMED_CHECKPOINT,
+    "step_unknown": ("the checkpoint is known only by name and the records have no step, so a file such as best.pt may have "
+                     "changed between the evaluations; record its sha256 or the step"),
+    "model_version_differs": "the model versions differ",
+    "step_differs": "the records are at different steps",
+    "package_differs": OTHER_EVALUATOR,
+    "version_differs": OTHER_EVALUATOR,
+    "version_unknown": OTHER_EVALUATOR,
+    "dataset_differs": "the dataset ids differ",
+    "subset_differs": "the records cover different subsets",
+    "condition_differs": "the evaluation conditions differ",
+}
 
 
 def _pair_issue(train: dict[str, Any], val: dict[str, Any], definition: dict[str, Any]) -> str | None:
-    checkpoint = _checkpoint_issue(train, val)
-    if checkpoint:
-        return checkpoint
-    if train["model"].get("version") != val["model"].get("version"):
-        return "the model versions differ"
-    if record_step(train) != record_step(val):
-        return "the records are at different steps"
-    evaluators = {evaluator_key(r["evaluator"]["package"], r["evaluator"]["version"]) for r in (train, val)}
-    if len(evaluators) > 1 or any(version is None for _, version in evaluators):
-        return "the evaluator package and exact version are not the same known version"
-    if train["dataset"]["id"] != val["dataset"]["id"]:
-        return "the dataset ids differ"
-    subsets = {r["dataset"].get("subset") for r in (train, val)} - {None}
-    if len(subsets) > 1:
-        return "the records cover different subsets"
-    if comparable(train.get("conditions", {})) != comparable(val.get("conditions", {})):
-        return "the evaluation conditions differ"
-    missing = _missing_conditions((train, val), definition)
-    return f"the records do not record the required conditions ({', '.join(missing)})" if missing else None
+    """Why a train and a val record are not known to evaluate one checkpoint in one way, or None."""
+    decision = compare_conditions(evaluation_of(train), evaluation_of(val), purpose=Purpose.TRAIN_VAL,
+                                  context=Context(required=tuple(definition["required_conditions"])))
+    if decision.agrees:
+        return None
+    first = decision.issues[0]
+    if first.code != "condition_undeclared":
+        return PAIR_REASONS[first.code]
+    missing = [issue.field.removeprefix("conditions.") for issue in decision.issues
+               if issue.code == first.code and issue.side is Side.BOTH]
+    return (f"the records do not record the required conditions ({', '.join(missing)})" if first.side is Side.BOTH else
+            PAIR_REASONS["condition_differs"])
 
 
 UNMATCHED_TRAIN = "no val record of the same model version evaluates this checkpoint"
@@ -325,11 +310,13 @@ def _same_checkpoint(train: dict[str, Any], val: dict[str, Any]) -> bool:
 def _train_val_rules(records: list[dict[str, Any]], values: dict, definitions: dict[str, Any],
                      declared: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     """Each train record is judged against the val records of the same checkpoint. A train record with none is
-    reported once, with the reason its closest val record (same checkpoint, else none) does not qualify."""
+    reported once, with the reason its closest val record (same checkpoint, else none) does not qualify. Records are
+    taken by id, so their order in the file does not decide which pair is named."""
     results: list[dict[str, Any]] = []
     undeclared: set[str] = set()
-    vals = [r for r in records if r["split"] == "val"]
-    for train in (r for r in records if r["split"] == "train"):
+    ordered = sorted(records, key=lambda r: r["evaluation_id"])
+    vals = [r for r in ordered if r["split"] == "val"]
+    for train in (r for r in ordered if r["split"] == "train"):
         for metric_id in sorted({m["metric_id"] for m in train["metrics"]}):
             train_value = values.get((train["evaluation_id"], metric_id))
             candidates = [v for v in vals if v["model"]["id"] == train["model"]["id"]
@@ -374,12 +361,12 @@ def _train_val_rules(records: list[dict[str, Any]], values: dict, definitions: d
 def _latest(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Records without a step, and each setup's records at its last step. Earlier evaluations are left out."""
     last: dict[tuple, int] = {}
-    for record in records:
-        step = record_step(record)
+    stepped = [(record, evaluation.model.step, setup_key(evaluation)) for record in records
+               for evaluation in [evaluation_of(record)]]
+    for _, step, key in stepped:
         if step:
-            key = _setup_key(record, step["unit"])
-            last[key] = max(last.get(key, step["value"]), step["value"])
-    return [r for r in records if not (step := record_step(r)) or step["value"] == last[_setup_key(r, step["unit"])]]
+            last[key] = max(last.get(key, step[1]), step[1])
+    return [record for record, step, key in stepped if not step or step[1] == last[key]]
 
 
 def _relation_hold(found: Relation | None, observed: bool, label: str, record: dict[str, Any]) -> tuple[str, str] | None:

@@ -24,6 +24,7 @@ from analyze_dataset import (
     training_splits,
 )
 from common import contained_file, is_exact_version, sha256_lines
+from evaluation_splits import ClassCheck
 from scaling_fit import ScalingUnavailable
 
 Release = tuple[int, int, int]
@@ -74,10 +75,22 @@ class TrainingImages(NamedTuple):
 def leaves_out(text: str, context: LabelContext) -> bool | None:
     """Whether Ultralytics leaves the image with this label text out of training; None when that depends on the release
     and the run's is not known."""
-    numbers = re.match(r"(\d+)\.(\d+)\.(\d+)", context.version or "") if is_exact_version(context.version) else None
-    releases = [(int(numbers[1]), int(numbers[2]), int(numbers[3]))] if numbers else RELEASES
-    verdicts = {_fails(text, context, release) for release in releases}
+    verdicts = {_fails(text, context, release) for release in _releases(context.version)}
     return verdicts.pop() if len(verdicts) == 1 else None
+
+
+def class_check(version: str | None) -> ClassCheck:
+    """Whether the release keeps an image by the largest class id of its label file."""
+    def keeps(largest: float, class_count: int, merged: bool) -> bool | None:
+        verdicts = {_knows_class(largest, class_count, merged, release) for release in _releases(version)}
+        return verdicts.pop() if len(verdicts) == 1 else None
+    return keeps
+
+
+def _releases(version: str | None) -> Sequence[Release]:
+    """The release of a version, or one for each way the check has worked when the version is not known."""
+    numbers = re.match(r"(\d+)\.(\d+)\.(\d+)", version or "") if is_exact_version(version) else None
+    return [(int(numbers[1]), int(numbers[2]), int(numbers[3]))] if numbers else RELEASES
 
 
 def _fails(text: str, context: LabelContext, release: Release) -> bool:
@@ -127,10 +140,14 @@ def _out_of_range(row: Sequence[float], context: LabelContext, release: Release)
         return True
     if release >= INTEGER_CLASS and row[0] % 1 != 0:
         return True
-    if context.single_cls and release >= MERGED_CLASS_IGNORED:
-        return False
-    count = 1 if context.single_cls else context.class_count
-    return not (row[0] < count or (release < CLASS_BELOW_COUNT and row[0] == count))
+    return not _knows_class(row[0], context.class_count, context.single_cls, release)
+
+
+def _knows_class(class_id: float, class_count: int, merged: bool, release: Release) -> bool:
+    if merged and release >= MERGED_CLASS_IGNORED:
+        return True
+    count = 1 if merged else class_count
+    return class_id < count or (release < CLASS_BELOW_COUNT and class_id == count)
 
 
 def _checked_label(image: Path, root: Path, context: LabelContext) -> LabelCheck:

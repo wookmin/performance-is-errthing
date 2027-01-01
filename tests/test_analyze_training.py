@@ -22,10 +22,11 @@ SPLIT_HASH = "sha256:" + "a" * 64
 EVALUATOR = {"package": "ultralytics", "version": "8.3.40", "version_source": "lockfile"}
 
 
-def _accuracy(root: Path, primary: str = "box_map50_95", baselines: list | None = None, split_hash: str | None = SPLIT_HASH):
+def _accuracy(root: Path, primary: str = "box_map50_95", baselines: list | None = None, split_hash: str | None = SPLIT_HASH,
+              **record: str):
     scan = scan_project(root)
     rows = read_results_csv(scan.run.results_csv)
-    recorded = {"split_hash": split_hash} if split_hash else None
+    recorded = {"split_hash": split_hash, **record} if split_hash else None
     val_split = analyze_dataset(root, root / "data.yaml").val_split
     val_split = val_split and val_split._replace(split_hash=SPLIT_HASH)
     return {m["metric_id"]: m for m in accuracy_metrics(scan, rows, primary, recorded, baselines or [], val_split)}
@@ -187,9 +188,19 @@ class TestBaselineComparison:
                                                                 words: str) -> None:
         root = make_project()
         _with_args(root, **args)
-        metric = _accuracy(root, baselines=[_baseline(**evaluation)])["box_map50_95"]
+        baseline = _baseline(unnamed_classes="none", **evaluation)
+        metric = _accuracy(root, baselines=[baseline], unnamed_classes="none")["box_map50_95"]
         assert (metric["comparability"], metric["gap_pp"]) == ("NOT_COMPARABLE", None)
         assert words in metric["reason"]
+
+    @pytest.mark.parametrize(("args", "evaluation", "words"), [
+        ({"classes": [0]}, {}, "0 vs all"), ({}, {"classes": [0]}, "all vs 0")])
+    def test_a_filter_is_open_when_only_the_files_as_they_are_now_tell_the_labels(self, make_project, args: dict,
+                                                                                  evaluation: dict, words: str) -> None:
+        """Without unnamed_classes the images with class 1 may have been left out, and then 0 was every class."""
+        metric = _accuracy(_with_args(make_project(), **args), baselines=[_baseline(**evaluation)])["box_map50_95"]
+        assert (metric["comparability"], metric["gap_pp"]) == ("PARTIAL", None)
+        assert f"whether the evaluated classes differ is not known ({words})" in metric["reason"]
 
     @pytest.mark.parametrize(("args", "evaluation"), [
         ({"classes": [1, 0, 1]}, {"classes": [0, 1]}), ({"classes": None, "single_cls": False}, {}),
@@ -202,10 +213,14 @@ class TestBaselineComparison:
 
     @pytest.mark.parametrize(("args", "evaluation"), [
         ({"classes": [0, 1]}, {}), ({}, {"classes": [0, 1]}), ({"classes": [1, 0]}, {"classes": [0, 1, 2]})])
-    def test_a_filter_that_keeps_every_class_is_none(self, make_project, args: dict, evaluation: dict) -> None:
-        metric = _accuracy(_with_args(make_project(), **args), baselines=[_baseline(**evaluation)])["box_map50_95"]
+    @pytest.mark.parametrize("recorded", [{"unnamed_classes": "none"}, {}])
+    def test_a_filter_that_keeps_every_class_is_none(self, make_project, args: dict, evaluation: dict,
+                                                     recorded: dict) -> None:
+        """Whichever images were left out, no label of the rest was filtered. The report still gives the filter as it was set."""
+        baseline = _baseline(**recorded, **evaluation)
+        metric = _accuracy(_with_args(make_project(), **args), baselines=[baseline], **recorded)["box_map50_95"]
         assert metric["comparability"] == "SAME_CONDITIONS", metric["reason"]
-        assert "classes" not in metric["provenance"]["conditions"]
+        assert metric["provenance"]["conditions"].get("classes") == (sorted(args["classes"]) if args else None)
 
     @pytest.mark.parametrize(("args", "evaluation"), [({"classes": [0, 1]}, {}), ({}, {"classes": [0]})])
     def test_a_filter_on_a_dataset_that_is_not_read_leaves_the_comparison_open(self, make_project, args: dict,

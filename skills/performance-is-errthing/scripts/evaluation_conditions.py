@@ -7,10 +7,34 @@ Only forms with one meaning are read alike. Any other value is compared as it wa
 from __future__ import annotations
 
 import re
-from typing import Any
+from collections.abc import Iterable
+from typing import Any, NamedTuple
 
 CLASS_IDS = re.compile(r"\s*(\[)?\s*[0-9]{1,9}(\s*,\s*[0-9]{1,9})*\s*(?(1)\])\s*")
 TRUTH_WORDS = {"true": True, "false": False}
+
+
+class LabelIds(NamedTuple):
+    """The class ids in the labels of the images an evaluation used, before single_cls merges them, as far as its record
+    settles them: these at least, and these at most (None when nothing bounds them)."""
+    at_least: frozenset[float] = frozenset()
+    at_most: frozenset[float] | None = None
+
+    def kept_by(self, ids: Any) -> bool | None:
+        """Whether a class filter keeps every label, which is what an evaluation without one does; None when that is not
+        known, as when there are no labels."""
+        kept = frozenset(ids if isinstance(ids, tuple) else ())
+        if self.at_most and self.at_most <= kept:
+            return True
+        return None if self.at_least <= kept else False
+
+
+def all_labels(parts: Iterable[LabelIds]) -> LabelIds:
+    """The class ids of several sets of images together."""
+    found = list(parts)
+    bounds = [part.at_most for part in found if part.at_most is not None]
+    return LabelIds(frozenset().union(*(part.at_least for part in found)),
+                    frozenset().union(*bounds) if len(bounds) == len(found) else None)
 
 
 def class_ids(values: list[Any]) -> tuple[int, ...] | None:
@@ -18,12 +42,6 @@ def class_ids(values: list[Any]) -> tuple[int, ...] | None:
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 or v != int(v) for v in values):
         return None
     return tuple(sorted({int(v) for v in values}))
-
-
-def keeps_every_label(ids: tuple[Any, ...], labelled: frozenset[float] | None) -> bool:
-    """Whether a class filter keeps every label of the evaluated images, which is what a record without one says. labelled
-    holds the class ids of those labels, before single_cls merges them; False when there are none or they are not known."""
-    return labelled is not None and 0 < len(labelled) == len(labelled & set(ids))
 
 
 def _classes(value: Any) -> Any:
@@ -54,11 +72,6 @@ def says_nothing(name: str, value: Any) -> bool:
     return name == "single_cls" and read_condition(name, value) is False
 
 
-def comparable(conditions: dict[str, Any], labelled: frozenset[float] | None = None) -> dict[str, Any]:
-    """The conditions to compare as a whole, without those that say nothing, as a filter that keeps every label of the
-    labelled class ids does."""
-    read = {name: read_condition(name, value) for name, value in conditions.items() if not says_nothing(name, value)}
-    classes = read.get("classes")
-    if isinstance(classes, tuple) and keeps_every_label(classes, labelled):
-        del read["classes"]
-    return read
+def comparable(conditions: dict[str, Any]) -> dict[str, Any]:
+    """The conditions to compare as a whole, without those that say nothing."""
+    return {name: read_condition(name, value) for name, value in conditions.items() if not says_nothing(name, value)}

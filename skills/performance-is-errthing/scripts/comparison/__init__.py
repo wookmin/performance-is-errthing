@@ -1,0 +1,18 @@
+"""Which conditions of two evaluations agree, differ, or are not known, for the purpose that asks.
+
+Baselines, series, saturation curves, and deployment setups all ask here, so that a condition read one way for one of them is
+read that way for each. Nothing here reads files, computes scores, or words a report.
+"""
+
+from __future__ import annotations
+
+from .evaluation import DEFAULT_BOX_TYPE, evaluation_of, split_of
+from .model import record_step
+from .policy import check_group, check_runtime_group, check_series, compare_conditions, series_key, setup_key
+from .types import Context, Decision, Evaluation, Issue, Kind, Model, Purpose, Side, Status, decide
+
+__all__ = [
+    "DEFAULT_BOX_TYPE", "Context", "Decision", "Evaluation", "Issue", "Kind", "Model", "Purpose", "Side", "Status",
+    "check_group", "check_runtime_group", "check_series", "compare_conditions", "decide", "evaluation_of", "record_step",
+    "series_key", "setup_key", "split_of",
+]

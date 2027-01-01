@@ -2,32 +2,36 @@
 
 from __future__ import annotations
 
-import itertools
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, evaluator_key, exact_decimal, exact_difference, within
-from evaluation_conditions import comparable, read_condition
-from evaluation_splits import UNNAMED_DIFFER, UNRECORDED, CurrentSplit, image_issues, leaves_open, unnamed_differ
-from evaluations import EVALUATIONS_FILE, GAP_UNITS, check_seed_sd, record_step, seed_sd_in_unit, split_of
+from common import ConfigError, contained_file, exact_decimal, exact_difference, within
+from comparison import (
+    DEFAULT_BOX_TYPE,
+    Context,
+    Decision,
+    Evaluation,
+    Issue,
+    Purpose,
+    Side,
+    check_group,
+    check_runtime_group,
+    compare_conditions,
+    evaluation_of,
+)
+from evaluation_splits import UNNAMED_DIFFER, UNRECORDED, WHOLE_SPLIT, CurrentSplit
+from evaluations import EVALUATIONS_FILE, GAP_UNITS, check_seed_sd, seed_sd_in_unit
 from metric_definitions import HIGHER
 from saturation import refits_beyond_range, saturation_point
 from scaling_fit import ScalingAnalysis, d_star_value
 from seed_noise import SeedSd, pair_seed_limit, stated_runs
 
 ScalingReader = Callable[[Path, str, bool], ScalingAnalysis]
-CONFIGURATION = ("batch_size", "includes_pre_post")  # what a setup may be measured at beside its accuracy record's conditions
-SETUP_INDEPENDENT = {"device", *CONFIGURATION}
-DEFAULT_BOX_TYPE = "axis_aligned"  # as for an inspector.yaml baseline without box_type
-LABEL_CONDITIONS = ("classes", "single_cls")
-# What a record without one of these conditions says: axis-aligned boxes, and every class as it is.
-UNSTATED = {"box_type": DEFAULT_BOX_TYPE, "classes": None, "single_cls": False}
 UNSTATED_WORDS = {"box_type": DEFAULT_BOX_TYPE, "classes": "every class", "single_cls": "classes not merged"}
 
-PRIVATE_SATURATION = {"key", "box_type", "input_sizes", "labels", "labelled",
-                      "scored_classes"}  # read by the ranking only
+PRIVATE_SATURATION = {"evaluations"}  # read by the ranking only
 
 ENVIRONMENT_INPUTS = [
     (f"a deployment section in {EVALUATIONS_FILE} naming the device, the accuracy metric, the constraints, and the "
@@ -93,84 +97,59 @@ def _passes(value: float, limit: float, direction: str) -> bool:
     return actual >= bound if direction == HIGHER else actual <= bound
 
 
-def _stated(record: dict[str, Any]) -> dict[str, Any]:
-    """The conditions a record states, by declaring them or by leaving out one whose absence says something."""
-    return UNSTATED | {name: read_condition(name, value) for name, value in record.get("conditions", {}).items()}
+LINK_SIDES = {Side.LEFT: "record", Side.RIGHT: "accuracy record"}
+ANOTHER_MODEL = "is for a different model or model version than the accuracy record"
+ANOTHER_EVALUATOR = "does not have the same evaluator package and known exact version as the accuracy record"
+ANOTHER_SPLIT = "is not known to be on the same evaluation split as the accuracy record (split and split_hash)"
+LINK_REASONS = {
+    "model_differs": ANOTHER_MODEL, "model_version_differs": ANOTHER_MODEL,
+    "training_run_differs": "is of another training run than the accuracy record",
+    "package_differs": ANOTHER_EVALUATOR, "version_differs": ANOTHER_EVALUATOR, "version_unknown": ANOTHER_EVALUATOR,
+    "split_differs": ANOTHER_SPLIT, "split_hash_differs": ANOTHER_SPLIT, "split_hash_unknown": ANOTHER_SPLIT,
+}
 
 
-def _setup_difference(record: dict[str, Any], accuracy: dict[str, Any], names: set[str]) -> str | None:
-    """Why a linked record may describe a different setup than the accuracy record, or None. Each named condition must
-    be stated by both with the same value, so an INT8 measurement is never paired with an accuracy of unknown
-    precision."""
-    if (record["model"]["id"], record["model"].get("version")) != (accuracy["model"]["id"],
-                                                                   accuracy["model"].get("version")):
-        return "is for a different model or model version than the accuracy record"
-    mine, theirs = _stated(record), _stated(accuracy)
-    for name in sorted(names):
-        if name not in theirs:
-            return f"declares {name}, but the accuracy record does not, so they may describe different setups"
-        if name not in mine:
-            return f"does not declare {name}, which the accuracy record requires"
-        if mine[name] != theirs[name]:
-            absent = any(name not in r.get("conditions", {}) for r in (record, accuracy))
-            return f"does not have the same {name} as the accuracy record" + (
-                f" (a record without {name} is taken as {UNSTATED_WORDS[name]})" if absent else "")
-    return None
-
-
-def _evaluators(records: Iterable[dict[str, Any]]) -> set[tuple[str, tuple[Any, ...] | None]]:
-    return {evaluator_key(r["evaluator"]["package"], r["evaluator"]["version"]) for r in records}
-
-
-def _weights_difference(record: dict[str, Any], accuracy: dict[str, Any]) -> str | None:
-    """Why a quality value is known to be of other weights than the accuracy record, or None. The checkpoint is not compared,
-    since converting it for the device makes another file."""
-    runs = {record.get("training_run"), accuracy.get("training_run")} - {None}
-    if len(runs) > 1:
-        return "is of another training run than the accuracy record"
-    step, expected = record_step(record), record_step(accuracy)
-    if step and expected and (step["value"], step["unit"]) != (expected["value"], expected["unit"]):
-        return (f"is of another point of training than the accuracy record ({step['unit']} {step['value']}, not "
-                f"{expected['unit']} {expected['value']})")
-    return None
-
-
-def _evaluation_difference(record: dict[str, Any], accuracy: dict[str, Any], val_split: CurrentSplit | None) -> str | None:
-    """Why a quality value was not computed on what the accuracy record was, or None: mAP50 on the train split or at an
-    earlier epoch says nothing about the setup the accuracy record describes, however good it is."""
-    if difference := _weights_difference(record, accuracy):
-        return difference
-    evaluators = _evaluators((record, accuracy))
-    if len(evaluators) > 1 or any(version is None for _, version in evaluators):
-        return "does not have the same evaluator package and known exact version as the accuracy record"
-    hashes = {record["dataset"]["split_hash"], accuracy["dataset"]["split_hash"]}
-    if record["split"] != accuracy["split"] or len(hashes) > 1 or None in hashes:
-        return "is not known to be on the same evaluation split as the accuracy record (split and split_hash)"
-    differing, unknown = image_issues(split_of(record), split_of(accuracy), val_split, ("record", "accuracy record"))
-    if differing or unknown:
-        return f"is not known to cover the same images as the accuracy record: {'; '.join(differing + unknown)}"
-    return None
+def _link_reason(issue: Issue, measured: Evaluation, accuracy: Evaluation) -> str:
+    """Why a linked record's value does not count for the setup of the accuracy record."""
+    if words := LINK_REASONS.get(issue.code):
+        return words
+    if issue.code == "step_differs" and measured.model.step and accuracy.model.step:
+        ours, expected = (" ".join(map(str, step)) for step in (measured.model.step, accuracy.model.step))
+        return f"is of another point of training than the accuracy record ({ours}, not {expected})"
+    if issue.field in ("dataset.subset", "dataset.unnamed_classes"):
+        subsets = " vs ".join(evaluation.split.subset or WHOLE_SPLIT for evaluation in (measured, accuracy))
+        images = {"subset_differs": f"subset differs ({subsets})", "unnamed_differs": UNNAMED_DIFFER}.get(
+            issue.code, f"the {LINK_SIDES.get(issue.side)}'s {UNRECORDED}")
+        return f"is not known to cover the same images as the accuracy record: {images}"
+    name = issue.field.removeprefix("conditions.")
+    if issue.code == "condition_undeclared":
+        return {Side.LEFT: f"does not declare {name}, which the accuracy record requires",
+                Side.RIGHT: f"declares {name}, but the accuracy record does not, so they may describe different setups",
+                }.get(issue.side, f"and the accuracy record do not declare {name}")
+    absent = name in UNSTATED_WORDS and any(name not in evaluation.conditions for evaluation in (measured, accuracy))
+    return f"does not have the same {name} as the accuracy record" + (
+        f" (a record without {name} is taken as {UNSTATED_WORDS[name]})" if absent else "")
 
 
 def _measurement_issue(record: dict[str, Any], metric_id: str, accuracy: dict[str, Any], found: Deployment) -> str | None:
-    """Why a linked record's value cannot be held against a constraint. The device, batch size, and timing scope need not
-    match the accuracy record: they do not change accuracy, which may be measured on another machine. Speed and memory may
-    come from a benchmark that states less than the accuracy record; a quality value must come from the same evaluation."""
-    conditions, definitions = record.get("conditions", {}), found.definitions
-    if conditions.get("device") != found.declared["device"]:
+    """Why a linked record's value cannot be held against a constraint. Speed and memory may come from a benchmark that
+    states less than the accuracy record. A quality value must come from the same evaluation of the same weights, or be the
+    accuracy record's own: mAP50 on the train split or at an earlier epoch says nothing about that setup."""
+    quality = found.definitions[metric_id]["kind"] == "quality" and record is not accuracy
+    measured, expected = evaluation_of(record), evaluation_of(accuracy)
+    decision = compare_conditions(
+        measured, expected, purpose=Purpose.QUALITY_LINK if quality else Purpose.RUNTIME_LINK,
+        context=Context(current=found.val_split, device=found.declared["device"],
+                        required=tuple(found.definitions[found.accuracy_metric]["required_conditions"]),
+                        measured_required=tuple(found.definitions[metric_id]["required_conditions"])))
+    if decision.agrees:
+        return None
+    if "device_differs" in {issue.code for issue in decision.issues}:
         return f"{metric_id} was measured on another device or without conditions.device"
-    quality = definitions[metric_id]["kind"] == "quality" and record is not accuracy
-    names = set(definitions[found.accuracy_metric]["required_conditions"]) | (set(conditions) - SETUP_INDEPENDENT)
-    if quality:
-        names |= set(accuracy.get("conditions", {})) - SETUP_INDEPENDENT
-    difference = _setup_difference(record, accuracy, names) or (
-        _evaluation_difference(record, accuracy, found.val_split) if quality else None)
-    if difference:
-        return f"the {metric_id} record {difference}"
-    missing = [name for name in definitions[metric_id]["required_conditions"] if name not in conditions]
-    if missing:
-        return f"the {metric_id} record does not declare {', '.join(missing)}"
-    return None
+    first = decision.issues[0]
+    if first.code == "required_undeclared":
+        return f"the {metric_id} record does not declare {', '.join(decision.fields(first.code))}"
+    return f"the {metric_id} record {_link_reason(first, measured, expected)}"
 
 
 def _constraint(setting: dict[str, Any], constraint: dict[str, Any], deployment: Deployment) -> dict[str, Any]:
@@ -210,29 +189,22 @@ def _constraint(setting: dict[str, Any], constraint: dict[str, Any], deployment:
     return {**result, "value": value, "evaluation_id": evaluation_id, "status": status}
 
 
-def _configuration_difference(first: dict[str, Any], second: dict[str, Any], deployment: Deployment) -> str | None:
-    """Why two measured constraints do not describe one configuration of the setup, or None."""
-    mine, theirs = (deployment.raw[c["evaluation_id"]].get("conditions", {}) for c in (first, second))
-    differing = [f"{name} ({mine[name]} vs {theirs[name]})" for name in CONFIGURATION
-                 if name in mine and name in theirs and mine[name] != theirs[name]]
-    if not differing:
-        return None
-    return (f"{first['metric_id']} and {second['metric_id']} were measured with different {' and '.join(differing)}, so no "
-            "one configuration is known to meet both constraints; list each configuration as its own setting")
-
-
 def _in_one_configuration(constraints: list[dict[str, Any]], deployment: Deployment) -> list[dict[str, Any]]:
     """The constraints, where one that passed only in another configuration than the rest is not taken as met: the batch size
     that is fast enough may not be the one that fits in memory. Quality does not depend on the configuration."""
     measured = [c for c in constraints if c["status"] != "unmeasured"
                 and deployment.definitions[c["metric_id"]]["kind"] != "quality"]
-    reasons: dict[str, str] = {}
-    for first, second in itertools.combinations(measured, 2):
-        if difference := _configuration_difference(first, second, deployment):
-            for constraint in (first, second):
-                reasons.setdefault(constraint["metric_id"], difference)
-    return [{**c, "value": None, "evaluation_id": None, "status": "unmeasured", "reason": reasons[c["metric_id"]]}
-            if c["status"] == "pass" and c["metric_id"] in reasons else c for c in constraints]
+    records = [deployment.raw[c["evaluation_id"]] for c in measured]
+    reasons = {}
+    for index, (other, decision) in check_runtime_group([evaluation_of(record) for record in records]).items():
+        first, second = sorted((index, other))
+        differing = " and ".join(f"{name} ({records[first]['conditions'][name]} vs {records[second]['conditions'][name]})"
+                                 for name in decision.fields("condition_differs"))
+        reasons[id(measured[index])] = (
+            f"{measured[first]['metric_id']} and {measured[second]['metric_id']} were measured with different {differing}, so "
+            "no one configuration is known to meet both constraints; list each configuration as its own setting")
+    return [{**c, "value": None, "evaluation_id": None, "status": "unmeasured", "reason": reasons[id(c)]}
+            if c["status"] == "pass" and id(c) in reasons else c for c in constraints]
 
 
 def _saturation(root: Path, path: str | None, read_scaling: ScalingReader, read_classes: bool) -> dict[str, Any] | None:
@@ -249,18 +221,13 @@ def _saturation(root: Path, path: str | None, read_scaling: ScalingReader, read_
                                  config["max_extrapolation"])
     if curve is None or reason is not None:
         return {"source": path, "status": "UNKNOWN", "value": None, "interval": None, "epsilon": None,
-                "reason": reason, "metric_id": metric_id, "key": None, "box_type": None, "input_sizes": frozenset(),
-                "labels": {}, "labelled": None, "scored_classes": None, "left_out_images": left_out}
+                "reason": reason, "metric_id": metric_id, "evaluations": [], "left_out_images": left_out}
     value, interval = saturation_point(curve)
     beyond = refits_beyond_range(curve)
-    run = curve.runs[0]
-    box_types = {r.box_type for r in curve.runs}
     return {"source": path, "status": "ESTIMATED", "value": round(value, 6), "interval": interval,
             "epsilon": config["epsilon"], "reason": None, "metric_id": metric_id,
-            "key": (config["epsilon"], run.evaluator and evaluator_key(*run.evaluator), run.split_hash),
-            "box_type": box_types.pop() if len(box_types) == 1 else None, "input_sizes": run.input_sizes,
-            "labels": _label_conditions(run.evaluated_labels), "labelled": run.labelled,
-            "scored_classes": run.scored_classes, "left_out_images": left_out,
+            "evaluations": [run.evaluation.with_conditions(epsilon=config["epsilon"]) for run in curve.runs],
+            "left_out_images": left_out,
             **({"refits_beyond_range": beyond} if beyond else {})}
 
 
@@ -320,33 +287,34 @@ def _seed_spread(ordered: list[dict[str, Any]], best: float, seed_sds: dict[str,
     return fields, False if within_any else (None if unchecked else True)
 
 
+RANK_EVALUATORS = "the accuracy records do not share one evaluator package and exact version"
+RANK_SPLITS = "the accuracy records do not share one known split_hash"
+RANK_CLASSES = ("the accuracy records were not evaluated on the same classes (conditions classes and single_cls; absent means "
+                "every class)")
+RANK_REASONS = {
+    "package_differs": RANK_EVALUATORS, "version_differs": RANK_EVALUATORS, "version_unknown": RANK_EVALUATORS,
+    "split_hash_differs": RANK_SPLITS, "split_hash_unknown": RANK_SPLITS,
+    "split_differs": "the accuracy records name different splits",
+    "subset_differs": "the accuracy records do not cover the same subset of the split (absent means all of it)",
+    "unnamed_differs": f"the accuracy records' {UNNAMED_DIFFER}",
+    "unnamed_unrecorded": f"an accuracy {UNRECORDED}",
+}
+
+
+def _rank_reasons(decision: Decision) -> str:
+    by_condition = {"conditions.box_type": "the accuracy records do not share one box_type (absent means axis_aligned)"}
+    return "; ".join(dict.fromkeys(RANK_REASONS.get(issue.code) or by_condition.get(issue.field, RANK_CLASSES)
+                                   for issue in decision.issues))
+
+
 def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], definition: dict[str, Any],
                       seed_sds: dict[str, SeedSd | None], val_split: CurrentSplit | None) -> dict[str, Any]:
     if not eligible:
         return {"reason": "no setting meets every constraint with a measured accuracy"}
-    keys = {s["setting_id"]: raw[s["accuracy"]["evaluation_id"]] for s in eligible}
-    evaluators = _evaluators(keys.values())
-    splits = {split_of(r) for r in keys.values()}
-    box_types = {_box_type(r) for r in keys.values()}
-    issues = []
-    if len(evaluators) > 1 or any(version is None for _, version in evaluators):
-        issues.append("the accuracy records do not share one evaluator package and exact version")
-    hashes = {split.split_hash for split in splits}
-    if len(hashes) > 1 or None in hashes:
-        issues.append("the accuracy records do not share one known split_hash")
-    if len({split.subset for split in splits}) > 1:
-        issues.append("the accuracy records do not cover the same subset of the split (absent means all of it)")
-    if any(unnamed_differ(first, second) for first, second in itertools.combinations(splits, 2)):
-        issues.append(f"the accuracy records' {UNNAMED_DIFFER}")
-    if len(keys) > 1 and any(leaves_open(split, other) for split in splits for other in (*splits, val_split)):
-        issues.append(f"an accuracy {UNRECORDED}")
-    if len(box_types) > 1:
-        issues.append("the accuracy records do not share one box_type (absent means axis_aligned)")
-    if len({tuple(_label_conditions(r.get("conditions", {})).items()) for r in keys.values()}) > 1:
-        issues.append("the accuracy records were not evaluated on the same classes (conditions classes and single_cls; "
-                      "absent means every class)")
-    if issues:
-        return {"reason": "; ".join(issues)}
+    records = {s["accuracy"]["evaluation_id"]: raw[s["accuracy"]["evaluation_id"]] for s in eligible}
+    decision = check_group(map(evaluation_of, records.values()), Purpose.MEASURED_RANK, Context(current=val_split))
+    if not decision.agrees:
+        return {"reason": _rank_reasons(decision)}
     sign = -1 if definition["direction"] == HIGHER else 1
     ordered = sorted(eligible, key=lambda s: (sign * exact_decimal(s["accuracy"]["value"]), s["setting_id"]))
     best = ordered[0]["accuracy"]["value"]
@@ -377,14 +345,36 @@ def rank_saturation(entries: list[dict[str, Any]]) -> dict[str, Any]:
             "order_established": not any(r["overlaps_best"] for r in ranked)}
 
 
-def _box_type(record: dict[str, Any]) -> str:
-    return record.get("conditions", {}).get("box_type", DEFAULT_BOX_TYPE)
+LINKED_CLASSES = ("the runs behind a saturation estimate are not known to have been evaluated on the classes that the setting's "
+                  "accuracy record declares (conditions classes and single_cls; absent means every class)")
+LINKED_CURVE = {
+    "conditions.input_size": ("the runs behind a saturation estimate were trained at another input size than the setting's "
+                              "accuracy record declares (conditions.input_size), so they may be another setup's"),
+    "conditions.classes": LINKED_CLASSES, "conditions.single_cls": LINKED_CLASSES,
+    "conditions.box_type": ("the runs behind a saturation estimate have another or an unknown box type than the setting's "
+                            "accuracy record (absent means axis_aligned)"),
+}
+CURVE_CLASSES = ("the saturation estimates were evaluated on different classes, or on datasets that name different numbers of "
+                 "them")
+CURVE_BASIS = "the saturation estimates differ in epsilon, evaluator version, or split_hash"
+BETWEEN_CURVES = {
+    "conditions.classes": CURVE_CLASSES, "conditions.single_cls": CURVE_CLASSES, "dataset.class_count": CURVE_CLASSES,
+    "conditions.box_type": "the saturation estimates differ in box type",
+}
 
 
-def _label_conditions(conditions: dict[str, Any], labelled: frozenset[float] | None = None) -> dict[str, Any]:
-    """The class filter or merged classes among a record's conditions or a run's evaluated_labels, on images whose labels
-    hold these class ids if known."""
-    return comparable({name: conditions[name] for name in LABEL_CONDITIONS if name in conditions}, labelled)
+def _curve_gap(eligible: list[dict[str, Any]], raw: dict[str, Any]) -> str | None:
+    """Why the curves do not stand for the setups they are listed for, or are not comparable with each other; None when they
+    are. The accuracy record may be of another split, so its class filter is read on the labels of the runs."""
+    for setting in eligible:
+        accuracy = evaluation_of(raw[setting["accuracy"]["evaluation_id"]])
+        for run in setting["saturation"]["evaluations"]:
+            link = compare_conditions(replace(accuracy, labels=run.labels), run, purpose=Purpose.CURVE_LINK)
+            if not link.agrees:
+                return LINKED_CURVE[link.issues[0].field]
+    runs = [run for setting in eligible for run in setting["saturation"]["evaluations"]]
+    between = check_group(runs, Purpose.SATURATION_RANK)
+    return None if between.agrees else BETWEEN_CURVES.get(between.issues[0].field, CURVE_BASIS)
 
 
 def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], accuracy_metric: str) -> dict[str, Any]:
@@ -401,26 +391,8 @@ def _saturation_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], acc
     if others:
         return {"reason": (f"the scaling runs were read on {', '.join(others)}, not on the deployment's accuracy_metric "
                            f"{accuracy_metric}")}
-    if len({s["saturation"]["key"] for s in eligible}) > 1:
-        return {"reason": "the saturation estimates differ in epsilon, evaluator version, or split_hash"}
-    if any(raw[s["accuracy"]["evaluation_id"]].get("conditions", {}).get("input_size")
-           not in s["saturation"]["input_sizes"] for s in eligible):
-        return {"reason": ("the runs behind a saturation estimate were trained at another input size than the setting's "
-                           "accuracy record declares (conditions.input_size), so they may be another setup's")}
-    if any(s["saturation"]["labels"] != _label_conditions(raw[s["accuracy"]["evaluation_id"]].get("conditions", {}),
-                                                          s["saturation"]["labelled"]) for s in eligible):
-        return {"reason": ("the runs behind a saturation estimate were evaluated on other classes than the setting's "
-                           "accuracy record declares (conditions classes and single_cls; absent means every class)")}
-    if len({(tuple(sorted(s["saturation"]["labels"].items())), s["saturation"]["scored_classes"]) for s in eligible}) > 1:
-        return {"reason": "the saturation estimates were evaluated on different classes, or on datasets that name different "
-                          "numbers of them"}
-    if any(s["saturation"]["box_type"] is None for s in eligible):
-        return {"reason": "the box type of the runs behind a saturation estimate is unknown or differs between them"}
-    if any(s["saturation"]["box_type"] != _box_type(raw[s["accuracy"]["evaluation_id"]]) for s in eligible):
-        return {"reason": ("the runs behind a saturation estimate have another box type than the setting's accuracy "
-                           "record (absent means axis_aligned)")}
-    if len({s["saturation"]["box_type"] for s in eligible}) > 1:
-        return {"reason": "the saturation estimates differ in box type"}
+    if reason := _curve_gap(eligible, raw):
+        return {"reason": reason}
     ranking = rank_saturation([{"setting_id": s["setting_id"], **{k: s["saturation"][k] for k in ("value", "interval")}}
                                for s in eligible])
     return {"metric_id": accuracy_metric, **ranking}

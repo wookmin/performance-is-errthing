@@ -1,0 +1,166 @@
+"""Which conditions must agree for each purpose, and the keys by which evaluations are grouped (PRD §6.3, §9.9, §10.12)."""
+
+from __future__ import annotations
+
+import itertools
+from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
+from dataclasses import replace
+
+from common import evaluator_key
+from evaluation_conditions import comparable
+from evaluation_splits import NO_UNNAMED_CLASSES, CurrentSplit, leaves_open, unnamed_differ
+
+from .evaluation import condition_issues, evaluator_issues, hash_issues, image_issues, stated
+from .model import checkpoint_issues, model_issues, weights_issues
+from .runtime import configuration_issues, link_issues
+from .types import Context, Decision, Evaluation, Issue, Kind, Purpose, Side, decide
+
+Check = Callable[[Evaluation, Evaluation, Context], Iterator[Issue]]
+SCORED_LABELS = ("box_type", "classes", "single_cls")
+NO_CONTEXT = Context()
+
+
+def _baseline(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
+    yield from evaluator_issues(left, right, other_version=Kind.UNCERTAIN)
+    yield from image_issues(left, right, context.current)
+    yield from condition_issues(left, right, {*left.conditions, *right.conditions, *context.required})
+
+
+def _throughput_baseline(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
+    yield from condition_issues(left, right, context.required)
+
+
+def _train_val(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
+    yield from checkpoint_issues(left, right)
+    yield from model_issues(left, right)
+    yield from evaluator_issues(left, right)
+    if left.dataset_id != right.dataset_id:
+        yield Issue("dataset_differs", "dataset.id", Kind.MISMATCH)
+    if None not in (left.split.subset, right.split.subset) and left.split.subset != right.split.subset:
+        yield Issue("subset_differs", "dataset.subset", Kind.MISMATCH)
+    yield from condition_issues(left, right, {*left.conditions, *right.conditions, *context.required})
+
+
+def _one_curve(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
+    yield from evaluator_issues(left, right)
+    yield from hash_issues(left, right)
+    if None not in (left.class_count, right.class_count) and left.class_count != right.class_count:
+        yield Issue("class_count_differs", "dataset.class_count", Kind.MISMATCH)
+    yield from condition_issues(stated(left), stated(right), SCORED_LABELS)
+
+
+def _observed(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
+    """scaling_runs.yaml has no unnamed_classes, so the images its runs left out are those their files show now."""
+    yield from _one_curve(left, right, context)
+    shown = context.current.unnamed_classes if context.current and (
+        context.current.split_hash == right.split.split_hash) else None
+    reference = right.split._replace(unnamed_classes=right.split.unnamed_classes or shown)
+    if unnamed_differ(left.split, reference):
+        yield Issue("unnamed_differs", "dataset.unnamed_classes", Kind.UNCERTAIN)
+    for side, split, other in ((Side.LEFT, left.split, reference), (Side.RIGHT, reference, left.split)):
+        if leaves_open(split, other):
+            yield Issue("unnamed_unrecorded", "dataset.unnamed_classes", Kind.MISSING, side)
+
+
+def _quality_link(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
+    yield from link_issues(left, right, context, both_ways=True)
+    yield from weights_issues(left, right)
+    yield from evaluator_issues(left, right)
+    yield from image_issues(left, right, context.current)
+
+
+def _runtime_link(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
+    yield from link_issues(left, right, context, both_ways=False)
+
+
+def _runtime_group(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
+    yield from configuration_issues(left, right)
+
+
+def _measured_rank(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
+    yield from evaluator_issues(left, right)
+    yield from image_issues(left, right, context.current)
+    yield from condition_issues(stated(left), stated(right), SCORED_LABELS)
+
+
+def _curve_link(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
+    yield from condition_issues(stated(left), stated(right), ("input_size", *SCORED_LABELS))
+
+
+def _saturation_rank(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
+    yield from _one_curve(left, right, context)
+    yield from condition_issues(left, right, [name for name in ("epsilon",) if name in left.conditions])
+
+
+CHECKS: dict[Purpose, Check] = {
+    Purpose.BASELINE: _baseline, Purpose.THROUGHPUT_BASELINE: _throughput_baseline, Purpose.TRAIN_VAL: _train_val,
+    Purpose.SCALING_RUNS: _one_curve, Purpose.OBSERVED_ON_CURVE: _observed, Purpose.QUALITY_LINK: _quality_link,
+    Purpose.RUNTIME_LINK: _runtime_link, Purpose.RUNTIME_GROUP: _runtime_group, Purpose.MEASURED_RANK: _measured_rank,
+    Purpose.CURVE_LINK: _curve_link, Purpose.SATURATION_RANK: _saturation_rank,
+}
+
+
+def compare_conditions(left: Evaluation, right: Evaluation, *, purpose: Purpose, context: Context = NO_CONTEXT) -> Decision:
+    return decide(CHECKS[purpose](left, right, context))
+
+
+def check_group(evaluations: Iterable[Evaluation], purpose: Purpose, context: Context = NO_CONTEXT) -> Decision:
+    """Whether evaluations agree with each other: every pair is compared, since two that agree with a third need not agree
+    with each other. A single one is held against itself, for what it must state."""
+    distinct: list[Evaluation] = []
+    repeated: list[Evaluation] = []
+    for evaluation in evaluations:
+        if evaluation not in distinct:
+            distinct.append(evaluation)
+        elif evaluation not in repeated:
+            repeated.append(evaluation)
+    pairs = [*itertools.combinations(distinct, 2), *((evaluation, evaluation) for evaluation in repeated)]
+    if not pairs:
+        pairs, context = [(evaluation, evaluation) for evaluation in distinct], replace(context, current=None)
+    return decide(issue for pair in pairs for issue in CHECKS[purpose](*pair, context))
+
+
+def check_runtime_group(measurements: Sequence[Evaluation]) -> dict[int, tuple[int, Decision]]:
+    """The measurements that do not belong to one configuration with all the others: by index, the first one each differs
+    from and how."""
+    found: dict[int, tuple[int, Decision]] = {}
+    for first, second in itertools.combinations(range(len(measurements)), 2):
+        decision = compare_conditions(measurements[first], measurements[second], purpose=Purpose.RUNTIME_GROUP)
+        if not decision.agrees:
+            found.setdefault(first, (second, decision))
+            found.setdefault(second, (first, decision))
+    return found
+
+
+def setup_key(evaluation: Evaluation) -> tuple[Hashable, ...]:
+    """What the evaluations of one setup share over its training, whatever the metric. A record that does not say which
+    images were left out is grouped with those that left out none; check_series then asks whether it may have."""
+    model, split = evaluation.model, evaluation.split
+    left_out = None if split.merged or split.unnamed_classes == NO_UNNAMED_CLASSES else split.unnamed_classes
+    return (model.id, model.version, evaluation.task, evaluation.split_name, model.training_run, evaluation.dataset_id,
+            split.split_hash, split.subset, left_out, evaluator_key(*evaluation.evaluator),
+            tuple(sorted(comparable(dict(evaluation.conditions)).items())), model.step and model.step[0])
+
+
+def series_key(evaluation: Evaluation, metric_id: str) -> tuple[Hashable, ...]:
+    return metric_id, *setup_key(evaluation)
+
+
+def check_series(members: Sequence[Evaluation], *, required: Sequence[str], others: Iterable[Evaluation] = (),
+                 current: CurrentSplit | None = None) -> Decision:
+    """Whether evaluations with one series key are known to be one series: nothing they all lack counts as equal. Only
+    records read from one log file, which one run wrote with one evaluator, need state no more than that run. others are
+    the further records, which like the current split can show that a member may have left images out."""
+    sources = {member.source for member in members}
+    one_log = len(sources) == 1 and (source := next(iter(sources))) is not None and source[0] == "FILE"
+    lacking = {"model.training_run": ("training_run_unknown", any(m.model.training_run is None for m in members))}
+    if not one_log:
+        lacking |= {
+            "evaluator.version": ("version_unknown", any(m.evaluator[1] is None for m in members)),
+            "dataset.split_hash": ("split_hash_unknown", any(m.split.split_hash is None for m in members)),
+            **{f"conditions.{name}": ("condition_undeclared", any(name not in m.conditions for m in members))
+               for name in required}}
+    known = [*(evaluation.split for evaluation in (*members, *others)), current]
+    lacking["dataset.unnamed_classes"] = ("unnamed_unrecorded", any(
+        leaves_open(member.split, other) for member in members for other in known))
+    return decide(Issue(code, field, Kind.MISSING, Side.GROUP) for field, (code, missing) in lacking.items() if missing)

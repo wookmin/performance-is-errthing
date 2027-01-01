@@ -5,16 +5,19 @@ from __future__ import annotations
 import csv
 import math
 import statistics
+from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from common import exact_decimal, exact_difference, exceeds, metric, relpath, settled, unknown, version_key
-from evaluation_conditions import class_ids, keeps_every_label
-from evaluation_splits import CurrentSplit, evaluation_split, image_issues, scored_class_ids
-from run_conditions import TASK_COLUMNS, run_conditions, trained_input_sizes
+from common import exact_decimal, exact_difference, exceeds, metric, relpath, settled, unknown
+from comparison import DEFAULT_BOX_TYPE, Context, Evaluation, Issue, Kind, Purpose, Side, compare_conditions
+from evaluation_conditions import class_ids
+from evaluation_splits import UNNAMED_DIFFER, UNRECORDED, CurrentSplit, evaluation_split, scored_labels
+from run_conditions import TASK_COLUMNS, RunConditions, run_conditions, trained_input_sizes
 from scan_project import ProjectScan, TrainingRun, run_task
 from seed_noise import SeedSd, seed_spread, stated_runs
+from training_images import class_check
 
 ACCURACY_COLUMNS = {
     "box_map50_95": "metrics/mAP50-95(B)",
@@ -103,13 +106,11 @@ def resolved_task(run: TrainingRun | None, rows: list[Row]) -> tuple[str | None,
     return (found[0], "results.csv") if len(found) == 1 else (None, None)
 
 
-def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], epoch: int, record: dict[str, Any],
-                         labelled: frozenset[float] | None) -> dict[str, Any]:
-    args = run.args
-    found = run_conditions(args, run_task(run), rows, scan.evaluator["version"]).among(labelled)
+def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, found: RunConditions, epoch: int,
+                         record: dict[str, Any]) -> dict[str, Any]:
     target: dict[str, Any] = {"split": found.split} if found.split else {}
-    if "model" in args:
-        target["model"] = str(args["model"])
+    if "model" in run.args:
+        target["model"] = str(run.args["model"])
     if scan.data_linked and scan.data_yaml is not None:
         target["dataset"] = relpath(scan.data_yaml, scan.root)
     if record:
@@ -131,89 +132,89 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, rows: list[Row], e
     }
 
 
-def _class_issues(conditions: dict[str, Any], evaluation: dict[str, Any],
-                  labelled: frozenset[float] | None) -> tuple[list[str], list[str]]:
-    """Which of the labels each side scored: the mismatches, and what is not known. A baseline that states nothing is
-    taken as scored on every class as it is. labelled holds the class ids of the labels the run was evaluated on, if
-    known."""
-    if issue := conditions.get("evaluated_classes_issue"):
-        return [], [issue]
-
-    def named(classes: list[int] | None) -> str:
-        ids = None if classes is None else class_ids(classes) or ()
-        return "all" if ids is None or keeps_every_label(ids, labelled) else ", ".join(map(str, ids))
-
-    def unstated(name: str) -> str:
-        return "" if name in evaluation else f", as a baseline without {name} is taken"
-
-    mismatched, unsettled = [], []
-    ours, theirs = named(conditions.get("classes")), named(evaluation.get("classes"))
-    if ours != theirs and labelled is None and "all" in (ours, theirs):
-        unsettled.append(f"whether the evaluated classes differ is not known ({ours} vs {theirs}): the split recorded for the "
-                         "run is not the current one or cannot be read, so which classes its labels hold is not known")
-    elif ours != theirs:
-        mismatched.append(f"evaluated classes differ ({ours} vs {theirs}{unstated('classes') if theirs == 'all' else ''})")
-    merged, baseline_merged = conditions.get("single_cls", False), evaluation.get("single_cls", False)
-    if merged != baseline_merged:
-        mismatched.append(f"single_cls differs ({str(merged).lower()} vs {str(baseline_merged).lower()}"
-                          f"{unstated('single_cls')})")
-    return mismatched, unsettled
+def _run_evaluation(scan: ProjectScan, found: RunConditions, record: dict[str, Any],
+                    val_split: CurrentSplit | None) -> Evaluation:
+    """The evaluation behind the run's results.csv. Its class filter is kept as args.yaml states it."""
+    package, version = scan.evaluator["package"], scan.evaluator["version"]
+    split = evaluation_split(record, found.single_cls)
+    known = {"input_size": found.input_sizes or None, "box_type": found.box_type}
+    unsettled = [*(["dataset.split_hash"] if found.split_issue else []),
+                 *(["conditions.classes", "conditions.single_cls"] if found.classes_issue else [])]
+    return Evaluation(
+        evaluator=(package, version), split=split, labels=scored_labels(split, val_split, class_check(version)),
+        conditions={"classes": found.classes, "single_cls": found.single_cls,
+                    **{name: value for name, value in known.items() if value is not None}},
+        unsettled=frozenset(unsettled))
 
 
-def _compare(provenance: dict[str, Any], baseline: dict[str, Any], version_conflict: str | None,
-             labelled: frozenset[float] | None, val_split: CurrentSplit | None) -> tuple[str, list[str]]:
-    evaluation = baseline["evaluation"]
-    evaluator = provenance["evaluator"]
-    partial, mismatched = [], []
+def _baseline_evaluation(declared: dict[str, Any], val_split: CurrentSplit | None) -> Evaluation:
+    """An inspector.yaml baseline. Without box_type, classes, or single_cls it is taken as evaluated on axis-aligned boxes and
+    on every class as it is."""
+    package, version = declared["evaluator"]["package"], declared["evaluator"]["version"]
+    merged, classes = declared.get("single_cls", False), declared.get("classes")
+    split = evaluation_split(declared, merged)
+    release = class_check(version if package == "ultralytics" else None)
+    return Evaluation(
+        evaluator=(package, version), split=split, labels=scored_labels(split, val_split, release),
+        conditions={"input_size": frozenset(trained_input_sizes(declared["imgsz"])),
+                    "box_type": declared.get("box_type", DEFAULT_BOX_TYPE),
+                    "classes": None if classes is None else class_ids(classes) or (), "single_cls": merged})
 
-    if evaluator["version_source"] == "UNKNOWN":
-        partial.append("project evaluator version is unknown" + (f": {version_conflict}" if version_conflict else ""))
-    elif evaluation["evaluator"]["package"] != evaluator["package"]:
-        mismatched.append("evaluator package differs")
-    elif version_key(evaluation["evaluator"]["version"]) != version_key(evaluator["version"]):
-        partial.append(
-            f"evaluator version differs ({evaluator['version']} vs {evaluation['evaluator']['version']})"
-        )
 
-    imgsz = provenance["conditions"].get("imgsz")
-    if imgsz is None:
-        partial.append("project imgsz is unknown")
-    elif trained_input_sizes(imgsz).isdisjoint(trained_input_sizes(evaluation["imgsz"])):
-        mismatched.append(f"imgsz differs ({imgsz} vs {evaluation['imgsz']})")
+EVALUATION_REASONS = {
+    ("package_differs", Side.BOTH): "evaluator package differs",
+    ("version_unknown", Side.LEFT): "project evaluator version is unknown",
+    ("split_hash_unknown", Side.LEFT): (
+        "the evaluation split used by the training run is not recorded; the current dataset files may differ from those at "
+        "training time (record it under training_runs in inspector.yaml)"),
+    ("split_hash_unknown", Side.RIGHT): "the baseline has no evaluation split hash",
+    ("split_hash_differs", Side.BOTH): "evaluation split differs",
+    ("unnamed_differs", Side.BOTH): UNNAMED_DIFFER,
+    ("unnamed_unrecorded", Side.LEFT): f"the run's {UNRECORDED}",
+    ("unnamed_unrecorded", Side.RIGHT): f"the baseline's {UNRECORDED}",
+}
 
-    box_type, baseline_box = provenance["conditions"].get("box_type"), evaluation.get("box_type", "axis_aligned")
-    if box_type is None:
-        partial.append("the run's box type is unknown: args.yaml names no task or could not be read, or results.csv logs "
-                       "a column of a task with the other box type")
-    elif box_type != baseline_box:
-        unstated = "" if "box_type" in evaluation else ", as a baseline without box_type is taken"
-        mismatched.append(f"box type differs ({box_type} vs {baseline_box}{unstated})")
 
-    differing, unknown_classes = _class_issues(provenance["conditions"], evaluation, labelled)
-    mismatched += differing
-    partial += unknown_classes
+def _reason(issue: Issue, run: Evaluation, baseline: Evaluation, declared: dict[str, Any], found: RunConditions) -> str:
+    """One reason for the report, where a baseline that states nothing of a condition says what it is taken to be."""
+    if fixed_words := EVALUATION_REASONS.get((issue.code, issue.side)):
+        return fixed_words
+    if issue.code == "version_differs":
+        return f"evaluator version differs ({run.evaluator[1]} vs {baseline.evaluator[1]})"
+    if issue.field == "dataset.split_hash":
+        return f"{found.split_issue}, so its split hash does not say which images were evaluated"
+    if issue.code == "unsettled":
+        return str(found.classes_issue)
+    name = issue.field.removeprefix("conditions.")
+    if name == "input_size":
+        return ("project imgsz is unknown" if issue.kind is Kind.MISSING else
+                f"imgsz differs ({min(found.input_sizes)} vs {declared['imgsz']})")
+    if name == "box_type" and issue.kind is Kind.MISSING:
+        return ("the run's box type is unknown: args.yaml names no task or could not be read, or results.csv logs a column of "
+                "a task with the other box type")
+    unstated = "" if name in declared else f", as a baseline without {name} is taken"
+    ours, theirs = (_condition_words(name, evaluation.conditions[name]) for evaluation in (run, baseline))
+    if issue.code == "filter_scope_unknown":
+        return (f"whether the evaluated classes differ is not known ({ours} vs {theirs}): the recorded split is not the current "
+                "one, cannot be read, or has no matching unnamed_classes, so which classes its labels hold is not known")
+    subject = {"box_type": "box type differs", "classes": "evaluated classes differ"}.get(name, f"{name} differs")
+    return f"{subject} ({ours} vs {theirs}{unstated})"
 
-    ours = evaluation_split(provenance["target"], provenance["conditions"].get("single_cls", False))
-    theirs = evaluation_split(evaluation, evaluation.get("single_cls", False))
-    if not ours.split_hash:
-        partial.append("the evaluation split used by the training run is not recorded; the current dataset files "
-                       "may differ from those at training time (record it under training_runs in inspector.yaml)")
-    elif not theirs.split_hash:
-        partial.append("the baseline has no evaluation split hash")
-    elif ours.split_hash != theirs.split_hash:
-        mismatched.append("evaluation split differs")
-    other_images, unrecorded = image_issues(ours, theirs, val_split, ("run", "baseline"))
-    mismatched += other_images
-    partial += unrecorded
 
-    if issue := provenance["conditions"].get("evaluation_split_issue"):
-        partial.append(f"{issue}, so its split hash does not say which images were evaluated")
+def _condition_words(name: str, value: Any) -> str:
+    if name == "classes":
+        return "all" if value is None else ", ".join(map(str, value))
+    return str(value).lower()
 
-    if mismatched:
-        return "NOT_COMPARABLE", mismatched + partial
-    if partial:
-        return "PARTIAL", partial
-    return "SAME_CONDITIONS", []
+
+def _compare(run: Evaluation, found: RunConditions, declared: dict[str, Any], version_conflict: str | None,
+             val_split: CurrentSplit | None) -> tuple[str, list[str]]:
+    baseline = _baseline_evaluation(declared, val_split)
+    decision = compare_conditions(run, baseline, purpose=Purpose.BASELINE, context=Context(current=val_split))
+    conflict = f": {version_conflict}" if version_conflict else ""
+    reasons = [_reason(issue, run, baseline, declared, found) + (conflict if issue.code == "version_unknown" else "")
+               for issue in decision.issues]
+    return decision.status.value, list(dict.fromkeys(reasons))
 
 
 def _baseline_record(baseline: dict[str, Any]) -> dict[str, Any]:
@@ -245,12 +246,11 @@ def training_record(scan: ProjectScan) -> dict[str, Any] | None:
 COMPARABILITY_ORDER = ("SAME_CONDITIONS", "PARTIAL", "NOT_COMPARABLE")
 
 
-def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]], version_conflict: str | None,
-                   labelled: frozenset[float] | None, val_split: CurrentSplit | None) -> dict[str, Any]:
+def _with_baseline(result: dict[str, Any], baselines: list[dict[str, Any]],
+                   compare: Callable[[dict[str, Any]], tuple[str, list[str]]]) -> dict[str, Any]:
     """The comparison with the baseline whose conditions come closest, so the order of the baselines does not change
     it. When more than one matches every condition, none is chosen: the gap would depend on which."""
-    compared = [(b, *_compare(result["provenance"], b, version_conflict, labelled, val_split)) for b in baselines
-                if b["metric_id"] == result["metric_id"]]
+    compared = [(b, *compare(b["evaluation"])) for b in baselines if b["metric_id"] == result["metric_id"]]
     if not compared:
         return result
     compared.sort(key=lambda item: COMPARABILITY_ORDER.index(item[1]))
@@ -295,16 +295,18 @@ def accuracy_metrics(
         return [unknown(metric_id, "ratio", reason) for metric_id in ACCURACY_COLUMNS]
 
     epoch = _epoch(rows[best], best)
-    labelled = scored_class_ids(evaluation_split(record or {}, run.args.get("single_cls") is True), val_split)
+    found = run_conditions(run.args, run_task(run), rows, scan.evaluator["version"])
+    evaluation = _run_evaluation(scan, found, record or {}, val_split)
+    provenance = _accuracy_provenance(scan, run, found, epoch, record or {})
     results = []
     for metric_id, column in ACCURACY_COLUMNS.items():
         value = rows[best].get(column)
         if value is None:
             results.append(unknown(metric_id, "ratio", f"column '{column}' is missing or empty at epoch {epoch}"))
             continue
-        provenance = _accuracy_provenance(scan, run, rows, epoch, record or {}, labelled)
         measured = metric(metric_id, "ratio", value, provenance=provenance, raw_scale=RESULTS_CSV_SCALE)
-        results.append(_with_baseline(measured, baselines, scan.evaluator_conflict, labelled, val_split))
+        results.append(_with_baseline(measured, baselines, lambda declared: _compare(
+            evaluation, found, declared, scan.evaluator_conflict, val_split)))
     return results
 
 
@@ -516,10 +518,18 @@ def runtime_compatibility_metric(scan: ProjectScan) -> dict[str, Any]:
     )
 
 
+def _differing_throughput(measurement: dict[str, Any], baseline: dict[str, Any]) -> list[str]:
+    ours, theirs = (Evaluation(evaluator=("inspector.yaml", None), split=evaluation_split({}),
+                               conditions={k: entry[k] for k in THROUGHPUT_CONDITIONS}) for entry in (measurement, baseline))
+    differing = compare_conditions(ours, theirs, purpose=Purpose.THROUGHPUT_BASELINE,
+                                   context=Context(required=THROUGHPUT_CONDITIONS)).fields("condition_differs")
+    return [k for k in THROUGHPUT_CONDITIONS if k in differing]
+
+
 def _pick_baseline(measurement: dict[str, Any], baselines: list[dict[str, Any]]) -> dict[str, Any] | None:
     if not baselines:
         return None
-    exact = [b for b in baselines if all(b[k] == measurement[k] for k in THROUGHPUT_CONDITIONS)]
+    exact = [b for b in baselines if not _differing_throughput(measurement, b)]
     same_device = [b for b in baselines if b["device"] == measurement["device"]]
     return (exact or same_device or baselines)[0]
 
@@ -540,7 +550,7 @@ def throughput_metric(config: dict[str, Any]) -> dict[str, Any]:
     if baseline is None:
         return result
 
-    differing = [k for k in THROUGHPUT_CONDITIONS if baseline[k] != measurement[k]]
+    differing = _differing_throughput(measurement, baseline)
     record = {
         "value": baseline["fps"],
         "source": baseline["source"],

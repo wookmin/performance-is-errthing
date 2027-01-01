@@ -131,7 +131,7 @@
       },
       "raw_scale": "fraction",
       "raw_value": 0.82,
-      "reason": "imgsz differs (640 vs 320); the evaluation split used by the training run is not recorded; the current dataset files may differ from those at training time (record it under training_runs in inspector.yaml)",
+      "reason": "imgsz differs (640 vs 320); the evaluation split used by the training run is not recorded; the current dataset files may differ from those at training time (record it under training_runs in inspector.yaml); the baseline has no evaluation split hash",
       "status": "MEASURED",
       "uncertainty": null,
       "unit": "ratio",
@@ -411,7 +411,7 @@
       "evidence": [
         "box_map50_95"
       ],
-      "fact": "The box_map50_95 baseline was not compared: imgsz differs (640 vs 320); the evaluation split used by the training run is not recorded; the current dataset files may differ from those at training time (record it under training_runs in inspector.yaml).",
+      "fact": "The box_map50_95 baseline was not compared: imgsz differs (640 vs 320); the evaluation split used by the training run is not recorded; the current dataset files may differ from those at training time (record it under training_runs in inspector.yaml); the baseline has no evaluation split hash.",
       "id": "baseline_not_comparable_box_map50_95",
       "possible_causes": [
         "the baseline was measured under different or unverified conditions"

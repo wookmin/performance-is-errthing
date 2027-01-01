@@ -1106,11 +1106,36 @@ class TestSameClassesHoweverWritten:
         assert code is None or "training conditions differ: classes" in result.metric["reason"]
 
     def test_a_filter_is_kept_when_the_yaml_names_fewer_classes_than_the_labels_hold(self, scaling_project) -> None:
+        """The validation label holds only class 1, which one named class leaves out: whether it was is not recorded."""
         project = scaling_project()
         split_hash = project.label("0 .5 .5 .2 .2\n", val="1 .3 .3 .2 .2\n")
         for size in SIZES:
             project.add_run(size, split_hash=split_hash, args={"classes": [0]} if size == SIZES[-1] else {})
+        result = project.analyze()
+        assert result.details["reason_code"] == "incomparable_runs"
+        assert "whether the runs kept the same classes is not known" in result.metric["reason"]
+
+    def test_a_filter_that_drops_a_class_of_the_training_images_is_not_every_class(self, scaling_project) -> None:
+        """The evaluated labels hold class 0 alone, but the run trained without the class 1 labels that the others saw."""
+        project = scaling_project()
+        project.names = {0: "obj", 1: "part"}
+        split_hash = project.label("0 .5 .5 .2 .2\n1 .3 .3 .2 .2\n", val="0 .3 .3 .2 .2\n")
+        for size in SIZES:
+            project.add_run(size, split_hash=split_hash, args={"classes": [0]} if size == SIZES[-1] else {})
         assert "training conditions differ: classes" in project.analyze().metric["reason"]
+
+    def test_one_filter_on_every_run_is_the_same_whatever_their_images_hold(self, scaling_project) -> None:
+        """The images of the smallest scale hold no label that the filter drops; those of the larger ones do."""
+        project = scaling_project()
+        project.names = {0: "obj", 1: "part"}
+        split_hash = project.label("0 .5 .5 .2 .2\n")
+        for index in range(SIZES[0], POOL):
+            (project.root / f"datasets/pool/labels/train/img_{index:04d}.txt").write_text("0 .5 .5 .2 .2\n1 .3 .3 .2 .2\n")
+        for size in SIZES:
+            for seed in range(2):
+                project.add_run(size, seed, value=power_law(size) + seed * 0.001, split_hash=split_hash, args={"classes": [0]})
+        result = project.analyze()
+        assert result.details["reason_code"] is None, result.metric["reason"]
 
     def test_one_evaluator_version_written_in_two_ways_is_one(self, scaling_project) -> None:
         project = scaling_project()

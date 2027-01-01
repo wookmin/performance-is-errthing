@@ -23,7 +23,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "reports"
 NOW = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
 ENGINE_MODULES = ["common.py", "evaluations.py", "environment_best.py", "saturation.py", "scaling_fit.py",
                   "seed_noise.py", "scaling_rules.py", "evaluation_conditions.py", "evaluation_splits.py",
-                  "generate_report.py"]
+                  "generate_report.py", *sorted(p.relative_to(SCRIPTS).as_posix() for p in (SCRIPTS / "comparison").rglob("*.py"))]
 FRAMEWORK_NAMES = ["ultralytics", "results.csv", "box_map"]
 
 

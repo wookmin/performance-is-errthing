@@ -21,14 +21,15 @@ from common import (
     ConfigError,
     configuration_file,
     contained_file,
-    evaluator_key,
     exceeds,
     load_yaml,
     schema_errors,
     sha256_lines,
     unknown,
 )
-from evaluation_splits import CurrentSplit, EvaluationSplit, scored_class_ids
+from comparison import Purpose, check_group
+from evaluation_conditions import LabelIds, all_labels
+from evaluation_splits import CurrentSplit, evaluation_split, scored_labels
 from run_conditions import RunConditions, run_conditions
 from scaling_fit import (
     ScalingAnalysis,
@@ -44,10 +45,12 @@ from scan_project import (
     task_of_args,
     task_refusal,
 )
-from training_images import LabelCache, TrainingImages, count_train_images
+from training_images import LabelCache, TrainingImages, class_check, count_train_images
 
 SCALING_FILE = "scaling_runs.yaml"
 DEFAULTS = {"epsilon": 0.01, "min_sizes": 4, "max_extrapolation": 4, "decline_tolerance": 0.005}
+SCOPE_UNKNOWN = ("whether the runs kept the same classes is not known: some have a classes filter, and neither their label files "
+                 "nor their split_hash show that it kept every label")
 SAFE_FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 REQUIRED_FIELDS = ("task", "model", "epochs", "batch", "imgsz", "pretrained", "optimizer", "lr0", "seed")
 IDENTITY_FIELDS = frozenset({"seed", "data", "fraction", "name", "project", "save_dir", "exist_ok", "resume", "device"})
@@ -57,7 +60,7 @@ OUTPUT_FIELDS = frozenset({
     "vid_stride", "stream_buffer", "embed", "format", "optimize", "dynamic", "simplify", "opset", "workspace",
     "quantize", "keras", "tracker", "cfg",
 })
-LABEL_FIELDS = frozenset({"classes", "single_cls"})  # compared as the labels they select, however they are written
+LABEL_FIELDS = frozenset({"classes", "single_cls"})  # compared as the labels they select, not as they are written
 COMPARED_FIELDS = frozenset({
     "task", "mode", "model", "epochs", "time", "patience", "batch", "imgsz", "pretrained", "cls_remap", "optimizer",
     "deterministic", "single_cls", "rect", "cos_lr", "close_mosaic", "amp", "freeze", "multi_scale", "compile",
@@ -141,16 +144,14 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
         raise ScalingUnavailable("unreadable_run", f"the seed in args.yaml for {results} is not an integer or string")
     files = files or FilesRead()
     trained = count_train_images(root, args, results, task_of_args(args), version, files.labels)
-    labelled = None
+    labels = LabelIds()
     if read_classes or found.classes is not None:
-        labelled = _labelled(root, EvaluationSplit(entry["split_hash"], None, found.single_cls), trained, files)
-    evaluated_labels = found.among(labelled).evaluated_labels
-    stated = {k: v for k, v in args.items() if k not in IDENTITY_FIELDS | OUTPUT_FIELDS | LABEL_FIELDS}
-    conditions = {**stated, **evaluated_labels}
+        labels = _labels(root, entry, found.single_cls, trained, version, files)
+    conditions = {k: v for k, v in args.items() if k not in IDENTITY_FIELDS | OUTPUT_FIELDS | LABEL_FIELDS}
     return ScalingRun(results=results, images=trained.images, subset=trained.subset, left_out=trained.left_out,
                       seed=seed, value=value,
                       best_epoch=_epoch(rows, best), last_epoch=_epoch(rows, scored[-1][1]),
-                      split_hash=entry["split_hash"],
+                      split_hash=entry.get("split_hash"),
                       evaluator=(evaluator["package"], evaluator["version"]) if evaluator else None,
                       missing=tuple(k for k in REQUIRED_FIELDS if args.get(k) is None),
                       conditions=conditions, converged=is_converged(rows[:scored[-1][1] + 1], metric_id, convergence),
@@ -158,16 +159,17 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
                                               _epoch(rows, scored[-1][1]), convergence["window"]),
                       from_scratch=starts_from_weights(args) is False, logged_epoch=_epoch(rows, len(rows) - 1),
                       box_type=found.box_type, digest=_rows_digest(rows), input_sizes=found.input_sizes,
-                      evaluated_labels=evaluated_labels, class_count=trained.class_count, labelled=labelled)
+                      classes=found.classes, single_cls=found.single_cls, class_count=trained.class_count, labels=labels)
 
 
-def _labelled(root: Path, split: EvaluationSplit, trained: TrainingImages, files: FilesRead) -> frozenset[float] | None:
-    """The class ids of the labels a run trained and was validated on, or None when those of its val split are not known."""
+def _labels(root: Path, entry: dict[str, Any], merged: bool, trained: TrainingImages, version: str | None,
+            files: FilesRead) -> LabelIds:
+    """The class ids of the labels a run trained and was validated on: its class filter applied to both."""
     key = (trained.val.listings if trained.val else (), trained.class_count)
     if key not in files.val_splits:
         files.val_splits[key] = current_split(trained.val, root, trained.class_count, files.digests)
-    scored = scored_class_ids(split, files.val_splits[key])
-    return None if scored is None else scored | trained.class_ids
+    scored = scored_labels(evaluation_split(entry, merged), files.val_splits[key], class_check(version))
+    return all_labels([scored, LabelIds(trained.class_ids, trained.class_ids)])
 
 
 def _evaluation_issue(found: RunConditions, args: dict[str, Any]) -> str | None:
@@ -212,20 +214,34 @@ def _check_comparable(runs: list[ScalingRun]) -> None:
     if unversioned:
         raise ScalingUnavailable(
             "incomparable_runs", f"the evaluator version is not recorded for {unversioned} run(s) in {SCALING_FILE}")
-    if len({r.evaluator and evaluator_key(*r.evaluator) for r in runs}) > 1:
+    _check_evaluations(runs)
+    _check_repeats(runs)
+
+
+def _check_evaluations(runs: list[ScalingRun]) -> None:
+    decision = check_group([run.evaluation for run in runs], Purpose.SCALING_RUNS)
+    codes = {issue.code for issue in decision.issues}
+    if codes & {"package_differs", "version_differs"}:
         raise ScalingUnavailable("incomparable_runs", "the runs were evaluated with different evaluator versions")
-    if len({r.split_hash for r in runs}) > 1:
+    if "split_hash_differs" in codes:
         raise ScalingUnavailable("incomparable_runs", "the runs were evaluated on different evaluation splits")
-    if len(counts := sorted({r.scored_classes for r in runs if r.scored_classes is not None})) > 1:
+    if "class_count_differs" in codes:
+        counts = sorted({r.scored_classes for r in runs if r.scored_classes is not None})
         raise ScalingUnavailable("incomparable_runs", "the dataset YAMLs of the runs name different numbers of classes "
                                  f"({', '.join(map(str, counts))})")
     unknown_fields = {k for r in runs for k in r.conditions} - COMPARED_FIELDS
     if unknown_fields:
         raise ScalingUnavailable("incomparable_runs", _unrecognized(unknown_fields))
-    fields = sorted({k for r in runs for k in r.conditions})
-    differing = [k for k in fields if len({canonical(r.conditions.get(k)) for r in runs}) > 1]
+    fields = {k for r in runs for k in r.conditions}
+    differing = sorted({*decision.fields("condition_differs"),
+                        *(k for k in fields if len({canonical(r.conditions.get(k)) for r in runs}) > 1)})
     if differing:
         raise ScalingUnavailable("incomparable_runs", f"training conditions differ: {', '.join(differing)}")
+    if not decision.agrees:
+        raise ScalingUnavailable("incomparable_runs", SCOPE_UNKNOWN)
+
+
+def _check_repeats(runs: list[ScalingRun]) -> None:
     seen: dict[tuple[str, str], str] = {}
     copies: dict[tuple[int, str], str] = {}
     for run in runs:

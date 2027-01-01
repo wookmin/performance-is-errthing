@@ -426,8 +426,7 @@ def _read_split(split: Split, root: Path, class_count: int, cache: dict[Path, st
     own, since training leaves their images out and the files do not show that. Raises DatasetRefused when a file cannot be
     read, since the hash would not say which images and labels were evaluated."""
     entries, unnamed = [], []
-    class_ids: set[float] = set()
-    named_class_ids: set[float] = set()
+    label_ids: set[frozenset[float]] = set()
     unreadable = split.unreadable
     for image in split.listings:
         try:
@@ -440,16 +439,14 @@ def _read_split(split: Split, root: Path, class_count: int, cache: dict[Path, st
         label_digest = sha256_lines([label]) if label is not None else "-"
         entries.append(f"{rel}\t{_hash(image, cache)}\t{label_digest}")
         ids = class_values(label or "")
-        class_ids |= ids
+        label_ids.add(ids)
         if mark := _unnamed_class_mark(ids, class_count):
             unnamed.append(rel + mark)
-        else:
-            named_class_ids |= ids
     if unreadable:
         raise DatasetRefused(f"{unreadable} file(s) of the {split.name} split cannot be read ({UNREADABLE}), so it has no "
                              "split hash")
     return CurrentSplit(sha256_lines(sorted(entries)), sha256_lines(sorted(unnamed)) if unnamed else NO_UNNAMED_CLASSES,
-                        frozenset(class_ids), frozenset(named_class_ids))
+                        frozenset(label_ids), class_count)
 
 
 def current_split(split: Split | None, root: Path, class_count: int, cache: dict[Path, str]) -> CurrentSplit | None:
