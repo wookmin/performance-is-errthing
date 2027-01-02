@@ -2,7 +2,7 @@
 
 Primary metric: `box_map50_95`; secondary: `box_map50`.
 
-Framework: Ultralytics YOLO (`runs/n200_o0_s0/results.csv`, the most recently modified run file). Its results_hash is `sha256:7f89e5ed1fb21a402bafcfb3d84708c3354c7bf739444f7d231f00a293c9deb9`.
+Framework: Ultralytics YOLO (`runs/n200_o0_s0/results.csv`, the highest-numbered run, since the file times do not tell which is the newest). Its results_hash is `sha256:7f89e5ed1fb21a402bafcfb3d84708c3354c7bf739444f7d231f00a293c9deb9`.
 
 ## System Profile
 
@@ -71,10 +71,10 @@ D*: UNKNOWN (incomparable_runs: the runs were evaluated with different evaluator
 
 ## Observations
 
-### [INFO] multiple_runs
-- Observed: 5 training runs were found; the most recently modified one was analyzed: runs/n200_o0_s0/results.csv.
-- Possible causes: several experiments in the project; file modification times can change when the project is copied
-- Verify by: confirm the analyzed run is the one you meant; to analyze another without moving or deleting files, set run in inspector.yaml or pass --run
+### [WARNING] newest_run_unknown
+- Observed: 5 training runs were found, and the file times do not tell which of these 5 was trained last: runs/n120_o0_s0/results.csv, runs/n160_o0_s0/results.csv, runs/n200_o0_s0/results.csv and 2 more. Analyzed: runs/n200_o0_s0/results.csv.
+- Possible causes: the project was cloned, copied or unpacked, which gives every file a new time; runs that ended at the same time
+- Verify by: before using these values, name the run you mean with --run or run in inspector.yaml
 
 ### [INFO] missing_labels
 - Observed: 201 image(s) have no label file.

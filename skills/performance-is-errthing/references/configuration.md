@@ -5,7 +5,7 @@ Optional. Place it at the project root. Every field except `version` is optional
 ```yaml
 version: 1
 
-# The run to analyze. Default: the most recently modified run file in the project.
+# The run to analyze. Default: the most recently modified run file in the project, unless its time is that of a copy.
 # A results.csv, a Detectron2 metrics.json, an MMDetection vis_data/scalars.json,
 # or the directory holding one. --run on the command line overrides it.
 run: runs/detect/train3
@@ -134,7 +134,7 @@ runs:
 
 ## Choosing the run
 
-Without a choice, the most recently modified run file in the project is analyzed, and its framework decides which adapter reads it. Modification times change when a project is copied, so name the run when several exist:
+Without a choice, the most recently modified run file in the project is analyzed, and its framework decides which adapter reads it. A clone, a copy or an unpacked archive gives every file a new time, so name the run when several exist:
 
 ```yaml
 run: runs/detect/train3                       # YOLO run directory (its results.csv)
@@ -146,11 +146,13 @@ run: runs/detect/train3                       # YOLO run directory (its results.
 - `--run PATH` on the command line takes precedence over `run` in `inspector.yaml`. A relative `--run` path is also read from the project root.
 - Nothing is moved or deleted. A choice that is missing, outside the project, a protected file, or not a run file is refused (exit code 2). The newest run is never used in its place.
 - The report's Framework line says how the run was chosen; the JSON has it in `framework.selected_by`. The "multiple runs" observation appears only when the newest run was chosen for you.
+- File times do not tell which run is the newest when another run file was modified less than 10 seconds before the last one, or when the last run's `args.yaml`, which training writes first, is less than 10 seconds from its `results.csv`. Of runs named alike, such as `train`, `train2` and `train10`, the highest-numbered is then analyzed (`highest_number`); when several such series are left, the longest log among their last runs (`largest_log`). A `newest_run_unknown` warning says so.
+- A `results.csv` whose header has no `train/`, `val/` or `metrics/` column, and with no `args.yaml` beside it, is another table. It is neither counted nor analyzed, and naming it as the run is refused.
 - A directory or run file that may not be read is listed in `framework.unreadable_paths` with a `run_search_incomplete` warning, since the newest run may be there. Another blocked file, such as `.env`, does not affect the search. Naming the run makes the search, and the warning, unnecessary.
 
 ## Detectron2 and MMDetection projects
 
-No configuration is needed. The skill looks for these run files and analyzes the framework of the most recently modified one, unless `run` in `inspector.yaml` or `--run` names another:
+No configuration is needed. The skill looks for these run files and analyzes the framework of the one it takes as the newest ([Choosing the run](#choosing-the-run)), unless `run` in `inspector.yaml` or `--run` names another:
 
 | Framework | File | What is read |
 |---|---|---|

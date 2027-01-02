@@ -205,8 +205,8 @@ class TestDatasetPathFromTheWorkingDirectory:
         self._fold(tmp_path, "configs/data", same=False)
         found = analyze_dataset(tmp_path, self._yaml(tmp_path, "data", where="configs"))
         assert found.profile is None and found.val_split_hash is None
-        assert found.reason == ("dataset path in data.yaml leads to two folders with its splits, one from the project "
-                                "directory and one from the file's own, and which of them a run reads is not known")
+        assert found.reason == ("dataset path in data.yaml leads to 2 folders with its splits, counted from different folders "
+                                "of the project, and which of them a run reads is not known")
 
     def test_a_split_that_is_gone_is_named_from_the_folder_that_has_the_other(self, tmp_path: Path) -> None:
         self._fold(tmp_path, self.FOLD)
@@ -224,3 +224,96 @@ class TestDatasetPathFromTheWorkingDirectory:
         assert analyze_dataset(tmp_path, self._yaml(tmp_path, "gone")).reason == "train split path in data.yaml does not exist"
         outside = analyze_dataset(tmp_path, self._yaml(tmp_path, "../../../elsewhere"))
         assert outside.reason == "dataset path in data.yaml is outside the project root"
+
+
+class TestProjectInASubfolder:
+    """Training was started in a folder of the repository, so its relative paths count from there."""
+
+    HOME = "app/detector"
+
+    def _project(self, make_project, data: str = "train_data/dataset.yaml", same: bool = True) -> Path:
+        root = make_project()
+        home = root / self.HOME
+        home.mkdir(parents=True)
+        shutil.move(root / "runs", home / "runs")
+        shutil.rmtree(root / "datasets")
+        (root / "data.yaml").unlink()
+        TestDatasetPathFromTheWorkingDirectory()._fold(home, "train_data", same)
+        TestDatasetPathFromTheWorkingDirectory()._yaml(home, "train_data", where="train_data").rename(home / "train_data/dataset.yaml")
+        args = home / RUN / "args.yaml"
+        args.write_text(yaml.safe_dump(yaml.safe_load(args.read_text(encoding="utf-8")) | {"data": data}), encoding="utf-8")
+        return root
+
+    def test_the_dataset_is_found_and_known_to_be_the_runs(self, make_project) -> None:
+        report = _inspect(self._project(make_project))
+        assert report["data_profile"]["source"] == f"{self.HOME}/train_data/dataset.yaml"
+        assert report["data_profile"]["splits"]["train"]["images"] == 2
+        [finding] = report["leakage_findings"]
+        assert (finding["check"], finding["run_dataset"]) == ("exact_duplicate", True)
+        assert "dataset_not_named_by_run" not in {o["id"] for o in report["observations"]}
+
+    def test_it_reads_as_the_subfolder_does_on_its_own(self, make_project) -> None:
+        root = self._project(make_project)
+        whole, alone = _inspect(root), _inspect(root / self.HOME)
+        for part in ("splits", "class_counts", "val_split_hash"):
+            assert whole["data_profile"][part] == alone["data_profile"][part]
+
+    def test_a_dataset_the_run_does_not_name_is_not_passed_off_as_its_own(self, make_project) -> None:
+        report = _inspect(self._project(make_project, data="train_data_new/dataset.yaml"))
+        assert report["data_profile"] is not None
+        note = next(o for o in report["observations"] if o["id"] == "dataset_not_named_by_run")
+        assert note["severity"] == "INFO" and "train_data/dataset.yaml" in note["fact"]
+        assert schema_errors("report.schema.json", report) == []
+
+    def test_two_files_of_the_name_are_not_chosen_between(self, make_project) -> None:
+        root = self._project(make_project)
+        shutil.copytree(root / self.HOME / "train_data", root / "app/train_data")
+        report = _inspect(root)
+        assert report["data_profile"] is None
+        assert "2 candidate dataset YAML files" in render_markdown(report)
+
+
+class TestOneFolderForTrainAndVal:
+    """A dataset YAML can show that validation ran on the training images even when its folders are elsewhere."""
+
+    def _report(self, make_project, **content) -> dict:
+        return _inspect(make_project(data_yaml_text=yaml.safe_dump({"path": "C:/Users/x/fruit", "names": ["apple"], **content})))
+
+    @pytest.mark.parametrize("train, val", [
+        ("images/train1", "images/train1"), ("images/train1", "./images/train1/"), (r"images\train1", "images/train1"),
+        (["images/a", "images/b"], "images/b"), ("images/a", ["images/a", "images/c"]),
+    ])
+    def test_it_is_reported_although_the_folder_is_not_found(self, make_project, train, val) -> None:
+        report = self._report(make_project, train=train, val=val)
+        assert report["data_profile"] is None
+        [finding] = report["leakage_findings"]
+        assert (finding["check"], finding["severity"], finding["count"]) == ("same_split_path", "ERROR", 1)
+        error = next(o for o in report["observations"] if o["id"] == "same_split_path")
+        named = Path((val if isinstance(val, str) else val[0]).replace("\\", "/")).as_posix()
+        assert error["severity"] == "ERROR"
+        assert error["fact"] == f"The dataset YAML names the same path for train and val: {named}."
+        assert schema_errors("report.schema.json", report) == []
+
+    @pytest.mark.parametrize("content", [
+        {"train": "images/train", "val": "images/val"}, {"train": "images/train", "val": "images/val", "test": "images/val"},
+        {"train": "images/Train", "val": "images/train"}, {"train": "images/train", "val": None},
+        {"train": {"a": 1}, "val": {"a": 1}},
+    ])
+    def test_folders_that_differ_are_not(self, make_project, content) -> None:
+        assert self._report(make_project, **content)["leakage_findings"] == []
+
+    @pytest.mark.parametrize("path", ["/home/someone/data/images/train", "C:\\Users\\someone\\data\\images\\train"])
+    def test_a_path_of_another_computer_is_shown_by_its_name_only(self, make_project, path: str) -> None:
+        report = self._report(make_project, train=path, val=path)
+        assert [f["examples"] for f in report["leakage_findings"]] == [["train"]]
+        assert "someone" not in json.dumps(report["leakage_findings"]) + json.dumps(report["observations"])
+
+    def test_every_split_that_trains_too_is_named(self, make_project) -> None:
+        report = self._report(make_project, train="images/all", val="images/all", test="images/all")
+        fact = next(o["fact"] for o in report["observations"] if o["id"] == "same_split_path")
+        assert "for train and test and val: images/all" in fact
+
+    def test_a_folder_that_is_found_is_reported_once(self, make_project) -> None:
+        report = _inspect(make_project(data_yaml_text=yaml.safe_dump(
+            {"path": "datasets/robot", "train": "images/train", "val": "images/train", "names": ["a", "b"]})))
+        assert {f["check"] for f in report["leakage_findings"]} == {"exact_duplicate", "session_overlap"}

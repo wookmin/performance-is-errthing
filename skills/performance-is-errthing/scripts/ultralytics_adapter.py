@@ -314,6 +314,7 @@ class UltralyticsResult:
     task: str | None = None
     framework: dict[str, Any] = field(default_factory=dict)
     data_linked: bool = False
+    data_named: str | None = None  # the file name of the dataset YAML in the run's args.yaml
     current_split: CurrentSplit | None = None
     recorded_split: EvaluationSplit | None = None
     left_out: frozenset[str] = frozenset()
@@ -350,6 +351,7 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None, dataset: Da
         framework={**framework_task(scan), **_current_evaluator(scan),
                    **({"val_split_hash": own.split_hash, "val_unnamed_classes": own.unnamed_classes} if own else {})},
         data_linked=scan.data_linked,
+        data_named=scan.run.args.get("data") if scan.run else None,
         current_split=val_split,
         recorded_split=_recorded_val_split(scan),
         left_out=left_out,

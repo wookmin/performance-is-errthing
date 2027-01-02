@@ -130,7 +130,7 @@
     "label": "Ultralytics YOLO",
     "name": "ultralytics",
     "results_hash": "sha256:047ea40dd4171a2dfff39f35c3e7cae1c7fac4a0032b09ea536adf747452a8a0",
-    "selected_by": "newest_modified",
+    "selected_by": "highest_number",
     "source": "runs/n120_o0_s0/results.csv",
     "task": "detect",
     "task_source": "args.yaml"
@@ -380,13 +380,14 @@
         "box_map50_95",
         "training_convergence"
       ],
-      "fact": "3 training runs were found; the most recently modified one was analyzed: runs/n120_o0_s0/results.csv.",
-      "id": "multiple_runs",
+      "fact": "3 training runs were found, and the file times do not tell which of these 3 was trained last: runs/n120_o0_s0/results.csv, runs/n40_o0_s0/results.csv, runs/n80_o0_s0/results.csv. Analyzed: runs/n120_o0_s0/results.csv.",
+      "id": "newest_run_unknown",
       "possible_causes": [
-        "several experiments in the project; file modification times can change when the project is copied"
+        "the project was cloned, copied or unpacked, which gives every file a new time",
+        "runs that ended at the same time"
       ],
-      "severity": "INFO",
-      "verification": "confirm the analyzed run is the one you meant; to analyze another without moving or deleting files, set run in inspector.yaml or pass --run"
+      "severity": "WARNING",
+      "verification": "before using these values, name the run you mean with --run or run in inspector.yaml"
     },
     {
       "evidence": [

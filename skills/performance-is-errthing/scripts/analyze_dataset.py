@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import os
+import posixpath
 import re
 from array import array
 from collections import Counter, defaultdict
@@ -112,18 +113,18 @@ def _class_names(content: dict[str, Any]) -> list[str] | None:
 
 def _dataset_base(root: Path, data_yaml: Path, content: dict[str, Any]) -> Path:
     """The dataset's folder. Ultralytics takes a relative path from the directory training was started in, which is not
-    recorded: the project's and the file's own are tried, and the one that has the splits is taken."""
+    recorded: every folder from the project's to the file's own is tried, and the one that has the splits is taken."""
     path = Path(str(content.get("path") or "."))
-    beside = data_yaml.parent / path
-    bases = {base.resolve(): None for base in ((root / path, beside) if content.get("path") else (beside,))
+    folders = [folder for folder in reversed(data_yaml.parents) if is_within(folder, root)] if content.get("path") else []
+    bases = {base.resolve(): None for base in (folder / path for folder in folders or [data_yaml.parent])
              if is_within(base, root)}
     if not bases:
         raise DatasetRefused(f"dataset path in {data_yaml.name} is outside the project root")
     held = {base: _splits_there(base, content) for base in bases}
     found = [base for base in bases if held[base] and all(held[base])]
     if len(found) > 1:
-        raise DatasetRefused(f"dataset path in {data_yaml.name} leads to two folders with its splits, one from the project "
-                             "directory and one from the file's own, and which of them a run reads is not known")
+        raise DatasetRefused(f"dataset path in {data_yaml.name} leads to {len(found)} folders with its splits, counted from "
+                             "different folders of the project, and which of them a run reads is not known")
     partly = [base for base in bases if any(held[base])]
     return found[0] if found else partly[0] if len(partly) == 1 else list(bases)[-1]
 
@@ -585,10 +586,43 @@ def current_val_split(root: Path, data_yaml: Path) -> CurrentSplit | None:
     return current_split(_named(splits, "val"), root, len(names), {})
 
 
+def _named_paths(entry: Any) -> set[str]:
+    """The paths a split names, as written but for separators, a leading ./ and a trailing /."""
+    entries = entry if isinstance(entry, list) else [entry]
+    return {posixpath.normpath(item.replace("\\", "/")) for item in entries if isinstance(item, str) and item}
+
+
+def _shown_path(path: str) -> str:
+    """A path as the report may show it: one of another computer by its last name only, since it can hold a user's name."""
+    return posixpath.basename(path) if path.startswith("/") or re.match(r"[A-Za-z]:", path) else path
+
+
+def same_path_finding(data_yaml: Path) -> dict[str, Any] | None:
+    """The train paths that a dataset YAML also names for another split: a leak that shows without the images."""
+    try:
+        content = load_yaml(data_yaml)
+    except ValueError:
+        return None
+    if not isinstance(content, dict):
+        return None
+    named = {"train": content.get("train"), "val": content.get("val", content.get("validation")), "test": content.get("test")}
+    train = _named_paths(named.pop("train"))
+    shared = {name: paths for name, entry in named.items() if (paths := train & _named_paths(entry))}
+    if not shared:
+        return None
+    both = sorted(set().union(*shared.values()))
+    return {"check": "same_split_path", "severity": "ERROR", "count": len(both),
+            "examples": [_shown_path(path) for path in both[:MAX_EXAMPLES]], "splits": sorted({"train", *shared}),
+            "split_sets": [sorted({"train", name}) for name in shared]}
+
+
 def _refused(root: Path, data_yaml: Path, refusal: DatasetRefused) -> DatasetAnalysis:
-    """No profile, but the val split's hash if it can be read: the refusal may be of another split."""
+    """No profile, but the val split's hash if it can be read, since the refusal may be of another split, and what the file
+    alone shows of a leak."""
     val = current_val_split(root, data_yaml)
-    return DatasetAnalysis(profile=None, reason=str(refusal), val_split_hash=val and val.split_hash, val_split=val)
+    same = same_path_finding(data_yaml)
+    return DatasetAnalysis(profile=None, findings=[same] if same else [], reason=str(refusal),
+                           val_split_hash=val and val.split_hash, val_split=val)
 
 
 def analyze_dataset(root: Path, data_yaml: Path, session_pattern: str | None = None) -> DatasetAnalysis:

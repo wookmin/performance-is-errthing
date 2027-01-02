@@ -31,6 +31,7 @@ from common import (
     status_denied,
     unknown,
 )
+from run_choice import choose_run, is_ultralytics_log
 from scan_project import find_package_version, walk_project
 
 ULTRALYTICS, DETECTRON2, MMDETECTION = "ultralytics", "detectron2", "mmdetection"
@@ -76,6 +77,7 @@ class Selection:
     detected: dict[str, int]
     selected_by: str
     unreadable: tuple[Path, ...] = ()
+    undated: tuple[Path, ...] = ()
 
 
 def _is_named_as_log(path: Path, log: LogFormat) -> bool:
@@ -95,7 +97,7 @@ def _is_log(path: Path, log: LogFormat) -> bool:
 
 def _framework_of(path: Path) -> str | None:
     if path.name == "results.csv":
-        return ULTRALYTICS
+        return ULTRALYTICS if is_ultralytics_log(path) else None
     return next((name for name, log in FORMATS.items() if _is_log(path, log)), None)
 
 
@@ -123,6 +125,8 @@ def _chosen_file(root: Path, run: str, label: str) -> Path:
         raise ConfigError(f"{label} is not a file or directory")
     if not contained_file(path, root):
         raise ConfigError(f"{label} is not inside the project, or is a protected file")
+    if path.name == "results.csv" and not is_ultralytics_log(path):
+        raise ConfigError(f"{label} is not a run file: its columns are not those of a training log")
     if _framework_of(path) is None:
         raise ConfigError(f"{label} is not a run file: name a results.csv, a Detectron2 metrics.json, or an "
                           "MMDetection vis_data/scalars.json")
@@ -130,7 +134,7 @@ def _chosen_file(root: Path, run: str, label: str) -> Path:
 
 
 def detect_framework(root: Path, run: str | None = None, selected_by: str = INSPECTOR_YAML) -> Selection:
-    """The run named by the user, else the framework whose newest run file is the most recent. Ultralytics when
+    """The run named by the user, else the one choose_run takes of all frameworks' run files. Ultralytics when
     no run file is found. A named run that cannot be used raises ConfigError; the newest run never replaces it.
     Without a named run, unreadable lists the directories and run files that could not be read, as the newest run may be
     there."""
@@ -142,7 +146,7 @@ def detect_framework(root: Path, run: str | None = None, selected_by: str = INSP
                        if path.name == "results.csv" or _is_named_as_any_log(path)]
         for name in files:
             path = directory / name
-            if name == "results.csv":
+            if name == "results.csv" and is_ultralytics_log(path):
                 candidates[ULTRALYTICS].append(path)
             elif _is_named_as_any_log(path) and not is_readable(path):
                 unreadable.append(path)
@@ -154,12 +158,12 @@ def detect_framework(root: Path, run: str | None = None, selected_by: str = INSP
         label = "--run" if selected_by == COMMAND_LINE else "inspector.yaml: run"
         path = _chosen_file(root, run, label)
         return Selection(_framework_of(path) or ULTRALYTICS, path, detected, selected_by)
-    newest = max(((p.stat().st_mtime, str(p), name) for name, paths in candidates.items() for p in paths),
-                 default=None)
+    frameworks = {path: name for name, paths in candidates.items() for path in paths}
+    choice = choose_run(frameworks)
     closed = tuple(sorted(unreadable))
-    if newest is None:
+    if choice is None:
         return Selection(ULTRALYTICS, None, detected, "none", closed)
-    return Selection(newest[2], Path(newest[1]), detected, "newest_modified", closed)
+    return Selection(frameworks[choice.path], choice.path, detected, choice.selected_by, closed, choice.undated)
 
 
 @dataclass(frozen=True)

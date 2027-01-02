@@ -2,7 +2,7 @@
 
 Checks the tool on public projects whose authors never had it in mind. [real-cases.md](real-cases.md) covers model zoo logs and our own runs, and [install.md](install.md) the bundled examples; neither shows how the tool reads a stranger's directory, or whether its report leads that person to the right decision.
 
-Status: the rules below were fixed on 2027-01-02, before any project was searched for. The pilot is done ([results](#pilot-2027-01-02)). The held-out set has not been inspected.
+Status: the rules below were fixed on 2027-01-02, before any project was searched for. The pilot is done ([results](#pilot-2027-01-02)). The held-out set was inspected once, at `0cfc045`, and **did not pass**: two P1 faults ([results](#held-out-set-2027-01-02)). They are fixed, and the check on new projects is still to be done.
 
 ## Two sets
 
@@ -102,3 +102,71 @@ Recorded, not fixed (P3):
 - MMDetection's separate test log (project 7, 63.2% on the test split) is neither read nor mentioned.
 
 None of the ten has an `inspector.yaml` or `evaluations.json`, so no baseline comparison, deployment ranking, or saturation estimate was made on any of them. Five hold several runs, and for none of those does the report answer Q4, which run is better and whether their settings allow saying so.
+
+## Held-out set (2027-01-02)
+
+Twenty projects, 47,386 files, inspected once with the tool at `0cfc045`. The answers were saved, with their SHA-256, before the inspection. **The set did not pass**: three of the four conditions hold, and there are two P1 faults.
+
+| Condition | Result |
+|---|---|
+| No P1 | **Two P1** |
+| Exit code and schema | 20 of 20 exit 0, and every report fits the schema |
+| Files unchanged | All 49,244 entries (files and folders) the same |
+| Box mAP `MEASURED` where the files hold one | 17 of 17 supported projects |
+
+| No. | Kind | What the files hold | Report |
+|---|---|---|---|
+| 1 | Detection | One run, three splits with images | Right |
+| 2 | Detection | 490 runs of one experiment, data elsewhere | Right for the run it names |
+| 3 | Detection | One run; the dataset YAML names folders that are not there | Right |
+| 4 | Detection | Eight runs on several datasets | Right for the run it names |
+| 5 | Detection | Seven runs; train and val are the same folder | Accuracy right; **does not say that it was measured on the training images** |
+| 6 | Detection | Three runs, data elsewhere | Right |
+| 7 | Detection | Three runs, 9 validation images | Accuracy right; dataset not profiled |
+| 8 | Detection | One run, last epoch 16.2pp below the best | Right, with both warnings |
+| 9 | Detection | Three runs of one epoch | Right |
+| 10 | Detection | Six runs, the last on other data | **Shows 95.6% of `train5`; the newest by number, `train26`, has 69.0%** |
+| 11 | Pose | Five runs, and seven tables of other kinds | **Shows 3.7% of a one-epoch trial; the best of the three full trainings has 65.7%.** Counts 12 runs |
+| 12 | Segmentation | One run | Right |
+| 13 | OBB and detection | Twelve runs in a subfolder | Accuracy right; **says that a dataset which is there does not exist** |
+| 14 | Detectron2 | Four evaluations | Right |
+| 15 | Detectron2 | Six folds, and a table of measurements | Right for the fold it names; **counts the table as a run** |
+| 16 | Detectron2 | 25 evaluations | Right |
+| 17 | MMDetection | Four evaluations | Right |
+| 18 | YOLOv5 | Six runs | Refused with the right reason |
+| 19 | YOLOv5 | One run | Refused with the right reason |
+| 20 | YOLOv5 before `results.csv` | `results.txt` only | Finds no `results.csv`, gives no value |
+
+What the tool reads is right. Naming each run in turn gave 565 inspections: 550 accuracies, all equal to the answers, and 15 refusals, seven of YOLOv5 and eight of tables that are not Ultralytics logs. The convergence verdict and the `below_best_epoch` warning agree with the answers in all 541 Ultralytics runs, 490 of which are of project 2. Image, label, and duplicate counts equal a separate recount for the five datasets profiled. The faults are in which run is shown and in finding its dataset.
+
+| Priority | Fault | Projects |
+|---|---|---|
+| P1 | All files of a cloned or unpacked project carry nearly the same time, here within 0.5 s. The run that is last in path order is then shown as "the most recently modified", so `train5` comes before `train26`. The `multiple_runs` note asks the reader to confirm the run, but does not say that the newest cannot be told | 10, 11 |
+| P1 | Every file named `results.csv` is counted as a training run. No decision rests on the count here. In a made-up project whose newest `results.csv` is such a table, however, the accuracy was `UNKNOWN` although another file held it | 11, 15 |
+| P2 | A dataset `path` that counts from a subfolder, where training was started, is said not to exist. With that subfolder as the project the dataset is read | 13 |
+| P2 | A dataset YAML that names one folder for both train and val is not reported when the folder cannot be found from it. Found folders give `exact_duplicate` | 5 |
+
+Recorded (P3):
+
+- A dataset that is in the project, while args.yaml names it by its place on another machine, is not profiled (projects 7 and 10). That is documented, but the report's advice, "set the run's data path", does not say what to do. In project 10 it leaves unsaid that 1 of 27 validation images is also in train.
+- Project 20 gets "no results.csv", not that YOLOv5's `results.txt` is unsupported.
+- Folds of one cross-validation, and `not_converged` together with `overfitting_suspected`, as in the pilot (projects 15, 4, and 7).
+
+How often the answer was `UNKNOWN`: convergence in 9 of the 17 supported projects (five with too few epochs, four Detectron2 or MMDetection logs). The dataset was profiled in 3 of the 8 projects that hold their training images, so identical images in train and val were looked for in only those three. None of the twenty has an `inspector.yaml`, `evaluations.json`, or `scaling_runs.yaml`. Ten of the supported projects hold several runs, and the report says for none of them which is better.
+
+### Fixes
+
+All four faults are fixed, each with tests in `tests/test_run_choice.py` or `tests/test_outside_projects.py`.
+
+| Fault | Now |
+|---|---|
+| Run shown as the newest | When the file times are those of a copy, the report does not call any run the newest. It takes the highest-numbered of runs named alike, or else the longest log among the last runs of each series, and a `newest_run_unknown` warning asks for the run that is meant |
+| Other tables counted as runs | A `results.csv` with no `args.yaml` beside it and none of the columns of a training log is not a run |
+| Dataset of a subfolder | Relative paths are tried from every folder between the project and the file. If the profiled dataset is not the one args.yaml leads to, a `dataset_not_named_by_run` note says so |
+| One folder for train and val | `same_split_path` (`ERROR`), from the dataset YAML alone |
+
+A copy is recognized in two ways: run files less than 10 seconds apart, and an `args.yaml` less than 10 seconds from the `results.csv` of its run, since training writes the first when it starts and the second when it ends. The second was added because three pilot projects, fetched file by file, had runs 12 to 17 seconds apart and still passed for dated ones.
+
+The fixed tool was run on the kept run files of all 30 projects, without images. The pilot gives the runs and values it gave before. In the held-out set project 10 now shows `train26` with 69.0%, project 11 a full training with 65.7% out of 5 runs, and project 15 counts 6 runs. Projects 2, 4, and 15 show another run than before, with the warning. Project 5 gets `same_split_path`. The dataset of project 13 was replaced by made-up images in its folders, and is found.
+
+These projects were known when the faults were fixed, so this does not replace the check on new ones that the rules above ask for.

@@ -23,6 +23,7 @@ from common import (
     significant,
 )
 from comparison import SCOPE, evaluation_of, setup_key
+from run_choice import SELECTED_BY
 from seed_noise import seed_basis
 
 NOTES = (
@@ -737,10 +738,6 @@ def _observation_rows(observations: list[dict[str, Any]]) -> list[str]:
 
 
 OUT_OF_RANGE = "not read: outside the curve's supported range"
-
-
-SELECTED_BY = {"command_line": "selected by --run", "inspector_yaml": "selected by `run` in inspector.yaml",
-               "newest_modified": "the most recently modified run file"}
 
 
 def _framework_rows(framework: dict[str, Any] | None) -> list[str]:

@@ -31,6 +31,7 @@ from common import ConfigError, is_within, relpath, schema_errors, status_denied
 from detection_rules import (
     DATA_PROFILE_INPUTS,
     REQUIRED_INPUTS,
+    dataset_link_observations,
     detection_observations,
     recorded_run_observations,
     run_observations,
@@ -150,7 +151,8 @@ def _ultralytics(root: Path, selection: Selection, coco: DatasetAnalysis | None,
         data_scaling=yolo.scaling.details,
         records=[],
         required_inputs={**REQUIRED_INPUTS, **task_needs, **({"data_sufficiency": data_needs} if data_needs else {})},
-        run_observations=scaling_observations(yolo.scaling.details),
+        run_observations=[*scaling_observations(yolo.scaling.details),
+                          *dataset_link_observations(None if coco else dataset.profile, yolo.data_linked, yolo.data_named)],
         current_split=yolo.current_split,
         recorded_split=yolo.recorded_split,
         beside_coco=coco is not None,
@@ -204,7 +206,7 @@ def inspect_project(
     run: str | None = None,
 ) -> dict[str, Any]:
     """The report for a project. `run` (from --run) names the analyzed run and takes precedence over `run` in
-    inspector.yaml; without either, the most recently modified run file is analyzed."""
+    inspector.yaml; without either, choose_run takes one."""
     root = Path(root).resolve()
     runner = runner or make_runner(root)
     config, _ = load_config(root)
@@ -230,7 +232,8 @@ def inspect_project(
     devices = [analysis_host(runner, reader, system=system), *adapter.devices]
     framework = {**adapter.framework, **_unreadable_paths(adapter.root, selection)}
     runs = {"count": sum(selection.detected.values()), "selected": framework["source"],
-            "selected_by": selection.selected_by, "unreadable": framework.get("unreadable_paths", [])}
+            "selected_by": selection.selected_by, "unreadable": framework.get("unreadable_paths", []),
+            "undated": sorted(relpath(path, adapter.root) for path in selection.undated)}
     observations = (
         run_observations(runs)
         + left_out_observations(adapter.data_scaling, adapter.progress, environment)

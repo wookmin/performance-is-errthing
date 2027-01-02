@@ -60,6 +60,20 @@ def _leakage_causes(finding: dict[str, Any], what: str, split_changed: bool) -> 
     return [first, *(f"{joined} also share {what}, so scores on those splits are not independent" for joined in apart)]
 
 
+def dataset_link_observations(profile: dict[str, Any] | None, linked: bool, named: str | None) -> list[dict[str, Any]]:
+    """Says so when the profiled dataset is the only one found and not the one that the run's args.yaml leads to."""
+    if profile is None or linked or named is None:
+        return []
+    return [observation(
+        "dataset_not_named_by_run", "INFO",
+        (f"The Data Profile is of {profile['source']}, the only dataset YAML found. The analyzed run's args.yaml names {named} "
+         "by a path that does not lead there, so whether the run used this dataset is not known."),
+        ["the run was trained on another computer or in another folder", "the run used another dataset, which is not in the project"],
+        "compare data in the run's args.yaml with the profiled file",
+        ["data_profile"],
+    )]
+
+
 def _leakage_observations(findings: list[dict[str, Any]], split_changed: bool) -> list[dict[str, Any]]:
     observations = []
     for finding in findings:
@@ -69,6 +83,15 @@ def _leakage_observations(findings: list[dict[str, Any]], split_changed: bool) -
                 f"{finding['count']} identical image(s) appear in more than one split.",
                 _leakage_causes(finding, "these images", split_changed),
                 "remove the duplicates from val/test, re-run validation, and compare the primary metric",
+                ["leakage_findings"],
+            ))
+        elif finding["check"] == "same_split_path":
+            others = " and ".join(name for name in finding["splits"] if name != "train")
+            observations.append(observation(
+                "same_split_path", "ERROR",
+                f"The dataset YAML names the same path for train and {others}: {', '.join(finding['examples'])}.",
+                _leakage_causes(finding, "the same images", split_changed),
+                "set images aside that are not trained on, name their folder in the dataset YAML, and validate on them",
                 ["leakage_findings"],
             ))
         elif finding["check"] == "session_overlap":
@@ -494,6 +517,22 @@ def recorded_run_observations(unattached: Mapping[Standing, list[int]], affected
     ) for kind, indexes in unattached.items() for name, does, cause, verification in [UNATTACHED_RECORDS[kind]]]
 
 
+def _undated_runs(runs: dict[str, Any]) -> list[dict[str, Any]]:
+    """Several runs whose file times do not tell which was trained last."""
+    undated = runs["undated"]
+    if not undated:
+        return []
+    more = f" and {len(undated) - LISTED_PATHS} more" if len(undated) > LISTED_PATHS else ""
+    return [observation(
+        "newest_run_unknown", "WARNING",
+        (f"{runs['count']} training runs were found, and the file times do not tell which of these {len(undated)} was trained "
+         f"last: {', '.join(undated[:LISTED_PATHS])}{more}. Analyzed: {runs['selected']}."),
+        ["the project was cloned, copied or unpacked, which gives every file a new time", "runs that ended at the same time"],
+        "before using these values, name the run you mean with --run or run in inspector.yaml",
+        ["box_map50_95", "training_convergence"],
+    )]
+
+
 def _run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:
     if runs["count"] < 2 or runs["selected_by"] != "newest_modified":
         return []
@@ -531,4 +570,4 @@ def detection_observations(
 
 
 def run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:
-    return _incomplete_search(runs["unreadable"], runs["selected"]) + _run_observations(runs)
+    return _incomplete_search(runs["unreadable"], runs["selected"]) + _undated_runs(runs) + _run_observations(runs)

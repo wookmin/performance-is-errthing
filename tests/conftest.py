@@ -124,6 +124,8 @@ def build_project(root: Path, spec: ProjectSpec) -> Path:
             "optimizer": "auto",
             "save_dir": "/home/someone/private/runs/detect/train",
         }))
+        started = (run / "args.yaml").stat().st_mtime - 3600
+        os.utime(run / "args.yaml", (started, started))
     if spec.include_results:
         _write_results(run / "results.csv", spec)
     (run / "weights").mkdir(parents=True, exist_ok=True)

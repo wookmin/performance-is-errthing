@@ -28,6 +28,10 @@ Accuracy comes from the run's `results.csv`, so it was computed on the split rec
 
 `run_search_incomplete` means that directories or run files could not be read while looking for the newest run. The analyzed run is the newest of those that could be read, so do not call it the latest run; name the paths and offer `--run`.
 
+`newest_run_unknown` means that the file times are those of a clone or copy and do not tell which run was trained last. The values are right for the run that the Framework line names, but that run may be an old one or a trial. Ask which run is meant, and use `--run`, before saying how well the model does.
+
+`same_split_path` means that the dataset YAML names one folder for train and for val or test. The accuracy was then measured on images the model was trained on, so do not present it as the model's accuracy, even where the images themselves are not in the project. `dataset_not_named_by_run` means that the Data Profile is of the only dataset found, and that it is not known whether the run used it.
+
 `unreadable_files` means that the dataset points to images or labels the skill cannot read: missing, outside the project, protected, or without read permission. The counts, class distribution and leakage checks leave them out, so do not call the profile complete or the dataset free of leaks, and do not read the difference as missing labels. That split has no hash (`—`), so nothing can be compared by it until the files can be read inside the project.
 
 `repeated_listings` means that a split's list file names some images more than once. Training and validation use such an image that many times, so the split's scores weigh it more; the counts in the profile are of distinct images. It is not a leak and need not be a mistake: ask whether the repeats are meant.

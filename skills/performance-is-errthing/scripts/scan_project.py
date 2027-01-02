@@ -32,6 +32,7 @@ from common import (
     status_denied,
     version_key,
 )
+from run_choice import choose_run, is_ultralytics_log
 from run_records import args_file
 from seed_noise import ratio_sd_problem, stated_runs
 
@@ -135,10 +136,21 @@ def _read_args(args_yaml: Path, root: Path) -> tuple[dict[str, Any], str | None]
     return (loaded if isinstance(loaded, dict) else {}), None
 
 
+def _named_data(root: Path, results_csv: Path, value: Any) -> Path | None:
+    """The dataset YAML an args.yaml names. A relative path counts from where training was started: the project, or else the
+    one folder above the run that holds such a file."""
+    named = _path_inside(root, value)
+    if named is None or os.path.lexists(named) or status_denied(named) or os.path.isabs(value):
+        return named
+    above = (folder for folder in results_csv.parents if folder != root and is_within(folder, root))
+    held = {path for folder in above if (path := _path_inside(root, str(folder / value))) and contained_file(path, root)}
+    return held.pop() if len(held) == 1 else named
+
+
 def _load_run(root: Path, results_csv: Path) -> TrainingRun:
     args_yaml = args_file(results_csv)
     raw, problem = _read_args(args_yaml, root)
-    data = _path_inside(root, raw.get("data"))
+    data = _named_data(root, results_csv, raw.get("data"))
     return TrainingRun(
         results_csv=results_csv,
         args_yaml=args_yaml if contained_file(args_yaml, root) else None,
@@ -421,7 +433,7 @@ COCO_CHOSEN = "the COCO dataset named under coco in inspector.yaml is profiled i
 
 
 def scan_project(root: Path, results_csv: Path | None = None, read_data_yaml: bool = True) -> ProjectScan:
-    """The project's YOLO run: the given results.csv, or else the most recently modified one. Without
+    """The project's YOLO run: the given results.csv, or else the one choose_run takes. Without
     read_data_yaml no dataset YAML is opened."""
     root = Path(root).resolve()
     config, config_path = load_config(root)
@@ -429,13 +441,14 @@ def scan_project(root: Path, results_csv: Path | None = None, read_data_yaml: bo
     results, yaml_files, all_denied = [], [], []
     for directory, files, denied in walk_project(root):
         all_denied += denied
-        if "results.csv" in files:
+        if "results.csv" in files and is_ultralytics_log(directory / "results.csv"):
             results.append(directory / "results.csv")
         yaml_files += [directory / f for f in files if f.endswith((".yaml", ".yml")) and f != "args.yaml"]
     yaml_files = [p for p in yaml_files if p.name != "inspector.yaml"]
 
-    latest = results_csv or max(results, key=lambda p: (p.stat().st_mtime, str(p)), default=None)
-    run = _load_run(root, latest) if latest else None
+    choice = None if results_csv else choose_run(results)
+    chosen = choice.path if choice else results_csv
+    run = _load_run(root, chosen) if chosen else None
     data_yaml, reason = _choose_data_yaml(run, yaml_files, all_denied) if read_data_yaml else (None, COCO_CHOSEN)
 
     evaluator, evaluator_file = find_package_version(root, "ultralytics")

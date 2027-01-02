@@ -284,6 +284,7 @@ def test_multiple_runs_are_reported(make_project) -> None:
     second = root / "runs/detect/train2"
     second.mkdir(parents=True)
     (second / "results.csv").write_text((root / "runs/detect/train/results.csv").read_text())
+    os.utime(second / "results.csv", (1, 1))
     report = _inspect(root)
     observation = next(o for o in report["observations"] if o["id"] == "multiple_runs")
     assert "2 training runs" in observation["fact"]

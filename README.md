@@ -130,7 +130,7 @@ cp -R skills/performance-is-errthing/examples/ultralytics /tmp/pie-example && py
 
 The skill runs when you ask Claude about model accuracy, comparisons with a baseline, training convergence, dataset problems or leakage, or hardware use, or when you invoke the command directly. It passes an optional project directory to the analysis script, which prints a Markdown report; Claude then walks you through it.
 
-The script looks for run files and analyzes the framework of the most recently modified one, unless you name the run with `--run` or `run` in `inspector.yaml`. Nothing needs to be moved or deleted. The report's "Framework" line names the framework, the file read, and how it was chosen. Run files of other frameworks are counted there but not analyzed.
+The script looks for run files and analyzes the framework of the most recently modified one, unless you name the run with `--run` or `run` in `inspector.yaml`. In a cloned or copied project the file times do not tell which run is the newest; the report then says so and how it chose. Nothing needs to be moved or deleted. The report's "Framework" line names the framework, the file read, and how it was chosen. Run files of other frameworks are counted there but not analyzed.
 
 | Framework | Run file |
 |---|---|

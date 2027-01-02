@@ -70,7 +70,7 @@
     "schema_version": { "enum": ["0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0", "0.10.0", "0.11.0", "0.12.0", "0.14.0"] },
     "framework": {
       "type": "object",
-      "description": "The input adapter whose run was analyzed: the run named by --run or by run in inspector.yaml, else the most recently modified run file. Run files of other frameworks are counted in detected but not analyzed.",
+      "description": "The input adapter whose run was analyzed: the run named by --run or by run in inspector.yaml, else the one selected_by describes. Run files of other frameworks are counted in detected but not analyzed.",
       "required": ["name", "label", "source", "detected"],
       "additionalProperties": false,
       "properties": {
@@ -98,8 +98,8 @@
         "val_split_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "Hash of the val split of the dataset YAML that the analyzed Ultralytics run names, as it is now. Given only where coco in inspector.yaml has another dataset profiled, whose data_profile.val_split_hash says nothing of this run. Record it as the run's split_hash right after training." },
         "val_unnamed_classes": { "type": "string", "pattern": "^(none|sha256:[0-9a-f]{64})$", "description": "The unnamed_classes of that split, as data_profile.val_unnamed_classes gives it for a profiled YOLO dataset." },
         "selected_by": {
-          "enum": ["command_line", "inspector_yaml", "newest_modified", "none"],
-          "description": "How the analyzed run was chosen: --run, run in inspector.yaml, the most recently modified run file, or none found."
+          "enum": ["command_line", "inspector_yaml", "newest_modified", "highest_number", "largest_log", "none"],
+          "description": "How the analyzed run was chosen: --run, run in inspector.yaml, the most recently modified run file, or none found. When the file times are those of a copy, as after a clone, the newest is not known: highest_number is the last of runs named alike, largest_log the longest log among the last runs of several such series."
         },
         "unreadable_paths": {
           "type": "array",
@@ -1460,7 +1460,7 @@
       "required": ["check", "severity", "count", "examples"],
       "additionalProperties": false,
       "properties": {
-        "check": { "enum": ["exact_duplicate", "session_overlap", "missing_image_file", "orphan_annotation", "unknown_category", "duplicate_id", "invalid_box", "category_mismatch", "box_out_of_bounds", "class_absent"] },
+        "check": { "enum": ["exact_duplicate", "session_overlap", "same_split_path", "missing_image_file", "orphan_annotation", "unknown_category", "duplicate_id", "invalid_box", "category_mismatch", "box_out_of_bounds", "class_absent"] },
         "severity": { "enum": ["ERROR", "WARNING"] },
         "count": { "type": "integer", "minimum": 0 },
         "examples": { "type": "array", "maxItems": 10, "items": { "type": "string" } },
