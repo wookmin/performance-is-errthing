@@ -64,6 +64,9 @@
             "pattern": "^sha256:[0-9a-f]{64}$",
             "description": "data_profile.val_split_hash recorded right after the run was trained."
           },
+          "results_hash": {
+            "$ref": "inspector-config.schema.json#/$defs/results_hash"
+          },
           "evaluator": {
             "$ref": "inspector-config.schema.json#/$defs/evaluator",
             "description": "Package and exact version that produced the run's validation metrics. args.yaml does not record it. A run without it makes data_sufficiency UNKNOWN (incomparable_runs)."

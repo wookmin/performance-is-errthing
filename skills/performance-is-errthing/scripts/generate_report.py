@@ -22,7 +22,7 @@ from common import (
     pp_against,
     significant,
 )
-from comparison import evaluation_of, setup_key
+from comparison import SCOPE, evaluation_of, setup_key
 from seed_noise import seed_basis
 
 NOTES = (
@@ -626,6 +626,24 @@ def _constraint_cell(measured: dict[str, Any], constraint: dict[str, Any]) -> st
     return f"{value} {measured['status']}"
 
 
+DIFFERING_MEASUREMENTS = {
+    SCOPE: (f"were measured with and without pre- and post-processing, or do not all state which (`{SCOPE}`). Every setup meets or "
+            "misses the limit as it would had all been measured in one way, but the values are not comparable with each other."),
+    "evaluator": ("come from different benchmark tools or versions, or from versions that are not known (`evaluator`). They may not "
+                  "measure the same thing, so a value near the limit may pass with one and fail with another."),
+}
+
+
+def _differing_rows(differing: list[str]) -> list[str]:
+    conditions = [name for name in differing if name not in DIFFERING_MEASUREMENTS]
+    rows = [f"- The values held against one limit {DIFFERING_MEASUREMENTS[name]}" for name in differing if name not in conditions]
+    if not conditions:
+        return rows
+    return [(f"- The accuracy records, or the values held against one limit, differ in, or do not all state, "
+             f"{', '.join(f'`{name}`' for name in conditions)}, which their metrics do not require. Where it says how a value "
+             "was measured, and not what a setup is, the values are not comparable."), *rows]
+
+
 def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
     if "reason" in ranking:
         return [f"Measured accuracy ranking: UNKNOWN ({ranking['reason']})"]
@@ -640,10 +658,7 @@ def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
         if entry.get("within_seed_spread"):
             note += f", within the seed spread of the best (±{shown_limit}{suffix})"
         rows.append(f"{position}. `{entry['setting_id']}` {_measured(entry['value'], unit)} ({note})")
-    if differing := ranking.get("differing_conditions"):
-        rows.append(f"- The accuracy records, or the values held against one limit, differ in, or do not all state, "
-                    f"{', '.join(f'`{name}`' for name in differing)}, which their metrics do not require. Where it says how a value "
-                    "was measured, and not what a setup is, the values are not comparable.")
+    rows += _differing_rows(ranking.get("differing_conditions", []))
     if "order_established" not in ranking:
         return rows
     if ranking["order_established"] is False:
@@ -739,7 +754,8 @@ def _framework_rows(framework: dict[str, Any] | None) -> list[str]:
               if name != framework["name"] and count]
     also = f"; also found: {', '.join(others)} run file(s), not analyzed" if others else ""
     note = f" {framework['task_note']}" if framework.get("task_note") else ""
-    return [f"Framework: {framework['label']}{source}{also}.{note}", ""]
+    recorded = f" Its results_hash is `{framework['results_hash']}`." if framework.get("results_hash") else ""
+    return [f"Framework: {framework['label']}{source}{also}.{recorded}{note}", ""]
 
 
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")

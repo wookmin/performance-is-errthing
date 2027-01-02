@@ -242,12 +242,17 @@ def _val_reads_keypoints(val: Split | None, root: Path, context: LabelContext, c
     return False
 
 
+def named_data_yaml(root: Path, args: dict[str, Any]) -> Path | None:
+    """The dataset YAML that an args.yaml names, if it is a readable file inside the project."""
+    path = root / str(args["data"])
+    return path if contained_file(path, root) else None
+
+
 def count_train_images(root: Path, args: dict[str, Any], results: str, task: str | None, version: str | None,
                        cache: LabelCache) -> TrainingImages:
     """The distinct images a run trained on, the hash of its subset, and how many images its label check left out."""
-    data_yaml = Path(str(args["data"]))
-    data_yaml = data_yaml if data_yaml.is_absolute() else root / data_yaml
-    if not contained_file(data_yaml, root):
+    data_yaml = named_data_yaml(root, args)
+    if data_yaml is None:
         raise ScalingUnavailable("unreadable_run", f"the data YAML of {results} is not a readable file inside the project")
     try:
         split, val, class_count, keypoints = training_splits(root, data_yaml)

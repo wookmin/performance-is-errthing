@@ -2,7 +2,7 @@
 
 Primary metric: `box_map50_95`; secondary: `box_map50`.
 
-Framework: Ultralytics YOLO (`runs/detect/train/results.csv`, the most recently modified run file).
+Framework: Ultralytics YOLO (`runs/detect/train/results.csv`, the most recently modified run file). Its results_hash is `sha256:ffd6e23e6d59415eadcc0d99a5889e6308deb4d302e329957bc66f7bc226b6f8`.
 
 ## System Profile
 

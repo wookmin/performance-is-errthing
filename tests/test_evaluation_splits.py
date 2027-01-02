@@ -104,7 +104,7 @@ class TestRunAgainstABaseline:
         assert (metric["comparability"], metric["gap_pp"]) == ("SAME_CONDITIONS", -3.2)
         [cause] = observations["validation_split_changed"]["possible_causes"]
         assert "class names in the dataset YAML" in cause and "edited" not in cause
-        assert "split_hash and unnamed_classes" in observations["validation_split_changed"]["verification"]
+        assert "split_hash, unnamed_classes and results_hash" in observations["validation_split_changed"]["verification"]
 
     def test_merged_classes_leave_the_same_images_out_whatever_is_named(self, make_project) -> None:
         root = make_project()

@@ -3,9 +3,10 @@ describe one configuration (PRD §9.9.2)."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+import itertools
+from collections.abc import Iterable, Iterator, Sequence
 
-from .evaluation import condition_issues, stated
+from .evaluation import condition_issues, evaluator_issues, stated
 from .model import model_issues
 from .types import Context, Evaluation, Issue, Kind, Side
 
@@ -47,6 +48,14 @@ def one_scope_settles(outcomes: Iterable[tuple[Evaluation, bool]]) -> bool:
     with them. Which of the two was measured is not known where it is not stated."""
     found = [(evaluation.conditions.get(SCOPE), met) for evaluation, met in outcomes]
     return all(scope is True or not met for scope, met in found) or all(scope is False or met for scope, met in found)
+
+
+def measured_apart(evaluations: Sequence[Evaluation]) -> list[str]:
+    """What tells speed or memory values held against one limit apart although it does not hold them back: their scope, and the
+    benchmark tool, as setups of two runtimes may have none in common."""
+    scopes = {evaluation.conditions.get(SCOPE) for evaluation in evaluations}
+    tools = any(any(evaluator_issues(*pair)) for pair in itertools.combinations(evaluations, 2))
+    return [*([SCOPE] if len(scopes) > 1 else []), *(["evaluator"] if tools else [])]
 
 
 def configuration_issues(first: Evaluation, second: Evaluation) -> Iterator[Issue]:

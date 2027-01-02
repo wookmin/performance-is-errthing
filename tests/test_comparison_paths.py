@@ -7,6 +7,7 @@ import itertools
 from pathlib import Path
 from typing import Any
 
+import analyze_dataset
 import analyze_scaling
 import comparison
 import evaluation_rules
@@ -140,17 +141,19 @@ class TestImagesLeftOutOfAScalingRun:
         project.record([{"results": entry["results"], **part} for entry in project.entries] if recorded else [])
         assert project.statuses() == {status}
 
-    def test_images_are_read_only_where_their_labels_raise_the_question(self, tmp_path: Path,
-                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize(("names", "expected"), [(("part", "cup"), 0), (("part",), 1)])
+    def test_images_are_read_only_where_their_labels_raise_the_question(
+            self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...], expected: int) -> None:
+        """And only once for the eight runs, whose dataset YAMLs name the same val images."""
         read = []
-        original = analyze_scaling.current_split
-        monkeypatch.setattr(analyze_scaling, "current_split", lambda *args: read.append(args) or original(*args))
-        for names, expected in ((("part", "cup"), 0), (("part",), 1)):
-            project = _Pool(tmp_path / str(expected), "1 .4 .4 .2 .2\n", names)
-            project.add_repeats(project.split(*names)["split_hash"])
-            project.write_config(epsilon=0.01)
-            analyze_scaling.analyze_scaling(project.root)
-            assert len(read) == expected
+        original = analyze_dataset.current_split
+        monkeypatch.setattr(analyze_dataset, "current_split", lambda *args: read.append(args) or original(*args))
+        project = _Pool(tmp_path, "1 .4 .4 .2 .2\n", names)
+        recorded = project.split(*names)["split_hash"]
+        project.add_repeats(recorded)
+        project.write_config(epsilon=0.01)
+        found = analyze_scaling.label_evidence(tmp_path, ["scaling_runs.yaml"])
+        assert len(read) == expected and found == frozenset([recorded] if expected else [])
 
     def test_two_records_of_one_run_must_name_one_split(self, tmp_path: Path) -> None:
         project, whole, _ = self._project(tmp_path)

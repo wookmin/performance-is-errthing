@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from analyze_dataset import DatasetAnalysis
-from analyze_scaling import RecordedSplits
+from analyze_scaling import SCALING_FILE, RecordedSplits, label_evidence
 from coco_dataset import COCO_INPUT, analyze_coco
 from common import ConfigError, is_within, relpath, schema_errors, status_denied
 from detection_rules import (
@@ -43,9 +43,10 @@ from framework_logs import COMMAND_LINE, FRAMEWORK_LABELS, ULTRALYTICS, Selectio
 from generate_report import build_report, render_markdown
 from metric_definitions import REPORT_DEFINITIONS, metric_config
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
+from run_records import recorded_runs, replaced_runs, results_hash, unattached_records
 from saturation import data_sufficiency_inputs, saturation_progress
 from scaling_rules import left_out_observations, saturation_observations, scaling_observations
-from scan_project import linked_recorded_runs, load_config, recorded_runs, task_inputs, unfound_recorded_runs
+from scan_project import load_config, task_inputs
 from ultralytics_adapter import SATURATION_INPUTS, inspect_ultralytics, read_scaling_runs
 
 LOG_DATA_PROFILE_INPUTS = [COCO_INPUT]
@@ -85,7 +86,15 @@ def _framework(selection: Selection, source: str | None) -> dict[str, Any]:
     found = selection.selected_by != "none"
     return {"name": ULTRALYTICS if found else None,
             "label": FRAMEWORK_LABELS[ULTRALYTICS] if found else "none detected (no training run file found)",
-            "source": source, "detected": selection.detected, "selected_by": selection.selected_by}
+            "source": source, "detected": selection.detected, "selected_by": selection.selected_by,
+            **_results_hash(selection.path)}
+
+
+def _results_hash(path: Path | None) -> dict[str, str]:
+    try:
+        return {"results_hash": results_hash(path)} if path else {}
+    except OSError:
+        return {}
 
 
 def _declared_coco(root: Path) -> DatasetAnalysis | None:
@@ -103,11 +112,14 @@ def _with_run_link(findings: list[dict[str, Any]], linked: bool) -> list[dict[st
     return [{**f, "run_dataset": linked} if "splits" in f else f for f in findings]
 
 
-def _recorded_left_out(config: dict[str, Any], content: dict[str, Any] | None) -> frozenset[str]:
-    """The split hashes that an entry of inspector.yaml or evaluations.json shows to cover label files with unnamed classes.
-    Collected once, so that every comparison of the report takes the same ones into account."""
+def _known_left_out(root: Path, config: dict[str, Any], content: dict[str, Any] | None) -> frozenset[str]:
+    """The split hashes that an entry of inspector.yaml or evaluations.json, or the files of a scaling run as they are now, show
+    to cover label files with unnamed classes. Collected once, so that every comparison of the report takes the same ones into
+    account."""
     declared = (*config.get("training_runs", []), *(b["evaluation"] for b in config.get("baselines", [])))
-    return left_out_hashes([*map(evaluation_split, declared), *(recorded_splits(content) if content else [])])
+    recorded = left_out_hashes([*map(evaluation_split, declared), *(recorded_splits(content) if content else [])])
+    settings = (content or {}).get("deployment", {}).get("settings", [])
+    return recorded | label_evidence(root, [SCALING_FILE, *(s["scaling_runs"] for s in settings if "scaling_runs" in s)])
 
 
 def _ultralytics(root: Path, selection: Selection, left_out: frozenset[str]) -> AdapterOutput:
@@ -199,13 +211,14 @@ def inspect_project(
         selection = detect_framework(root, config.get("run"))
     loaded = load_evaluations(root)
     adapter = (_ultralytics if selection.name == ULTRALYTICS else _framework_log)(
-        root, selection, _recorded_left_out(config, loaded[0] if loaded else None))
+        root, selection, _known_left_out(root, config, loaded[0] if loaded else None))
     merged = add_records(loaded, adapter.records)
     source = EVALUATIONS_FILE if loaded or not adapter.records else adapter.records[0]["source"]["path"]
     content, definitions = merged or (None, None)
     evaluations, rule_observations = apply_rules(evaluations_section(merged, source, adapter.left_out), content, definitions,
                                                  adapter.left_out)
-    read_scaling = partial(read_scaling_runs, recorded=RecordedSplits(recorded_runs(adapter.root, config), adapter.left_out))
+    read_scaling = partial(read_scaling_runs, recorded=RecordedSplits(
+        recorded_runs(adapter.root, config), adapter.left_out, replaced_runs(adapter.root, config)))
     environment = analyze_environment(adapter.root, merged, evaluations, read_scaling, adapter.left_out)
     memory, activity = gpu_metrics(runner, samples=gpu_samples, interval=gpu_interval, now=now, sleep=sleep)
 
@@ -218,7 +231,8 @@ def inspect_project(
     observations = (
         run_observations(runs)
         + left_out_observations(adapter.data_scaling, adapter.progress, environment)
-        + recorded_run_observations(unfound_recorded_runs(adapter.root, config), linked_recorded_runs(adapter.root, config))
+        + recorded_run_observations(unattached_records(adapter.root, config),
+                                    ["box_map50_95"] * (selection.name == ULTRALYTICS) + ["data_sufficiency"])
         + adapter.run_observations
         + saturation_observations(adapter.progress)
         + detection_observations(metrics, adapter.data_profile, adapter.findings, adapter.profile_of_run,

@@ -474,6 +474,22 @@ def holds_unnamed_classes(split: Split | None, root: Path, class_count: int) -> 
     return False
 
 
+def unnamed_val_splits(root: Path, data_yamls: Iterable[Path]) -> list[CurrentSplit]:
+    """The val splits of these dataset YAMLs, as they are now, whose label files hold class ids that their YAML does not name.
+    No other split has to be readable, and the images are read only of such a split."""
+    root = Path(root).resolve()
+    named: dict[tuple[Split | None, int], None] = {}
+    for data_yaml in data_yamls:
+        try:
+            names, splits, _ = _load_splits(root, data_yaml, ("val",))
+        except DatasetRefused:
+            continue
+        named[_named(splits, "val"), len(names)] = None
+    digests: dict[Path, str] = {}
+    found = (current_split(val, root, count, digests) for val, count in named if holds_unnamed_classes(val, root, count))
+    return [split for split in found if split is not None]
+
+
 def _named(splits: Sequence[Split], name: str) -> Split | None:
     return next((split for split in splits if split.name == name), None)
 

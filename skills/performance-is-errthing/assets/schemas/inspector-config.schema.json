@@ -133,9 +133,12 @@
         "additionalProperties": false,
         "properties": {
           "results": {
-            "type": "string",
+            "type": ["string", "null"],
             "minLength": 1,
-            "description": "Project-relative path of the run's results.csv, in the run's own folder. An entry whose path goes through a link is the record of no run."
+            "description": "Project-relative path of the run's results.csv. Without results_hash, a path that goes through a link makes the entry the record of no run, as the link may lead to another run by now. null for a run that was deleted: the entry then only tells about its split."
+          },
+          "results_hash": {
+            "$ref": "#/$defs/results_hash"
           },
           "split_hash": {
             "type": "string",
@@ -198,6 +201,11 @@
     }
   },
   "$defs": {
+    "results_hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "framework.results_hash from the report made right after the run's training. It ties the entry to that run: when the results.csv at the path has another hash, as after another training into the folder or when a link was moved, what the entry records is not taken for the run that is there."
+    },
     "device_spec": {
       "type": "object",
       "required": [

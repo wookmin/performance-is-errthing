@@ -87,6 +87,7 @@
             "mmdetection": { "type": "integer", "minimum": 0 }
           }
         },
+        "results_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "Hash of the analyzed Ultralytics run's results.csv, whatever its line ends are. Recorded as results_hash beside the run's split_hash right after training, it ties the entry to this run and not only to its folder." },
         "selected_by": {
           "enum": ["command_line", "inspector_yaml", "newest_modified", "none"],
           "description": "How the analyzed run was chosen: --run, run in inspector.yaml, the most recently modified run file, or none found."
@@ -371,7 +372,7 @@
         "order_established": { "type": ["boolean", "null"], "description": "false when a setting below the best is within the seed spread of it; null when that cannot be told because a needed seed_sd is not stated; true otherwise. Absent in reports before seed_sd could be stated for a setting." },
         "unstated_seed_sd": { "type": "integer", "minimum": 0, "description": "How many ranked settings state no seed_sd." },
         "unstated_seed_sd_runs": { "type": "integer", "minimum": 0, "description": "How many ranked settings state seed_sd without seed_sd_runs, so that it is taken as exact." },
-        "differing_conditions": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Conditions that differ between the records behind the ranking, or that only some of them state, and that their metric does not require: between the accuracy records of the ranked settings and of those that a quality limit put out, and for each limit between the measurements of the ranked settings and of those that it put out. The ranking is not held to them. Absent when there are none." }
+        "differing_conditions": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "What differs between the records behind the ranking without holding it back. Conditions that differ, or that only some of them state, and that their metric does not require: between the accuracy records of the ranked settings and of those that a quality limit put out, and for each limit between the measurements of the ranked settings and of those that it put out. For a limit on speed or memory also includes_pre_post, where each setting is known to meet or miss the limit as it would had all been measured in one way, and evaluator, where the benchmark tools or their versions differ or are not known. Absent when there are none." }
       }
     },
     "saturation_ranking": {

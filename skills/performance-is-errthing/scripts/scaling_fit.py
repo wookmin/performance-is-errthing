@@ -89,7 +89,6 @@ class ScalingRun:
     keypoints: tuple[int, int] | None = None  # per label, as its dataset declares
     keypoints_read: bool = False  # whether that decides, or may, how one of its labels is read
     unnamed_classes: str | None = None  # as recorded for the run
-    shows_unnamed: bool = False  # where none is recorded, whether the files of its split_hash show now that images may be missing
 
     @property
     def scored_classes(self) -> int | None:

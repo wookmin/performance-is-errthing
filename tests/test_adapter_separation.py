@@ -45,7 +45,7 @@ def test_engine_module_has_no_framework_names(module: str) -> None:
 def test_engine_module_imports_no_adapter(module: str) -> None:
     source = (SCRIPTS / module).read_text(encoding="utf-8")
     for adapter in ("scan_project", "run_conditions", "analyze_training", "analyze_scaling", "training_images",
-                    "ultralytics_adapter",
+                    "ultralytics_adapter", "run_records",
                     "detection_rules", "framework_logs", "evaluation_rules"):
         assert f"import {adapter}" not in source and f"from {adapter} " not in source, f"{module} imports {adapter}"
 

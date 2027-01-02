@@ -15,7 +15,8 @@ from comparison import DEFAULT_BOX_TYPE, Context, Evaluation, Issue, Kind, Purpo
 from evaluation_conditions import class_ids
 from evaluation_splits import UNNAMED_DIFFER, UNRECORDED, CurrentSplit, evaluation_split, scored_labels
 from run_conditions import TASK_COLUMNS, RunConditions, run_conditions, trained_input_sizes
-from scan_project import ProjectScan, TrainingRun, recorded_runs, run_key, run_task
+from run_records import recorded_runs, run_key
+from scan_project import ProjectScan, TrainingRun, run_task
 from seed_noise import SeedSd, seed_spread, stated_runs
 from training_images import class_check
 

@@ -89,6 +89,7 @@
     },
     "label": "Ultralytics YOLO",
     "name": "ultralytics",
+    "results_hash": "sha256:903074f1930cc1fe6900f09c506cc6a487ad7c89e78551cc17fb8050df9c122c",
     "selected_by": "newest_modified",
     "source": "runs/detect/train/results.csv",
     "task": "detect",

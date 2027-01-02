@@ -7,6 +7,7 @@ from typing import Any
 from analyze_training import KEEP_ONE
 from common import agreeing, beyond, early_best_note, exceeds, fixed, observation, pp, pp_against
 from evaluation_splits import UNRECORDED, EvaluationSplit, evaluation_split, unnamed_differ
+from run_records import Standing
 from seed_noise import seed_basis, seed_multiplier
 
 IMBALANCE_RATIO = 10
@@ -415,8 +416,8 @@ def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] |
         (f"The validation files are those recorded for the analyzed run, but validation now leaves other images out; "
          f"{', '.join(stale)} were computed on the images left then."),
         causes,
-        ("train a new run on the current split and record that run's split_hash and unnamed_classes under training_runs; "
-         "keep what is recorded for this run, since a standalone validation does not update its results.csv"),
+        ("train a new run on the current split and record that run's split_hash, unnamed_classes and results_hash under "
+         "training_runs; keep what is recorded for this run, since a standalone validation does not update its results.csv"),
         stale,
     )]
 
@@ -441,27 +442,35 @@ def _entries(indexes: list[int]) -> str:
     return listed + (f" and {len(indexes) - LISTED_PATHS} more" if len(indexes) > LISTED_PATHS else "")
 
 
-def recorded_run_observations(unfound: list[int], linked: list[int]) -> list[dict[str, Any]]:
-    """The entries of training_runs, by index, that are the record of no run, as they name no file or name it through a link. Their
-    paths are not shown, as they may lie outside the project."""
-    affected = ["box_map50_95", "data_sufficiency"]
-    found = [observation(
-        "recorded_run_not_found", "INFO",
-        (f"{len(unfound)} item(s) listed under training_runs in inspector.yaml name no results.csv that can be read in the project: "
-         f"{_entries(unfound)}. What they record is taken as the record of no run in this report."),
-        ["a mistyped path, or a run that was moved or deleted"],
-        ("correct the path of a run that is still there; remove the entry of a deleted run before another run is trained into a "
-         "folder of that name, as that run would be given what the entry records"),
-        affected,
-    )] if unfound else []
-    return found + ([observation(
-        "recorded_run_is_linked", "INFO",
-        (f"{len(linked)} item(s) listed under training_runs in inspector.yaml name a results.csv through a link: {_entries(linked)}. "
-         "What they record is taken as the record of no run in this report."),
-        ["a link such as latest, which is moved to each new run"],
-        ("write the path of the run that the entry was recorded for, without the link, which may lead to another run by now"),
-        affected,
-    )] if linked else [])
+# For each way in which an entry is the record of no run: the observation, what the entries do, its causes, and what to do.
+UNATTACHED_RECORDS = {
+    Standing.UNFOUND: (
+        "recorded_run_not_found", "name no results.csv that can be read in the project",
+        "a mistyped path, or a run that was moved or deleted",
+        ("correct the path of a run that is still there; in the entry of a deleted run, set its results to null, which keeps what it "
+         "tells of its split and gives it to no run trained later into a folder of that name")),
+    Standing.LINKED: (
+        "recorded_run_is_linked", "name a results.csv through a link and have no results_hash",
+        "a link such as latest, which is moved to each new run",
+        ("write the path of the run that the entry was recorded for, without the link, which may lead to another run by now; an "
+         "entry recorded with the results_hash of its run can keep the link")),
+    Standing.REPLACED: (
+        "recorded_run_replaced", "name a results.csv that no longer has the recorded results_hash",
+        "another run trained into the folder, a link moved to another run, or training resumed after the entry was recorded",
+        ("record the run that is there now from the report made right after its training, beside the entry; set results to null in "
+         "the entry of a run that is gone, which keeps what it tells of its split")),
+}
+
+
+def recorded_run_observations(unattached: dict[Standing, list[int]], affected: list[str]) -> list[dict[str, Any]]:
+    """The entries of training_runs, by index, that are the record of no run although they name one. Their paths are not shown, as
+    they may lie outside the project."""
+    return [observation(
+        name, "INFO",
+        (f"{len(indexes)} item(s) listed under training_runs in inspector.yaml {does}: {_entries(indexes)}. What they record is "
+         "taken as the record of no run in this report."),
+        [cause], verification, affected,
+    ) for kind, indexes in unattached.items() for name, does, cause, verification in [UNATTACHED_RECORDS[kind]]]
 
 
 def _run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:

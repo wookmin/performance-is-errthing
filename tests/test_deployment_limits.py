@@ -197,6 +197,18 @@ class TestConditionsARankingIsNotHeldTo:
         ranking, _ = _rankings(report)
         assert ranking["best"] == ["a"] and ranking["differing_conditions"] == ["confidence_threshold"]
 
+    def test_the_scope_of_a_quality_metric_is_not(self, tmp_path: Path) -> None:
+        """It changes no accuracy."""
+        records = []
+        for name, accuracy, scope in (("a", 0.5, True), ("b", 0.4, False)):
+            record = env._accuracy(name, accuracy)
+            record["conditions"] |= {SCOPE: scope, "device": env.DEVICE}
+            record["metrics"].append({"metric_id": "box_map50", "raw_value": 0.7})
+            records.append(record)
+        ranking, _ = _rankings(env._report(env._write(tmp_path, records, [env._setting(name, name, name) for name in "ab"],
+                                                      constraints=[{"metric_id": "box_map50", "limit": 0.6}])))
+        assert ranking["best"] == ["a"] and "differing_conditions" not in ranking
+
     def _throttled(self, name: str, accuracy: float, throttled: bool | None, **values: float) -> list[dict[str, Any]]:
         """A setup whose records both state it, as a measurement may not state what the accuracy record leaves out."""
         setup = _setup(name, accuracy, {} if throttled is None else {"throttled": throttled}, **values)
@@ -224,6 +236,42 @@ class TestConditionsARankingIsNotHeldTo:
         for constraints, best, named in (([LATENCY, MEMORY], "a", None), ([LATENCY], "b", ["throttled"])):
             ranking, _ = _rankings(_ranked(tmp_path / best, setups, constraints))
             assert ranking["best"] == [best] and ranking.get("differing_conditions") == named
+
+    @pytest.mark.parametrize("turned", [False, True])
+    @pytest.mark.parametrize(("name", "limit", "values"), [("latency_p95", LATENCY, (45, 55)), ("peak_memory", MEMORY, (1, 3))])
+    @pytest.mark.parametrize(("ours", "theirs", "named"), [(True, False, [SCOPE]), (True, True, None), (False, False, None)])
+    def test_another_scope_is_named_where_it_does_not_matter(self, tmp_path: Path, turned: bool, name: str, limit: dict, values: tuple,
+                                                             ours: bool, theirs: bool, named: list[str] | None) -> None:
+        """The values beside each other are still of two kinds."""
+        setups = [_scoped(_setup("a", 0.4, **{name: values[0]}), ours), _scoped(_setup("b", 0.5, **{name: values[1]}), theirs)]
+        report = _ranked(tmp_path, setups, [limit], turned)
+        ranking, text = _rankings(report)[0], render_markdown(report)
+        assert ranking["best"] == ["a"] and ranking.get("differing_conditions") == named
+        assert ("with and without pre- and post-processing" in text) is bool(named) and "do not require" not in text
+
+    def test_an_unstated_scope_is_named_too(self, tmp_path: Path) -> None:
+        setups = [_scoped(_setup("a", 0.4, peak_memory=1), True), _scoped(_setup("b", 0.5, peak_memory=3), None)]
+        assert _rankings(_ranked(tmp_path, setups, [MEMORY]))[0]["differing_conditions"] == [SCOPE]
+
+    @pytest.mark.parametrize("turned", [False, True])
+    @pytest.mark.parametrize(("changed", "named"), [
+        ({}, None), ({"package": "other-bench"}, ["evaluator"]), ({"version": "3.0.0"}, ["evaluator"]),
+        ({"version": None}, ["evaluator"]), ({"version": "4.20.0.0"}, None)])
+    def test_another_benchmark_tool_is_named(self, tmp_path: Path, turned: bool, changed: dict, named: list[str] | None) -> None:
+        """Setups of two runtimes may have no tool in common, so it does not hold the ranking back."""
+        setups = [_setup("a", 0.4, latency_p95=45), _setup("b", 0.5, latency_p95=55)]
+        setups[1][1]["evaluator"] |= changed
+        report = _ranked(tmp_path, setups, [LATENCY], turned)
+        ranking, text = _rankings(report)[0], render_markdown(report)
+        assert ranking["best"] == ["a"] and ranking.get("differing_conditions") == named
+        assert ("benchmark tool" in text) is bool(named) and "do not require" not in text
+
+    def test_settings_that_share_a_measurement_differ_in_nothing(self, tmp_path: Path) -> None:
+        own, measured = _scoped(_setup("a", 0.4, peak_memory=1), None)
+        measured["evaluator"] = {"package": "bench", "version": None}
+        settings = [env._setting(name, "a", measured["evaluation_id"]) for name in ("one", "two")]
+        ranking, _ = _rankings(env._report(env._write(tmp_path, [own, measured], settings, constraints=[MEMORY])))
+        assert ranking["best"] == ["one", "two"] and "differing_conditions" not in ranking
 
     def test_one_evaluation_differs_from_nothing(self) -> None:
         record = evaluation_of(env._accuracy("a", 0.4) | {"conditions": {"nms": 0.7}})

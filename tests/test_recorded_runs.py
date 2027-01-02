@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -9,20 +10,24 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import run_records
 import test_environment_best as env
 import test_evaluations as evals
 import yaml
 from analyze_dataset import split_hash
 from common import ConfigError
 from conftest import ProjectSpec, build_project
+from generate_report import render_markdown
+from run_records import Standing, results_hash, unattached_records
 from scan_project import load_config
-from test_comparison_paths import _Pool, _sufficiency
+from test_comparison_paths import BOX, _Pool, _sufficiency
 from test_run_selection import FIXTURES
 from test_saturation import _project, _report
 
 RUN = "runs/detect/train/results.csv"
 OTHER = "runs/detect/train2/results.csv"
 LINK = "runs/detect/latest/results.csv"
+LINKED_FILE = "runs/detect/file/results.csv"
 NAMED = {"evaluator": {"package": "ultralytics", "version": "8.3.40"}, "imgsz": 640}
 
 
@@ -30,8 +35,18 @@ def _record(root: Path, entries: list[dict[str, Any]], **config: Any) -> None:
     (root / "inspector.yaml").write_text(json.dumps({"version": 1, "training_runs": entries, **config}))
 
 
-def _entry(results: str, recorded: str = env.HASH, **fields: str) -> dict[str, str]:
+def _entry(results: str | None, recorded: str = env.HASH, **fields: str) -> dict[str, str | None]:
     return {"results": results, "split_hash": recorded, **fields}
+
+
+def _baseline(recorded: str, **fields: str) -> dict[str, Any]:
+    return {"metric_id": "box_map50_95", "value": 0.3, "source": "paper", "evaluation": {**NAMED, "split_hash": recorded, **fields}}
+
+
+def _trained_again(run: Path) -> None:
+    """Another run's results in the folder."""
+    rows = (run / "results.csv").read_text().splitlines()
+    (run / "results.csv").write_text("\n".join(rows[:-1]) + "\n")
 
 
 def _accuracy(root: Path) -> dict[str, Any]:
@@ -140,31 +155,10 @@ class TestARecordThroughALink:
         _record(root, [_entry(RUN, own["train"]), _entry(OTHER, own["train2"])], run=LINK)
         assert _given(root) == own[linked] and not _notices(root, "recorded_run_is_linked")
 
-    @pytest.mark.parametrize("linked", ["folder", "file"])
-    def test_a_scaling_run_is_held_to_it_alike(self, tmp_path: Path, linked: str) -> None:
-        project = _Pool(tmp_path, "1 .4 .4 .2 .2\n")
-        whole, part = project.split("part", "cup"), project.split("part")
-        project.add_repeats(whole["split_hash"])
-        *first, last = project.entries
-        run, link = (tmp_path / last["results"]).parent, tmp_path / "latest"
-        if linked == "folder":
-            link.symlink_to(run, target_is_directory=True)
-        else:
-            link.mkdir()
-            shutil.copy(run / "args.yaml", link)
-            (link / "results.csv").symlink_to(run / "results.csv")
-        entries = [{"results": e["results"], **part} for e in first]
-        project.record([*entries, {"results": "latest/results.csv", **part}])
-        assert project.statuses() == {"UNKNOWN"}
-        project.record([*entries, {"results": last["results"], **part}])
-        last["results"] = "latest/results.csv"
-        assert project.statuses() == {"ESTIMATED"}
-
     def test_what_it_tells_of_its_split_still_counts(self, tmp_path: Path) -> None:
         root = self._runs(tmp_path)
         found = split_hash(root, root / "data.yaml", "val").split_hash
-        baseline = {"metric_id": "box_map50_95", "value": 0.3, "source": "paper",
-                    "evaluation": {**NAMED, "split_hash": found, "unnamed_classes": "none"}}
+        baseline = _baseline(found, unnamed_classes="none")
         for unnamed, expected in (("none", "SAME_CONDITIONS"), (env.HASH, "PARTIAL")):
             _record(root, [_entry(OTHER, found), _entry(LINK, found, unnamed_classes=unnamed)], run=OTHER, baselines=[baseline])
             assert _accuracy(root)["comparability"] == expected
@@ -210,7 +204,8 @@ def test_an_entry_that_names_no_file_is_pointed_out(tmp_path: Path, framework: s
     [notice] = found
     assert "training_runs/1, training_runs/2" in notice["fact"] and notice["severity"] == "INFO"
     assert "trian" not in json.dumps(notice) and "../" not in json.dumps(notice)
-    assert "remove the entry of a deleted run" in notice["verification"] and "can stay" not in notice["verification"]
+    assert "set its results to null" in notice["verification"] and "remove" not in notice["verification"]
+    assert notice["evidence"] == (["box_map50_95"] if framework == "ultralytics" else []) + ["data_sufficiency"]
 
 
 class TestTheRunsOwnFilesBesideACocoDataset:
@@ -236,9 +231,8 @@ class TestTheRunsOwnFilesBesideACocoDataset:
         found = split_hash(root, root / "data.yaml", "val").split_hash
         if changed:
             next(iter(sorted(root.rglob("labels/val/*.txt")))).write_text("0 .1 .1 .1 .1\n")
-        _record(root, [_entry(RUN, found, **own)], **(self._coco(root) if coco else {}), baselines=[{
-            "metric_id": "box_map50_95", "value": 0.3, "source": "paper",
-            "evaluation": {**NAMED, "split_hash": found, "unnamed_classes": "none"}}])
+        _record(root, [_entry(RUN, found, **own)], **(self._coco(root) if coco else {}),
+                baselines=[_baseline(found, unnamed_classes="none")])
         theirs = evals._baseline(dataset={"id": "parts", "split_hash": found, "unnamed_classes": "none"})
         evals._write(root, [evals._record(dataset={"id": "parts", "split_hash": found})], [theirs])
         report = env._report(root)
@@ -246,6 +240,16 @@ class TestTheRunsOwnFilesBesideACocoDataset:
         [compared] = report["evaluations"]["records"][0]["metrics"][0]["comparisons"]
         assert accuracy["comparability"] == expected
         assert compared["comparability"] == ("PARTIAL" if names == ("person",) and not changed else "SAME_CONDITIONS")
+
+    @pytest.mark.parametrize("coco", [False, True])
+    @pytest.mark.parametrize(("names", "expected"), [(("person",), "PARTIAL"), (("person", "cup"), "SAME_CONDITIONS")])
+    def test_they_do_when_the_train_split_cannot_be_read(self, tmp_path: Path, coco: bool, names: tuple, expected: str) -> None:
+        root = build_project(tmp_path, ProjectSpec(names=names))
+        found = split_hash(root, root / "data.yaml", "val").split_hash
+        for images in root.rglob("images/train"):
+            shutil.rmtree(images)
+        _record(root, [_entry(RUN, found)], **(self._coco(root) if coco else {}), baselines=[_baseline(found, unnamed_classes="none")])
+        assert _accuracy(root)["comparability"] == expected
 
     @pytest.mark.parametrize("coco", [False, True])
     @pytest.mark.parametrize(("own", "placed"), [({}, False), ({"unnamed_classes": "none"}, True)])
@@ -267,13 +271,256 @@ class TestTheRunsOwnFilesBesideACocoDataset:
         assert placed or "record has no unnamed_classes" in bar["observed_unavailable"]
 
 
-def test_what_is_needed_names_the_missing_records(tmp_path: Path) -> None:
-    """More data scales do not show which images the runs left out."""
-    project = _Pool(tmp_path, "1 .4 .4 .2 .2\n", ("part",))
-    project.add_repeats(project.split("part")["split_hash"])
-    project.write_config(epsilon=0.01)
-    report = _report(project)
-    assert "no unnamed_classes for 8 run(s)" in _sufficiency(report)["reason"]
-    uncomputed = next(u for u in report["uncomputed"] if u["metric_id"] == "data_sufficiency")
-    for needs in (report["progress"]["saturation"]["required_inputs"], uncomputed["required_inputs"]):
-        assert len(needs) == 1 and "unnamed_classes" in needs[0] and "training_runs" in needs[0]
+class TestWhatIsNeededWhenRecordsAreTheReason:
+    """More data scales settle none of it."""
+
+    def _needs(self, project: _Pool) -> tuple[str, str]:
+        project.write_config(epsilon=0.01)
+        report = _report(project)
+        uncomputed = next(u for u in report["uncomputed"] if u["metric_id"] == "data_sufficiency")
+        needs = uncomputed["required_inputs"]
+        assert report["progress"]["saturation"]["required_inputs"] == needs and len(needs) == 1
+        return _sufficiency(report)["reason"], needs[0]
+
+    def test_none_is_given(self, tmp_path: Path) -> None:
+        project = _Pool(tmp_path, "1 .4 .4 .2 .2\n", ("part",))
+        project.add_repeats(project.split("part")["split_hash"])
+        reason, needed = self._needs(project)
+        assert "no unnamed_classes for 8 run(s)" in reason and "unnamed_classes" in needed and "training_runs" in needed
+
+    def test_they_differ(self, tmp_path: Path) -> None:
+        project = _Pool(tmp_path, "1 .4 .4 .2 .2\n")
+        whole, part = project.split("part", "cup"), project.split("part")
+        project.add_repeats(whole["split_hash"])
+        project.record([{"results": e["results"], **(part if i else whole)} for i, e in enumerate(project.entries)])
+        reason, needed = self._needs(project)
+        assert "unnamed_classes differs" in reason and "trained again" in needed
+
+    def test_two_split_hashes_are_given_for_one_run(self, tmp_path: Path) -> None:
+        project = _Pool(tmp_path, BOX)
+        project.add_repeats(project.split("part", "cup")["split_hash"])
+        project.record([_entry(project.entries[3]["results"], env.OTHER_HASH)])
+        reason, needed = self._needs(project)
+        assert "another split_hash" in reason and "split_hash" in needed
+
+
+class TestTheHashOfTheResults:
+    """results_hash ties an entry to the run, and not only to its folder."""
+
+    def _runs(self, root: Path, linked: str = "train2") -> tuple[Path, dict[str, str]]:
+        """Two runs with results of their own, the second the newest, a link to one, and their hashes."""
+        root = build_project(root, ProjectSpec())
+        runs = root / "runs/detect"
+        shutil.copytree(runs / "train", runs / "train2")
+        _trained_again(runs / "train2")
+        os.utime(runs / "train/results.csv", (1, 1))
+        (runs / "latest").symlink_to(runs / linked, target_is_directory=True)
+        (runs / "file").mkdir()
+        (runs / "file/results.csv").symlink_to(runs / linked / "results.csv")
+        return root, {name: results_hash(runs / name / "results.csv") for name in ("train", "train2")}
+
+    def test_the_report_gives_it(self, tmp_path: Path) -> None:
+        root = build_project(tmp_path, ProjectSpec())
+        found = env._report(root)["framework"]["results_hash"]
+        rows = (root / RUN).read_bytes().splitlines()
+        assert found == "sha256:" + hashlib.sha256(b"".join(row + b"\n" for row in rows)).hexdigest()
+        assert found in render_markdown(env._report(root))
+        (root / RUN).write_bytes(b"\r\n".join(rows) + b"\r\n")
+        assert env._report(root)["framework"]["results_hash"] == found
+
+    @pytest.mark.parametrize(("path", "recorded", "given"), [
+        (LINK, "train2", True), (LINK, "train", False), (LINKED_FILE, "train2", True), (LINKED_FILE, "train", False), (OTHER, "train2", True), (OTHER, "train", False)])
+    def test_an_entry_is_given_to_the_run_that_it_names(self, tmp_path: Path, path: str, recorded: str, given: bool) -> None:
+        root, hashes = self._runs(tmp_path)
+        _record(root, [_entry(path, results_hash=hashes[recorded])], run=OTHER)
+        assert _given(root) == (env.HASH if given else None)
+        notices = _notices(root, "recorded_run_replaced")
+        assert len(notices) == (not given) and not _notices(root, "recorded_run_is_linked")
+        assert given or ("training_runs/0" in notices[0]["fact"] and notices[0]["severity"] == "INFO")
+
+    def test_a_folder_that_was_trained_in_again_holds_another_run(self, tmp_path: Path) -> None:
+        root = build_project(tmp_path, ProjectSpec())
+        run = (root / RUN).parent
+        first = _entry(RUN, results_hash=results_hash(root / RUN))
+        _trained_again(run)
+        second = _entry(RUN, env.OTHER_HASH, results_hash=results_hash(root / RUN))
+        _record(root, [first])
+        assert _given(root) is None
+        _record(root, [first, second])
+        assert _given(root) == env.OTHER_HASH
+
+    @pytest.mark.parametrize("other", [{}, {"hashed": True}])
+    def test_two_entries_of_one_run_must_agree(self, tmp_path: Path, other: dict) -> None:
+        """Neither shows which split hash was the one recorded right after the run."""
+        root = build_project(tmp_path, ProjectSpec())
+        ours = {"results_hash": results_hash(root / RUN)}
+        theirs = ours if other else {}
+        _record(root, [_entry(RUN, **ours), _entry(RUN, **theirs)])
+        assert _given(root) == env.HASH
+        _record(root, [_entry(RUN, **ours), _entry(RUN, env.OTHER_HASH, **theirs)])
+        with pytest.raises(ConfigError, match="training_runs/1"):
+            load_config(root)
+
+    def test_runs_that_are_gone_from_one_folder_do_not_contradict_each_other(self, tmp_path: Path) -> None:
+        root = build_project(tmp_path, ProjectSpec())
+        _record(root, [_entry("runs/gone/results.csv", recorded, results_hash=recorded) for recorded in (env.HASH, env.OTHER_HASH)])
+        assert len(_notices(root, "recorded_run_not_found")) == 1
+
+    def test_results_that_cannot_be_read_name_no_run(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        root = build_project(tmp_path, ProjectSpec())
+        _record(root, [_entry(RUN, results_hash=env.HASH)])
+
+        def denied(path: Path) -> str:
+            raise PermissionError(path)
+        monkeypatch.setattr(run_records, "results_hash", denied)
+        assert unattached_records(root, load_config(root)[0]) == {Standing.UNFOUND: [0]}
+
+
+class TestAnEntryThatNamesNoRun:
+    """results: null keeps what the entry of a deleted run tells of its split, without giving it to a later run."""
+
+    def test_it_is_evidence_only(self, tmp_path: Path) -> None:
+        root = build_project(tmp_path, ProjectSpec())
+        found = split_hash(root, root / "data.yaml", "val").split_hash
+        baselines = [_baseline(found, unnamed_classes="none")]
+        for entries, expected in (([], "SAME_CONDITIONS"), ([_entry(None, found, unnamed_classes=env.HASH)], "PARTIAL"),
+                                  ([_entry(None, env.OTHER_HASH, unnamed_classes=env.HASH)], "SAME_CONDITIONS")):
+            _record(root, [_entry(RUN, found), *entries], baselines=baselines)
+            assert _accuracy(root)["comparability"] == expected
+            assert not [o for o in env._report(root)["observations"] if o["id"].startswith("recorded_run")]
+
+    def test_results_must_still_be_written(self, tmp_path: Path) -> None:
+        _record(tmp_path, [{"split_hash": env.HASH}])
+        with pytest.raises(ConfigError, match="results"):
+            load_config(tmp_path)
+
+
+class TestTheRunOfAScalingEntry:
+    """scaling_runs.yaml gives a split hash and an evaluator beside a path too."""
+
+    def _project(self, root: Path) -> tuple[_Pool, dict[str, Any], Path]:
+        project = _Pool(root, BOX)
+        project.add_repeats(project.split("part", "cup")["split_hash"])
+        last = project.entries[-1]
+        return project, last, (root / last["results"]).parent
+
+    def _outcome(self, project: _Pool, *records: dict[str, Any]) -> tuple[str, str, list[str]]:
+        project.record(list(records))
+        project.write_config(epsilon=0.01)
+        report = _report(project)
+        found = _sufficiency(report)
+        needs = next((u["required_inputs"] for u in report["uncomputed"] if u["metric_id"] == "data_sufficiency"), [])
+        return found["status"], found["reason"], needs
+
+    @pytest.mark.parametrize("linked", ["folder", "file"])
+    def test_a_link_needs_the_hash_of_the_results(self, tmp_path: Path, linked: str) -> None:
+        project, last, run = self._project(tmp_path)
+        link, later = tmp_path / "latest", tmp_path / "runs/later"
+        shutil.copytree(run, later)
+        _trained_again(later)
+
+        def lead_to(folder: Path) -> None:
+            if link.is_symlink() or link.exists():
+                link.unlink() if link.is_symlink() else shutil.rmtree(link)
+            if linked == "folder":
+                link.symlink_to(folder, target_is_directory=True)
+                return
+            link.mkdir()
+            shutil.copy(folder / "args.yaml", link)
+            (link / "results.csv").symlink_to(folder / "results.csv")
+        recorded = {"results": last["results"], "split_hash": last["split_hash"]}
+        last["results"] = "latest/results.csv"
+        lead_to(run)
+        status, reason, [needed] = self._outcome(project, recorded)
+        assert status == "UNKNOWN" and "through a link" in reason and "results_hash" in needed
+        last["results_hash"] = results_hash(run / "results.csv")
+        assert self._outcome(project, recorded)[0] == "ESTIMATED"
+        lead_to(later)
+        status, reason, [needed] = self._outcome(project)
+        assert status == "UNKNOWN" and "another results_hash" in reason and "results_hash" in needed
+
+    @pytest.mark.parametrize("where", ["scaling_runs.yaml", "training_runs"])
+    def test_a_folder_that_was_trained_in_again_is_found_out(self, tmp_path: Path, where: str) -> None:
+        """Through the hash that either file records."""
+        project, last, run = self._project(tmp_path)
+        recorded = {"results": last["results"], "split_hash": last["split_hash"], "results_hash": results_hash(run / "results.csv")}
+        if where == "scaling_runs.yaml":
+            last["results_hash"] = recorded["results_hash"]
+        records = [] if where == "scaling_runs.yaml" else [recorded]
+        assert self._outcome(project, *records)[0] == "ESTIMATED"
+        _trained_again(run)
+        status, reason, _ = self._outcome(project, *records)
+        assert status == "UNKNOWN" and f"{where}" in reason and "another results_hash" in reason
+        last["results_hash"] = results_hash(run / "results.csv")
+        assert self._outcome(project, *records)[0] == "ESTIMATED"
+
+    def test_it_is_in_the_scaling_runs_of_a_setting(self, tmp_path: Path) -> None:
+        project, last, run = self._project(tmp_path)
+        project.record([{"results": last["results"], "split_hash": last["split_hash"], "results_hash": results_hash(run / "results.csv")}])
+        project.write_config(epsilon=0.01)
+        (tmp_path / "scaling_runs.yaml").rename(tmp_path / "a.yaml")
+        env._write(tmp_path, [env._accuracy("a", 0.5)], [env._setting("a", "a", scaling_runs="a.yaml")], constraints=[])
+        before = env._report(tmp_path)["environment_best"]["settings"][0]["saturation"]
+        _trained_again(run)
+        after = env._report(tmp_path)["environment_best"]["settings"][0]["saturation"]
+        assert (before["status"], after["status"]) == ("ESTIMATED", "UNKNOWN") and "another results_hash" in after["reason"]
+
+    def test_a_record_of_the_run_that_is_there_now_settles_it(self, tmp_path: Path) -> None:
+        project, last, run = self._project(tmp_path)
+        recorded = {"results": last["results"], "split_hash": last["split_hash"]}
+        earlier = {**recorded, "results_hash": results_hash(run / "results.csv")}
+        _trained_again(run)
+        assert self._outcome(project, earlier)[0] == "UNKNOWN"
+        assert self._outcome(project, earlier, {**recorded, "results_hash": results_hash(run / "results.csv")})[0] == "ESTIMATED"
+
+    def test_a_link_that_was_moved_tells_nothing_of_the_run_it_leads_to_now(self, tmp_path: Path) -> None:
+        project, last, run = self._project(tmp_path)
+        (tmp_path / "latest").symlink_to(run, target_is_directory=True)
+        earlier = results_hash(tmp_path / project.entries[0]["results"])
+        recorded = {"results": "latest/results.csv", "split_hash": last["split_hash"], "results_hash": earlier}
+        assert earlier != results_hash(run / "results.csv")
+        assert self._outcome(project, recorded)[0] == "ESTIMATED"
+
+
+class TestWhatTheFilesOfScalingRunsShow:
+    """The same hash means the same files, so that images may have been left out counts for every comparison on them."""
+
+    @pytest.mark.parametrize("where", ["scaling_runs.yaml", "a setting"])
+    @pytest.mark.parametrize(("names", "changed", "expected"), [
+        (["a"], False, "PARTIAL"), (["a", "b"], False, "SAME_CONDITIONS"), (["a"], True, "SAME_CONDITIONS")])
+    @pytest.mark.parametrize("earlier", [False, True])
+    def test_it_counts_for_baselines_and_evaluations(self, tmp_path: Path, where: str, names: list[str], changed: bool,
+                                                     expected: str, earlier: bool) -> None:
+        """Also when the scaling runs were evaluated on earlier files, of which a record tells the same."""
+        project = _project(tmp_path)
+        root, pool = project.root, project.root / "datasets/pool"
+        project.label("0 .5 .5 .2 .2\n", "0 .5 .5 .2 .2\n1 .4 .4 .2 .2\n")
+        recorded = split_hash(root, pool / "data.yaml", "val").split_hash
+        (pool / "data.yaml").unlink()
+        for entry in project.entries:
+            entry["split_hash"] = env.OTHER_HASH if earlier else recorded
+        config = yaml.safe_load((root / "inspector.yaml").read_text())
+        analyzed = config["training_runs"][0]["results"]
+        args = yaml.safe_load((root / analyzed).with_name("args.yaml").read_text())
+        data = yaml.safe_load((root / args["data"]).read_text())
+        (root / "scaling/own.yaml").write_text(yaml.safe_dump({**data, "names": ["a", "b"]}))
+        (root / analyzed).with_name("args.yaml").write_text(yaml.safe_dump({**args, "data": "scaling/own.yaml"}))
+        for path in (root / "scaling").glob("data_*.yaml"):
+            path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), "names": names}))
+        if changed:
+            (pool / "labels/val/v_0001.txt").write_text(BOX)
+        project.write_config(epsilon=0.05)
+        setting = {}
+        if where == "a setting":
+            (root / "scaling_runs.yaml").rename(root / "a.yaml")
+            setting = {"deployment": {"device": env.DEVICE, "accuracy_metric": "box_map50_95", "constraints": [],
+                                      "settings": [env._setting("a", "a", scaling_runs="a.yaml")]}}
+        named = {"evaluator": project.entries[0]["evaluator"], "imgsz": args["imgsz"], "split_hash": recorded, "unnamed_classes": "none"}
+        gone = {"results": None, "split_hash": env.OTHER_HASH, "unnamed_classes": "sha256:" + "c" * 64}
+        _record(root, [_entry(analyzed, recorded), gone], baselines=[{**_baseline(recorded), "evaluation": named}])
+        theirs = evals._baseline(dataset={"id": "parts", "split_hash": recorded, "unnamed_classes": "none"})
+        ours = evals._record(dataset={"id": "parts", "split_hash": recorded})
+        evals._write(root, [ours, env._accuracy("a", 0.4)], [theirs], **setting)
+        report = _report(project)
+        [compared] = report["evaluations"]["records"][0]["metrics"][0]["comparisons"]
+        assert _accuracy(root)["comparability"] == compared["comparability"] == expected

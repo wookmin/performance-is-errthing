@@ -10,7 +10,7 @@ import json
 import math
 import os
 import re
-from collections.abc import Callable, Hashable, Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,6 +31,7 @@ from common import (
     status_denied,
     version_key,
 )
+from run_records import check_recorded_runs
 from seed_noise import ratio_sd_problem, stated_runs
 
 PRUNED_DIRS = {"node_modules", "__pycache__", "venv", "env", "site-packages", "images", "labels", "weights"}
@@ -254,66 +255,8 @@ def load_config(root: Path) -> tuple[dict[str, Any], Path | None]:
         raise ConfigError("inspector.yaml is invalid:\n  " + "\n  ".join(errors))
     _check_session_pattern(config.get("leakage", {}).get("session_pattern"))
     _check_seed_sds(config.get("baselines", []))
-    _check_recorded_runs(root, config.get("training_runs", []))
+    check_recorded_runs(root, config.get("training_runs", []))
     return config, path
-
-
-def _results_file(root: Path, results: str) -> Path | None:
-    """The file of the project that a recorded path names, as written or, where it goes up from a folder that is not there, once
-    that is left out."""
-    written = Path(root) / results
-    return next((path for path in (written, Path(os.path.normpath(written))) if contained_file(path, root)), None)
-
-
-def _written_path(root: Path, results: str) -> str:
-    return os.path.normpath(Path(root).resolve() / results)
-
-
-def run_key(root: Path, results: str) -> Hashable:
-    """What tells the results.csv of a run from another, however its path is written: the file with its folder where there is one
-    in the project, which a symlink, or other letter cases on some systems, also name. Else the path. The folder counts because
-    runs can share a file through hard links."""
-    path = _results_file(root, results)
-    if path is None:
-        return os.path.normcase(_written_path(root, results))
-    real = Path(os.path.realpath(path))
-    found, folder = real.stat(), real.parent.stat()
-    return (found.st_dev, folder.st_ino, found.st_ino) if found.st_ino else os.path.normcase(real)
-
-
-def _is_linked(root: Path, results: str) -> bool:
-    """Whether a recorded path reaches its file through a link, which may have been moved to another run since."""
-    path = _results_file(root, results)
-    return path is not None and os.path.normcase(os.path.realpath(path)) != os.path.normcase(_written_path(root, results))
-
-
-def recorded_runs(root: Path, config: dict[str, Any]) -> dict[Hashable, dict[str, Any]]:
-    """The entries of training_runs by the run_key of their run. One that names it through a link is the record of no run."""
-    return {run_key(root, entry["results"]): entry for entry in config.get("training_runs", [])
-            if not _is_linked(root, entry["results"])}
-
-
-def unfound_recorded_runs(root: Path, config: dict[str, Any]) -> list[int]:
-    """The entries of training_runs, by index, that name no file of the project."""
-    return [index for index, entry in enumerate(config.get("training_runs", []))
-            if _results_file(root, entry["results"]) is None]
-
-
-def linked_recorded_runs(root: Path, config: dict[str, Any]) -> list[int]:
-    """The entries of training_runs, by index, that name a file of the project through a link."""
-    return [index for index, entry in enumerate(config.get("training_runs", [])) if _is_linked(root, entry["results"])]
-
-
-def _check_recorded_runs(root: Path, entries: list[dict[str, Any]]) -> None:
-    seen: dict[Hashable, tuple[int, dict[str, Any]]] = {}
-    for index, entry in enumerate(entries):
-        if _is_linked(root, entry["results"]):
-            continue
-        recorded = {name: value for name, value in entry.items() if name != "results"}
-        first, other = seen.setdefault(run_key(root, entry["results"]), (index, recorded))
-        if other != recorded:
-            raise ConfigError(f"inspector.yaml: training_runs/{index} names the run of training_runs/{first} with another "
-                              "split_hash or unnamed_classes; keep the entry recorded right after that run")
 
 
 def _check_seed_sds(baselines: list[dict[str, Any]]) -> None:
