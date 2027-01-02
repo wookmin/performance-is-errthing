@@ -42,6 +42,12 @@ def stated(evaluation: Evaluation) -> Evaluation:
     return replace(evaluation, conditions={**UNSTATED, **evaluation.conditions})
 
 
+def task_issues(left: Evaluation, right: Evaluation) -> Iterator[Issue]:
+    """Whether two evaluations scored one task. An F1 over images and one over boxes share only their name."""
+    if None not in (left.task, right.task) and left.task != right.task:
+        yield Issue("task_differs", "task", Kind.MISMATCH)
+
+
 def evaluator_issues(left: Evaluation, right: Evaluation, other_version: Kind = Kind.MISMATCH) -> Iterator[Issue]:
     (package, version), (other_package, others) = left.evaluator, right.evaluator
     if package != other_package:

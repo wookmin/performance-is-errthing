@@ -61,7 +61,7 @@ class Issue:
 
 # The order in which reasons are given. Any other condition follows by name.
 FIELD_ORDER = {name: index for index, name in enumerate((
-    "model.checkpoint", "model.id", "model.version", "model.training_run", "model.step", "evaluator.package",
+    "model.checkpoint", "model.id", "model.version", "model.training_run", "model.step", "task", "evaluator.package",
     "evaluator.version", "dataset.id", "dataset.split_hash", "dataset.split", "dataset.subset", "dataset.unnamed_classes",
     "dataset.class_count", "dataset.keypoints"))}
 SIDE_ORDER = list(Side)

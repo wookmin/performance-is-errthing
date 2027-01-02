@@ -53,6 +53,7 @@ EXACT_VERSION_RE = re.compile(
 MAX_YAML_NODES = 1_000_000
 MAX_YAML_DEPTH = 100
 MAX_YAML_BYTES = 1_000_000
+MAX_LOG_LINE = 1_000_000
 # PyYAML lets the errors of its value constructors through: `!!bool x` is a KeyError, `!!timestamp x` an AttributeError.
 YAML_ERRORS = (yaml.YAMLError, ValueError, LookupError, AttributeError, TypeError, OverflowError, RecursionError)
 
@@ -183,6 +184,15 @@ def contained_file(path: Path, root: Path) -> bool:
         return Path(path).is_file() and is_within(path, root) and not is_sensitive(path, root)
     except (OSError, ValueError):
         return False
+
+
+def first_json_line(path: Path) -> Any:
+    """What the first line of a log of JSON lines holds, or None when it is no JSON or cannot be read."""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            return json.loads(handle.readline(MAX_LOG_LINE))
+    except (OSError, ValueError, RecursionError):
+        return None
 
 
 def status_denied(path: Path) -> bool:

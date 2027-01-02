@@ -100,7 +100,7 @@ class TestWhatToRecord:
     def test_the_framework_section_gives_it(self, tmp_path: Path) -> None:
         root = build_project(tmp_path, ProjectSpec())
         report = env._report(root)
-        assert report["framework"]["evaluator"] == {**_evaluator("8.3.40"), "version_source": "lockfile"}
+        assert report["framework"]["evaluator"] == _evaluator("8.3.40")
         line = next(row for row in render_markdown(report).splitlines() if row.startswith("Framework:"))
         assert "ultralytics 8.3.40" in line and "after its training" in line
 
@@ -110,6 +110,26 @@ class TestWhatToRecord:
         report = env._report(root)
         assert "evaluator" not in report["framework"] and schema_errors("report.schema.json", report) == []
         assert "evaluator" not in next(row for row in render_markdown(report).splitlines() if row.startswith("Framework:"))
+
+
+    def test_what_the_guide_says_to_copy_can_be_copied_as_it_is(self, tmp_path: Path) -> None:
+        """Into inspector.yaml and scaling_runs.yaml."""
+        root = build_project(tmp_path, ProjectSpec())
+        args = (root / RUN).with_name("args.yaml")
+        args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "pretrained": False, "lr0": 0.01}))
+        report = env._report(root)
+        framework, data = report["framework"], report["data_profile"]
+        entry = {"results": framework["source"], "evaluator": framework["evaluator"], "results_hash": framework["results_hash"],
+                 "split_hash": data["val_split_hash"]}
+        evaluation = {"evaluator": framework["evaluator"], "imgsz": 640, "split_hash": data["val_split_hash"]}
+        (root / "inspector.yaml").write_text(json.dumps({
+            "version": 1, "training_runs": [{**entry, "unnamed_classes": data["val_unnamed_classes"]}],
+            "baselines": [{"metric_id": "box_map50_95", "value": 0.3, "source": "paper", "evaluation": evaluation}]}))
+        (root / "scaling_runs.yaml").write_text(json.dumps({"version": 1, "metric_id": "box_map50_95", "runs": [entry]}))
+        metric = _accuracy(root)
+        assert (metric["comparability"], metric["gap_pp"]) == ("SAME_CONDITIONS", 52.0)
+        [curve] = [m for m in env._report(root)["metrics"] if m["metric_id"] == "data_sufficiency"]
+        assert curve["reason"].startswith("insufficient_scales")
 
 
 class TestTheSaturationBar:

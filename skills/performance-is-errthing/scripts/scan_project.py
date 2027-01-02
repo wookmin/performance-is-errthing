@@ -31,6 +31,7 @@ from common import (
     status_denied,
     version_key,
 )
+from run_records import args_file
 from seed_noise import ratio_sd_problem, stated_runs
 
 PRUNED_DIRS = {"node_modules", "__pycache__", "venv", "env", "site-packages", "images", "labels", "weights"}
@@ -52,7 +53,6 @@ SITE_PACKAGES = ("lib/python*/site-packages", "Lib/site-packages")
 
 @dataclass(frozen=True)
 class TrainingRun:
-    directory: Path
     results_csv: Path
     args_yaml: Path | None
     args: dict[str, Any]
@@ -135,12 +135,10 @@ def _read_args(args_yaml: Path, root: Path) -> tuple[dict[str, Any], str | None]
 
 
 def _load_run(root: Path, results_csv: Path) -> TrainingRun:
-    directory = results_csv.parent
-    args_yaml = directory / "args.yaml"
+    args_yaml = args_file(results_csv)
     raw, problem = _read_args(args_yaml, root)
     data = _path_inside(root, raw.get("data"))
     return TrainingRun(
-        directory=directory,
         results_csv=results_csv,
         args_yaml=args_yaml if contained_file(args_yaml, root) else None,
         args=_sanitize_args(raw),

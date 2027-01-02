@@ -66,8 +66,7 @@
     },
     "evaluator": {
       "package": "ultralytics",
-      "version": "8.3.40",
-      "version_source": "lockfile"
+      "version": "8.3.40"
     },
     "label": "Ultralytics YOLO",
     "name": "ultralytics",

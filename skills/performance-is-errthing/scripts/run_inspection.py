@@ -43,7 +43,7 @@ from framework_logs import COMMAND_LINE, FRAMEWORK_LABELS, ULTRALYTICS, Selectio
 from generate_report import build_report, render_markdown
 from metric_definitions import REPORT_DEFINITIONS, metric_config
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
-from run_records import read_records, results_hash
+from run_records import Standing, read_records, results_hash, standing
 from saturation import data_sufficiency_inputs, saturation_progress
 from scaling_rules import left_out_observations, saturation_observations, scaling_observations
 from scan_project import load_config, task_inputs
@@ -114,15 +114,16 @@ def _with_run_link(findings: list[dict[str, Any]], linked: bool) -> list[dict[st
 
 def _recorded(root: Path, config: dict[str, Any], content: dict[str, Any] | None, coco: DatasetAnalysis | None) -> RecordedSplits:
     """What the project's files record of evaluation sets, and which split hashes an entry of inspector.yaml or evaluations.json,
-    or the files of a scaling run as they are now, show to cover label files with unnamed classes. A run that merged its classes
-    shows nothing of the kind. Collected once, so that every comparison of the report takes the same into account."""
+    or the files of a scaling run as they are now, show to cover label files with unnamed classes. Collected once, so that every
+    comparison of the report takes the same into account."""
     settings = (content or {}).get("deployment", {}).get("settings", [])
     scaling = listed_runs(root, [SCALING_FILE, *(s["scaling_runs"] for s in settings if "scaling_runs" in s)])
     runs = config.get("training_runs", [])
     records = read_records(root, runs, scaling, coco.val_split_hash if coco else None)
-    merged = [entry for entry in records.runs.values() if merged_its_classes(root, entry["results"])]
-    declared = (*(entry for entry in runs if entry not in merged), *(b["evaluation"] for b in config.get("baselines", [])))
-    shown = left_out_hashes([*map(evaluation_split, declared), *(recorded_splits(content) if content else [])])
+    of_runs = (evaluation_split(entry, standing(root, entry, records.shown) is Standing.RUN and merged_its_classes(root, entry["results"]))
+               for entry in runs)
+    of_baselines = (evaluation_split(b["evaluation"], b["evaluation"].get("single_cls", False)) for b in config.get("baselines", []))
+    shown = left_out_hashes([*of_runs, *of_baselines, *(recorded_splits(content) if content else [])])
     return RecordedSplits(records, shown | label_evidence(root, scaling))
 
 

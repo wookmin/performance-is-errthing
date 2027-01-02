@@ -18,13 +18,12 @@ from common import (
     schema_errors,
     settled,
 )
-from comparison import Context, Issue, Purpose, Side, compare_conditions, evaluation_of, record_step
+from comparison import Context, Issue, Purpose, Side, compare_conditions, evaluation_of, record_step, split_of
 from evaluation_splits import (
     UNNAMED_DIFFER,
     UNRECORDED,
     WHOLE_SPLIT,
     EvaluationSplit,
-    evaluation_split,
     left_out_hashes,
 )
 from metric_definitions import HIGHER, NON_NEGATIVE_METRICS, STANDARD_DEFINITIONS
@@ -329,7 +328,7 @@ def add_records(loaded: tuple[dict[str, Any], dict[str, dict[str, Any]]] | None,
 
 def recorded_splits(content: dict[str, Any]) -> list[EvaluationSplit]:
     """The splits that the records and baselines name."""
-    return [evaluation_split(entry["dataset"]) for entry in (*content["evaluations"], *content.get("baselines", []))]
+    return [split_of(entry) for entry in (*content["evaluations"], *content.get("baselines", []))]
 
 
 def build_section(content: dict[str, Any], definitions: dict[str, dict[str, Any]], source: str,

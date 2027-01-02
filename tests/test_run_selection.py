@@ -377,8 +377,8 @@ class TestRefusals:
         os.symlink(outside / "metrics.json", root / "chosen" / "metrics.json")
         _config(root, "chosen")
         read: list[Path] = []
-        original = framework_logs._first_entry
-        monkeypatch.setattr(framework_logs, "_first_entry", lambda p: read.append(Path(p).resolve()) or original(p))
+        original = framework_logs.first_json_line
+        monkeypatch.setattr(framework_logs, "first_json_line", lambda p: read.append(Path(p).resolve()) or original(p))
         with pytest.raises(ConfigError, match="inside the project"):
             _report(root)
         assert (outside / "metrics.json").resolve() not in read

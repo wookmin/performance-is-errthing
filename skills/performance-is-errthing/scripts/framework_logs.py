@@ -22,6 +22,7 @@ from typing import Any
 from common import (
     ConfigError,
     contained_file,
+    first_json_line,
     is_readable,
     is_within,
     metric,
@@ -35,7 +36,6 @@ from scan_project import find_package_version, walk_project
 ULTRALYTICS, DETECTRON2, MMDETECTION = "ultralytics", "detectron2", "mmdetection"
 FRAMEWORK_LABELS = {ULTRALYTICS: "Ultralytics YOLO", DETECTRON2: "Detectron2", MMDETECTION: "MMDetection"}
 MAX_LOG_BYTES = 256 * 1024 * 1024
-MAX_FIRST_LINE = 1_000_000
 MAX_LOG_RECORDS = 500
 UNRECORDED = "unrecorded"
 RUN_FILES = ("results.csv", "metrics.json", "vis_data/scalars.json")
@@ -78,14 +78,6 @@ class Selection:
     unreadable: tuple[Path, ...] = ()
 
 
-def _first_entry(path: Path) -> Any:
-    try:
-        with path.open(encoding="utf-8", errors="replace") as handle:
-            return json.loads(handle.readline(MAX_FIRST_LINE))
-    except (OSError, ValueError, RecursionError):
-        return None
-
-
 def _is_named_as_log(path: Path, log: LogFormat) -> bool:
     return path.name == log.file_name and (log.parent is None or path.parent.name == log.parent)
 
@@ -97,7 +89,7 @@ def _is_named_as_any_log(path: Path) -> bool:
 def _is_log(path: Path, log: LogFormat) -> bool:
     if not _is_named_as_log(path, log):
         return False
-    entry = _first_entry(path)
+    entry = first_json_line(path)
     return isinstance(entry, dict) and log.marker in entry
 
 

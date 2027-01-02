@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -112,6 +112,7 @@ ANOTHER_SPLIT = "is not known to be on the same evaluation split as the accuracy
 LINK_REASONS = {
     "model_differs": ANOTHER_MODEL, "model_version_differs": ANOTHER_MODEL,
     "training_run_differs": "is of another training run than the accuracy record",
+    "task_differs": "is of another task than the accuracy record",
     "package_differs": ANOTHER_EVALUATOR, "version_differs": ANOTHER_EVALUATOR, "version_unknown": ANOTHER_EVALUATOR,
     "split_differs": ANOTHER_SPLIT, "split_hash_differs": ANOTHER_SPLIT, "split_hash_unknown": ANOTHER_SPLIT,
 }
@@ -313,6 +314,7 @@ RANK_SPLITS = "the accuracy records do not share one known split_hash"
 RANK_CLASSES = ("the accuracy records were not evaluated on the same classes (conditions classes and single_cls; absent means "
                 "every class)")
 RANK_REASONS = {
+    "task_differs": "the accuracy records are of different tasks",
     "package_differs": RANK_EVALUATORS, "version_differs": RANK_EVALUATORS, "version_unknown": RANK_EVALUATORS,
     "split_hash_differs": RANK_SPLITS, "split_hash_unknown": RANK_SPLITS,
     "split_differs": "the accuracy records name different splits",
@@ -340,16 +342,27 @@ def _judged(settings: list[dict[str, Any]]) -> list[dict[str, Any]]:
             and all(c["status"] != "unmeasured" for c in s["constraints"])]
 
 
+def _outcomes(values: Iterable[dict[str, Any]], deployment: Deployment) -> list[tuple[Evaluation, bool]]:
+    """The measurements behind the values held against one limit, each once, and whether they meet it."""
+    met = {value["evaluation_id"]: value["status"] == "pass" for value in values}
+    return [(evaluation_of(deployment.raw[evaluation_id]), passed) for evaluation_id, passed in met.items()]
+
+
+def _settled(outcomes: list[tuple[Evaluation, bool]], definition: dict[str, Any]) -> bool:
+    """Whether the values are known to meet and miss a limit as they do whatever their scope is. What the scope adds to a metric
+    that the project defines is not known."""
+    return definition["origin"] == "standard" and one_scope_settles(outcomes)
+
+
 def _measured_alike(settings: list[dict[str, Any]], index: int, deployment: Deployment) -> Decision:
-    """Whether the values held against one limit were measured in one way, or are known to meet and miss it as if they had been.
-    One that several settings share is a single one. What the scope adds to a metric that the project defines is not known."""
+    """Whether the values held against one limit were measured in one way, or are known to meet and miss it as if they had been."""
     definition = deployment.definitions[deployment.declared["constraints"][index]["metric_id"]]
     runtime = definition["kind"] != "quality"
-    held = {c["evaluation_id"]: c["status"] == "pass" for c in (s["constraints"][index] for s in settings)}
-    evaluations = {i: evaluation_of(deployment.raw[i]) for i in held}
-    decision = check_group(evaluations.values() if len(held) > 1 else [], Purpose.RUNTIME_LIMIT if runtime else Purpose.MEASURED_RANK,
+    held = _outcomes([s["constraints"][index] for s in settings], deployment)
+    decision = check_group([evaluation for evaluation, _ in held] if len(held) > 1 else [],
+                           Purpose.RUNTIME_LIMIT if runtime else Purpose.MEASURED_RANK,
                            Context(left_out=deployment.left_out, required=tuple(definition["required_conditions"])))
-    if runtime and definition["origin"] == "standard" and one_scope_settles((evaluations[i], met) for i, met in held.items()):
+    if runtime and _settled(held, definition):
         return decide(issue for issue in decision.issues if issue.field != f"conditions.{SCOPE}")
     return decision
 
@@ -375,23 +388,38 @@ def _limits_apart(settings: list[dict[str, Any]], deployment: Deployment) -> str
 
 
 def _unheld(settings: list[dict[str, Any]], deployment: Deployment) -> list[str]:
-    """What differs between the records behind the ranking and does not hold it back: conditions that their metrics do not require,
-    between the accuracy records of the ranked setups and of those that a quality limit put out, and for each limit between the
-    values of the ranked setups and of those that it put out; of speed and memory also what measured_apart finds."""
+    """The conditions that differ between the records behind the ranking and that their metrics do not require, which do not hold it
+    back: between the accuracy records of the ranked setups and of those that a quality limit put out, and for each limit between
+    the values of the ranked setups and of those that it put out."""
     judged = _judged(settings)
     scored = [s for s in judged if s["eligible"] or any(
         c["status"] == "fail" and deployment.definitions[c["metric_id"]]["kind"] == "quality" for c in s["constraints"])]
     behind = [(deployment.accuracy_metric, [s["accuracy"] for s in scored])]
     for index, limit in enumerate(deployment.declared["constraints"]):
-        held = [s["constraints"][index] for s in judged if s["eligible"] or s["constraints"][index]["status"] == "fail"]
-        behind.append((limit["metric_id"], held))
+        behind.append((limit["metric_id"], _behind_limit(judged, index)))
     found: set[str] = set()
     for metric_id, values in behind:
-        definition = deployment.definitions[metric_id]
         evaluations = [evaluation_of(deployment.raw[i]) for i in dict.fromkeys(value["evaluation_id"] for value in values)]
-        found.update(unheld_conditions(evaluations, definition["required_conditions"]))
-        found.update(measured_apart(evaluations) if definition["kind"] != "quality" else [])
+        found.update(unheld_conditions(evaluations, deployment.definitions[metric_id]["required_conditions"]))
     return sorted(found)
+
+
+def _behind_limit(judged: list[dict[str, Any]], index: int) -> list[dict[str, Any]]:
+    """The values of the ranked setups under one limit, and of those that it put out."""
+    return [s["constraints"][index] for s in judged if s["eligible"] or s["constraints"][index]["status"] == "fail"]
+
+
+def _apart(settings: list[dict[str, Any]], deployment: Deployment) -> list[dict[str, Any]]:
+    """For each limit on speed or memory, what tells the values behind the ranking apart without holding it back."""
+    judged, found = _judged(settings), []
+    for index, limit in enumerate(deployment.declared["constraints"]):
+        definition = deployment.definitions[limit["metric_id"]]
+        outcomes = _outcomes(_behind_limit(judged, index), deployment)
+        differs_in = measured_apart([evaluation for evaluation, _ in outcomes]) if definition["kind"] != "quality" else []
+        if differs_in:
+            found.append({"metric_id": limit["metric_id"], "limit": limit["limit"], "differs_in": differs_in,
+                          **({"verdicts_hold": _settled(outcomes, definition)} if SCOPE in differs_in else {})})
+    return found
 
 
 def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], definition: dict[str, Any],
@@ -498,8 +526,8 @@ def _rankings(settings: list[dict[str, Any]], found: Deployment) -> dict[str, An
     definition = found.definitions[found.accuracy_metric]
     measured = _measured_ranking(eligible, found.raw, definition, _seed_sds(found.declared, found.raw, definition["unit"]),
                                  found.left_out)
-    unheld = _unheld(settings, found) if "ranked" in measured else []
-    return {"measured_accuracy": {**measured, **({"differing_conditions": unheld} if unheld else {})},
+    notes = {"differing_conditions": _unheld(settings, found), "measured_apart": _apart(settings, found)} if "ranked" in measured else {}
+    return {"measured_accuracy": {**measured, **{name: note for name, note in notes.items() if note}},
             "saturation_point": _saturation_ranking(eligible, found.raw, found.accuracy_metric, found.left_out)}
 
 

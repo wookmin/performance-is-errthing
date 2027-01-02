@@ -48,6 +48,10 @@ def _rankings(report: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     return rankings["measured_accuracy"], rankings["saturation_point"]
 
 
+def _apart(ranking: dict[str, Any]) -> list[tuple[str, list[str], bool | None]]:
+    return [(limit["metric_id"], limit["differs_in"], limit.get("verdicts_hold")) for limit in ranking.get("measured_apart", [])]
+
+
 @pytest.mark.parametrize("turned", [False, True])
 class TestOneLimit:
     def _check(self, report: dict[str, Any], best: str | None, *words: str) -> None:
@@ -246,12 +250,13 @@ class TestConditionsARankingIsNotHeldTo:
         setups = [_scoped(_setup("a", 0.4, **{name: values[0]}), ours), _scoped(_setup("b", 0.5, **{name: values[1]}), theirs)]
         report = _ranked(tmp_path, setups, [limit], turned)
         ranking, text = _rankings(report)[0], render_markdown(report)
-        assert ranking["best"] == ["a"] and ranking.get("differing_conditions") == named
+        assert ranking["best"] == ["a"] and _apart(ranking) == ([(name, named, True)] if named else [])
         assert ("with and without pre- and post-processing" in text) is bool(named) and "do not require" not in text
+        assert ("Every setup meets or misses the limit as it would" in text) is bool(named)
 
     def test_an_unstated_scope_is_named_too(self, tmp_path: Path) -> None:
         setups = [_scoped(_setup("a", 0.4, peak_memory=1), True), _scoped(_setup("b", 0.5, peak_memory=3), None)]
-        assert _rankings(_ranked(tmp_path, setups, [MEMORY]))[0]["differing_conditions"] == [SCOPE]
+        assert _apart(_rankings(_ranked(tmp_path, setups, [MEMORY]))[0]) == [("peak_memory", [SCOPE], True)]
 
     @pytest.mark.parametrize("turned", [False, True])
     @pytest.mark.parametrize(("changed", "named"), [
@@ -263,7 +268,7 @@ class TestConditionsARankingIsNotHeldTo:
         setups[1][1]["evaluator"] |= changed
         report = _ranked(tmp_path, setups, [LATENCY], turned)
         ranking, text = _rankings(report)[0], render_markdown(report)
-        assert ranking["best"] == ["a"] and ranking.get("differing_conditions") == named
+        assert ranking["best"] == ["a"] and _apart(ranking) == ([("latency_p95", named, None)] if named else [])
         assert ("benchmark tool" in text) is bool(named) and "do not require" not in text
 
     def test_settings_that_share_a_measurement_differ_in_nothing(self, tmp_path: Path) -> None:
@@ -271,8 +276,70 @@ class TestConditionsARankingIsNotHeldTo:
         measured["evaluator"] = {"package": "bench", "version": None}
         settings = [env._setting(name, "a", measured["evaluation_id"]) for name in ("one", "two")]
         ranking, _ = _rankings(env._report(env._write(tmp_path, [own, measured], settings, constraints=[MEMORY])))
-        assert ranking["best"] == ["one", "two"] and "differing_conditions" not in ranking
+        assert ranking["best"] == ["one", "two"] and "differing_conditions" not in ranking and not _apart(ranking)
 
     def test_one_evaluation_differs_from_nothing(self) -> None:
         record = evaluation_of(env._accuracy("a", 0.4) | {"conditions": {"nms": 0.7}})
         assert unheld_conditions([record], ()) == unheld_conditions([], ()) == []
+
+    @pytest.mark.parametrize("turned", [False, True])
+    @pytest.mark.parametrize(("limit", "fast", "slow", "holds"), [
+        (LATENCY, {"latency_p95": 45}, {"latency_p95": 55}, False), (LATENCY, {"latency_p95": 45}, {"latency_p95": 40}, None),
+        (STEADY, {"custom.steady": 45}, {"custom.steady": 55}, False)])
+    def test_a_verdict_that_the_scope_may_have_decided_is_not_said_to_hold(
+            self, tmp_path: Path, turned: bool, limit: dict, fast: dict, slow: dict, holds: bool | None) -> None:
+        """The other setup is out by its memory, so the ranking is given without knowing it."""
+        setups = []
+        for name, accuracy, scope, values, memory in (("a", 0.4, False, fast, 1), ("b", 0.5, True, slow, 3)):
+            setups.append([*_setup(name, accuracy, {SCOPE: scope}, **values), _scoped(_setup(name, 0, peak_memory=memory), None)[1] | {
+                "evaluation_id": f"{name}-memory"}])
+        report = _ranked(tmp_path, setups, [limit, MEMORY], turned)
+        ranking, text = _rankings(report)[0], render_markdown(report)
+        assert ranking["best"] == ["a"] and _apart(ranking) == ([] if holds is None else [(limit["metric_id"], [SCOPE], holds)])
+        assert "Every setup meets or misses" not in text and ("misses another limit" in text) is (holds is not None)
+
+    @pytest.mark.parametrize("turned", [False, True])
+    def test_each_limit_is_judged_by_itself(self, tmp_path: Path, turned: bool) -> None:
+        """Two limits on one metric: only the setup that is out by its memory leaves the first of them open."""
+        setups = []
+        for name, accuracy, scope, latency, memory in (("a", 0.4, False, 45, 1), ("b", 0.5, True, 55, 3), ("c", 0.3, True, 40, 1)):
+            setups.append([*_setup(name, accuracy, {SCOPE: scope}, latency_p95=latency), _scoped(_setup(name, 0, peak_memory=memory), None)[1] | {
+                "evaluation_id": f"{name}-memory"}])
+        report = _ranked(tmp_path, setups, [LATENCY, MEMORY, {**LATENCY, "limit": 60}], turned)
+        ranking, text = _rankings(report)[0], render_markdown(report)
+        assert ranking["best"] == ["a"] and [entry["setting_id"] for entry in ranking["ranked"]] == ["a", "c"]
+        assert ranking["measured_apart"] == [
+            {"metric_id": "latency_p95", "limit": limit, "differs_in": [SCOPE], "verdicts_hold": holds} for limit, holds in ((50, False), (60, True))]
+        rows = [row for row in text.splitlines() if "pre- and post-processing" in row]
+        assert ["latency_p95 ≤ 50 ms" in rows[0], "latency_p95 ≤ 60 ms" in rows[1]] == [True, True]
+        assert "misses another limit" in rows[0] and "Every setup" in rows[1] and len(rows) == 2
+
+    @pytest.mark.parametrize("name", ["evaluator", "differs_in", "scope"])
+    def test_a_condition_may_have_any_name(self, tmp_path: Path, name: str) -> None:
+        """One named evaluator had been reported as another benchmark tool."""
+        ranking, text = self._measured(tmp_path, {name: "one"}, {name: "other"})
+        assert ranking["differing_conditions"] == [name] and "measured_apart" not in ranking
+        assert "do not require" in text and f"`{name}`" in text and "benchmark tool" not in text
+
+    def test_a_condition_named_evaluator_beside_another_tool(self, tmp_path: Path) -> None:
+        setups = [_setup("a", 0.5, latency_p95=45), _setup("b", 0.4, latency_p95=45)]
+        setups[0][0]["conditions"]["evaluator"] = "panel one"
+        setups[1][1]["evaluator"] = {"package": "other-bench", "version": "1.0.0"}
+        report = _ranked(tmp_path, setups, [LATENCY])
+        ranking, text = _rankings(report)[0], render_markdown(report)
+        assert ranking["differing_conditions"] == ["evaluator"] and _apart(ranking) == [("latency_p95", ["evaluator"], None)]
+        assert "do not require" in text and "benchmark tools" in text
+
+    def test_the_evaluator_of_a_quality_value_is_no_benchmark_tool(self, tmp_path: Path) -> None:
+        """Setups scored by two evaluators are not judged by one quality limit, unless one of them is out by its memory."""
+        setups = []
+        for name, accuracy, recall, version, memory in (("a", 0.4, 0.65, "8.3.40", 1), ("b", 0.5, 0.55, "8.4.200", 3)):
+            own = env._accuracy(name, accuracy, evaluator={"package": "ultralytics", "version": version})
+            own["conditions"] |= {"iou_threshold": 0.5, "device": env.DEVICE}
+            own["metrics"].append({"metric_id": "custom.recall", "raw_value": recall})
+            setups.append((own, env._bench(f"{name}-hw", model=name, peak_memory=memory)))
+        for constraints, best in (([RECALL, MEMORY], ["a"]), ([RECALL], None)):
+            settings = [env._setting(name, name, name, f"{name}-hw") for name in "ab"]
+            ranking, _ = _rankings(env._report(evals._write(tmp_path, [*setups[0], *setups[1]], metric_definitions=DEFINITIONS, deployment={
+                "device": env.DEVICE, "accuracy_metric": "box_map50_95", "constraints": constraints, "settings": settings})))
+            assert ranking.get("best") == best and not _apart(ranking)

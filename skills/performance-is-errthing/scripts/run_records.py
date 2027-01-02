@@ -14,9 +14,9 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file, evaluator_key
+from common import ConfigError, contained_file, evaluator_key, first_json_line
 
-RESULTS_FILE = "results.csv"
+ARGS_FILE = "args.yaml"
 UNRECORDED_EVALUATOR = ("the evaluator version of the run is not recorded, and the one that the project's files name now may be a later "
                         "one (record it under training_runs in inspector.yaml)")
 
@@ -28,7 +28,7 @@ class Standing(Enum):
     UNFOUND = "it names no file of the project"
     LINKED = "its path goes through a link, which may lead to another run than it did"
     REPLACED = "the file at its path is not the one recorded, by it or by another entry"
-    COCO_SPLIT = "its split_hash is that of the COCO files, on which no run with a results.csv was validated"
+    COCO_SPLIT = "its split_hash is that of the COCO files, on which no Ultralytics run was validated"
     CONTRADICTED = "another file records another split_hash or evaluator for the run at its path"
 
 
@@ -75,7 +75,17 @@ def results_hash(path: Path) -> str:
     return f"sha256:{digest.hexdigest()}"
 
 
-def _results_file(root: Path, results: str) -> Path | None:
+def args_file(results_csv: Path) -> Path:
+    """The args.yaml of the run that wrote a results.csv. One beside a link to that file may be of another run."""
+    return Path(os.path.realpath(results_csv)).with_name(ARGS_FILE)
+
+
+def _is_json_log(path: Path) -> bool:
+    """Whether a file is a log of JSON lines, as other frameworks write, whatever its name is."""
+    return isinstance(first_json_line(path), dict)
+
+
+def results_file(root: Path, results: str) -> Path | None:
     """The file of the project that a recorded path names, as written or, where it goes up from a folder that is not there, once
     that is left out."""
     written = Path(root) / results
@@ -90,7 +100,7 @@ def run_key(root: Path, results: str) -> Hashable:
     """What tells the results.csv of a run from another, however its path is written: the file with its folder where there is one
     in the project, which a symlink, or other letter cases on some systems, also name. Else the path. The folder counts because
     runs can share a file through hard links."""
-    path = _results_file(root, results)
+    path = results_file(root, results)
     if path is None:
         return os.path.normcase(_written_path(root, results))
     real = Path(os.path.realpath(path))
@@ -106,10 +116,10 @@ def standing(root: Path, entry: Mapping[str, Any], shown: Shown = Shown()) -> St
     results = entry["results"]
     if results is None:
         return Standing.SPLIT_ONLY
-    path = _results_file(root, results)
+    path = results_file(root, results)
     if path is None:
         return Standing.UNFOUND
-    if path.name == RESULTS_FILE and shown.coco_split is not None and entry["split_hash"] == shown.coco_split:
+    if shown.coco_split is not None and entry["split_hash"] == shown.coco_split and not _is_json_log(path):
         return Standing.COCO_SPLIT
     if "results_hash" in entry:
         try:
@@ -129,7 +139,7 @@ def _replaced(root: Path, entries: Iterable[Mapping[str, Any]]) -> frozenset[Has
     through a link does not: the link may have been moved."""
     found = set()
     for entry in entries:
-        path = _results_file(root, entry["results"]) if standing(root, entry) is Standing.REPLACED else None
+        path = results_file(root, entry["results"]) if standing(root, entry) is Standing.REPLACED else None
         if path is not None and not _is_linked(root, entry["results"], path):
             found.add(run_key(root, entry["results"]))
     return frozenset(found)

@@ -26,15 +26,11 @@ from comparison import SCOPE, evaluation_of, setup_key
 from seed_noise import seed_basis
 
 NOTES = (
-    (
-        "utilization.gpu is the fraction of the sampling period during which one or more GPU kernels were "
-        "executing. It does not represent efficiency relative to peak compute."
-    ),
+    ("utilization.gpu is the fraction of the sampling period during which one or more GPU kernels were "
+     "executing. It does not represent efficiency relative to peak compute."),
     "High memory utilization does not by itself indicate good performance.",
-    (
-        "Gaps are reported in percentage points (accuracy) or fps (throughput) and only when evaluation "
-        "conditions match. They are never expressed as a ratio of the baseline."
-    ),
+    ("Gaps are reported in percentage points (accuracy) or fps (throughput) and only when evaluation "
+     "conditions match. They are never expressed as a ratio of the baseline."),
 )
 
 
@@ -626,25 +622,29 @@ def _constraint_cell(measured: dict[str, Any], constraint: dict[str, Any]) -> st
     return f"{value} {measured['status']}"
 
 
-DIFFERING_MEASUREMENTS = {
-    SCOPE: (f"were measured with and without pre- and post-processing, or do not all state which (`{SCOPE}`). Every setup meets or "
-            "misses the limit as it would had all been measured in one way, but the values are not comparable with each other."),
-    "evaluator": ("come from different benchmark tools or versions, or from versions that are not known (`evaluator`). They may not "
-                  "measure the same thing, so a value near the limit may pass with one and fail with another."),
-}
+VERDICTS_HOLD = {
+    True: "Every setup meets or misses the limit as it would had all been measured in one way.",
+    False: "Measured in one way, some setups might meet or miss it differently, but each that leaves this open misses another limit."}
 
 
-def _differing_rows(differing: list[str]) -> list[str]:
-    conditions = [name for name in differing if name not in DIFFERING_MEASUREMENTS]
-    rows = [f"- The values held against one limit {DIFFERING_MEASUREMENTS[name]}" for name in differing if name not in conditions]
-    if not conditions:
-        return rows
-    return [(f"- The accuracy records, or the values held against one limit, differ in, or do not all state, "
-             f"{', '.join(f'`{name}`' for name in conditions)}, which their metrics do not require. Where it says how a value "
-             "was measured, and not what a setup is, the values are not comparable."), *rows]
+def _differing_rows(ranking: dict[str, Any], constraints: list[dict[str, Any]]) -> list[str]:
+    names = ", ".join(f"`{name}`" for name in ranking.get("differing_conditions", []))
+    limits = {(c["metric_id"], c["limit"]): _constraint_text(c) for c in constraints}
+    conditions = (f"- The accuracy records, or the values held against one limit, differ in, or do not all state, {names}, which their metrics "
+                  "do not require. Where it says how a value was measured, and not what a setup is, the values are not comparable.")
+    rows = [conditions] if names else []
+    for apart in ranking.get("measured_apart", []):
+        values = f"- The values held against {limits[apart['metric_id'], apart['limit']]}"
+        if "verdicts_hold" in apart:
+            rows.append(f"{values} were measured with and without pre- and post-processing, or do not all state which (`{SCOPE}`). "
+                        f"They are not comparable with each other. {VERDICTS_HOLD[apart['verdicts_hold']]}")
+        if "evaluator" in apart["differs_in"]:
+            rows.append(f"{values} come from different benchmark tools or versions, or from versions that are not known. They may not measure "
+                        "the same thing, so a value near the limit may pass with one and fail with another.")
+    return rows
 
 
-def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
+def _measured_ranking_rows(ranking: dict[str, Any], unit: str, constraints: list[dict[str, Any]]) -> list[str]:
     if "reason" in ranking:
         return [f"Measured accuracy ranking: UNKNOWN ({ranking['reason']})"]
     rows = ["Measured accuracy ranking (best among measured setups that meet the constraints):"]
@@ -658,7 +658,7 @@ def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
         if entry.get("within_seed_spread"):
             note += f", within the seed spread of the best (±{shown_limit}{suffix})"
         rows.append(f"{position}. `{entry['setting_id']}` {_measured(entry['value'], unit)} ({note})")
-    rows += _differing_rows(ranking.get("differing_conditions", []))
+    rows += _differing_rows(ranking, constraints)
     if "order_established" not in ranking:
         return rows
     if ranking["order_established"] is False:
@@ -717,7 +717,7 @@ def _environment_rows(environment: dict[str, Any]) -> list[str]:
         cells.append("eligible" if setting["eligible"] else f"not ranked: {setting['reason']}")
         rows.append(_table_row(*cells))
     rankings = environment["rankings"]
-    return [*rows, "", *_measured_ranking_rows(rankings["measured_accuracy"], accuracy_unit), "",
+    return [*rows, "", *_measured_ranking_rows(rankings["measured_accuracy"], accuracy_unit, declared), "",
             *_saturation_ranking_rows(rankings["saturation_point"], environment["settings"])]
 
 

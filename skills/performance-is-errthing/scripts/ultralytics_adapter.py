@@ -174,7 +174,9 @@ def _with_record(scan: ProjectScan, recorded: RecordedSplits) -> ProjectScan:
 
 def _current_evaluator(scan: ProjectScan) -> dict[str, Any]:
     """The evaluator that the project's files name now, to be recorded for a run right after its training."""
-    return {"evaluator": scan.evaluator} if scan.run is not None and scan.evaluator["version"] else {}
+    if scan.run is None or not scan.evaluator["version"]:
+        return {}
+    return {"evaluator": {name: scan.evaluator[name] for name in ("package", "version")}}
 
 
 def _own_val_split(scan: ProjectScan) -> CurrentSplit | None:

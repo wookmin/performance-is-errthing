@@ -10,7 +10,15 @@ from common import evaluator_key
 from evaluation_conditions import comparable
 from evaluation_splits import NO_UNNAMED_CLASSES, leaves_open
 
-from .evaluation import condition_issues, evaluator_issues, hash_issues, image_issues, left_out_issues, stated
+from .evaluation import (
+    condition_issues,
+    evaluator_issues,
+    hash_issues,
+    image_issues,
+    left_out_issues,
+    stated,
+    task_issues,
+)
 from .model import checkpoint_issues, model_issues, weights_issues
 from .runtime import CONFIGURATION, configuration_issues, limit_issues, link_issues
 from .types import Context, Decision, Evaluation, Issue, Kind, Purpose, Side, decide
@@ -33,6 +41,7 @@ def _throughput_baseline(left: Evaluation, right: Evaluation, context: Context) 
 def _train_val(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
     yield from checkpoint_issues(left, right)
     yield from model_issues(left, right)
+    yield from task_issues(left, right)
     yield from evaluator_issues(left, right)
     if left.dataset_id != right.dataset_id:
         yield Issue("dataset_differs", "dataset.id", Kind.MISMATCH)
@@ -55,6 +64,7 @@ def _one_curve(left: Evaluation, right: Evaluation, context: Context) -> Iterato
 def _quality_link(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
     yield from link_issues(left, right, context, both_ways=True)
     yield from weights_issues(left, right)
+    yield from task_issues(left, right)
     yield from evaluator_issues(left, right)
     yield from image_issues(left, right, context.left_out)
 
@@ -80,6 +90,7 @@ def _measured_rank(left: Evaluation, right: Evaluation, context: Context) -> Ite
     """What the metric requires decides how the setups were scored, except what a setup can be configured with, which is what
     is being ranked."""
     scoring = [name for name in context.required if name not in CONFIGURATION]
+    yield from task_issues(left, right)
     yield from evaluator_issues(left, right)
     yield from image_issues(left, right, context.left_out)
     yield from condition_issues(left, right, scoring, scoring)
@@ -159,7 +170,7 @@ def pair_key(evaluation: Evaluation) -> tuple[Hashable, ...]:
     model, checkpoint = evaluation.model, evaluation.model.checkpoint or {}
     digest = checkpoint.get("sha256")
     return (model.id, model.version, checkpoint.get("name"), digest, None if digest else model.training_run, model.step,
-            evaluation.dataset_id, evaluator_key(*evaluation.evaluator),
+            evaluation.task, evaluation.dataset_id, evaluator_key(*evaluation.evaluator),
             tuple(sorted(comparable(dict(evaluation.conditions)).items())))
 
 

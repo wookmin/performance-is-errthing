@@ -14,12 +14,17 @@ import test_evaluations as evals
 import yaml
 from analyze_dataset import split_hash
 from conftest import ProjectSpec, build_project
+from run_records import results_hash
 from test_recorded_runs import RUN, _accuracy, _baseline, _coco, _entry, _notices, _record
 
 
 def _own(root: Path) -> dict[str, str]:
     found = split_hash(root, root / "data.yaml", "val")
     return {"split_hash": found.split_hash, "unnamed_classes": found.unnamed_classes}
+
+
+def _named(own: dict[str, str]) -> dict[str, str]:
+    return {"recorded": own["split_hash"], "unnamed_classes": own["unnamed_classes"]}
 
 
 def _with_args(root: Path, **args: Any) -> None:
@@ -126,3 +131,53 @@ class TestAnAnalyzedRunThatMergedItsClasses:
         evals._write(root, [evals._record(dataset=dataset)], [evals._baseline(dataset={**dataset, "unnamed_classes": "none"})])
         [compared] = env._report(root)["evaluations"]["records"][0]["metrics"][0]["comparisons"]
         assert compared["comparability"] == "PARTIAL"
+
+
+class TestAnEvaluationThatMergedItsClasses:
+    """Whatever file records it, and however often, it shows nothing of another evaluation on its split."""
+
+    def _compared(self, root: Path, where: str, merged: Any) -> str:
+        """A record compared with a baseline on the split, beside what this place holds of it."""
+        build_project(root, ProjectSpec(names=("object",)))
+        own = _own(root)
+        _with_args(root, single_cls=merged if where.startswith("a run") else True)
+        stated, dataset = {"single_cls": merged}, {"id": "parts", "split_hash": own["split_hash"]}
+        entries = [_entry(RUN, **_named(own))]
+        if where == "a run recorded twice":
+            entries += [_entry(name, **_named(own)) for name in (RUN, f"./{RUN}", f"gone/../{RUN}", f"runs/../{RUN}")]
+        declared = [_baseline(own["split_hash"], unnamed_classes=own["unnamed_classes"], **stated)]
+        _record(root, entries, **({"baselines": declared} if where == "a baseline of the run" else {}))
+        other = env._accuracy("other", 0.6)
+        other["dataset"], other["conditions"] = {**dataset, "unnamed_classes": own["unnamed_classes"]}, {**other["conditions"], **stated}
+        reference = {**{k: other[k] for k in ("dataset", "conditions", "evaluator")}, "baseline_id": "other",
+                     "metric_id": "box_map50_95", "raw_value": 0.6, "source": evals._baseline()["source"]}
+        evals._write(root, [evals._record(dataset=dataset), *([other] if where == "another evaluation" else [])], [
+            evals._baseline(dataset={**dataset, "unnamed_classes": "none"}), *([reference] if where == "another baseline" else [])])
+        [compared] = env._report(root)["evaluations"]["records"][0]["metrics"][0]["comparisons"]
+        return compared["comparability"]
+
+    @pytest.mark.parametrize("where", ["a run", "a run recorded twice", "a baseline of the run", "another evaluation",
+                                       "another baseline"])
+    @pytest.mark.parametrize(("merged", "expected"), [(True, "SAME_CONDITIONS"), (False, "PARTIAL")])
+    def test_it_shows_nothing(self, tmp_path: Path, where: str, merged: bool, expected: str) -> None:
+        assert self._compared(tmp_path, where, merged) == expected
+
+    @pytest.mark.parametrize(("stated", "expected"), [("true", "SAME_CONDITIONS"), (1, "SAME_CONDITIONS"), ("false", "PARTIAL")])
+    def test_it_may_be_written_as_in_any_condition(self, tmp_path: Path, stated: Any, expected: str) -> None:
+        assert self._compared(tmp_path, "another evaluation", stated) == expected
+
+    def test_an_earlier_run_of_its_folder_still_counts(self, tmp_path: Path) -> None:
+        """An entry that is not the record of the merged run there now."""
+        root = build_project(tmp_path, ProjectSpec(names=("object",)))
+        own = _own(root)
+        _with_args(root, single_cls=True)
+        earlier = _entry(RUN, **_named(own), results_hash=env.HASH)
+        now = _entry(RUN, **_named(own), results_hash=results_hash(root / RUN))
+        dataset = {"id": "parts", "split_hash": own["split_hash"]}
+        evals._write(root, [evals._record(dataset=dataset)], [evals._baseline(dataset={**dataset, "unnamed_classes": "none"})])
+        unhashed, another = _entry(RUN, **_named(own)), _entry(RUN, env.OTHER_HASH, results_hash=env.HASH)
+        for entries, expected in (([now, now], "SAME_CONDITIONS"), ([now, earlier], "PARTIAL"), ([earlier, now], "PARTIAL"),
+                                  ([unhashed], "SAME_CONDITIONS"), ([unhashed, another], "PARTIAL"), ([now, another], "SAME_CONDITIONS")):
+            _record(root, entries)
+            [compared] = env._report(root)["evaluations"]["records"][0]["metrics"][0]["comparisons"]
+            assert compared["comparability"] == expected

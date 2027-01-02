@@ -32,7 +32,16 @@ from comparison import Context, Purpose, check_group
 from evaluation_conditions import LabelIds, all_labels
 from evaluation_splits import UNNAMED_DIFFER, CurrentSplit, evaluation_split, left_out_hashes, scored_labels
 from run_conditions import RunConditions, run_conditions
-from run_records import RunRecords, Standing, evaluator_of, run_key, standing, ultralytics_version
+from run_records import (
+    RunRecords,
+    Standing,
+    args_file,
+    evaluator_of,
+    results_file,
+    run_key,
+    standing,
+    ultralytics_version,
+)
 from scaling_fit import (
     ScalingAnalysis,
     ScalingRun,
@@ -141,17 +150,13 @@ def _load_config(root: Path, relative: str) -> dict[str, Any] | None:
     return {**DEFAULTS, **content, "source": relative}
 
 
-def _run_file(root: Path, relative: str, name: str, results: str) -> Path:
-    path = root / relative
-    if not contained_file(path, root):
-        raise ScalingUnavailable("unreadable_run", f"{name} for {results} is missing or not readable inside the project")
-    return path
-
-
 def _read_run_files(root: Path, results: str) -> tuple[list[dict[str, float | None]], dict[str, Any]]:
     """The rows and arguments of a run that can be a point of the curve. Raises ScalingUnavailable."""
-    csv_path = _run_file(root, results, "results.csv", results)
-    args_path = _run_file(root, str(Path(results).parent / "args.yaml"), "args.yaml", results)
+    csv_path = results_file(root, results)
+    args_path = args_file(csv_path) if csv_path else None
+    if csv_path is None or args_path is None or not contained_file(args_path, root):
+        raise ScalingUnavailable("unreadable_run", f"{'args.yaml' if csv_path else 'results.csv'} for {results} is missing or not "
+                                 "readable inside the project")
     try:
         rows = read_results_csv(csv_path)
         args = load_yaml(args_path)
@@ -384,11 +389,11 @@ def listed_runs(root: Path, relatives: Iterable[str]) -> list[dict[str, Any]]:
 
 def _run_args(root: Path, results: str) -> dict[str, Any]:
     """The arguments of a run, as far as its args.yaml can be read."""
-    path = (root / results).with_name("args.yaml")
-    if not contained_file(path, root):
+    csv_path = results_file(root, results)
+    if csv_path is None or not contained_file(args_file(csv_path), root):
         return {}
     try:
-        args = load_yaml(path)
+        args = load_yaml(args_file(csv_path))
     except ValueError:
         return {}
     return args if isinstance(args, dict) else {}

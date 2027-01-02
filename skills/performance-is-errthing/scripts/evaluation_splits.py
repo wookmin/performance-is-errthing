@@ -55,9 +55,11 @@ def evaluation_split(record: Mapping[str, Any], merged: bool = False) -> Evaluat
 
 
 def left_out_hashes(splits: Iterable[EvaluationSplit | CurrentSplit | None]) -> frozenset[str]:
-    """The split hashes that one of these shows to cover label files with unnamed classes."""
+    """The split hashes that one of these shows to cover label files with unnamed classes. An evaluation that merged its classes
+    shows nothing: it left no image out, and its dataset YAML may have been written with one name for the merging."""
     return frozenset(split.split_hash for split in splits if split is not None and split.split_hash is not None
-                     and split.unnamed_classes not in (None, NO_UNNAMED_CLASSES))
+                     and split.unnamed_classes not in (None, NO_UNNAMED_CLASSES)
+                     and not (isinstance(split, EvaluationSplit) and split.merged))
 
 
 def leaves_open(split: EvaluationSplit, left_out: Container[str]) -> bool:

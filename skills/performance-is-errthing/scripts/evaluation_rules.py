@@ -273,6 +273,7 @@ PAIR_REASONS = {
                      "changed between the evaluations; record its sha256 or the step"),
     "model_version_differs": "the model versions differ",
     "step_differs": "the records are at different steps",
+    "task_differs": "the records are of different tasks",
     "package_differs": OTHER_EVALUATOR,
     "version_differs": OTHER_EVALUATOR,
     "version_unknown": OTHER_EVALUATOR,
@@ -313,10 +314,12 @@ class _ValRecords:
     @staticmethod
     def _checkpoint(evaluation: Evaluation) -> Iterator[tuple[Hashable, ...]]:
         """What says which checkpoint a record evaluates, from the most to the least exact: one file name stands for a checkpoint
-        of every run."""
+        of every run. A record of the same task comes before any other."""
         model, checkpoint = evaluation.model, evaluation.model.checkpoint or {}
         file = (model.version, checkpoint.get("name"), checkpoint.get("sha256"))
-        yield from ((*file, model.training_run, model.step), (*file, model.training_run), file)
+        keys = ((*file, model.training_run, model.step), (*file, model.training_run), file)
+        yield from ((evaluation.task, key) for key in keys)
+        yield from keys
 
     def matching(self, train: Evaluation, required: tuple[str, ...]) -> list[str]:
         """The records that evaluate the train record's checkpoint in the same way."""
