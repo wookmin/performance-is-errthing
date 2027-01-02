@@ -13,7 +13,7 @@ import os
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from common import (
@@ -105,12 +105,14 @@ def walk_project(
 
 
 def _sanitize_args(raw: dict[str, Any]) -> dict[str, Any]:
+    """The settings a report may show. Of a path only the last name is kept, read as Windows does, which knows both separators,
+    since its folders can hold a user's name."""
     args = {}
     for key in ARGS_ALLOWLIST:
         if key not in raw or raw[key] is None:
             continue
         value = raw[key]
-        args[key] = Path(str(value)).name if key in PATH_ARGS else value
+        args[key] = PureWindowsPath(str(value)).name if key in PATH_ARGS else value
     return args
 
 

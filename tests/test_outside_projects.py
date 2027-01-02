@@ -265,6 +265,17 @@ class TestProjectInASubfolder:
         assert note["severity"] == "INFO" and "train_data/dataset.yaml" in note["fact"]
         assert schema_errors("report.schema.json", report) == []
 
+    @pytest.mark.parametrize("folder", ["C:\\Users\\someone\\", "C: someone\\data/", "\\\\host\\someone\\", "/home/someone/"])
+    def test_a_path_of_another_computer_is_named_without_its_folders(self, make_project, folder: str) -> None:
+        root = make_project()
+        args = root / RUN / "args.yaml"
+        settings = yaml.safe_load(args.read_text(encoding="utf-8"))
+        args.write_text(yaml.safe_dump({**settings, "data": f"{folder}data.yaml", "model": f"{folder}best.pt"}), encoding="utf-8")
+        report = _inspect(root)
+        note = next(o for o in report["observations"] if o["id"] == "dataset_not_named_by_run")
+        assert "args.yaml names data.yaml by a path" in note["fact"]
+        assert "someone" not in json.dumps(report) + render_markdown(report)
+
     def test_two_files_of_the_name_are_not_chosen_between(self, make_project) -> None:
         root = self._project(make_project)
         shutil.copytree(root / self.HOME / "train_data", root / "app/train_data")
