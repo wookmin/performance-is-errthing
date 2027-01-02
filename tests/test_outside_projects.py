@@ -4,7 +4,9 @@ without any of their files."""
 from __future__ import annotations
 
 import codecs
+import inspect
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -17,6 +19,7 @@ from common import schema_errors
 from conftest import rising_curve
 from generate_report import render_markdown
 from profile_hardware import training_device
+from scan_project import walk_project
 from test_progress import _inspect
 from test_report import _metric
 
@@ -328,3 +331,88 @@ class TestOneFolderForTrainAndVal:
         report = _inspect(make_project(data_yaml_text=yaml.safe_dump(
             {"path": "datasets/robot", "train": "images/train", "val": "images/train", "names": ["a", "b"]})))
         assert {f["check"] for f in report["leakage_findings"]} == {"exact_duplicate", "session_overlap"}
+
+
+class TestRunsInDeepFolders:
+    """A project that holds other projects can have its runs at any depth."""
+
+    @staticmethod
+    def _folder(root: Path, depth: int) -> Path:
+        return root.joinpath(*["d"] * depth)
+
+    @pytest.mark.parametrize("above", [4, 5, 20])
+    def test_a_run_is_read_as_it_is_further_up(self, make_project, above: int) -> None:
+        root = make_project()
+        expected = _inspect(root)
+        folder = self._folder(root, above)
+        folder.mkdir(parents=True)
+        shutil.move(root / "runs", folder / "runs")
+        report = _inspect(root)
+        assert report["framework"]["source"] == f"{'d/' * above}{RUN}/results.csv"
+        for metric in ("box_map50_95", "training_convergence"):
+            assert _metric(report, metric)["value"] == _metric(expected, metric)["value"]
+            assert _metric(report, metric)["status"] == _metric(expected, metric)["status"] != "UNKNOWN"
+
+    @pytest.mark.parametrize(("framework", "log"), [("mmdetection", "vis_data/scalars.json"), ("detectron2", "metrics.json")])
+    def test_so_is_the_log_of_another_framework(self, tmp_path: Path, framework: str, log: str) -> None:
+        folder = self._folder(tmp_path / "project", 8)
+        shutil.copytree(Path(__file__).parent / "fixtures" / "frameworks" / framework, folder)
+        report = _inspect(tmp_path / "project")
+        assert report["framework"]["name"] == framework
+        assert report["framework"]["source"].endswith(log)
+        assert _metric(report, "box_map50_95")["status"] == "MEASURED"
+
+    def test_a_newer_run_further_down_is_the_newest(self, make_project) -> None:
+        root = make_project()
+        newer = self._folder(root, 9) / "train"
+        shutil.copytree(root / RUN, newer)
+        for name, later in (("args.yaml", 7200), ("results.csv", 10800)):
+            past = (root / RUN / name).stat().st_mtime
+            os.utime(newer / name, (past + later, past + later))
+        framework = _inspect(root)["framework"]
+        assert framework["source"] == f"{'d/' * 9}train/results.csv"
+        assert framework["selected_by"] == "newest_modified" and framework["detected"]["ultralytics"] == 2
+
+    def test_the_depth_is_not_bound_by_the_recursion_limit(self, tmp_path: Path) -> None:
+        root = tmp_path.resolve()
+        self._folder(root, 60).mkdir(parents=True)
+        limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(len(inspect.stack()) + 50)
+        try:
+            found = [folder for folder, _, _ in walk_project(root)]
+        finally:
+            sys.setrecursionlimit(limit)
+        assert found == [self._folder(root, depth) for depth in range(61)]
+
+    def test_folders_come_in_the_order_of_their_names(self, tmp_path: Path) -> None:
+        root = tmp_path.resolve()
+        for name in ("b/a", "a/b", "a/a", "c"):
+            (root / name).mkdir(parents=True)
+        assert [folder.relative_to(root).as_posix() for folder, _, _ in walk_project(root)] == [
+            ".", "a", "a/a", "a/b", "b", "b/a", "c"]
+
+
+class TestLinkedFoldersAreNotSearched:
+    """Without a limit on the depth, a link to a folder above it would be searched without end."""
+
+    @staticmethod
+    def _searched_once(root: Path) -> None:
+        folders = [folder for folder, _, _ in walk_project(root.resolve())]
+        assert len(folders) == len(set(folders)) < 50
+        assert _inspect(root)["framework"]["detected"]["ultralytics"] == 1
+
+    @pytest.mark.parametrize("target", [".", "runs", "runs/detect/train"])
+    def test_a_symlink(self, make_project, target: str) -> None:
+        root = make_project()
+        for name in ("one", "two"):
+            os.symlink(root / target, root / "runs" / name, target_is_directory=True)
+        self._searched_once(root)
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="only Windows has junctions")
+    def test_a_junction(self, make_project) -> None:
+        import _winapi
+
+        root = make_project()
+        for name in ("one", "two"):
+            _winapi.CreateJunction(str(root), str(root / "runs" / name))
+        self._searched_once(root)

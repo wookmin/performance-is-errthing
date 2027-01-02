@@ -2,7 +2,7 @@
 
 Checks the tool on public projects whose authors never had it in mind. [real-cases.md](real-cases.md) covers model zoo logs and our own runs, and [install.md](install.md) the bundled examples; neither shows how the tool reads a stranger's directory, or whether its report leads that person to the right decision.
 
-Status: the rules below were fixed on 2027-01-02, before any project was searched for. The pilot is done ([results](#pilot-2027-01-02)). The held-out set was inspected once, at `0cfc045`, and **did not pass**: two P1 faults ([results](#held-out-set-2027-01-02)). They are fixed, and the check on new projects is still to be done.
+Status: the rules below were fixed on 2027-01-02, before any project was searched for. The pilot is done ([results](#pilot-2027-01-02)). The held-out set was inspected once, at `0cfc045`, and **did not pass**: two P1 faults ([results](#held-out-set-2027-01-02)). They are fixed, and the check on 12 new projects **passed** at `ecdba4e` ([results](#new-projects-2027-01-02)). The one P2 found there is fixed too.
 
 ## Two sets
 
@@ -170,3 +170,50 @@ A copy is recognized in two ways: run files less than 10 seconds apart, and an `
 The fixed tool was run on the kept run files of all 30 projects, without images. The pilot gives the runs and values it gave before. In the held-out set project 10 now shows `train26` with 69.0%, project 11 a full training with 65.7% out of 5 runs, and project 15 counts 6 runs. Projects 2, 4, and 15 show another run than before, with the warning. Project 5 gets `same_split_path`. The dataset of project 13 was replaced by made-up images in its folders, and is found.
 
 These projects were known when the faults were fixed, so this does not replace the check on new ones that the rules above ask for.
+
+## New projects (2027-01-02)
+
+Twelve projects of the kinds in which a P1 was found, inspected with the tool at `ecdba4e`. These rules were written down before the search, in addition to those above:
+
+- 6 detection, 3 segmentation, pose, or OBB, and 3 Detectron2 or MMDetection projects. Each holds at least two files that the tool may take for runs, since a project with one cannot show the faults. Owners seen before are left out.
+- Only run files, YAML files, and requirements and lock files are fetched (783 files, 5.4 MB), no images. So the two P2 fixes for datasets are not tested here.
+- A report that says the newest run is not known is right when the files do not tell it. Calling a run the newest that the files show is not, is a P1.
+- The conditions for passing are those of the held-out set.
+
+| Condition | Result |
+|---|---|
+| No P1 | None |
+| Exit code and schema | 12 of 12 exit 0, and every report fits the schema |
+| Files unchanged | All the same |
+| Box mAP `MEASURED` where the files hold one | 10 of 11, just above the 90% asked for |
+
+| No. | Kind | What the files hold | Report, each with the `newest_run_unknown` warning but for 11 |
+|---|---|---|---|
+| 1 | Detection | `train5` to `train7` | `train7` |
+| 2 | Detection | `train` and `train4`, with the same values | `train4` |
+| 3 | Detection | Six runs named in words | One of them; the files do not tell the newest |
+| 4 | Detection | `train` and `train2` | `train2` |
+| 5 | Detection | Seven runs and a copy of one, epochs from 0 | `train8`. Also finds that the one dataset YAML names its test folder for all splits |
+| 6 | Detection | `train`, and `train1` to `train8` | `train8` |
+| 7 | Detection and pose | `detect/train`, `pose/train`, `pose/train2` | `detect/train`; the files do not tell it from `pose/train2` |
+| 8 | Segmentation | 14 runs in three folders `v2` to `v4`, and five logs of the project's own Mask R-CNN code | A run of `v4` |
+| 9 | Segmentation | Five folds and ten runs | The last fold; the files do not tell it from `train11` |
+| 10 | Detectron2 | Four models | One of them; the files do not tell the newest |
+| 11 | MMDetection | Two logs, eight folders deep | **"No training run file found"** |
+| 12 | MMDetection | Three logs, the newest without a documented accuracy | The newest, `UNKNOWN` with the right reason |
+
+In the projects where the files tell the newest run or the newest folder (1, 2, 4, 5, 6, 8, and 12) the report shows it. The dates of the commits that added the files, which the tool does not see, agree where they differ (4, 5, 6, and 8). In project 3 they put two runs later than the one shown, which nothing in the files says. Naming each run in turn gave 76 inspections. All 68 accuracies under a documented key equal the answers, as do the convergence verdict and `below_best_epoch` in all 62 Ultralytics runs. One answer, that of project 11, was corrected after it was first saved and before the tool was run.
+
+| Priority | Fault | Project |
+|---|---|---|
+| P2 | Runs more than six folders below the project are not found, and the report says that there are none. The limit is not documented. It counts as P2 because the rules name a wrong reason for an `UNKNOWN` as one | 11 |
+
+Recorded (P3):
+
+- Any number in a name counts as an order, also an image size (project 8) or the depth of a network (project 10), and the report says "highest-numbered" of names without a number (project 3).
+- A copied run without its args.yaml counts as a run of its own (project 5), and so does the log of other code that uses column names such as `train/loss` (project 8).
+- `same_split_path` shows only the last name of a path of another computer. In project 5 that is `images`, without the `test` folder above it that explains the fault.
+
+**Fix.** The P2 is fixed, with tests in `tests/test_outside_projects.py`: the search for runs has no limit on the depth. Which directories it leaves out (hidden ones, links, and those named `images`, `weights`, `env` and the like) is now documented; none of the run files of the 42 projects lies in one. On those 42 projects the fixed tool gives the same reports as before, but for project 11. There it finds both logs and shows the newer, with the warning: an mAP50 of 53.5%, as in the last evaluation of the log, and mAP50-95 `UNKNOWN`, since the project's changed code writes it under another key. As this project was known when the fault was fixed, that is no check on new ones.
+
+What this does not show: with no P1 in 12 projects, the share of projects that have one can still be up to 22% (one-sided 95% bound).

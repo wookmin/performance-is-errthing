@@ -37,7 +37,6 @@ from run_records import args_file
 from seed_noise import ratio_sd_problem, stated_runs
 
 PRUNED_DIRS = {"node_modules", "__pycache__", "venv", "env", "site-packages", "images", "labels", "weights"}
-MAX_DEPTH = 6
 MAX_CANDIDATE_YAML_BYTES = 64_000
 DATASET_YAML_NAMES = {"data.yaml", "dataset.yaml"}
 
@@ -81,27 +80,32 @@ class ProjectScan:
     record: dict[str, Any] | None = None  # what training_runs records for the run
 
 
+def _is_link(directory: Path) -> bool:
+    """True for a symlink and for a Windows junction, which Path.is_symlink does not tell. The parent is a resolved path."""
+    return directory.resolve() != directory
+
+
 def walk_project(
     root: Path, on_unreadable: Callable[[Path], None] = lambda _: None
 ) -> Iterator[tuple[Path, list[str], list[str]]]:
-    """Directories under root, skipping hidden, pruned, and too-deep ones, each with its contained files and with the
-    files whose status is denied, so that one file a sandbox blocks does not hide the others. on_unreadable is given
+    """Directories under root at any depth, skipping links and hidden and pruned ones, each with its contained files and with
+    the files whose status is denied, so that one file a sandbox blocks does not hide the others. on_unreadable is given
     each directory that would be searched and cannot be read."""
-    root_depth = len(root.parts)
-    for current, dirs, files in os.walk(root, onerror=lambda error: on_unreadable(Path(error.filename))):
-        current_path = Path(current)
-        if (dirs or files) and not os.access(current_path, os.X_OK):
-            on_unreadable(current_path)
-            dirs.clear()
+    pending = [root.resolve()]
+    while pending:
+        current = pending.pop()
+        listing = next(os.walk(current, onerror=lambda error: on_unreadable(Path(error.filename))), None)
+        if listing is None:
             continue
-        depth = len(current_path.parts) - root_depth
-        dirs[:] = sorted(
-            d for d in dirs
-            if not d.startswith(".") and d not in PRUNED_DIRS and depth < MAX_DEPTH
-        )
-        contained = {f for f in files if contained_file(current_path / f, root)}
-        denied = [f for f in files if f not in contained and status_denied(current_path / f)]
-        yield current_path, sorted(contained), sorted(denied)
+        _, dirs, files = listing
+        if (dirs or files) and not os.access(current, os.X_OK):
+            on_unreadable(current)
+            continue
+        pending += [current / d for d in sorted(dirs, reverse=True)
+                    if not d.startswith(".") and d not in PRUNED_DIRS and not _is_link(current / d)]
+        contained = {f for f in files if contained_file(current / f, root)}
+        denied = [f for f in files if f not in contained and status_denied(current / f)]
+        yield current, sorted(contained), sorted(denied)
 
 
 def _sanitize_args(raw: dict[str, Any]) -> dict[str, Any]:
