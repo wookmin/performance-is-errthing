@@ -1,7 +1,5 @@
-"""Opt-in review cases. Run python -m pytest -q -ra tests/review_probes.py.
+"""Counterexamples from the review of 04ad415, kept as regression tests in the default suite.
 
-These assertions describe the expected behavior, including open findings at 04ad415.
-Keep the normal suite green by promoting each resolved case to its owning test module.
 See docs/validation/review.md for controls, limitations and how to compare revisions.
 """
 
@@ -72,7 +70,7 @@ def test_variance_contains_raw_value(tmp_path: Path) -> None:
     d = _relation(tmp_path, errors, round(rmse), round(statistics.mean(values)), 0.01)
     match = re.search(r"RMSE² − MAE² = ([\d.]+)–([\d.]+)", d["evidence"] or "")
     if not match:
-        pytest.skip(f"Inspect the variance wording manually: {d['evidence']}")
+        pytest.fail(f"Inspect the variance wording manually: {d['evidence']}")
     lo, hi = map(float, match.groups())
     assert lo <= expected <= hi, (lo, expected, hi)
 
@@ -102,7 +100,7 @@ def test_box_ranking(tmp_path: Path, key: str) -> None:
     if not all(s["eligible"] for s in env["settings"]) or not re.search(
         r"box|orient|obb", ranking.get("reason", ""), re.IGNORECASE
     ):
-        pytest.skip(f"Check why ranking was withheld: {ranking}")
+        pytest.fail(f"Check why ranking was withheld: {ranking}")
 
 
 @pytest.fixture
@@ -202,7 +200,7 @@ def test_coco_same_name_ids(tmp_path: Path) -> None:
         report = coco._report(coco._project(tmp_path / str(category), splits))
         profile = report["data_profile"]
         if profile is None:
-            pytest.skip(f"Check for explicit rejection of duplicate names: {report.get('data_profile_unavailable')}")
+            pytest.fail(f"Check for explicit rejection of duplicate names: {report.get('data_profile_unavailable')}")
         hashes.append(profile["val_split_hash"])
         missing.append(coco._checks(report).get("class_absent", {}).get("count"))
     assert all(hashes) and hashes[0] != hashes[1] and missing == [1, 1], (hashes, missing)
@@ -216,7 +214,7 @@ def test_coco_absent_count(tmp_path: Path) -> None:
     check = coco._checks(report)["class_absent"]
     fact = next(o["fact"] for o in report["observations"] if o["id"] == "class_absent")
     if "class(es)" not in fact:
-        pytest.skip(f"Check whether this counts classes or class/split pairs: {fact}")
+        pytest.fail(f"Check whether this counts classes or class/split pairs: {fact}")
     assert check["count"] == 1 and fact.startswith("1 class(es)"), (check, fact)
 
 

@@ -1,5 +1,6 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+python_files = ["test_*.py", "review_probes.py"]
 pythonpath = ["skills/performance-is-errthing/scripts"]
 
 [tool.coverage.run]
