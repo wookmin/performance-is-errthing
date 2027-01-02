@@ -558,13 +558,18 @@ def split_hash(root: Path, data_yaml: Path, name: str) -> CurrentSplit:
     return _read_split(split, root, len(names), {})
 
 
-def _refused(root: Path, data_yaml: Path, refusal: DatasetRefused) -> DatasetAnalysis:
-    """No profile, but the val split's hash if it can be read: the refusal may be of another split."""
+def current_val_split(root: Path, data_yaml: Path) -> CurrentSplit | None:
+    """The val split of a dataset YAML as it is now, whether or not another split can be read, or None when it cannot be."""
     try:
         names, splits, _ = _load_splits(root, data_yaml, ("val",))
     except DatasetRefused:
-        return DatasetAnalysis(profile=None, reason=str(refusal))
-    val = current_split(_named(splits, "val"), root, len(names), {})
+        return None
+    return current_split(_named(splits, "val"), root, len(names), {})
+
+
+def _refused(root: Path, data_yaml: Path, refusal: DatasetRefused) -> DatasetAnalysis:
+    """No profile, but the val split's hash if it can be read: the refusal may be of another split."""
+    val = current_val_split(root, data_yaml)
     return DatasetAnalysis(profile=None, reason=str(refusal), val_split_hash=val and val.split_hash, val_split=val)
 
 

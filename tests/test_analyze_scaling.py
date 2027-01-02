@@ -11,12 +11,12 @@ from typing import Any
 import pytest
 import yaml
 from analyze_dataset import split_hash
-from analyze_scaling import RecordedSplits, analyze_scaling, label_evidence
+from analyze_scaling import RecordedSplits, analyze_scaling, label_evidence, listed_runs
 from common import ConfigError, schema_errors
 from conftest import FakeRunner
 from generate_report import render_markdown
 from run_inspection import inspect_project
-from run_records import recorded_runs
+from run_records import read_records
 from scaling_fit import fit_power_law
 from scaling_rules import scaling_observations
 from student_t import t_quantile
@@ -1119,8 +1119,8 @@ class TestSameClassesHoweverWritten:
                    for entry in project.entries]
         project.write_config()
         result = analyze_scaling(project.root, recorded=RecordedSplits(
-            recorded_runs(project.root, {"training_runs": records}) if recorded else {},
-            label_evidence(project.root, ["scaling_runs.yaml"])))
+            read_records(project.root, records if recorded else []),
+            label_evidence(project.root, listed_runs(project.root, ["scaling_runs.yaml"]))))
         assert found.unnamed_classes != "none"
         assert (result.details["reason_code"] == "incomparable_runs") is not recorded
         assert recorded or "records no unnamed_classes for 5 run(s)" in result.metric["reason"]

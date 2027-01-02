@@ -18,14 +18,14 @@ import shutil
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 from analyze_dataset import DatasetAnalysis
-from analyze_scaling import SCALING_FILE, RecordedSplits, label_evidence
+from analyze_scaling import SCALING_FILE, RecordedSplits, label_evidence, listed_runs
 from coco_dataset import COCO_INPUT, analyze_coco
 from common import ConfigError, is_within, relpath, schema_errors, status_denied
 from detection_rules import (
@@ -43,7 +43,7 @@ from framework_logs import COMMAND_LINE, FRAMEWORK_LABELS, ULTRALYTICS, Selectio
 from generate_report import build_report, render_markdown
 from metric_definitions import REPORT_DEFINITIONS, metric_config
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
-from run_records import recorded_runs, replaced_runs, results_hash, unattached_records
+from run_records import read_records, results_hash
 from saturation import data_sufficiency_inputs, saturation_progress
 from scaling_rules import left_out_observations, saturation_observations, scaling_observations
 from scan_project import load_config, task_inputs
@@ -97,13 +97,12 @@ def _results_hash(path: Path | None) -> dict[str, str]:
         return {}
 
 
-def _declared_coco(root: Path) -> DatasetAnalysis | None:
+def _declared_coco(root: Path, config: dict[str, Any]) -> DatasetAnalysis | None:
     """The COCO dataset named in inspector.yaml. Naming it chooses the dataset, so a YOLO dataset or run file elsewhere
     in the project is not read in its place."""
-    config, _ = load_config(root)
     if "coco" not in config:
         return None
-    return analyze_coco(Path(root).resolve(), config["coco"], config.get("leakage", {}).get("session_pattern"))
+    return analyze_coco(root, config["coco"], config.get("leakage", {}).get("session_pattern"))
 
 
 def _with_run_link(findings: list[dict[str, Any]], linked: bool) -> list[dict[str, Any]]:
@@ -112,19 +111,21 @@ def _with_run_link(findings: list[dict[str, Any]], linked: bool) -> list[dict[st
     return [{**f, "run_dataset": linked} if "splits" in f else f for f in findings]
 
 
-def _known_left_out(root: Path, config: dict[str, Any], content: dict[str, Any] | None) -> frozenset[str]:
-    """The split hashes that an entry of inspector.yaml or evaluations.json, or the files of a scaling run as they are now, show
-    to cover label files with unnamed classes. Collected once, so that every comparison of the report takes the same ones into
-    account."""
-    declared = (*config.get("training_runs", []), *(b["evaluation"] for b in config.get("baselines", [])))
-    recorded = left_out_hashes([*map(evaluation_split, declared), *(recorded_splits(content) if content else [])])
+def _recorded(root: Path, config: dict[str, Any], content: dict[str, Any] | None, coco: DatasetAnalysis | None) -> RecordedSplits:
+    """What the project's files record of evaluation sets, and which split hashes an entry of inspector.yaml or evaluations.json,
+    or the files of a scaling run as they are now, show to cover label files with unnamed classes. Collected once, so that every
+    comparison of the report takes the same into account."""
     settings = (content or {}).get("deployment", {}).get("settings", [])
-    return recorded | label_evidence(root, [SCALING_FILE, *(s["scaling_runs"] for s in settings if "scaling_runs" in s)])
+    scaling = listed_runs(root, [SCALING_FILE, *(s["scaling_runs"] for s in settings if "scaling_runs" in s)])
+    runs = config.get("training_runs", [])
+    declared = (*runs, *(b["evaluation"] for b in config.get("baselines", [])))
+    shown = left_out_hashes([*map(evaluation_split, declared), *(recorded_splits(content) if content else [])])
+    return RecordedSplits(read_records(root, runs, scaling, coco.val_split_hash if coco else None),
+                          shown | label_evidence(root, scaling))
 
 
-def _ultralytics(root: Path, selection: Selection, left_out: frozenset[str]) -> AdapterOutput:
-    coco = _declared_coco(root)
-    yolo = inspect_ultralytics(root, selection.path, coco, left_out)
+def _ultralytics(root: Path, selection: Selection, coco: DatasetAnalysis | None, recorded: RecordedSplits) -> AdapterOutput:
+    yolo = inspect_ultralytics(root, selection.path, coco, recorded)
     dataset = yolo.dataset
     inputs = task_inputs(yolo.task)
     task_needs = {key: [inputs[0]] for key in BOX_METRICS} if inputs else {}
@@ -153,15 +154,12 @@ def _ultralytics(root: Path, selection: Selection, left_out: frozenset[str]) -> 
     )
 
 
-def _framework_log(root: Path, selection: Selection, left_out: frozenset[str]) -> AdapterOutput:
-    root = Path(root).resolve()
+def _framework_log(root: Path, selection: Selection, dataset: DatasetAnalysis | None, recorded: RecordedSplits) -> AdapterOutput:
     config, config_path = load_config(root)
     log = inspect_log(root, selection)
     label = log.framework["label"]
     training_reason = (f"the training bar is drawn per epoch; {label} records evaluations by {log.step_unit}"
                        if log.reason is None else log.reason)
-    dataset = (analyze_coco(root, config["coco"], config.get("leakage", {}).get("session_pattern"))
-               if "coco" in config else None)
     dataset_reason = (dataset.reason if dataset else
                       f"{label} datasets are registered in Python code, which is never read; name the COCO files "
                       "under coco in inspector.yaml")
@@ -185,7 +183,7 @@ def _framework_log(root: Path, selection: Selection, left_out: frozenset[str]) -
         records=log.records,
         required_inputs={**REQUIRED_INPUTS, **log.required_inputs},
         run_observations=log.observations,
-        left_out=left_out,
+        left_out=recorded.left_out,
     )
 
 
@@ -203,22 +201,23 @@ def inspect_project(
 ) -> dict[str, Any]:
     """The report for a project. `run` (from --run) names the analyzed run and takes precedence over `run` in
     inspector.yaml; without either, the most recently modified run file is analyzed."""
-    runner = runner or make_runner(Path(root).resolve())
-    config, _ = load_config(Path(root).resolve())
+    root = Path(root).resolve()
+    runner = runner or make_runner(root)
+    config, _ = load_config(root)
     if run is not None:
         selection = detect_framework(root, run, COMMAND_LINE)
     else:
         selection = detect_framework(root, config.get("run"))
     loaded = load_evaluations(root)
-    adapter = (_ultralytics if selection.name == ULTRALYTICS else _framework_log)(
-        root, selection, _known_left_out(root, config, loaded[0] if loaded else None))
+    coco = _declared_coco(root, config)
+    recorded = _recorded(root, config, loaded[0] if loaded else None, coco)
+    adapter = (_ultralytics if selection.name == ULTRALYTICS else _framework_log)(root, selection, coco, recorded)
     merged = add_records(loaded, adapter.records)
     source = EVALUATIONS_FILE if loaded or not adapter.records else adapter.records[0]["source"]["path"]
     content, definitions = merged or (None, None)
     evaluations, rule_observations = apply_rules(evaluations_section(merged, source, adapter.left_out), content, definitions,
                                                  adapter.left_out)
-    read_scaling = partial(read_scaling_runs, recorded=RecordedSplits(
-        recorded_runs(adapter.root, config), adapter.left_out, replaced_runs(adapter.root, config)))
+    read_scaling = partial(read_scaling_runs, recorded=replace(recorded, left_out=adapter.left_out))
     environment = analyze_environment(adapter.root, merged, evaluations, read_scaling, adapter.left_out)
     memory, activity = gpu_metrics(runner, samples=gpu_samples, interval=gpu_interval, now=now, sleep=sleep)
 
@@ -231,7 +230,7 @@ def inspect_project(
     observations = (
         run_observations(runs)
         + left_out_observations(adapter.data_scaling, adapter.progress, environment)
-        + recorded_run_observations(unattached_records(adapter.root, config),
+        + recorded_run_observations(recorded.records.unattached,
                                     ["box_map50_95"] * (selection.name == ULTRALYTICS) + ["data_sufficiency"])
         + adapter.run_observations
         + saturation_observations(adapter.progress)

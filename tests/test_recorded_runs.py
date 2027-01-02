@@ -1,4 +1,4 @@
-"""Which run an entry of training_runs is the record of, and what the project shows beside it (PRD 6.3, 8.4.2)."""
+"""Which run an entry of training_runs is the record of, and what the project shows beside it (PRD 6.3, 8.4.3)."""
 
 from __future__ import annotations
 
@@ -9,16 +9,18 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+import analyze_dataset
 import pytest
 import run_records
 import test_environment_best as env
 import test_evaluations as evals
 import yaml
 from analyze_dataset import split_hash
+from analyze_scaling import label_evidence, listed_runs
 from common import ConfigError
 from conftest import ProjectSpec, build_project
 from generate_report import render_markdown
-from run_records import Standing, results_hash, unattached_records
+from run_records import Standing, read_records, results_hash
 from scan_project import load_config
 from test_comparison_paths import BOX, _Pool, _sufficiency
 from test_run_selection import FIXTURES
@@ -208,17 +210,19 @@ def test_an_entry_that_names_no_file_is_pointed_out(tmp_path: Path, framework: s
     assert notice["evidence"] == (["box_map50_95"] if framework == "ultralytics" else []) + ["data_sufficiency"]
 
 
+def _coco(root: Path) -> dict[str, Any]:
+    """A COCO dataset in the project, as inspector.yaml names it."""
+    (root / "coco").mkdir()
+    (root / "coco/x.jpg").write_bytes(b"x")
+    (root / "coco/val.json").write_text(json.dumps({
+        "images": [{"id": 1, "file_name": "x.jpg", "width": 9, "height": 9}], "annotations": [],
+        "categories": [{"id": 1, "name": "a"}]}))
+    return {"coco": {"val": {"annotations": "coco/val.json", "images": "coco"}}}
+
+
 class TestTheRunsOwnFilesBesideACocoDataset:
     """A COCO dataset in inspector.yaml is profiled in place of the one that the run was validated on, whose label files can show
     that images were left out."""
-
-    def _coco(self, root: Path) -> dict[str, Any]:
-        (root / "coco").mkdir()
-        (root / "coco/x.jpg").write_bytes(b"x")
-        (root / "coco/val.json").write_text(json.dumps({
-            "images": [{"id": 1, "file_name": "x.jpg", "width": 9, "height": 9}], "annotations": [],
-            "categories": [{"id": 1, "name": "a"}]}))
-        return {"coco": {"val": {"annotations": "coco/val.json", "images": "coco"}}}
 
     @pytest.mark.parametrize("coco", [False, True])
     @pytest.mark.parametrize(("names", "own", "changed", "expected"), [
@@ -231,7 +235,7 @@ class TestTheRunsOwnFilesBesideACocoDataset:
         found = split_hash(root, root / "data.yaml", "val").split_hash
         if changed:
             next(iter(sorted(root.rglob("labels/val/*.txt")))).write_text("0 .1 .1 .1 .1\n")
-        _record(root, [_entry(RUN, found, **own)], **(self._coco(root) if coco else {}),
+        _record(root, [_entry(RUN, found, **own)], **(_coco(root) if coco else {}),
                 baselines=[_baseline(found, unnamed_classes="none")])
         theirs = evals._baseline(dataset={"id": "parts", "split_hash": found, "unnamed_classes": "none"})
         evals._write(root, [evals._record(dataset={"id": "parts", "split_hash": found})], [theirs])
@@ -248,7 +252,7 @@ class TestTheRunsOwnFilesBesideACocoDataset:
         found = split_hash(root, root / "data.yaml", "val").split_hash
         for images in root.rglob("images/train"):
             shutil.rmtree(images)
-        _record(root, [_entry(RUN, found)], **(self._coco(root) if coco else {}), baselines=[_baseline(found, unnamed_classes="none")])
+        _record(root, [_entry(RUN, found)], **(_coco(root) if coco else {}), baselines=[_baseline(found, unnamed_classes="none")])
         assert _accuracy(root)["comparability"] == expected
 
     @pytest.mark.parametrize("coco", [False, True])
@@ -265,10 +269,23 @@ class TestTheRunsOwnFilesBesideACocoDataset:
         analyzed = config["training_runs"][0]["results"]
         entries = [_entry(analyzed, recorded, **own),
                    *(_entry(e["results"], recorded, unnamed_classes="none") for e in project.entries)]
-        (root / "inspector.yaml").write_text(yaml.safe_dump({**config, "training_runs": entries, **(self._coco(root) if coco else {})}))
+        (root / "inspector.yaml").write_text(yaml.safe_dump({**config, "training_runs": entries, **(_coco(root) if coco else {})}))
         bar = _report(project)["progress"]["saturation"]
         assert (bar["observed"] is not None) is placed
         assert placed or "record has no unnamed_classes" in bar["observed_unavailable"]
+
+    @pytest.mark.parametrize(("names", "status"), [(("part",), "UNKNOWN"), (("part", "cup"), "ESTIMATED")])
+    def test_so_does_the_curve(self, tmp_path: Path, names: tuple[str, ...], status: str) -> None:
+        """The dataset YAMLs of the scaling runs name every class."""
+        project = _Pool(tmp_path, "1 .4 .4 .2 .2\n")
+        project.add_repeats(project.split(*names)["split_hash"])
+        project.write_config(epsilon=0.01)
+        own = tmp_path / "runs/own"
+        shutil.copytree((tmp_path / project.entries[0]["results"]).parent, own)
+        args = yaml.safe_load((own / "args.yaml").read_text())
+        (own / "args.yaml").write_text(yaml.safe_dump({**args, "data": "datasets/pool/data.yaml"}))
+        _record(tmp_path, [], run="runs/own/results.csv")
+        assert _sufficiency(_report(project))["status"] == status
 
 
 class TestWhatIsNeededWhenRecordsAreTheReason:
@@ -303,6 +320,18 @@ class TestWhatIsNeededWhenRecordsAreTheReason:
         reason, needed = self._needs(project)
         assert "another split_hash" in reason and "split_hash" in needed
 
+    @pytest.mark.parametrize("version", [None, "8.3.1"])
+    def test_an_evaluator_version_is_missing_or_differs(self, tmp_path: Path, version: str | None) -> None:
+        project = _Pool(tmp_path, BOX)
+        project.add_repeats(project.split("part", "cup")["split_hash"])
+        last = project.entries[-1]
+        last["evaluator"] = {**last["evaluator"], "version": version}
+        if version is None:
+            del last["evaluator"]
+        project.record([])
+        reason, needed = self._needs(project)
+        assert "evaluator version" in reason and "evaluator" in needed
+
 
 class TestTheHashOfTheResults:
     """results_hash ties an entry to the run, and not only to its folder."""
@@ -329,7 +358,8 @@ class TestTheHashOfTheResults:
         assert env._report(root)["framework"]["results_hash"] == found
 
     @pytest.mark.parametrize(("path", "recorded", "given"), [
-        (LINK, "train2", True), (LINK, "train", False), (LINKED_FILE, "train2", True), (LINKED_FILE, "train", False), (OTHER, "train2", True), (OTHER, "train", False)])
+        (LINK, "train2", True), (LINK, "train", False), (LINKED_FILE, "train2", True), (LINKED_FILE, "train", False),
+        (OTHER, "train2", True), (OTHER, "train", False)])
     def test_an_entry_is_given_to_the_run_that_it_names(self, tmp_path: Path, path: str, recorded: str, given: bool) -> None:
         root, hashes = self._runs(tmp_path)
         _record(root, [_entry(path, results_hash=hashes[recorded])], run=OTHER)
@@ -337,6 +367,7 @@ class TestTheHashOfTheResults:
         notices = _notices(root, "recorded_run_replaced")
         assert len(notices) == (not given) and not _notices(root, "recorded_run_is_linked")
         assert given or ("training_runs/0" in notices[0]["fact"] and notices[0]["severity"] == "INFO")
+        assert given or "the path of the recorded run's own folder" in notices[0]["verification"]
 
     def test_a_folder_that_was_trained_in_again_holds_another_run(self, tmp_path: Path) -> None:
         root = build_project(tmp_path, ProjectSpec())
@@ -373,7 +404,120 @@ class TestTheHashOfTheResults:
         def denied(path: Path) -> str:
             raise PermissionError(path)
         monkeypatch.setattr(run_records, "results_hash", denied)
-        assert unattached_records(root, load_config(root)[0]) == {Standing.UNFOUND: [0]}
+        assert read_records(root, load_config(root)[0]["training_runs"]).unattached == {Standing.UNFOUND: [0]}
+
+
+class TestAnEntryWithoutAHash:
+    """It says nothing of the run that is there now once the hash in another entry shows that the folder held another."""
+
+    def _project(self, root: Path, where: str, *others: dict[str, Any]) -> Path:
+        """The entry without a hash, and one of the same run with its hash in some file."""
+        root = build_project(root, ProjectSpec())
+        hashed = _entry(RUN, results_hash=results_hash(root / RUN))
+        listed = {"version": 1, "metric_id": "box_map50_95", "runs": [{**hashed, "evaluator": NAMED["evaluator"]}]}
+        _record(root, [_entry(RUN), *([hashed] if where == "training_runs" else []), *others])
+        if where == "scaling_runs.yaml":
+            (root / where).write_text(yaml.safe_dump(listed))
+        if where == "a setting":
+            (root / "a.yaml").write_text(yaml.safe_dump(listed))
+            env._write(root, [env._accuracy("a", 0.5)], [env._setting("a", "a", scaling_runs="a.yaml")], constraints=[])
+        return root
+
+    @pytest.mark.parametrize("where", ["training_runs", "scaling_runs.yaml", "a setting"])
+    def test_is_not_given_to_another_run_in_the_folder(self, tmp_path: Path, where: str) -> None:
+        root = self._project(tmp_path, where)
+        assert _given(root) == env.HASH and not _notices(root, "recorded_run_replaced")
+        _trained_again((root / RUN).parent)
+        assert _given(root) is None
+        [notice] = _notices(root, "recorded_run_replaced")
+        assert "training_runs/0" in notice["fact"] and "results_hash" in notice["verification"]
+
+    def test_does_not_contradict_the_record_of_the_run_that_is_there_now(self, tmp_path: Path) -> None:
+        root = self._project(tmp_path, "training_runs")
+        entries = json.loads((root / "inspector.yaml").read_text())["training_runs"]
+        _trained_again((root / RUN).parent)
+        _record(root, [*entries, _entry(RUN, env.OTHER_HASH, results_hash=results_hash(root / RUN))])
+        assert _given(root) == env.OTHER_HASH
+
+    def test_is_kept_when_the_hash_was_recorded_through_a_link_that_moved(self, tmp_path: Path) -> None:
+        root = build_project(tmp_path, ProjectSpec())
+        (root / LINK).parent.symlink_to((root / RUN).parent, target_is_directory=True)
+        _record(root, [_entry(RUN), _entry(LINK, results_hash=env.OTHER_HASH)], run=RUN)
+        assert _given(root) == env.HASH
+
+    def test_is_not_given_to_a_scaling_run(self, tmp_path: Path) -> None:
+        project = _Pool(tmp_path, BOX)
+        project.add_repeats(project.split("part", "cup")["split_hash"])
+        last = project.entries[-1]
+        recorded = {"results": last["results"], "split_hash": last["split_hash"]}
+        hashed = {**recorded, "results_hash": results_hash(tmp_path / last["results"])}
+        project.record([recorded, hashed])
+        assert project.statuses() == {"ESTIMATED"}
+        _trained_again((tmp_path / last["results"]).parent)
+        assert project.statuses() == {"UNKNOWN"}
+
+
+class TestTheSplitHashBesideACocoDataset:
+    """The data profile gives the hash of the COCO files, on which no run with a results.csv was validated."""
+
+    def _project(self, root: Path) -> tuple[Path, dict[str, Any], Any]:
+        root = build_project(root, ProjectSpec())
+        return root, _coco(root), split_hash(root, root / "data.yaml", "val")
+
+    def test_the_report_gives_that_of_the_run(self, tmp_path: Path) -> None:
+        root, coco, own = self._project(tmp_path)
+        assert "val_split_hash" not in env._report(root)["framework"]
+        _record(root, [], **coco)
+        report = env._report(root)
+        found = report["framework"]
+        assert (found["val_split_hash"], found["val_unnamed_classes"]) == (own.split_hash, own.unnamed_classes)
+        assert report["data_profile"]["val_split_hash"] not in (None, own.split_hash)
+        [line] = [line for line in render_markdown(report).splitlines() if line.startswith("Framework:")]
+        assert own.split_hash in line and "not those of the Data Profile" in line
+
+    def test_it_gives_none_when_the_split_cannot_be_read(self, tmp_path: Path) -> None:
+        root, coco, _ = self._project(tmp_path)
+        (root / "data.yaml").unlink()
+        _record(root, [], **coco)
+        assert "val_split_hash" not in env._report(root)["framework"]
+
+    def test_that_of_the_coco_files_is_the_record_of_no_run(self, tmp_path: Path) -> None:
+        root, coco, own = self._project(tmp_path)
+        _record(root, [], **coco)
+        profiled = env._report(root)["data_profile"]["val_split_hash"]
+        for recorded, comparability in ((profiled, "PARTIAL"), (own.split_hash, "SAME_CONDITIONS")):
+            _record(root, [_entry(RUN, recorded)], **coco, baselines=[_baseline(recorded)])
+            notices = _notices(root, "recorded_split_is_coco")
+            assert _accuracy(root)["comparability"] == comparability and len(notices) == (recorded == profiled)
+        _record(root, [_entry(RUN, profiled)], **coco)
+        [notice] = _notices(root, "recorded_split_is_coco")
+        assert "training_runs/0" in notice["fact"] and "framework.val_split_hash" in notice["verification"]
+
+    def test_it_can_be_that_of_a_run_of_another_framework(self, tmp_path: Path) -> None:
+        """Such a run may have been evaluated on the COCO files."""
+        root = tmp_path / "project"
+        shutil.copytree(FIXTURES / "detectron2", root)
+        coco = _coco(root)
+        _record(root, [], **coco)
+        profiled = env._report(root)["data_profile"]["val_split_hash"]
+        _record(root, [_entry("output/metrics.json", profiled)], **coco)
+        assert not _notices(root, "recorded_split_is_coco")
+
+    def test_it_says_nothing_of_a_scaling_run(self, tmp_path: Path) -> None:
+        project = _Pool(tmp_path, BOX)
+        project.add_repeats(env.HASH)
+        coco = _coco(tmp_path)
+        project.write_config(epsilon=0.01)
+        _record(tmp_path, [], **coco)
+        report = _report(project)
+        assert _sufficiency(report)["status"] == "ESTIMATED"
+        for entry in project.entries:
+            entry["split_hash"] = report["data_profile"]["val_split_hash"]
+        project.write_config(epsilon=0.01)
+        found = _report(project)
+        [needed] = next(u for u in found["uncomputed"] if u["metric_id"] == "data_sufficiency")["required_inputs"]
+        assert _sufficiency(found)["reason"].startswith("incomparable_runs") and "COCO" in _sufficiency(found)["reason"]
+        assert "split_hash" in needed
 
 
 class TestAnEntryThatNamesNoRun:
@@ -524,3 +668,23 @@ class TestWhatTheFilesOfScalingRunsShow:
         report = _report(project)
         [compared] = report["evaluations"]["records"][0]["metrics"][0]["comparisons"]
         assert _accuracy(root)["comparability"] == compared["comparability"] == expected
+
+    @pytest.mark.parametrize(("merged", "expected"), [(True, "SAME_CONDITIONS"), (False, "PARTIAL")])
+    def test_runs_that_merged_their_classes_left_no_image_out(self, tmp_path: Path, merged: bool, expected: str) -> None:
+        project = _Pool(tmp_path, "1 .4 .4 .2 .2\n", ("object",))
+        recorded = project.split("part", "cup")["split_hash"]
+        project.add_repeats(recorded, args={"single_cls": merged})
+        project.write_config(epsilon=0.01)
+        build_project(tmp_path, ProjectSpec())
+        _record(tmp_path, [_entry(RUN, recorded)], run=RUN, baselines=[_baseline(recorded, unnamed_classes="none")])
+        assert _accuracy(tmp_path)["comparability"] == expected
+
+    def test_each_dataset_yaml_is_read_once(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        project = _Pool(tmp_path, BOX)
+        project.add_repeats(env.HASH)
+        project.write_config(epsilon=0.01)
+        read = []
+        original = analyze_dataset._load_splits
+        monkeypatch.setattr(analyze_dataset, "_load_splits", lambda *args: read.append(args[1]) or original(*args))
+        label_evidence(tmp_path, listed_runs(tmp_path, ["scaling_runs.yaml"]))
+        assert len(read) == len(set(read)) == len({entry["results"].split("_")[0] for entry in project.entries})

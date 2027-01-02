@@ -755,6 +755,9 @@ def _framework_rows(framework: dict[str, Any] | None) -> list[str]:
     also = f"; also found: {', '.join(others)} run file(s), not analyzed" if others else ""
     note = f" {framework['task_note']}" if framework.get("task_note") else ""
     recorded = f" Its results_hash is `{framework['results_hash']}`." if framework.get("results_hash") else ""
+    if framework.get("val_split_hash"):
+        recorded += (f" The split_hash of its own validation split is `{framework['val_split_hash']}` and the unnamed_classes "
+                     f"`{framework['val_unnamed_classes']}`: record these for it, not those of the Data Profile.")
     return [f"Framework: {framework['label']}{source}{also}.{recorded}{note}", ""]
 
 

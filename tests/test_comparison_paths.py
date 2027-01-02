@@ -152,7 +152,7 @@ class TestImagesLeftOutOfAScalingRun:
         recorded = project.split(*names)["split_hash"]
         project.add_repeats(recorded)
         project.write_config(epsilon=0.01)
-        found = analyze_scaling.label_evidence(tmp_path, ["scaling_runs.yaml"])
+        found = analyze_scaling.label_evidence(tmp_path, analyze_scaling.listed_runs(tmp_path, ["scaling_runs.yaml"]))
         assert len(read) == expected and found == frozenset([recorded] if expected else [])
 
     def test_two_records_of_one_run_must_name_one_split(self, tmp_path: Path) -> None:

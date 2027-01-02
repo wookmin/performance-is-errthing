@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from analyze_training import KEEP_ONE
@@ -455,14 +456,20 @@ UNATTACHED_RECORDS = {
         ("write the path of the run that the entry was recorded for, without the link, which may lead to another run by now; an "
          "entry recorded with the results_hash of its run can keep the link")),
     Standing.REPLACED: (
-        "recorded_run_replaced", "name a results.csv that no longer has the recorded results_hash",
+        "recorded_run_replaced", "name a results.csv that no longer has the results_hash recorded for it, by them or by another entry",
         "another run trained into the folder, a link moved to another run, or training resumed after the entry was recorded",
-        ("record the run that is there now from the report made right after its training, beside the entry; set results to null in "
-         "the entry of a run that is gone, which keeps what it tells of its split")),
+        ("record the run that is there now, with its results_hash, from the report made right after its training, beside the entry; "
+         "where a link was moved, write the path of the recorded run's own folder in the entry; set results to null in the entry of "
+         "a run that is gone, which keeps what it tells of its split")),
+    Standing.COCO_SPLIT: (
+        "recorded_split_is_coco", "record the split hash of the COCO files that coco names in inspector.yaml",
+        "the split hash was copied from the Data Profile, which is of those files and not of the split that the run was validated on",
+        ("record framework.val_split_hash and framework.val_unnamed_classes instead, for a run trained earlier only if the files of "
+         "its validation split have not changed since; otherwise train again and record the new run")),
 }
 
 
-def recorded_run_observations(unattached: dict[Standing, list[int]], affected: list[str]) -> list[dict[str, Any]]:
+def recorded_run_observations(unattached: Mapping[Standing, list[int]], affected: list[str]) -> list[dict[str, Any]]:
     """The entries of training_runs, by index, that are the record of no run although they name one. Their paths are not shown, as
     they may lie outside the project."""
     return [observation(

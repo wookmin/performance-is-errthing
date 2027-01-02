@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from analyze_dataset import DatasetAnalysis, analyze_dataset, unnamed_val_splits
+from analyze_dataset import DatasetAnalysis, analyze_dataset, current_val_split
 from analyze_scaling import NO_RECORDS, SAFE_FIELD_NAME, SCALING_FILE, RecordedSplits, analyze_scaling, read_scaling_run
 from analyze_training import (
     ACCURACY_COLUMNS,
@@ -21,7 +21,6 @@ from analyze_training import (
     runtime_compatibility_metric,
     throughput_metric,
     training_progress,
-    training_record,
 )
 from common import relpath, unknown
 from comparison import Context, Evaluation, Issue, Purpose, Side, compare_conditions, decide
@@ -29,7 +28,7 @@ from evaluation_splits import UNRECORDED, CurrentSplit, EvaluationSplit, evaluat
 from metric_definitions import metric_config
 from profile_hardware import deployment_device, training_device
 from run_conditions import validated_split
-from run_records import recorded_runs, replaced_runs
+from run_records import run_key
 from scaling_fit import ScalingAnalysis, ScalingFit, ScalingRun, ScalingUnavailable, canonical
 from scan_project import (
     BOX_TASK_RUN,
@@ -99,7 +98,7 @@ def _curve_reason(issue: Issue, scan: ProjectScan, run: ScalingRun | None, refer
 def _analyzed(scan: ProjectScan, source: str, metric_id: str) -> tuple[ScalingRun | None, str | None, Evaluation]:
     """The analyzed run read as a scaling run, or why it cannot be, and its evaluation as recorded for it: nothing is taken
     from the scaling runs."""
-    record = training_record(scan) or {}
+    record = scan.record or {}
     package, version = scan.evaluator["package"], scan.evaluator["version"]
     merged = scan.run is not None and scan.run.args.get("single_cls") is True
     entry = {**record, "results": source, **({"evaluator": {"package": package, "version": version}} if version else {})}
@@ -153,8 +152,7 @@ def _recorded_val_split(scan: ProjectScan) -> EvaluationSplit | None:
     """The split recorded for the analyzed run, when the run is known to have been validated on val."""
     if scan.run is None or validated_split(scan.run.args, scan.evaluator["version"]) != "val":
         return None
-    record = training_record(scan)
-    return evaluation_split(record, scan.run.args.get("single_cls") is True) if record else None
+    return evaluation_split(scan.record, scan.run.args.get("single_cls") is True) if scan.record else None
 
 
 def _dataset(scan: ProjectScan) -> DatasetAnalysis:
@@ -164,11 +162,18 @@ def _dataset(scan: ProjectScan) -> DatasetAnalysis:
     return analyze_dataset(scan.root, scan.data_yaml, session_pattern=pattern)
 
 
-def _own_evidence(scan: ProjectScan) -> frozenset[str]:
-    """The hash of the val split of the dataset YAML that the run names, if its label files hold unnamed classes."""
+def _with_record(scan: ProjectScan, recorded: RecordedSplits) -> ProjectScan:
+    """The scan with what training_runs records for the selected run."""
+    if scan.run is None:
+        return scan
+    return replace(scan, record=recorded.records.runs.get(run_key(scan.root, relpath(scan.run.results_csv, scan.root))))
+
+
+def _own_val_split(scan: ProjectScan) -> CurrentSplit | None:
+    """The val split of the dataset YAML that the run names, as it is now."""
     if scan.run is None or scan.run.data_path is None or task_refusal(run_task(scan.run)):
-        return frozenset()
-    return left_out_hashes(unnamed_val_splits(scan.root, [scan.run.data_path]))
+        return None
+    return current_val_split(scan.root, scan.run.data_path)
 
 
 TASK_NOTES = {
@@ -259,7 +264,7 @@ def _training(scan: ProjectScan, primary: str,
     convergence = _with_schedule(convergence_metric(rows, primary, params, source), scan.run.args, len(rows),
                                  params["window"])
     metrics = [
-        *accuracy_metrics(scan, rows, primary, training_record(scan), scan.config.get("baselines", []), val_split, left_out),
+        *accuracy_metrics(scan, rows, primary, scan.record, scan.config.get("baselines", []), val_split, left_out),
         convergence,
     ]
     state = convergence["value"] if convergence["status"] == "MEASURED" else "UNKNOWN"
@@ -298,19 +303,18 @@ class UltralyticsResult:
 
 
 def inspect_ultralytics(root: Path, results_csv: Path | None = None, dataset: DatasetAnalysis | None = None,
-                        left_out: frozenset[str] = frozenset()) -> UltralyticsResult:
-    """The project read as an Ultralytics project. A dataset given here is profiled in place of the YOLO dataset, which then only
-    tells of unnamed classes. left_out holds the split hashes that the project's records show to cover label files with them;
-    the dataset as it is now can add its own."""
-    scan = scan_project(root, results_csv, read_data_yaml=dataset is None)
+                        recorded: RecordedSplits = NO_RECORDS) -> UltralyticsResult:
+    """The project read as an Ultralytics project. A dataset given here is profiled in place of the YOLO dataset, of which then
+    only the run's val split is read, for its hash. recorded holds what the project's records say of evaluation sets; the
+    dataset as it is now can add to the splits known to cover label files with unnamed classes."""
+    scan = _with_record(scan_project(root, results_csv, read_data_yaml=dataset is None), recorded)
     config = metric_config(scan.config, scan.config_path, scan.root)
-    left_out |= _own_evidence(scan) if dataset else frozenset()
+    own = _own_val_split(scan) if dataset else None
     dataset = dataset or _dataset(scan)
     val_split = dataset.val_split if scan.data_linked else None
-    left_out |= left_out_hashes([dataset.val_split])
+    left_out = recorded.left_out | left_out_hashes([own, dataset.val_split])
     scaling = analyze_scaling(scan.root, convergence={**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})},
-                              recorded=RecordedSplits(recorded_runs(scan.root, scan.config), left_out,
-                                                      replaced_runs(scan.root, scan.config)))
+                              recorded=replace(recorded, left_out=left_out))
     training_metrics, training_bar = _training(scan, config["primary_metric"], val_split, left_out)
     return UltralyticsResult(
         root=scan.root,
@@ -325,7 +329,8 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None, dataset: Da
         observed=observed_run(scan, scaling, left_out),
         saturation_inputs=list(SATURATION_INPUTS),
         task=run_task(scan.run),
-        framework=framework_task(scan),
+        framework={**framework_task(scan),
+                   **({"val_split_hash": own.split_hash, "val_unnamed_classes": own.unnamed_classes} if own else {})},
         data_linked=scan.data_linked,
         recorded_split=_recorded_val_split(scan),
         left_out=left_out,

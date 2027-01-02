@@ -77,6 +77,7 @@ class ProjectScan:
     evaluator_conflict: str | None = None  # why the evaluator's version is unknown although files name some
     torch_conflict: str | None = None
     run_count: int = 0
+    record: dict[str, Any] | None = None  # what training_runs records for the run
 
 
 def walk_project(

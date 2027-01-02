@@ -42,7 +42,7 @@ first epoch 36.7% → best 45.9% (epoch 2 of 3, +9.2pp) → last 45.8% (epoch 3,
 
 ## Saturation Bar
 
-Saturation bar not drawn: incomparable_runs: the runs were evaluated with different evaluator versions. Needs: a scaling_runs.yaml listing training runs at 4 or more distinct data scales (one more for holdout validation); three or more repeats per scale with a different seed or data subset (recommended; D* needs at least two); for every run: its results.csv and args.yaml, the validation split hash recorded right after training, and the exact evaluator version
+Saturation bar not drawn: incomparable_runs: the runs were evaluated with different evaluator versions. Needs: scaling runs whose metrics come from one evaluator version: train those of another version again with it
 
 ## Environment Best
 
@@ -89,7 +89,7 @@ D*: UNKNOWN (incomparable_runs: the runs were evaluated with different evaluator
 ## Not Computed
 
 - `training_convergence`: only 3 epochs logged; 11 required. Needs: results.csv with at least max(min_epochs, window + 1) epochs of the primary metric
-- `data_sufficiency`: incomparable_runs: the runs were evaluated with different evaluator versions. Needs: scaling_runs.yaml listing training runs at min_sizes (default 4) or more data scales, trained under identical conditions and evaluated on one fixed evaluation split; for D*: at least 2 runs (seeds) at the largest data scale and at a scale at most half of it
+- `data_sufficiency`: incomparable_runs: the runs were evaluated with different evaluator versions. Needs: scaling runs whose metrics come from one evaluator version: train those of another version again with it
 - `gpu_memory_used`: nvidia-smi is unavailable or returned no readable GPU usage on the analysis host. Needs: an NVIDIA GPU on the analysis host with nvidia-smi available
 - `gpu_compute_activity`: nvidia-smi is unavailable or returned no readable GPU usage on the analysis host. Needs: an NVIDIA GPU on the analysis host with nvidia-smi available
 - `throughput`: no throughput_measurements in inspector.yaml. Needs: throughput_measurements in inspector.yaml (and throughput_baselines for a comparison)

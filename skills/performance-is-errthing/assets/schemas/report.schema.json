@@ -88,6 +88,8 @@
           }
         },
         "results_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "Hash of the analyzed Ultralytics run's results.csv, whatever its line ends are. Recorded as results_hash beside the run's split_hash right after training, it ties the entry to this run and not only to its folder." },
+        "val_split_hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "Hash of the val split of the dataset YAML that the analyzed Ultralytics run names, as it is now. Given only where coco in inspector.yaml has another dataset profiled, whose data_profile.val_split_hash says nothing of this run. Record it as the run's split_hash right after training." },
+        "val_unnamed_classes": { "type": "string", "pattern": "^(none|sha256:[0-9a-f]{64})$", "description": "The unnamed_classes of that split, as data_profile.val_unnamed_classes gives it for a profiled YOLO dataset." },
         "selected_by": {
           "enum": ["command_line", "inspector_yaml", "newest_modified", "none"],
           "description": "How the analyzed run was chosen: --run, run in inspector.yaml, the most recently modified run file, or none found."

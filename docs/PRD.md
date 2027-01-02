@@ -225,7 +225,7 @@ Skill은 다음 동작을 수행해서는 안 된다(MUST NOT).
 | 평가 데이터셋과 split | 동일한 평가 세트 (`split_hash`: val 이미지의 상대 경로·이미지 바이트·라벨 내용을 목록에 적힌 횟수대로 넣은 해시). 해시는 파일만 다루므로 클래스 이름과 관계없이 같다. 그런데 데이터셋 YAML이 적지 않은 클래스 id가 라벨 파일에 있으면 학습이 그 이미지를 검증에서도 뺀다. 그래서 어느 라벨 파일이 그런지를 `unnamed_classes`로 해시 옆에 함께 기록한다(MUST). 없으면 `none`, 있으면 그 파일들의 해시다. 8.3.66 전의 Ultralytics는 클래스 수와 같은 id를 받아들이므로 그 id는 구분해서 넣는다. 지금 계산한 해시는 과거 실행이 어떤 파일로 평가됐는지 증명하지 못하므로, `inspector.yaml`의 `training_runs`에 해당 실행의 해시가 기록된 경우에만 학습 실행의 지표에 해시를 붙인다(`split_hash_source: USER_SPECIFIED`). 그렇지 않으면 비교는 `PARTIAL`이다. 실행이 val이 아닌 split으로 검증했거나 그랬을 수 있으면, 또는 `fraction`이 평가 세트의 일부를 뺐을 수 있으면([8.4.2](#842-scaling_runsyaml)) 해시가 평가한 이미지를 가리키지 못하므로 역시 `PARTIAL`이고, 사유를 `provenance.conditions.evaluation_split_issue`에 기록한다. `provenance.target.split`은 실행이 검증한 split이다. Ultralytics 8.4.159부터는 args.yaml의 `split`(없으면 `val`)이고, 그 전 버전은 학습에 `split`을 쓰지 않으므로 항상 `val`이다. 버전을 모르는데 `split`이 val이 아니면 적지 않는다. 현재 값은 `data_profile.val_split_hash`와 `data_profile.val_unnamed_classes`로 보고한다 |
 | 입력 크기 | `imgsz=640`. Ultralytics는 `imgsz`를 32의 배수로 올려(목록이면 가장 큰 값을) 쓰지만 args.yaml에는 올리기 전 값을 남기므로, 실행과 기준값을 올린 뒤의 크기로 비교한다. 620과 640은 같은 크기다 |
 | 평가기와 버전 | `ultralytics==8.3.40` |
-| 평가한 클래스 | 모든 클래스를 그대로 평가하거나, args.yaml의 `classes`가 남긴 클래스만 평가하거나, `single_cls`로 모두 하나로 합쳐 평가한다. Ultralytics는 둘 다 검증에도 적용하므로 같은 이미지에서 mAP가 달라진다. 기준값은 `classes`와 `single_cls`로 밝히고, 없으면 모든 클래스를 합치지 않고 평가한 것으로 본다. 서로 다르면 `NOT_COMPARABLE`, `classes`가 클래스 id의 목록이 아니거나(빈 목록과 음수 포함) `single_cls`가 참·거짓이 아니면 `PARTIAL`이다. `1`과 `1.0`은 같은 id다. 평가한 이미지의 라벨을 모두 남기는 `classes`는 적지 않은 것과 같다. 모두 남기는지는 그 라벨 파일에 있는 클래스 id로 판단한다(MUST). 데이터셋 YAML은 평가한 뒤에 바뀔 수 있고 `single_cls`는 YAML의 클래스 수와 관계없이 라벨을 합치므로, YAML이 적은 클래스 수로는 판단하지 않는다. `single_cls`로 합친 실행도 합치기 전의 id로 거른다. 한쪽만 클래스를 적었는데 그 실행에 기록된 해시가 지금의 검증 세트와 다르거나 검증 세트를 읽을 수 없으면, 평가한 라벨에 어떤 클래스가 있었는지 모르므로 `PARTIAL`이다. 해시가 같아도 그 실행이 어떤 이미지를 뺐는지 기록하지 않았으면(`unnamed_classes` 없음) 라벨 파일의 모든 id를 남기는 `classes`만 적지 않은 것과 같다고 보고, 나머지는 `PARTIAL`이다. 지금의 YAML로 그 기록을 채우지 않는다(MUST NOT). 클래스가 셋일 때 `classes: [0, 1]`로 평가한 뒤 YAML을 두 클래스로 고치면, 평가 때 거른 클래스 2의 라벨이 처음부터 평가 밖이었던 것처럼 보이기 때문이다. 뺀 이미지는 그 실행의 Ultralytics 버전의 검사로 정한다. 클래스 이름과 무관하게 그 버전이 반드시 빼는 이미지(8.4.183~8.4.197을 뺀 버전에서 바이트 순서 표시로 시작하는 라벨 파일)의 클래스는 평가한 라벨로 세지 않는다. 모두 남긴다고 판단했더라도 적힌 `classes`는 `provenance.conditions`에 그대로 남긴다(MUST). 데이터셋 YAML이 적지 않은 클래스 id 때문에 학습이 뺀 이미지는 `unnamed_classes`로 비교한다. 양쪽에 기록되어 있으면 그 값으로만 판단하고, 학습 뒤에 바뀐 라벨이나 YAML로 과거의 평가를 짐작하지 않는다(MUST). 두 값이 다르면 `NOT_COMPARABLE`이다. 양쪽이 모두 `single_cls`면 YAML이 적은 클래스에 따라 빼는 이미지가 달라지지 않으므로 이 값을 비교하지 않는다. 0.14.0 전의 기록에는 이 값이 없다. 값이 없는 쪽과 해시가 같은 다른 기록이나 지금의 검증 세트에 그런 라벨 파일이 있으면, 다른 split을 읽지 못하더라도 `single_cls`가 아닌 한 `PARTIAL`이다(MUST). 다른 기록은 `inspector.yaml`의 `training_runs`와 기준값, `evaluations.json`의 평가 기록과 기준값을 모두 포함한다. 지금의 검증 세트는 프로파일한 데이터셋의 것만이 아니다. 분석한 실행의 데이터셋 YAML이 가리키는 것과, `scaling_runs.yaml`이나 배포 설정의 `scaling_runs`에 적은 실행의 데이터셋 YAML이 가리키는 것도 포함한다(MUST). `inspector.yaml`의 `coco`가 다른 데이터셋을 프로파일하게 하더라도 같다. 해시가 같으면 같은 파일이므로, 어느 기록의 흔적이든 기준값·진단·계열·배포·포화 비교에 똑같이 적용한다. 어디에도 그런 흔적이 없으면 값이 없는 기록이 이미지를 뺐는지 알아낼 수 없다. 기록한 뒤 YAML에 빠진 클래스를 적은 실행과, 클래스를 덜 적은 다른 YAML로 잰 기준값이 그렇다 |
+| 평가한 클래스 | 모든 클래스를 그대로 평가하거나, args.yaml의 `classes`가 남긴 클래스만 평가하거나, `single_cls`로 모두 하나로 합쳐 평가한다. Ultralytics는 둘 다 검증에도 적용하므로 같은 이미지에서 mAP가 달라진다. 기준값은 `classes`와 `single_cls`로 밝히고, 없으면 모든 클래스를 합치지 않고 평가한 것으로 본다. 서로 다르면 `NOT_COMPARABLE`, `classes`가 클래스 id의 목록이 아니거나(빈 목록과 음수 포함) `single_cls`가 참·거짓이 아니면 `PARTIAL`이다. `1`과 `1.0`은 같은 id다. 평가한 이미지의 라벨을 모두 남기는 `classes`는 적지 않은 것과 같다. 모두 남기는지는 그 라벨 파일에 있는 클래스 id로 판단한다(MUST). 데이터셋 YAML은 평가한 뒤에 바뀔 수 있고 `single_cls`는 YAML의 클래스 수와 관계없이 라벨을 합치므로, YAML이 적은 클래스 수로는 판단하지 않는다. `single_cls`로 합친 실행도 합치기 전의 id로 거른다. 한쪽만 클래스를 적었는데 그 실행에 기록된 해시가 지금의 검증 세트와 다르거나 검증 세트를 읽을 수 없으면, 평가한 라벨에 어떤 클래스가 있었는지 모르므로 `PARTIAL`이다. 해시가 같아도 그 실행이 어떤 이미지를 뺐는지 기록하지 않았으면(`unnamed_classes` 없음) 라벨 파일의 모든 id를 남기는 `classes`만 적지 않은 것과 같다고 보고, 나머지는 `PARTIAL`이다. 지금의 YAML로 그 기록을 채우지 않는다(MUST NOT). 클래스가 셋일 때 `classes: [0, 1]`로 평가한 뒤 YAML을 두 클래스로 고치면, 평가 때 거른 클래스 2의 라벨이 처음부터 평가 밖이었던 것처럼 보이기 때문이다. 뺀 이미지는 그 실행의 Ultralytics 버전의 검사로 정한다. 클래스 이름과 무관하게 그 버전이 반드시 빼는 이미지(8.4.183~8.4.197을 뺀 버전에서 바이트 순서 표시로 시작하는 라벨 파일)의 클래스는 평가한 라벨로 세지 않는다. 모두 남긴다고 판단했더라도 적힌 `classes`는 `provenance.conditions`에 그대로 남긴다(MUST). 데이터셋 YAML이 적지 않은 클래스 id 때문에 학습이 뺀 이미지는 `unnamed_classes`로 비교한다. 양쪽에 기록되어 있으면 그 값으로만 판단하고, 학습 뒤에 바뀐 라벨이나 YAML로 과거의 평가를 짐작하지 않는다(MUST). 두 값이 다르면 `NOT_COMPARABLE`이다. 양쪽이 모두 `single_cls`면 YAML이 적은 클래스에 따라 빼는 이미지가 달라지지 않으므로 이 값을 비교하지 않는다. 0.14.0 전의 기록에는 이 값이 없다. 값이 없는 쪽과 해시가 같은 다른 기록이나 지금의 검증 세트에 그런 라벨 파일이 있으면, 다른 split을 읽지 못하더라도 `single_cls`가 아닌 한 `PARTIAL`이다(MUST). 다른 기록은 `inspector.yaml`의 `training_runs`와 기준값, `evaluations.json`의 평가 기록과 기준값을 모두 포함한다. 지금의 검증 세트는 프로파일한 데이터셋의 것만이 아니다. 분석한 실행의 데이터셋 YAML이 가리키는 것과, `scaling_runs.yaml`이나 배포 설정의 `scaling_runs`에 적은 실행의 데이터셋 YAML이 가리키는 것도 포함한다(MUST). `inspector.yaml`의 `coco`가 다른 데이터셋을 프로파일하게 하더라도 같다. 다만 `single_cls`로 합쳐 학습한 포화 실험의 YAML은 세지 않는다. 그 실행은 이름이 없는 클래스 때문에 이미지를 빼지 않았고, 이름이 하나인 YAML은 합치려고 쓴 것이기 때문이다. 해시가 같으면 같은 파일이므로, 어느 기록의 흔적이든 기준값·진단·계열·배포·포화 비교에 똑같이 적용한다. 어디에도 그런 흔적이 없으면 값이 없는 기록이 이미지를 뺐는지 알아낼 수 없다. 기록한 뒤 YAML에 빠진 클래스를 적은 실행과, 클래스를 덜 적은 다른 YAML로 잰 기준값이 그렇다 |
 | 박스 종류 | 축 정렬 박스(detect, segment, pose)와 회전 박스(obb)는 매칭 방식이 다르다. 실행의 종류는 task(args.yaml, 또는 그 task만 기록하는 results.csv 열)로 정하고, 기준값은 `box_type`으로 밝힌다. `box_type`이 없는 기준값은 축 정렬로 본다. 종류가 다르면 `NOT_COMPARABLE`, 실행의 task를 알 수 없거나 results.csv에 다른 박스 종류의 task만 기록하는 열이 있으면 `PARTIAL`이다. 한 지표에 기준값이 여럿이면 순서와 관계없이 조건이 가장 가까운 것을 쓰고, 모든 조건이 맞는 기준값이 둘 이상이면 `PARTIAL`이다 |
 
 처리속도 기준값은 장치, 입력 크기, 정밀도(FP32/FP16/INT8), batch 크기, 전·후처리 포함 여부가 모두 일치해야 한다. 정확도 기준값과 마찬가지로 모든 조건이 맞는 기준값이 둘 이상이면 하나를 고르지 않고 `PARTIAL`로 둔다(MUST).
@@ -423,29 +423,33 @@ runs:
 - `split_hash`는 학습 시점의 평가 세트 근거이며, 모든 실험에서 같아야 한다.
 - 실행마다 뺀 이미지는 `inspector.yaml`의 `training_runs`에 적은 그 실행의 `unnamed_classes`로 비교한다(MUST). 적지 않은 실행의 값을 지금의 파일로 채우지 않는다(MUST NOT). 해시가 같은 다른 기록이나 지금의 검증 세트에 데이터셋 YAML이 적지 않은 클래스 id가 있으면([6.3](#63-비교-가능-조건)), 값을 적지 않은 실행은 `single_cls`가 아닌 한 `incomparable_runs`다(MUST).
 - 두 파일이 한 실행에 서로 다른 `split_hash`를 적었으면 `incomparable_runs`다.
-- 뺀 이미지의 값이 빠졌거나 서로 다를 때, `split_hash`가 파일마다 다를 때, 항목이 그 경로의 실행을 기록한 것이 아닐 수 있을 때([8.4.3](#843-기록이-가리키는-실행))에는 필요한 입력이 더 많은 데이터 규모가 아니라 바로잡을 기록이나 다시 학습한 실행이라고 낸다(MUST).
+- 뺀 이미지의 값이 빠졌거나 서로 다를 때, `split_hash`가 파일마다 다를 때, 평가기 버전이 빠졌거나 서로 다를 때, 항목이 그 경로의 실행을 기록한 것이 아닐 수 있을 때([8.4.3](#843-기록이-가리키는-실행))에는 필요한 입력이 더 많은 데이터 규모가 아니라 바로잡을 기록이나 다시 학습한 실행이라고 낸다(MUST).
 - `evaluator`는 그 실험의 검증 지표를 만든 패키지와 정확한 버전이다. `args.yaml`에는 기록되지 않으므로 직접 적는다. 하나라도 없거나 서로 다르면 `incomparable_runs`다.
 - 실험 수, 규모 수, 학습 조건 일치 여부는 스크립트가 검사하며, 조건을 만족하지 않으면 파일을 거부하지 않고 [8.5](#85-거절-조건)의 `UNKNOWN`과 사유를 반환한다.
 
 #### 8.4.3 기록이 가리키는 실행
 
-`inspector.yaml`의 `training_runs`와 `scaling_runs.yaml`의 항목은 `results`에 적은 경로로 실행에 붙는다. 경로만으로는 같은 폴더에 나중에 학습한 실행이나, 기록한 뒤에 옮겨진 링크가 가리키는 실행과 구분할 수 없다. 그래서 학습 직후 리포트의 `framework.results_hash`를 `results_hash`로 함께 적는다(SHOULD). 줄 끝 문자를 뺀 `results.csv` 내용의 해시다.
+`inspector.yaml`의 `training_runs`와 `scaling_runs.yaml`의 항목은 `results`에 적은 경로로 실행에 붙는다. 경로만으로는 같은 폴더에 나중에 학습한 실행이나, 기록한 뒤에 옮겨진 링크가 가리키는 실행과 구분할 수 없다. 그래서 학습 직후 리포트의 `framework.results_hash`를 `results_hash`로 함께 적는다(SHOULD). `results.csv`의 모든 줄 끝을 LF로 바꾼 내용의 SHA-256이므로, 줄 끝 문자가 달라져도 값이 같다.
 
 | 항목 | 판단 (MUST) | `training_runs`의 관찰 (`INFO`) |
 |---|---|---|
 | `results_hash`가 경로에 있는 파일의 해시와 같음 | 그 실행의 기록이다. 경로에 심볼릭 링크가 있어도 같다 | 없음 |
 | `results_hash`가 다름 | 어느 실행의 기록도 아니다 | `recorded_run_replaced` |
 | `results_hash`가 없고 경로에 심볼릭 링크가 있음 | 어느 실행의 기록도 아니다. `latest` 같은 링크는 새 실행마다 옮겨지므로, 기록한 실행이 아닐 수 있다 | `recorded_run_is_linked` |
-| `results_hash`가 없고 링크도 없음 | 경로에 있는 실행의 기록이다 | 없음 |
+| `results_hash`도 링크도 없고, 같은 경로에 다른 실행이 기록된 것을 다른 항목의 `results_hash`가 보여 줌 | 어느 실행의 기록도 아니다 | `recorded_run_replaced` |
+| `results_hash`도 링크도 없고, 그런 항목도 없음 | 경로에 있는 실행의 기록이다 | 없음 |
+| `results.csv`를 적은 항목의 `split_hash`가 `inspector.yaml`의 `coco`가 가리키는 COCO 파일의 해시임 | 위의 조건과 관계없이 어느 실행의 기록도 아니다. `results.csv`를 남긴 실행은 그 파일로 검증하지 않았다([10.13](#1013-coco-데이터-검사-v010)) | `recorded_split_is_coco` |
 | 프로젝트에서 읽을 수 있는 파일을 가리키지 않음 | 어느 실행의 기록도 아니다 | `recorded_run_not_found` |
 | `training_runs`의 `results`가 `null` | 지운 실행의 기록이다. 어느 실행에도 붙지 않는다 | 없음 |
 
 - 어느 경우에도 `training_runs`의 `split_hash`와 `unnamed_classes`는 그 split의 흔적으로 쓴다(MUST, [6.3](#63-비교-가능-조건)). 따라서 지운 실행의 항목은 지우지 않고 `results`를 `null`로 바꾸라고 안내한다(MUST). 항목을 지우면 흔적도 사라져, 뺀 이미지가 다를 수 있어 `PARTIAL`이던 비교가 `SAME_CONDITIONS`가 된다.
+- 다른 실행이 기록된 것을 보여 주는 항목은 `training_runs`, `scaling_runs.yaml`, 배포 설정의 `scaling_runs` 중 어디에 있어도 된다(MUST). 한 리포트가 같은 폴더를 두고 곡선에서는 다른 실행이라고 거절하면서 기준값과는 옛 기록으로 비교하지 않기 위해서다. 링크를 거친 항목은 링크가 옮겨졌을 수 있어 근거가 되지 않는다.
+- 링크가 옮겨져 `recorded_run_replaced`가 되면 기록한 실행은 아직 남아 있을 수 있다. 그래서 `results`를 그 실행 자신의 폴더 경로로 바꾸라는 안내를 함께 낸다(MUST).
 - 실행은 경로를 쓴 글자가 아니라 그 경로에 있는 파일과 폴더로 구분한다. 대소문자를 구분하지 않는 파일 시스템의 다른 표기도 같은 실행이고, 하드 링크로 파일을 함께 쓰는 두 실행 폴더는 다른 실행이다. 분석하거나 곡선에 쓰는 실행을 심볼릭 링크로 가리키면 링크가 가리키는 실행의 기록을 쓴다(MUST).
 - 한 실행의 기록인 두 항목의 `split_hash`나 `unnamed_classes`가 다르면 설정 오류다. 파일이 없으면 `results_hash`가 없는 항목끼리 경로로 비교한다. 그 밖에 어느 실행의 기록도 아닌 항목은 이 비교에서 뺀다.
-- `scaling_runs.yaml`의 항목이 링크 때문에, 또는 `results_hash`가 달라서 그 경로에 있는 실행의 기록이 아니면 `incomparable_runs`다(MUST). 항목에 `results_hash`가 없더라도, `training_runs`가 그 경로에 다른 실행이 있었음을 보이고 지금 있는 실행의 기록은 없으면 같다. 링크를 거친 `training_runs` 항목은 링크가 옮겨졌을 수 있어 그 근거가 되지 않는다. 이 거절은 옛 `split_hash`로 다른 실행을 곡선에 넣지 않기 위한 것이다.
+- `scaling_runs.yaml`의 항목이 링크 때문에, `results_hash`가 달라서, 또는 COCO 파일의 `split_hash`를 적어서 그 경로에 있는 실행의 기록이 아니면 `incomparable_runs`다(MUST). `results_hash`가 없는 항목은, 다른 항목이 그 경로에 다른 실행이 있었음을 보이더라도 지금 있는 실행의 기록이 `training_runs`에 있으면 그 `split_hash`와 대조하고, 없으면 거절한다. 이 거절은 옛 `split_hash`로 다른 실행을 곡선에 넣지 않기 위한 것이다.
 - 관찰은 프레임워크와 관계없이 낸다(MUST). 경로는 프로젝트 밖을 가리킬 수 있어 항목의 번호만 적는다. 근거 지표에는 이 기록을 쓰는 지표만 적으므로, 정확도는 Ultralytics 프로젝트에서만 적는다.
-- `results_hash`를 적지 않은 항목의 폴더에 다시 학습하거나(`exist_ok`) 그 폴더를 지우고 같은 이름으로 학습하면 새 실행에 옛 기록이 붙고, 도구는 이를 알아낼 수 없다. 기록한 뒤에 학습을 이어 하면(`resume`) `results.csv`가 바뀌므로 다시 적는다.
+- 어느 항목에도 `results_hash`를 적지 않은 폴더에 다시 학습하거나(`exist_ok`) 그 폴더를 지우고 같은 이름으로 학습하면 새 실행에 옛 기록이 붙고, 도구는 이를 알아낼 수 없다. 기록한 뒤에 학습을 이어 하면(`resume`) `results.csv`가 바뀌므로 다시 적는다.
 
 ### 8.5 거절 조건
 
@@ -912,7 +916,7 @@ coco:
 - split 간 같은 바이트의 이미지(`exact_duplicate`)와 세션 겹침(`session_overlap`)은 YOLO와 같은 방식으로 `leakage_findings`에 낸다.
 - 검사 결과는 `data_profile.checks`에 개수와 예시(최대 10개)로 남기고, 관측 사실 → 가능한 원인 → 확인 방법 형식의 관찰로도 낸다.
 - 주석 파일이 없거나, 프로젝트 밖이거나, 512 MiB를 넘거나, JSON이 아니거나, `images`·`categories` 항목이 필수 필드를 갖추지 않으면 데이터 프로파일은 `null`이고 사유를 낸다. 사유는 파일 내용을 옮겨 적지 않는다. test split처럼 `annotations`가 없는 파일은 `annotations_provided`가 `false`이고, 주석이 있는/없는 이미지·인스턴스 수는 0이 아니라 `null`(알 수 없음)이며 `class_absent` 검사에서 뺀다. 빈 `annotations` 목록은 주석 0개로 읽는다. 주석 파일이나 이미지 파일을 읽을 수 없으면 리포트를 멈추지 않고 데이터 프로파일을 `null`로 두고 사유를 낸다.
-- Ultralytics 프로젝트에 `coco`를 적으면 YOLO 데이터셋 대신 그 데이터셋을 프로파일한다. YOLO 실행은 그 파일로 학습하지 않았으므로 실행에 기록된 해시를 그 val split과 비교하지 않는다. 실행의 데이터셋 YAML에서는 검증 세트의 라벨 파일에 YAML이 적지 않은 클래스 id가 있는지만 읽는다([6.3](#63-비교-가능-조건)).
+- Ultralytics 프로젝트에 `coco`를 적으면 YOLO 데이터셋 대신 그 데이터셋을 프로파일한다. YOLO 실행은 그 파일로 학습하지 않았으므로 실행에 기록된 해시를 그 val split과 비교하지 않는다. 실행의 데이터셋 YAML에서는 검증 세트만 읽어, 그 해시와 라벨 파일에 YAML이 적지 않은 클래스 id가 있는지를 `framework.val_split_hash`와 `framework.val_unnamed_classes`로 낸다(MUST, [6.3](#63-비교-가능-조건)). 실행의 기록에는 이 값을 적는다. `data_profile.val_split_hash`는 COCO 파일의 해시이므로, 이를 적은 기록은 쓰지 않고 알린다([8.4.3](#843-기록이-가리키는-실행)).
 
 ### 10.14 진단 근거 (v0.10)
 

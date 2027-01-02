@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Hashable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,7 +32,7 @@ from comparison import Context, Purpose, check_group
 from evaluation_conditions import LabelIds, all_labels
 from evaluation_splits import UNNAMED_DIFFER, CurrentSplit, evaluation_split, left_out_hashes, scored_labels
 from run_conditions import RunConditions, run_conditions
-from run_records import Standing, run_key, standing
+from run_records import RunRecords, Standing, run_key, standing
 from scaling_fit import (
     ScalingAnalysis,
     ScalingRun,
@@ -96,12 +96,10 @@ COMPARED_FIELDS = frozenset({
 
 @dataclass(frozen=True)
 class RecordedSplits:
-    """What the project's records say of evaluation sets: the entries of training_runs in inspector.yaml by the run_key of
-    their run, the split hashes that anything shows to cover label files with unnamed classes, and the run_keys at which
-    training_runs shows that another run was recorded."""
-    runs: Mapping[Hashable, Mapping[str, Any]] = field(default_factory=dict)
+    """What the project's records say of evaluation sets: those of training_runs in inspector.yaml, and the split hashes that
+    anything shows to cover label files with unnamed classes."""
+    records: RunRecords = field(default_factory=RunRecords)
     left_out: frozenset[str] = frozenset()
-    replaced: frozenset[Hashable] = frozenset()
 
 
 NO_RECORDS = RecordedSplits()
@@ -266,7 +264,8 @@ def _check_comparable(runs: list[ScalingRun], left_out: frozenset[str]) -> None:
     unversioned = sum(r.evaluator is None for r in runs)
     if unversioned:
         raise ScalingUnavailable(
-            "incomparable_runs", f"the evaluator version is not recorded for {unversioned} run(s) in {SCALING_FILE}")
+            "incomparable_runs", f"the evaluator version is not recorded for {unversioned} run(s) in {SCALING_FILE}",
+            inputs=("for every run in the scaling runs file: evaluator, the package and exact version that produced its metrics",))
     _check_evaluations(runs, left_out)
     _check_repeats(runs)
 
@@ -275,7 +274,8 @@ def _check_evaluations(runs: list[ScalingRun], left_out: frozenset[str]) -> None
     decision = check_group([run.evaluation for run in runs], Purpose.SCALING_RUNS, Context(left_out=left_out))
     codes = {issue.code for issue in decision.issues}
     if codes & {"package_differs", "version_differs"}:
-        raise ScalingUnavailable("incomparable_runs", "the runs were evaluated with different evaluator versions")
+        raise ScalingUnavailable("incomparable_runs", "the runs were evaluated with different evaluator versions", inputs=(
+            "scaling runs whose metrics come from one evaluator version: train those of another version again with it",))
     if "split_hash_differs" in codes:
         raise ScalingUnavailable("incomparable_runs", "the runs were evaluated on different evaluation splits")
     if "unnamed_differs" in codes:
@@ -318,27 +318,34 @@ def _check_repeats(runs: list[ScalingRun]) -> None:
         seen[key], copies[copy] = run.results, run.results
 
 
-def _check_run_of(root: Path, entry: dict[str, Any], recorded: RecordedSplits, source: str) -> None:
-    """Refuse an entry that may have been recorded for another run than the one at its path now."""
-    results, found = entry["results"], standing(root, entry)
+def _check_run_of(root: Path, entry: dict[str, Any], records: RunRecords, source: str) -> None:
+    """Refuse an entry that may have been recorded for another run than the one at its path now, or for other files."""
+    results, found = entry["results"], standing(root, entry, records.shown)
     if found is Standing.LINKED:
         raise ScalingUnavailable(
             "incomparable_runs", f"{results} in {source} goes through a link, which may lead to another run by now than the one that "
             "its split_hash and evaluator were recorded for",
             inputs=(f"in {source}, the path of each run's own folder, or the results_hash recorded right after its training",))
-    replaced = "results_hash" not in entry and run_key(root, results) in recorded.replaced
-    if found is Standing.REPLACED or replaced:
+    if found is Standing.COCO_SPLIT:
         raise ScalingUnavailable(
-            "incomparable_runs", f"{'training_runs in inspector.yaml' if replaced else source} records another results_hash for "
-            f"{results} than the file has, so the run that is there now is not the one recorded",
+            "incomparable_runs", f"{source} records for {results} the split hash of the COCO files that coco names in inspector.yaml, "
+            "on which the run was not validated",
+            inputs=((f"in {source}, the split_hash of each run's own validation split (framework.val_split_hash), recorded right "
+                     "after its training"),))
+    beside = "results_hash" not in entry
+    if found is Standing.REPLACED and not (beside and run_key(root, results) in records.runs):
+        by = "training_runs in inspector.yaml, or another entry of a scaling runs file," if beside else source
+        raise ScalingUnavailable(
+            "incomparable_runs", f"{by} records another results_hash for {results} than the file has, so the run that is there now is "
+            "not the one recorded",
             inputs=((f"in {source}, the split_hash, evaluator and results_hash recorded right after the training of the run that is "
                      "there now, or the path of the run that was recorded"),))
 
 
 def _with_record(root: Path, entry: dict[str, Any], recorded: RecordedSplits, source: str) -> dict[str, Any]:
     """The entry with the unnamed_classes recorded for its run under training_runs, which has to name the same files."""
-    _check_run_of(root, entry, recorded, source)
-    record = recorded.runs.get(run_key(root, entry["results"]), {})
+    _check_run_of(root, entry, recorded.records, source)
+    record = recorded.records.runs.get(run_key(root, entry["results"]), {})
     if record and record["split_hash"] != entry["split_hash"]:
         raise ScalingUnavailable(
             "incomparable_runs", f"training_runs in inspector.yaml records another split_hash for {entry['results']} than {source}, "
@@ -347,29 +354,38 @@ def _with_record(root: Path, entry: dict[str, Any], recorded: RecordedSplits, so
     return {**entry, "unnamed_classes": record.get("unnamed_classes")}
 
 
-def _data_yamls(root: Path, relative: str) -> Iterable[Path]:
-    """The dataset YAMLs of the runs in a scaling runs file. What cannot be read is passed over: the analysis of the file says
-    why."""
-    try:
-        config = _load_config(root, relative)
-    except ConfigError:
-        return
-    for entry in config["runs"] if config else ():
-        path = (root / entry["results"]).with_name("args.yaml")
-        if not contained_file(path, root):
-            continue
+def listed_runs(root: Path, relatives: Iterable[str]) -> list[dict[str, Any]]:
+    """The entries of these scaling runs files. A file that cannot be read is passed over: its analysis says why."""
+    root = Path(root).resolve()
+    entries: list[dict[str, Any]] = []
+    for relative in relatives:
         try:
-            args = load_yaml(path)
-        except ValueError:
+            config = _load_config(root, relative)
+        except ConfigError:
             continue
-        if isinstance(args, dict) and args.get("data") and (data_yaml := named_data_yaml(root, args)):
-            yield data_yaml
+        entries += config["runs"] if config else []
+    return entries
 
 
-def label_evidence(root: Path, relatives: Iterable[str]) -> frozenset[str]:
+def _data_yaml(root: Path, results: str) -> Path | None:
+    """The dataset YAML that a run was validated with, unless it merged its classes: it then left no image out for its class."""
+    path = (root / results).with_name("args.yaml")
+    if not contained_file(path, root):
+        return None
+    try:
+        args = load_yaml(path)
+    except ValueError:
+        return None
+    if not isinstance(args, dict) or not args.get("data") or args.get("single_cls") is True:
+        return None
+    return named_data_yaml(root, args)
+
+
+def label_evidence(root: Path, entries: Iterable[Mapping[str, Any]]) -> frozenset[str]:
     """The split hashes that the files of scaling runs, as they are now, show to cover label files with unnamed classes."""
     root = Path(root).resolve()
-    return left_out_hashes(unnamed_val_splits(root, [path for relative in relatives for path in _data_yamls(root, relative)]))
+    data_yamls = dict.fromkeys(_data_yaml(root, entry["results"]) for entry in entries)
+    return left_out_hashes(unnamed_val_splits(root, [path for path in data_yamls if path is not None]))
 
 
 def _read_runs(root: Path, config: dict[str, Any], convergence: dict[str, Any], read_classes: bool,
