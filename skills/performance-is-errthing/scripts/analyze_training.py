@@ -15,6 +15,7 @@ from comparison import DEFAULT_BOX_TYPE, Context, Evaluation, Issue, Kind, Purpo
 from evaluation_conditions import class_ids
 from evaluation_splits import UNNAMED_DIFFER, UNRECORDED, CurrentSplit, evaluation_split, scored_labels
 from run_conditions import TASK_COLUMNS, RunConditions, run_conditions, trained_input_sizes
+from run_records import UNRECORDED_EVALUATOR, recorded_evaluator, ultralytics_version
 from scan_project import ProjectScan, TrainingRun, run_task
 from seed_noise import SeedSd, seed_spread, stated_runs
 from training_images import class_check
@@ -125,23 +126,23 @@ def _accuracy_provenance(scan: ProjectScan, run: TrainingRun, found: RunConditio
     conditions |= {name: value for name, value in stated.items() if value is not None}
     return {
         "source": relpath(run.results_csv, scan.root),
-        "evaluator": scan.evaluator,
+        "evaluator": recorded_evaluator(record),
         "target": target,
         "conditions": conditions,
         "method": "best_epoch",
     }
 
 
-def _run_evaluation(scan: ProjectScan, found: RunConditions, record: dict[str, Any],
-                    val_split: CurrentSplit | None) -> Evaluation:
+def _run_evaluation(found: RunConditions, record: dict[str, Any], val_split: CurrentSplit | None) -> Evaluation:
     """The evaluation behind the run's results.csv. Its class filter is kept as args.yaml states it."""
-    package, version = scan.evaluator["package"], scan.evaluator["version"]
+    evaluator = recorded_evaluator(record)
     split = evaluation_split(record, found.single_cls)
     known = {"input_size": found.input_sizes or None, "box_type": found.box_type}
     unsettled = [*(["dataset.split_hash"] if found.split_issue else []),
                  *(["conditions.classes", "conditions.single_cls"] if found.classes_issue else [])]
     return Evaluation(
-        evaluator=(package, version), split=split, labels=scored_labels(split, val_split, class_check(version)),
+        evaluator=(evaluator["package"], evaluator["version"]), split=split,
+        labels=scored_labels(split, val_split, class_check(ultralytics_version(evaluator))),
         conditions={"classes": found.classes, "single_cls": found.single_cls,
                     **{name: value for name, value in known.items() if value is not None}},
         unsettled=frozenset(unsettled))
@@ -150,12 +151,12 @@ def _run_evaluation(scan: ProjectScan, found: RunConditions, record: dict[str, A
 def _baseline_evaluation(declared: dict[str, Any], val_split: CurrentSplit | None) -> Evaluation:
     """An inspector.yaml baseline. Without box_type, classes, or single_cls it is taken as evaluated on axis-aligned boxes and
     on every class as it is."""
-    package, version = declared["evaluator"]["package"], declared["evaluator"]["version"]
+    evaluator = declared["evaluator"]
     merged, classes = declared.get("single_cls", False), declared.get("classes")
     split = evaluation_split(declared, merged)
-    release = class_check(version if package == "ultralytics" else None)
+    release = class_check(ultralytics_version(evaluator))
     return Evaluation(
-        evaluator=(package, version), split=split, labels=scored_labels(split, val_split, release),
+        evaluator=(evaluator["package"], evaluator["version"]), split=split, labels=scored_labels(split, val_split, release),
         conditions={"input_size": frozenset(trained_input_sizes(declared["imgsz"])),
                     "box_type": declared.get("box_type", DEFAULT_BOX_TYPE),
                     "classes": None if classes is None else class_ids(classes) or (), "single_cls": merged})
@@ -163,7 +164,7 @@ def _baseline_evaluation(declared: dict[str, Any], val_split: CurrentSplit | Non
 
 EVALUATION_REASONS = {
     ("package_differs", Side.BOTH): "evaluator package differs",
-    ("version_unknown", Side.LEFT): "project evaluator version is unknown",
+    ("version_unknown", Side.LEFT): UNRECORDED_EVALUATOR,
     ("split_hash_unknown", Side.LEFT): (
         "the evaluation split used by the training run is not recorded; the current dataset files may differ from those at "
         "training time (record it under training_runs in inspector.yaml)"),
@@ -207,13 +208,11 @@ def _condition_words(name: str, value: Any) -> str:
     return str(value).lower()
 
 
-def _compare(run: Evaluation, found: RunConditions, declared: dict[str, Any], version_conflict: str | None,
-             val_split: CurrentSplit | None, left_out: frozenset[str]) -> tuple[str, list[str]]:
+def _compare(run: Evaluation, found: RunConditions, declared: dict[str, Any], val_split: CurrentSplit | None,
+             left_out: frozenset[str]) -> tuple[str, list[str]]:
     baseline = _baseline_evaluation(declared, val_split)
     decision = compare_conditions(run, baseline, purpose=Purpose.BASELINE, context=Context(left_out=left_out))
-    conflict = f": {version_conflict}" if version_conflict else ""
-    reasons = [_reason(issue, run, baseline, declared, found) + (conflict if issue.code == "version_unknown" else "")
-               for issue in decision.issues]
+    reasons = [_reason(issue, run, baseline, declared, found) for issue in decision.issues]
     return decision.status.value, list(dict.fromkeys(reasons))
 
 
@@ -290,8 +289,8 @@ def accuracy_metrics(
         return [unknown(metric_id, "ratio", reason) for metric_id in ACCURACY_COLUMNS]
 
     epoch = _epoch(rows[best], best)
-    found = run_conditions(run.args, run_task(run), rows, scan.evaluator["version"])
-    evaluation = _run_evaluation(scan, found, record or {}, val_split)
+    found = run_conditions(run.args, run_task(run), rows, ultralytics_version(recorded_evaluator(record)))
+    evaluation = _run_evaluation(found, record or {}, val_split)
     provenance = _accuracy_provenance(scan, run, found, epoch, record or {})
     results = []
     for metric_id, column in ACCURACY_COLUMNS.items():
@@ -301,7 +300,7 @@ def accuracy_metrics(
             continue
         measured = metric(metric_id, "ratio", value, provenance=provenance, raw_scale=RESULTS_CSV_SCALE)
         results.append(_with_baseline(measured, baselines, lambda declared: _compare(
-            evaluation, found, declared, scan.evaluator_conflict, val_split, left_out)))
+            evaluation, found, declared, val_split, left_out)))
     return results
 
 

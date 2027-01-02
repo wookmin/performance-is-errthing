@@ -57,9 +57,11 @@ def _inspect(root: Path) -> dict:
 
 
 def _compared(root: Path, run: dict, baseline: dict, **evaluation: object) -> tuple[dict, dict[str, dict]]:
-    """The run's accuracy against a baseline, each with its recorded split, and the report's observations."""
+    """The run's accuracy against a baseline, each with its recorded split, and the report's observations. An evaluator of None in run
+    is not recorded."""
+    record = {name: value for name, value in {"results": RESULTS, "evaluator": EVALUATOR, **run}.items() if value is not None}
     (root / "inspector.yaml").write_text(yaml.safe_dump({
-        "version": 1, "training_runs": [{"results": RESULTS, **run}],
+        "version": 1, "training_runs": [record],
         "baselines": [{"metric_id": "box_map50_95", "value": 0.852, "source": "paper",
                        "evaluation": {"evaluator": EVALUATOR, "imgsz": 640, **baseline, **evaluation}}]}))
     report = _inspect(root)
@@ -104,7 +106,7 @@ class TestRunAgainstABaseline:
         assert (metric["comparability"], metric["gap_pp"]) == ("SAME_CONDITIONS", -3.2)
         [cause] = observations["validation_split_changed"]["possible_causes"]
         assert "class names in the dataset YAML" in cause and "edited" not in cause
-        assert "split_hash, unnamed_classes and results_hash" in observations["validation_split_changed"]["verification"]
+        assert "split_hash, unnamed_classes, evaluator and results_hash" in observations["validation_split_changed"]["verification"]
 
     def test_merged_classes_leave_the_same_images_out_whatever_is_named(self, make_project) -> None:
         root = make_project()
@@ -141,11 +143,9 @@ class TestClassFilters:
     def test_labels_that_were_left_out_do_not_count(self, make_project, version: str, level: str) -> None:
         """One class is named, and before 8.3.66 the images with class 1 were kept beside it."""
         root = make_project()
-        (root / "uv.lock").write_text((root / "uv.lock").read_text().replace("8.3.40", version))
         _with_args(root, classes=[0])
-        recorded = _name(root, ONE)
-        evaluator = {"package": "ultralytics", "version": version}
-        assert _compared(root, recorded, recorded, evaluator=evaluator)[0]["comparability"] == level
+        recorded = {**_name(root, ONE), "evaluator": {"package": "ultralytics", "version": version}}
+        assert _compared(root, recorded, recorded)[0]["comparability"] == level
 
     @pytest.mark.parametrize("recorded_with", [ALL, ONE])
     def test_it_is_open_when_the_evaluated_labels_are_not_known(self, make_project, recorded_with: list[str]) -> None:
@@ -346,7 +346,8 @@ class TestEvidenceOfOtherRecords:
         records = [record("mine", 0.47, _earlier(whole)), record("other", 0.37, whole)]
         baselines = [{"baseline_id": "b", "metric_id": "box_map50_95", "raw_value": 0.44, "source": {
             "kind": "USER_DECLARED", "reference": "r"}, **{k: records[1][k] for k in ("evaluator", "dataset", "conditions")}}]
-        config: dict[str, Any] = {"version": 1, "training_runs": [{"results": RESULTS, **_earlier(whole)}], "baselines": [{
+        config: dict[str, Any] = {"version": 1, "training_runs": [
+            {"results": RESULTS, "evaluator": EVALUATOR, **_earlier(whole)}], "baselines": [{
             "metric_id": "box_map50_95", "value": 0.852, "source": "paper",
             "evaluation": {"evaluator": EVALUATOR, "imgsz": 640, **whole}}]}
         if shown_by == "record":
@@ -392,11 +393,9 @@ class TestByteOrderMark:
                                                           marked: bool) -> None:
         text = ("\ufeff" if marked else "") + "1 .5 .5 .2 .2\n0 .3 .3 .2 .2\n"
         root = make_project(val_images={"a.jpg": text, "b.jpg": "0 .5 .5 .2 .2\n"})
-        lock = root / "uv.lock"
-        lock.write_text(lock.read_text().replace("8.3.40", version))
-        recorded = _name(root, ALL)
+        recorded = {**_name(root, ALL), "evaluator": {"package": "ultralytics", "version": version}}
         _with_args(root, classes=[0])
-        metric, _ = _compared(root, recorded, recorded, evaluator={"package": "ultralytics", "version": version})
+        metric, _ = _compared(root, recorded, recorded)
         assert metric["comparability"] == (marked_level if marked else level)
 
     def test_an_unnamed_first_class_is_recorded(self, make_project) -> None:

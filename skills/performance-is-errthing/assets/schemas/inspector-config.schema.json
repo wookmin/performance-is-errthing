@@ -123,7 +123,7 @@
     },
     "training_runs": {
       "type": "array",
-      "description": "Evaluation split hash recorded when a training run was made. Without it, the current dataset files cannot be assumed to match the ones the run was evaluated on, and accuracy comparisons stay PARTIAL.",
+      "description": "Evaluation split hash and evaluator recorded when a training run was made. Without them, neither the current dataset files nor the version that the project's files name now can be assumed to be those the run was evaluated with, and accuracy comparisons stay PARTIAL.",
       "items": {
         "type": "object",
         "required": [
@@ -146,6 +146,10 @@
           },
           "unnamed_classes": {
             "$ref": "report.schema.json#/$defs/unnamed_classes"
+          },
+          "evaluator": {
+            "$ref": "#/$defs/evaluator",
+            "description": "The package and exact version that the run was trained and validated with: framework.evaluator from the report made right after its training. Without it the version is not known, and accuracy comparisons stay PARTIAL."
           }
         }
       }

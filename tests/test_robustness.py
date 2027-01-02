@@ -331,7 +331,8 @@ class TestRunDatasetLink:
                            "imgsz": 640, "split_hash": split_hash},
         }]}
         if record_run:
-            config["training_runs"] = [{"results": "runs/detect/train/results.csv", "split_hash": split_hash}]
+            config["training_runs"] = [{"results": "runs/detect/train/results.csv", "split_hash": split_hash,
+                                        "evaluator": {"package": "ultralytics", "version": "8.3.40"}}]
         return config
 
     def _write_config(self, root: Path, config: dict) -> None:

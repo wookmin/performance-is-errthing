@@ -49,7 +49,7 @@ first epoch 36.8% → best 46.0% (epoch 2 of 3, +9.2pp) → last 45.9% (epoch 3,
 ```
 
 █ current measurement · │ saturation point · ┊ A∞ (reference)
-- current measurement not shown: the analyzed run's evaluator version is unknown; no split hash is recorded for the analyzed run under training_runs in inspector.yaml
+- current measurement not shown: the evaluator version of the run is not recorded, and the one that the project's files name now may be a later one (record it under training_runs in inspector.yaml); no split hash is recorded for the analyzed run under training_runs in inspector.yaml
 - Accuracy: saturation point 42.9% (42.3–43.8%)
 - Data: D* > 80 images
 - A∞ 60.0% (58.3–62.3%) is approached only with unlimited data; the saturation point lies below it and is not a maximum.

@@ -81,7 +81,8 @@ def _same_conditions_baseline(root: Path) -> None:
                 "evaluator": {"package": "ultralytics", "version": "8.3.40"}, "imgsz": 640, "split_hash": split_hash,
             },
         }],
-        "training_runs": [{"results": "runs/detect/train/results.csv", "split_hash": split_hash}],
+        "training_runs": [{"results": "runs/detect/train/results.csv", "split_hash": split_hash,
+                           "evaluator": {"package": "ultralytics", "version": "8.3.40"}}],
     })
 
 

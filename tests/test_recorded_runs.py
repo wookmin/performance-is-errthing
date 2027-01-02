@@ -20,8 +20,9 @@ from analyze_scaling import label_evidence, listed_runs
 from common import ConfigError
 from conftest import ProjectSpec, build_project
 from generate_report import render_markdown
-from run_records import Standing, read_records, results_hash
+from run_records import RunRecords, Standing, read_records, results_hash
 from scan_project import load_config
+from test_analyze_scaling import EVALUATOR
 from test_comparison_paths import BOX, _Pool, _sufficiency
 from test_run_selection import FIXTURES
 from test_saturation import _project, _report
@@ -37,12 +38,16 @@ def _record(root: Path, entries: list[dict[str, Any]], **config: Any) -> None:
     (root / "inspector.yaml").write_text(json.dumps({"version": 1, "training_runs": entries, **config}))
 
 
-def _entry(results: str | None, recorded: str = env.HASH, **fields: str) -> dict[str, str | None]:
-    return {"results": results, "split_hash": recorded, **fields}
+def _entry(results: str | None, recorded: str = env.HASH, **fields: Any) -> dict[str, Any]:
+    return {"results": results, "split_hash": recorded, "evaluator": NAMED["evaluator"], **fields}
 
 
 def _baseline(recorded: str, **fields: str) -> dict[str, Any]:
     return {"metric_id": "box_map50_95", "value": 0.3, "source": "paper", "evaluation": {**NAMED, "split_hash": recorded, **fields}}
+
+
+def _records(root: Path) -> RunRecords:
+    return read_records(root, load_config(root)[0]["training_runs"])
 
 
 def _trained_again(run: Path) -> None:
@@ -67,11 +72,11 @@ def _notices(root: Path, name: str) -> list[dict[str, Any]]:
 def test_a_run_recorded_twice_must_be_recorded_alike(tmp_path: Path) -> None:
     first, second = (_entry(name) for name in ("runs/a/results.csv", "./runs/a/results.csv"))
     _record(tmp_path, [first, second])
-    assert len(load_config(tmp_path)[0]["training_runs"]) == 2
+    assert _records(tmp_path).unattached == {Standing.UNFOUND: [0, 1]}
     for changed in ({"split_hash": env.OTHER_HASH}, {"unnamed_classes": "none"}):
         _record(tmp_path, [first, {**second, **changed}])
         with pytest.raises(ConfigError, match="training_runs/1"):
-            load_config(tmp_path)
+            _records(tmp_path)
 
 
 @pytest.mark.parametrize("spelled", ["{}", "./{}", "runs/../{}", "gone/../{}"])
@@ -107,7 +112,7 @@ class TestOtherLetterCases:
         root = build_project(tmp_path, ProjectSpec())
         _record(root, [_entry(RUN), _entry(self._capitals(root, RUN), env.OTHER_HASH)])
         with pytest.raises(ConfigError, match="training_runs/1"):
-            load_config(root)
+            _records(root)
 
 
 class TestARecordThroughALink:
@@ -267,8 +272,8 @@ class TestTheRunsOwnFilesBesideACocoDataset:
         project.write_config(epsilon=0.05)
         config = yaml.safe_load((root / "inspector.yaml").read_text())
         analyzed = config["training_runs"][0]["results"]
-        entries = [_entry(analyzed, recorded, **own),
-                   *(_entry(e["results"], recorded, unnamed_classes="none") for e in project.entries)]
+        entries = [_entry(analyzed, recorded, evaluator=EVALUATOR, **own),
+                   *(_entry(e["results"], recorded, unnamed_classes="none", evaluator=EVALUATOR) for e in project.entries)]
         (root / "inspector.yaml").write_text(yaml.safe_dump({**config, "training_runs": entries, **(_coco(root) if coco else {})}))
         bar = _report(project)["progress"]["saturation"]
         assert (bar["observed"] is not None) is placed
@@ -316,9 +321,9 @@ class TestWhatIsNeededWhenRecordsAreTheReason:
     def test_two_split_hashes_are_given_for_one_run(self, tmp_path: Path) -> None:
         project = _Pool(tmp_path, BOX)
         project.add_repeats(project.split("part", "cup")["split_hash"])
-        project.record([_entry(project.entries[3]["results"], env.OTHER_HASH)])
+        project.record([_entry(project.entries[3]["results"], env.OTHER_HASH, evaluator=EVALUATOR)])
         reason, needed = self._needs(project)
-        assert "another split_hash" in reason and "split_hash" in needed
+        assert "more than one split_hash" in reason and "split_hash" in needed
 
     @pytest.mark.parametrize("version", [None, "8.3.1"])
     def test_an_evaluator_version_is_missing_or_differs(self, tmp_path: Path, version: str | None) -> None:
@@ -390,7 +395,7 @@ class TestTheHashOfTheResults:
         assert _given(root) == env.HASH
         _record(root, [_entry(RUN, **ours), _entry(RUN, env.OTHER_HASH, **theirs)])
         with pytest.raises(ConfigError, match="training_runs/1"):
-            load_config(root)
+            _records(root)
 
     def test_runs_that_are_gone_from_one_folder_do_not_contradict_each_other(self, tmp_path: Path) -> None:
         root = build_project(tmp_path, ProjectSpec())
@@ -404,7 +409,7 @@ class TestTheHashOfTheResults:
         def denied(path: Path) -> str:
             raise PermissionError(path)
         monkeypatch.setattr(run_records, "results_hash", denied)
-        assert read_records(root, load_config(root)[0]["training_runs"]).unattached == {Standing.UNFOUND: [0]}
+        assert _records(root).unattached == {Standing.UNFOUND: [0]}
 
 
 class TestAnEntryWithoutAHash:
@@ -611,7 +616,7 @@ class TestTheRunOfAScalingEntry:
 
     def test_a_record_of_the_run_that_is_there_now_settles_it(self, tmp_path: Path) -> None:
         project, last, run = self._project(tmp_path)
-        recorded = {"results": last["results"], "split_hash": last["split_hash"]}
+        recorded = {"results": last["results"], "split_hash": last["split_hash"], "evaluator": last["evaluator"]}
         earlier = {**recorded, "results_hash": results_hash(run / "results.csv")}
         _trained_again(run)
         assert self._outcome(project, earlier)[0] == "UNKNOWN"
@@ -661,7 +666,7 @@ class TestWhatTheFilesOfScalingRunsShow:
                                       "settings": [env._setting("a", "a", scaling_runs="a.yaml")]}}
         named = {"evaluator": project.entries[0]["evaluator"], "imgsz": args["imgsz"], "split_hash": recorded, "unnamed_classes": "none"}
         gone = {"results": None, "split_hash": env.OTHER_HASH, "unnamed_classes": "sha256:" + "c" * 64}
-        _record(root, [_entry(analyzed, recorded), gone], baselines=[{**_baseline(recorded), "evaluation": named}])
+        _record(root, [_entry(analyzed, recorded, evaluator=EVALUATOR), gone], baselines=[{**_baseline(recorded), "evaluation": named}])
         theirs = evals._baseline(dataset={"id": "parts", "split_hash": recorded, "unnamed_classes": "none"})
         ours = evals._record(dataset={"id": "parts", "split_hash": recorded})
         evals._write(root, [ours, env._accuracy("a", 0.4)], [theirs], **setting)

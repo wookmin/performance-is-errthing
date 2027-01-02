@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from analyze_dataset import DatasetAnalysis
-from analyze_scaling import SCALING_FILE, RecordedSplits, label_evidence, listed_runs
+from analyze_scaling import SCALING_FILE, RecordedSplits, label_evidence, listed_runs, merged_its_classes
 from coco_dataset import COCO_INPUT, analyze_coco
 from common import ConfigError, is_within, relpath, schema_errors, status_denied
 from detection_rules import (
@@ -37,7 +37,7 @@ from detection_rules import (
 )
 from environment_best import analyze_environment
 from evaluation_rules import apply_rules
-from evaluation_splits import EvaluationSplit, evaluation_split, left_out_hashes
+from evaluation_splits import CurrentSplit, EvaluationSplit, evaluation_split, left_out_hashes
 from evaluations import EVALUATIONS_FILE, add_records, evaluations_section, load_evaluations, recorded_splits
 from framework_logs import COMMAND_LINE, FRAMEWORK_LABELS, ULTRALYTICS, Selection, detect_framework, inspect_log
 from generate_report import build_report, render_markdown
@@ -71,8 +71,9 @@ class AdapterOutput:
     records: list[dict[str, Any]]
     required_inputs: dict[str, list[str]]
     run_observations: list[dict[str, Any]]
-    profile_of_run: bool = True
+    current_split: CurrentSplit | None = None  # of the analyzed run's dataset
     recorded_split: EvaluationSplit | None = None
+    beside_coco: bool = False
     left_out: frozenset[str] = frozenset()
 
 
@@ -113,15 +114,16 @@ def _with_run_link(findings: list[dict[str, Any]], linked: bool) -> list[dict[st
 
 def _recorded(root: Path, config: dict[str, Any], content: dict[str, Any] | None, coco: DatasetAnalysis | None) -> RecordedSplits:
     """What the project's files record of evaluation sets, and which split hashes an entry of inspector.yaml or evaluations.json,
-    or the files of a scaling run as they are now, show to cover label files with unnamed classes. Collected once, so that every
-    comparison of the report takes the same into account."""
+    or the files of a scaling run as they are now, show to cover label files with unnamed classes. A run that merged its classes
+    shows nothing of the kind. Collected once, so that every comparison of the report takes the same into account."""
     settings = (content or {}).get("deployment", {}).get("settings", [])
     scaling = listed_runs(root, [SCALING_FILE, *(s["scaling_runs"] for s in settings if "scaling_runs" in s)])
     runs = config.get("training_runs", [])
-    declared = (*runs, *(b["evaluation"] for b in config.get("baselines", [])))
+    records = read_records(root, runs, scaling, coco.val_split_hash if coco else None)
+    merged = [entry for entry in records.runs.values() if merged_its_classes(root, entry["results"])]
+    declared = (*(entry for entry in runs if entry not in merged), *(b["evaluation"] for b in config.get("baselines", [])))
     shown = left_out_hashes([*map(evaluation_split, declared), *(recorded_splits(content) if content else [])])
-    return RecordedSplits(read_records(root, runs, scaling, coco.val_split_hash if coco else None),
-                          shown | label_evidence(root, scaling))
+    return RecordedSplits(records, shown | label_evidence(root, scaling))
 
 
 def _ultralytics(root: Path, selection: Selection, coco: DatasetAnalysis | None, recorded: RecordedSplits) -> AdapterOutput:
@@ -148,8 +150,9 @@ def _ultralytics(root: Path, selection: Selection, coco: DatasetAnalysis | None,
         records=[],
         required_inputs={**REQUIRED_INPUTS, **task_needs, **({"data_sufficiency": data_needs} if data_needs else {})},
         run_observations=scaling_observations(yolo.scaling.details),
-        profile_of_run=coco is None and yolo.data_linked,
+        current_split=yolo.current_split,
         recorded_split=yolo.recorded_split,
+        beside_coco=coco is not None,
         left_out=yolo.left_out,
     )
 
@@ -234,8 +237,8 @@ def inspect_project(
                                     ["box_map50_95"] * (selection.name == ULTRALYTICS) + ["data_sufficiency"])
         + adapter.run_observations
         + saturation_observations(adapter.progress)
-        + detection_observations(metrics, adapter.data_profile, adapter.findings, adapter.profile_of_run,
-                                 adapter.recorded_split)
+        + detection_observations(metrics, adapter.data_profile, adapter.findings, adapter.current_split,
+                                 adapter.recorded_split, adapter.beside_coco)
         + rule_observations
     )
     return build_report(

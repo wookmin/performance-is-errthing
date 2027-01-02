@@ -7,8 +7,8 @@ from typing import Any
 
 from analyze_training import KEEP_ONE
 from common import agreeing, beyond, early_best_note, exceeds, fixed, observation, pp, pp_against
-from evaluation_splits import UNRECORDED, EvaluationSplit, evaluation_split, unnamed_differ
-from run_records import Standing
+from evaluation_splits import UNRECORDED, CurrentSplit, EvaluationSplit, evaluation_split, unnamed_differ
+from run_records import UNRECORDED_EVALUATOR, Standing
 from seed_noise import seed_basis, seed_multiplier
 
 IMBALANCE_RATIO = 10
@@ -337,7 +337,11 @@ def _comparison_advice(item: dict[str, Any], profiled: bool) -> tuple[list[str],
     if issue:
         advice.append(("the analyzed run was not, or may not have been, validated on the whole val split",
                        "compare a run validated on the whole val split, with its split_hash and unnamed_classes recorded under training_runs"))
-    known = (*unrecorded.values(), *([issue] if issue else []))
+    if UNRECORDED_EVALUATOR in item["reason"]:
+        advice.append(("the evaluator of the run was not recorded right after its training",
+                       ("record the version that the run was trained with as evaluator beside its split_hash under training_runs; if it "
+                        "is not known, train again and record the new run")))
+    known = (*unrecorded.values(), UNRECORDED_EVALUATOR, *([issue] if issue else []))
     if not all(reason.startswith(known) for reason in item["reason"].split("; ")):
         advice.append(("the baseline was measured under different or unverified conditions",
                        "measure the baseline with the same evaluator version, evaluation split, and conditions"))
@@ -373,39 +377,43 @@ def _comparison_observations(metrics: list[dict[str, Any]], profiled: bool) -> l
 
 
 FILES_CHANGED = "validation images or labels were added, removed, or edited after training"
+COPIED_FROM_COCO = ("the recorded split hash was copied from the Data Profile, which is of the COCO files that coco names in inspector.yaml, "
+                    "and they changed since")
 NAMES_CHANGED = "the class names in the dataset YAML were changed after training, so validation now leaves other images out"
 
 
-def _split_change(split: EvaluationSplit, profile: dict[str, Any] | None) -> str | None:
+def _split_change(split: EvaluationSplit, current: CurrentSplit | None) -> str | None:
     """How the current val split is known to differ from the recorded one, if it does."""
-    current = EvaluationSplit((profile or {}).get("val_split_hash"), (profile or {}).get("val_unnamed_classes"), False)
-    if None in (split.split_hash, current.split_hash):
+    if current is None or split.split_hash is None:
         return None
     if split.split_hash != current.split_hash:
         return FILES_CHANGED
-    return NAMES_CHANGED if not split.merged and unnamed_differ(split, current) else None
+    now = EvaluationSplit(current.split_hash, current.unnamed_classes, False)
+    return NAMES_CHANGED if not split.merged and unnamed_differ(split, now) else None
 
 
-def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _split_observations(metrics: list[dict[str, Any]], current: CurrentSplit | None, beside_coco: bool) -> list[dict[str, Any]]:
     """The val split changed since training. Nothing is said of a run validated on another split, or perhaps on one; of
-    a run that may have been validated on part of its split, not which images it was scored on."""
+    a run that may have been validated on part of its split, not which images it was scored on. In a project that names COCO
+    files, the recorded hash may be one of theirs from before they changed."""
     changes = {
         m["metric_id"]: change for m in metrics
         if m["status"] == "MEASURED"
         and m["provenance"].get("target", {}).get("split") == "val"
         and (change := _split_change(evaluation_split(
-            m["provenance"]["target"], m["provenance"].get("conditions", {}).get("single_cls", False)), profile))
+            m["provenance"]["target"], m["provenance"].get("conditions", {}).get("single_cls", False)), current))
     }
     if not changes:
         return []
     stale, causes = list(changes), sorted(set(changes.values()))
+    copied = [COPIED_FROM_COCO] if beside_coco and FILES_CHANGED in causes else []
     issue = next((found for m in metrics if m["metric_id"] in stale
                   and (found := m["provenance"].get("conditions", {}).get("evaluation_split_issue"))), None)
     if issue:
         return [observation(
             "validation_split_changed", "WARNING",
             (f"The validation split recorded for the analyzed run differs from the current one. Besides, {issue}, so "
-             f"neither is known to hold just the images that {', '.join(stale)} were computed on."), causes,
+             f"neither is known to hold just the images that {', '.join(stale)} were computed on."), [*causes, *copied],
             ("check which images the run was validated on before using either split; a run validated on the whole current "
              "split, with its own split_hash and unnamed_classes recorded under training_runs, can be compared on it"),
             stale,
@@ -416,9 +424,10 @@ def _split_observations(metrics: list[dict[str, Any]], profile: dict[str, Any] |
          f"{', '.join(stale)} were computed on the recorded split, not the current split.") if causes != [NAMES_CHANGED] else
         (f"The validation files are those recorded for the analyzed run, but validation now leaves other images out; "
          f"{', '.join(stale)} were computed on the images left then."),
-        causes,
-        ("train a new run on the current split and record that run's split_hash, unnamed_classes and results_hash under "
-         "training_runs; keep what is recorded for this run, since a standalone validation does not update its results.csv"),
+        [*causes, *copied],
+        ("train a new run on the current split and record that run's split_hash, unnamed_classes, evaluator and results_hash under "
+         "training_runs; keep what is recorded for this run, since a standalone validation does not update its results.csv"
+         + ("; if its split_hash was copied from the Data Profile, set results to null in the entry" if copied else "")),
         stale,
     )]
 
@@ -466,6 +475,11 @@ UNATTACHED_RECORDS = {
         "the split hash was copied from the Data Profile, which is of those files and not of the split that the run was validated on",
         ("record framework.val_split_hash and framework.val_unnamed_classes instead, for a run trained earlier only if the files of "
          "its validation split have not changed since; otherwise train again and record the new run")),
+    Standing.CONTRADICTED: (
+        "recorded_run_contradicted", "name a run for which a scaling runs file records another split_hash or evaluator",
+        "one of them was recorded for an earlier run in the folder, or copied from another report",
+        ("give the run the split_hash and evaluator recorded right after its training in both; if they are not known, train again. In the "
+         "entry of an earlier run under training_runs, set results to null")),
 }
 
 
@@ -497,16 +511,16 @@ def detection_observations(
     metrics: list[dict[str, Any]],
     profile: dict[str, Any] | None,
     findings: list[dict[str, Any]],
-    profile_of_run: bool = True,
+    current: CurrentSplit | None = None,
     recorded: EvaluationSplit | None = None,
+    beside_coco: bool = False,
 ) -> list[dict[str, Any]]:
-    """Observations from the metrics and the data profile. The profile's val split hash is compared with the run's
-    recorded one (recorded, from inspector.yaml) only when the profiled dataset is the run's (profile_of_run): a
-    COCO dataset named in an Ultralytics project is not what its YOLO run trained on. A leak's cause uses the recorded
-    hash even when the run has no accuracy to be stale."""
+    """Observations from the metrics and the data profile. The val split recorded for the run (recorded, from inspector.yaml) is
+    compared with that of its own dataset as it is now (current): a COCO dataset profiled in an Ultralytics project is not what its
+    YOLO run was validated on. A leak's cause uses the recorded hash even when the run has no accuracy to be stale."""
     by_id = {m["metric_id"]: m for m in metrics}
-    split_changed = _split_observations(metrics, profile) if profile_of_run else []
-    recorded_differs = profile_of_run and recorded is not None and _split_change(recorded, profile) is not None
+    split_changed = _split_observations(metrics, current, beside_coco)
+    recorded_differs = recorded is not None and _split_change(recorded, current) is not None
     return (
         _leakage_observations(findings, bool(split_changed) or recorded_differs)
         + split_changed

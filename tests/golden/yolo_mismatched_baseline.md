@@ -2,7 +2,7 @@
 
 Primary metric: `box_map50_95`; secondary: `box_map50`.
 
-Framework: Ultralytics YOLO (`runs/detect/train/results.csv`, the most recently modified run file). Its results_hash is `sha256:903074f1930cc1fe6900f09c506cc6a487ad7c89e78551cc17fb8050df9c122c`.
+Framework: Ultralytics YOLO (`runs/detect/train/results.csv`, the most recently modified run file). Its results_hash is `sha256:903074f1930cc1fe6900f09c506cc6a487ad7c89e78551cc17fb8050df9c122c`. The project now names `ultralytics 8.3.40`: record it only right after its training.
 
 ## System Profile
 
@@ -73,9 +73,9 @@ Convergence: **MET** — over the last 10 epochs: improvement on previous best 0
 - Verify by: confirm that empty label files are intended as background
 
 ### [INFO] baseline_not_comparable_box_map50_95
-- Observed: The box_map50_95 baseline was not compared: imgsz differs (640 vs 320); the evaluation split used by the training run is not recorded; the current dataset files may differ from those at training time (record it under training_runs in inspector.yaml); the baseline has no evaluation split hash.
-- Possible causes: the baseline was measured under different or unverified conditions
-- Verify by: measure the baseline with the same evaluator version, evaluation split, and conditions
+- Observed: The box_map50_95 baseline was not compared: imgsz differs (640 vs 320); the evaluator version of the run is not recorded, and the one that the project's files name now may be a later one (record it under training_runs in inspector.yaml); the evaluation split used by the training run is not recorded; the current dataset files may differ from those at training time (record it under training_runs in inspector.yaml); the baseline has no evaluation split hash.
+- Possible causes: the evaluator of the run was not recorded right after its training; the baseline was measured under different or unverified conditions
+- Verify by: record the version that the run was trained with as evaluator beside its split_hash under training_runs; if it is not known, train again and record the new run; measure the baseline with the same evaluator version, evaluation split, and conditions
 
 ## Not Computed
 

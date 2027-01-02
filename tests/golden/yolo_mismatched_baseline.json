@@ -81,6 +81,11 @@
       "mmdetection": 0,
       "ultralytics": 1
     },
+    "evaluator": {
+      "package": "ultralytics",
+      "version": "8.3.40",
+      "version_source": "lockfile"
+    },
     "label": "Ultralytics YOLO",
     "name": "ultralytics",
     "results_hash": "sha256:903074f1930cc1fe6900f09c506cc6a487ad7c89e78551cc17fb8050df9c122c",
@@ -119,8 +124,8 @@
         },
         "evaluator": {
           "package": "ultralytics",
-          "version": "8.3.40",
-          "version_source": "lockfile"
+          "version": null,
+          "version_source": "UNKNOWN"
         },
         "method": "best_epoch",
         "source": "runs/detect/train/results.csv",
@@ -132,7 +137,7 @@
       },
       "raw_scale": "fraction",
       "raw_value": 0.82,
-      "reason": "imgsz differs (640 vs 320); the evaluation split used by the training run is not recorded; the current dataset files may differ from those at training time (record it under training_runs in inspector.yaml); the baseline has no evaluation split hash",
+      "reason": "imgsz differs (640 vs 320); the evaluator version of the run is not recorded, and the one that the project's files name now may be a later one (record it under training_runs in inspector.yaml); the evaluation split used by the training run is not recorded; the current dataset files may differ from those at training time (record it under training_runs in inspector.yaml); the baseline has no evaluation split hash",
       "status": "MEASURED",
       "uncertainty": null,
       "unit": "ratio",
@@ -162,8 +167,8 @@
         },
         "evaluator": {
           "package": "ultralytics",
-          "version": "8.3.40",
-          "version_source": "lockfile"
+          "version": null,
+          "version_source": "UNKNOWN"
         },
         "method": "best_epoch",
         "source": "runs/detect/train/results.csv",
@@ -412,13 +417,14 @@
       "evidence": [
         "box_map50_95"
       ],
-      "fact": "The box_map50_95 baseline was not compared: imgsz differs (640 vs 320); the evaluation split used by the training run is not recorded; the current dataset files may differ from those at training time (record it under training_runs in inspector.yaml); the baseline has no evaluation split hash.",
+      "fact": "The box_map50_95 baseline was not compared: imgsz differs (640 vs 320); the evaluator version of the run is not recorded, and the one that the project's files name now may be a later one (record it under training_runs in inspector.yaml); the evaluation split used by the training run is not recorded; the current dataset files may differ from those at training time (record it under training_runs in inspector.yaml); the baseline has no evaluation split hash.",
       "id": "baseline_not_comparable_box_map50_95",
       "possible_causes": [
+        "the evaluator of the run was not recorded right after its training",
         "the baseline was measured under different or unverified conditions"
       ],
       "severity": "INFO",
-      "verification": "measure the baseline with the same evaluator version, evaluation split, and conditions"
+      "verification": "record the version that the run was trained with as evaluator beside its split_hash under training_runs; if it is not known, train again and record the new run; measure the baseline with the same evaluator version, evaluation split, and conditions"
     }
   ],
   "progress": {

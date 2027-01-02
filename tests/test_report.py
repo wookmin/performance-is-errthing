@@ -135,8 +135,9 @@ class TestObservations:
         assert "exact_duplicate" in _observation_ids(report)
 
     @staticmethod
-    def _record_split(root: Path, split_hash: str) -> None:
-        record = {"results": "runs/detect/train/results.csv", "split_hash": split_hash}
+    def _record_split(root: Path, split_hash: str, version: str | None = None) -> None:
+        record = {"results": "runs/detect/train/results.csv", "split_hash": split_hash,
+                  **({"evaluator": {"package": "ultralytics", "version": version}} if version else {})}
         (root / "inspector.yaml").write_text(yaml.safe_dump({"version": 1, "training_runs": [record]}))
 
     def test_changed_validation_split_is_warned(self, make_project) -> None:
@@ -171,12 +172,10 @@ class TestObservations:
     def test_a_changed_val_split_is_not_what_a_run_validated_on_test_was_scored_on(
             self, make_project, version: str | None, warned: bool) -> None:
         """Training validates on the split args.yaml names since Ultralytics 8.4.159, and on val before."""
-        root = self._with_test_split(make_project(lockfile=None))
-        if version:
-            (root / "requirements.txt").write_text(f"ultralytics=={version}\n")
+        root = self._with_test_split(make_project())
         args = root / "runs/detect/train/args.yaml"
         args.write_text(yaml.safe_dump({**yaml.safe_load(args.read_text()), "split": "test"}))
-        self._record_split(root, split_hash(root, root / "data.yaml", "val").split_hash)
+        self._record_split(root, split_hash(root, root / "data.yaml", "val").split_hash, version)
         images = root / "datasets/robot/images"
         (images / "val/copy.jpg").write_bytes((images / "train/s1_0001.jpg").read_bytes())
         report = _inspect(root)
@@ -412,7 +411,8 @@ class TestMarkdown:
                 "evaluator": {"package": "ultralytics", "version": "8.3.40"}, "imgsz": 640, "split_hash": split_hash,
             },
         }
-        record = {"results": "runs/detect/train/results.csv", "split_hash": split_hash}
+        record = {"results": "runs/detect/train/results.csv", "split_hash": split_hash,
+                  "evaluator": {"package": "ultralytics", "version": "8.3.40"}}
         config = {"version": 1, "baselines": [baseline], "training_runs": [record]}
         (root / "inspector.yaml").write_text(yaml.safe_dump(config))
         report = _inspect(root)

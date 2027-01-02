@@ -32,7 +32,7 @@ from comparison import Context, Purpose, check_group
 from evaluation_conditions import LabelIds, all_labels
 from evaluation_splits import UNNAMED_DIFFER, CurrentSplit, evaluation_split, left_out_hashes, scored_labels
 from run_conditions import RunConditions, run_conditions
-from run_records import RunRecords, Standing, run_key, standing
+from run_records import RunRecords, Standing, evaluator_of, run_key, standing, ultralytics_version
 from scaling_fit import (
     ScalingAnalysis,
     ScalingRun,
@@ -175,7 +175,7 @@ def read_scaling_run(root: Path, entry: dict[str, Any], metric_id: str,
     rows, args = _read_run_files(root, results)
     column = ACCURACY_COLUMNS[metric_id]
     evaluator = entry.get("evaluator")
-    version = evaluator["version"] if evaluator and evaluator["package"] == "ultralytics" else None
+    version = ultralytics_version(evaluator)
     found = run_conditions(args, task_of_args(args), rows, version)
     if issue := _evaluation_issue(found, args):
         raise ScalingUnavailable("incomparable_runs", f"{results}: {issue}")
@@ -332,25 +332,40 @@ def _check_run_of(root: Path, entry: dict[str, Any], records: RunRecords, source
             "on which the run was not validated",
             inputs=((f"in {source}, the split_hash of each run's own validation split (framework.val_split_hash), recorded right "
                      "after its training"),))
-    beside = "results_hash" not in entry
-    if found is Standing.REPLACED and not (beside and run_key(root, results) in records.runs):
-        by = "training_runs in inspector.yaml, or another entry of a scaling runs file," if beside else source
+    if found is Standing.CONTRADICTED:
         raise ScalingUnavailable(
-            "incomparable_runs", f"{by} records another results_hash for {results} than the file has, so the run that is there now is "
-            "not the one recorded",
-            inputs=((f"in {source}, the split_hash, evaluator and results_hash recorded right after the training of the run that is "
-                     "there now, or the path of the run that was recorded"),))
+            "incomparable_runs", f"more than one split_hash or evaluator is recorded for {results}, in {source}, other scaling runs "
+            "files or under training_runs in inspector.yaml, so what it was evaluated on is not known",
+            inputs=("the split_hash and evaluator recorded right after the training of that run, the same in every file that lists it",))
+    if found is Standing.REPLACED:
+        beside = "results_hash" not in entry
+        _check_earlier_entry(entry, records.runs.get(run_key(root, results)) if beside else None, source)
+
+
+def _check_earlier_entry(entry: dict[str, Any], record: dict[str, Any] | None, source: str) -> None:
+    """Refuse an entry of a folder that held another run than the one there now, unless it says the same as the record of that one,
+    which is given for an entry without a results_hash."""
+    results = entry["results"]
+    if record is None:
+        by = source if "results_hash" in entry else "training_runs in inspector.yaml, or another entry of a scaling runs file,"
+        why = f"{by} records another results_hash for {results} than the file has, so the run that is there now is not the one recorded"
+    elif "evaluator" not in record:
+        why = (f"training_runs in inspector.yaml records no evaluator for the run that is at {results} now, and {source} may give that of "
+               "an earlier run in the folder")
+    elif record["split_hash"] != entry["split_hash"] or evaluator_of(entry) not in (None, evaluator_of(record)):
+        why = (f"training_runs in inspector.yaml records another split_hash or evaluator for the run that is at {results} now than "
+               f"{source}")
+    else:
+        return
+    raise ScalingUnavailable("incomparable_runs", why, inputs=(
+        (f"in {source}, the split_hash, evaluator and results_hash recorded right after the training of the run that is there now, or the "
+         "path of the run that was recorded"),))
 
 
 def _with_record(root: Path, entry: dict[str, Any], recorded: RecordedSplits, source: str) -> dict[str, Any]:
-    """The entry with the unnamed_classes recorded for its run under training_runs, which has to name the same files."""
+    """The entry with the unnamed_classes recorded for its run under training_runs."""
     _check_run_of(root, entry, recorded.records, source)
     record = recorded.records.runs.get(run_key(root, entry["results"]), {})
-    if record and record["split_hash"] != entry["split_hash"]:
-        raise ScalingUnavailable(
-            "incomparable_runs", f"training_runs in inspector.yaml records another split_hash for {entry['results']} than {source}, "
-            "so which images it was evaluated on is not known",
-            inputs=(f"the split_hash recorded right after the training of that run, the same in {source} and under training_runs",))
     return {**entry, "unnamed_classes": record.get("unnamed_classes")}
 
 
@@ -367,18 +382,27 @@ def listed_runs(root: Path, relatives: Iterable[str]) -> list[dict[str, Any]]:
     return entries
 
 
-def _data_yaml(root: Path, results: str) -> Path | None:
-    """The dataset YAML that a run was validated with, unless it merged its classes: it then left no image out for its class."""
+def _run_args(root: Path, results: str) -> dict[str, Any]:
+    """The arguments of a run, as far as its args.yaml can be read."""
     path = (root / results).with_name("args.yaml")
     if not contained_file(path, root):
-        return None
+        return {}
     try:
         args = load_yaml(path)
     except ValueError:
-        return None
-    if not isinstance(args, dict) or not args.get("data") or args.get("single_cls") is True:
-        return None
-    return named_data_yaml(root, args)
+        return {}
+    return args if isinstance(args, dict) else {}
+
+
+def merged_its_classes(root: Path, results: str) -> bool:
+    """Whether a run was validated with its classes merged into one. It then left no image out for its class."""
+    return _run_args(Path(root).resolve(), results).get("single_cls") is True
+
+
+def _data_yaml(root: Path, results: str) -> Path | None:
+    """The dataset YAML that a run was validated with, unless it merged its classes."""
+    args = _run_args(root, results)
+    return named_data_yaml(root, args) if args.get("data") and args.get("single_cls") is not True else None
 
 
 def label_evidence(root: Path, entries: Iterable[Mapping[str, Any]]) -> frozenset[str]:

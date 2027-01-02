@@ -9,14 +9,16 @@ from __future__ import annotations
 import hashlib
 import os
 from collections.abc import Hashable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from common import ConfigError, contained_file
+from common import ConfigError, contained_file, evaluator_key
 
 RESULTS_FILE = "results.csv"
+UNRECORDED_EVALUATOR = ("the evaluator version of the run is not recorded, and the one that the project's files name now may be a later "
+                        "one (record it under training_runs in inspector.yaml)")
 
 
 class Standing(Enum):
@@ -27,17 +29,20 @@ class Standing(Enum):
     LINKED = "its path goes through a link, which may lead to another run than it did"
     REPLACED = "the file at its path is not the one recorded, by it or by another entry"
     COCO_SPLIT = "its split_hash is that of the COCO files, on which no run with a results.csv was validated"
+    CONTRADICTED = "another file records another split_hash or evaluator for the run at its path"
 
 
-UNATTACHED = (Standing.UNFOUND, Standing.LINKED, Standing.REPLACED, Standing.COCO_SPLIT)
+UNATTACHED = (Standing.UNFOUND, Standing.LINKED, Standing.REPLACED, Standing.COCO_SPLIT, Standing.CONTRADICTED)
 
 
 @dataclass(frozen=True)
 class Shown:
     """What the rest of the project shows of an entry: the run_keys at which a results_hash was recorded that is not that of the
-    run there now, and the val split hash of the COCO files that inspector.yaml names."""
+    run there now, the val split hash of the COCO files that inspector.yaml names, and the run_keys of the runs whose records do not
+    agree."""
     replaced: frozenset[Hashable] = frozenset()
     coco_split: str | None = None
+    contradicted: frozenset[Hashable] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -47,6 +52,19 @@ class RunRecords:
     runs: Mapping[Hashable, dict[str, Any]] = field(default_factory=dict)
     unattached: Mapping[Standing, list[int]] = field(default_factory=dict)
     shown: Shown = Shown()
+
+
+def recorded_evaluator(record: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The evaluator of an Ultralytics run, as its record gives it. The version that the project's files name now is no evidence of
+    the one that a past run was evaluated with."""
+    if record and "evaluator" in record:
+        return {**record["evaluator"], "version_source": "USER_SPECIFIED"}
+    return {"package": "ultralytics", "version": None, "version_source": "UNKNOWN"}
+
+
+def ultralytics_version(evaluator: Mapping[str, Any] | None) -> str | None:
+    """The Ultralytics release of an evaluator, which decides how a run was validated, or None when it is not known."""
+    return evaluator["version"] if evaluator and evaluator["package"] == "ultralytics" else None
 
 
 def results_hash(path: Path) -> str:
@@ -93,14 +111,17 @@ def standing(root: Path, entry: Mapping[str, Any], shown: Shown = Shown()) -> St
         return Standing.UNFOUND
     if path.name == RESULTS_FILE and shown.coco_split is not None and entry["split_hash"] == shown.coco_split:
         return Standing.COCO_SPLIT
-    if "results_hash" not in entry:
-        if _is_linked(root, results, path):
-            return Standing.LINKED
-        return Standing.REPLACED if run_key(root, results) in shown.replaced else Standing.RUN
-    try:
-        return Standing.RUN if results_hash(path) == entry["results_hash"] else Standing.REPLACED
-    except OSError:
-        return Standing.UNFOUND
+    if "results_hash" in entry:
+        try:
+            if results_hash(path) != entry["results_hash"]:
+                return Standing.REPLACED
+        except OSError:
+            return Standing.UNFOUND
+    elif _is_linked(root, results, path):
+        return Standing.LINKED
+    elif run_key(root, results) in shown.replaced:
+        return Standing.REPLACED
+    return Standing.CONTRADICTED if run_key(root, results) in shown.contradicted else Standing.RUN
 
 
 def _replaced(root: Path, entries: Iterable[Mapping[str, Any]]) -> frozenset[Hashable]:
@@ -114,30 +135,49 @@ def _replaced(root: Path, entries: Iterable[Mapping[str, Any]]) -> frozenset[Has
     return frozenset(found)
 
 
+def evaluator_of(entry: Mapping[str, Any]) -> Hashable:
+    """The evaluator that an entry names, however its version is written, or None."""
+    return evaluator_key(entry["evaluator"]["package"], entry["evaluator"]["version"]) if "evaluator" in entry else None
+
+
+def _contradicted(root: Path, entries: Iterable[Mapping[str, Any]], standings: Iterable[Standing]) -> frozenset[Hashable]:
+    """The run_keys of the runs of which two records name another split_hash or evaluator. A run has one of each, so one record is
+    of another run or was copied wrongly, and nothing says which."""
+    records: dict[Hashable, list[Mapping[str, Any]]] = {}
+    for entry, found in zip(entries, standings):
+        if found is Standing.RUN:
+            records.setdefault(run_key(root, entry["results"]), []).append(entry)
+    return frozenset(key for key, of_run in records.items() if len({entry["split_hash"] for entry in of_run}) > 1
+                     or len({evaluator_of(entry) for entry in of_run} - {None}) > 1)
+
+
+def _check_alike(root: Path, entries: Iterable[Mapping[str, Any]], standings: Iterable[Standing]) -> None:
+    """Raises ConfigError when two entries of training_runs that are, or without a file to tell would be, the record of one run
+    differ."""
+    seen: dict[Hashable, tuple[int, dict[str, Any]]] = {}
+    for index, (entry, found) in enumerate(zip(entries, standings)):
+        if found is not Standing.RUN and (found is not Standing.UNFOUND or "results_hash" in entry):
+            continue
+        recorded = {"split_hash": entry["split_hash"], "unnamed_classes": entry.get("unnamed_classes"), "evaluator": evaluator_of(entry)}
+        first, other = seen.setdefault(run_key(root, entry["results"]), (index, recorded))
+        if other != recorded:
+            raise ConfigError(f"inspector.yaml: training_runs/{index} names the run of training_runs/{first} with another "
+                              "split_hash, unnamed_classes or evaluator; keep the entry recorded right after that run, and set "
+                              "results to null in one of an earlier run in that folder")
+
+
 def read_records(root: Path, entries: Sequence[dict[str, Any]], elsewhere: Iterable[Mapping[str, Any]] = (),
                  coco_split: str | None = None) -> RunRecords:
-    """What the entries of training_runs record. elsewhere holds the entries of scaling runs files, which can have a results_hash
-    too."""
-    shown = Shown(_replaced(root, [*entries, *elsewhere]), coco_split)
+    """What the entries of training_runs record. elsewhere holds the entries of scaling runs files, which can show that an entry is
+    of another run, or contradict it. Raises ConfigError when two entries of training_runs contradict each other."""
+    listed = [*entries, *elsewhere]
+    shown = Shown(_replaced(root, listed), coco_split)
+    standings = [standing(root, entry, shown) for entry in listed]
+    _check_alike(root, entries, standings)
+    shown = replace(shown, contradicted=_contradicted(root, listed, standings))
     standings = [standing(root, entry, shown) for entry in entries]
     return RunRecords(
         runs={run_key(root, entry["results"]): entry for entry, found in zip(entries, standings) if found is Standing.RUN},
         unattached={kind: [index for index, found in enumerate(standings) if found is kind]
                     for kind in UNATTACHED if kind in standings},
         shown=shown)
-
-
-def check_recorded_runs(root: Path, entries: list[dict[str, Any]]) -> None:
-    """Raises ConfigError when two entries that are, or without a file to tell would be, the record of one run differ."""
-    seen: dict[Hashable, tuple[int, dict[str, Any]]] = {}
-    shown = Shown(_replaced(root, entries))
-    for index, entry in enumerate(entries):
-        found = standing(root, entry, shown)
-        if found is not Standing.RUN and (found is not Standing.UNFOUND or "results_hash" in entry):
-            continue
-        recorded = {name: value for name, value in entry.items() if name not in ("results", "results_hash")}
-        first, other = seen.setdefault(run_key(root, entry["results"]), (index, recorded))
-        if other != recorded:
-            raise ConfigError(f"inspector.yaml: training_runs/{index} names the run of training_runs/{first} with another "
-                              "split_hash or unnamed_classes; keep the entry recorded right after that run, and set results to "
-                              "null in one of an earlier run in that folder")

@@ -39,7 +39,8 @@ def _project(tmp_path: Path, *, analyzed_size: int = 120, analyzed_value: float 
     (project.root / "requirements.txt").write_text(f"ultralytics=={evaluator_version}\n")
     config = {"version": 1}
     if record_split:
-        config["training_runs"] = [{"results": analyzed, "split_hash": SPLIT_HASH}]
+        config["training_runs"] = [{"results": analyzed, "split_hash": SPLIT_HASH,
+                                    "evaluator": {**EVALUATOR, "version": evaluator_version}}]
     (project.root / "inspector.yaml").write_text(yaml.safe_dump(config))
     return project
 

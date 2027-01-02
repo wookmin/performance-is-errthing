@@ -545,7 +545,7 @@
       "metric_id": "box_map50_95",
       "model": "yolo11n.pt",
       "observed": null,
-      "observed_unavailable": "the analyzed run's evaluator version is unknown; no split hash is recorded for the analyzed run under training_runs in inspector.yaml",
+      "observed_unavailable": "the evaluator version of the run is not recorded, and the one that the project's files name now may be a later one (record it under training_runs in inspector.yaml); no split hash is recorded for the analyzed run under training_runs in inspector.yaml",
       "saturation": {
         "images": {
           "greater_than": 80

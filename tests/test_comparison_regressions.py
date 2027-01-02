@@ -521,12 +521,12 @@ class TestOrderOfTheInput:
         assert "evaluator package differs" in package and "split_hash is unknown" in split_hash and "input_size" in size
 
     def test_a_run_against_another_package_is_not_comparable_whatever_else_is_missing(self, tmp_path: Path) -> None:
-        root = build_project(tmp_path, ProjectSpec(lockfile=None))
+        root = build_project(tmp_path, ProjectSpec())
         then = splits._name(root, splits.ALL)
-        metric, _ = splits._compared(root, {"split_hash": env.HASH}, then, evaluator={
+        metric, _ = splits._compared(root, {"split_hash": env.HASH, "evaluator": None}, then, evaluator={
             "package": "pycocotools", "version": "2.0.8"})
         assert (metric["comparability"], metric["gap_pp"]) == ("NOT_COMPARABLE", None)
-        assert metric["reason"].startswith("evaluator package differs") and "version is unknown" in metric["reason"]
+        assert metric["reason"].startswith("evaluator package differs") and "version of the run is not recorded" in metric["reason"]
 
     @pytest.mark.parametrize("order", list(itertools.permutations(("day", None, "night"))))
     def test_subsets_are_never_joined_through_a_record_without_one(self, tmp_path: Path, order: tuple) -> None:

@@ -40,12 +40,14 @@ baselines:
                              # (value: one run, not a mean over seeds; seed_sd: from one setup's runs on one device)
     seed_sd_runs: 5          # optional: how many runs seed_sd was estimated from, 2 to 1000; few runs widen the limit
 
-# Validation split hash recorded right after each training run. A hash computed later cannot prove
-# which files the run was evaluated on, so without this record accuracy comparisons stay PARTIAL.
+# Validation split hash and evaluator recorded right after each training run. A hash computed later cannot prove
+# which files the run was evaluated on, nor the version installed later which one it was evaluated with, so without
+# this record accuracy comparisons stay PARTIAL.
 training_runs:
   - results: runs/detect/train/results.csv
     split_hash: "sha256:…"   # data_profile.val_split_hash from a report generated right after training
     unnamed_classes: none    # data_profile.val_unnamed_classes from the same report
+    evaluator: { package: ultralytics, version: 8.3.40 }   # framework.evaluator from the same report
     results_hash: "sha256:…" # framework.results_hash from the same report: ties the entry to this run, not only to its folder
 
 # Current throughput measured outside this tool, and the baseline to compare with. Only the first measurement is reported.
@@ -68,9 +70,11 @@ leakage:
 
 ## Getting the split hash
 
-Run the skill with `--json` and copy `data_profile.val_split_hash` and `data_profile.val_unnamed_classes` (also shown in the Markdown Data Profile), and `framework.results_hash` (also in its Framework line). Record them as `split_hash`, `unnamed_classes` and `results_hash` under `training_runs` right after each training run, before the dataset changes. The split hash covers every validation image's path relative to the dataset root, its bytes, and its label content, so it changes whenever an image or label is added, removed, renamed, or edited. An image that a list file names more than once enters the hash that often, because it is evaluated that often. A hash recorded by 0.13.0 or earlier for such a split no longer matches; record it again only if the list has not changed since the run. The same holds for a split with spaces or byte order marks in its list or labels that make Ultralytics leave an image out.
+Run the skill with `--json` and copy `data_profile.val_split_hash` and `data_profile.val_unnamed_classes` (also shown in the Markdown Data Profile), and `framework.evaluator` and `framework.results_hash` (also in its Framework line). Record them as `split_hash`, `unnamed_classes`, `evaluator` and `results_hash` under `training_runs` right after each training run, before the dataset or the installed Ultralytics version changes. The split hash covers every validation image's path relative to the dataset root, its bytes, and its label content, so it changes whenever an image or label is added, removed, renamed, or edited. An image that a list file names more than once enters the hash that often, because it is evaluated that often. A hash recorded by 0.13.0 or earlier for such a split no longer matches; record it again only if the list has not changed since the run. The same holds for a split with spaces or byte order marks in its list or labels that make Ultralytics leave an image out.
 
-In a project that names `coco`, the Data Profile is of those COCO files, on which no YOLO run was validated. Copy `framework.val_split_hash` and `framework.val_unnamed_classes` for the run instead (also in the Framework line). An entry with the hash of the COCO files is the record of no run, and the report raises `recorded_split_is_coco`. When the Framework line gives no split hash, the run's own validation split cannot be read.
+In a project that names `coco`, the Data Profile is of those COCO files, on which no YOLO run was validated. Copy `framework.val_split_hash` and `framework.val_unnamed_classes` for the run instead (also in the Framework line). An entry with the hash of the COCO files is the record of no run, and the report raises `recorded_split_is_coco`. When the Framework line gives no split hash, the run's own validation split cannot be read. Once the COCO files change, a hash of theirs recorded earlier is no longer recognized: the report then raises `validation_split_changed`, since it is not that of the run's own split either.
+
+`framework.evaluator` is the version that the project's lock files, pinned requirements, or virtual environments name now. Ultralytics writes no version into a run, so the report cannot tell which one an earlier run was trained with. Without `evaluator` under `training_runs` the version is unknown and comparisons with a baseline are `PARTIAL`, and the run is not placed on the saturation bar, also when `scaling_runs.yaml` names a version for it. For a run recorded without it, add the version only if you know it, from the history of the lock file for example; otherwise train again. Do not copy the version that is installed now.
 
 When a validation label file holds a class id that the dataset YAML does not name, training leaves its image out of validation. The split hash is of the files alone, so `unnamed_classes` tells which label files these are: `none`, or a hash of them. A run and a baseline with different values are not compared, except with `single_cls` on both sides, since the classes a YAML names then change nothing. Correcting the labels or naming the missing classes later does not change what a trained run was evaluated on, so keep what is recorded for it, then train again and record the new run.
 
@@ -92,8 +96,9 @@ An entry of `training_runs`, and one of `scaling_runs.yaml`, belongs to the run 
 - **Another run in the folder, or training resumed after the entry was recorded**: the hash no longer matches, and the report raises `recorded_run_replaced`. Any other entry for that path without a `results_hash` is then the record of no run either, whichever file shows it. Record the run that is there now, with its `results_hash`, from a report made right after its training. Set `results` to `null` in the entry of a run that is gone.
 - **A deleted run**: set `results` to `null` in its entry, and keep the entry. It still tells whether images were left out of that split, which decides comparisons with other records of the same `split_hash`.
 - **A path that names no file** raises `recorded_run_not_found`. Correct it, or set it to `null` if the run was deleted.
+- **Files that disagree**: when `scaling_runs.yaml` or the `scaling_runs` of a deployment setting names another `split_hash` or `evaluator` for a run than another file does, no comparison and no curve uses its records, with or without a `results_hash`. An entry of `training_runs` then raises `recorded_run_contradicted`. Write what was recorded right after the run's training in every file. Two entries of `training_runs` that disagree on one run are a configuration error.
 
-A scaling run whose entry is not the record of the run at its path makes the result `UNKNOWN` (`incomparable_runs`), because that run may have been evaluated on other files. So does a path at which another entry with a `results_hash` recorded another run, unless `training_runs` has the record of the one there now.
+A scaling run whose entry is not the record of the run at its path makes the result `UNKNOWN` (`incomparable_runs`), because that run may have been evaluated on other files. So does a path at which another entry with a `results_hash` recorded another run, unless `training_runs` has the record of the one there now with the same `split_hash` and `evaluator`.
 
 ## scaling_runs.yaml
 

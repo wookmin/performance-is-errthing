@@ -753,12 +753,13 @@ def _framework_rows(framework: dict[str, Any] | None) -> list[str]:
     others = [f"{count} {name}" for name, count in framework["detected"].items()
               if name != framework["name"] and count]
     also = f"; also found: {', '.join(others)} run file(s), not analyzed" if others else ""
-    note = f" {framework['task_note']}" if framework.get("task_note") else ""
     recorded = f" Its results_hash is `{framework['results_hash']}`." if framework.get("results_hash") else ""
+    if evaluator := framework.get("evaluator"):
+        recorded += f" The project now names `{evaluator['package']} {evaluator['version']}`: record it only right after its training."
     if framework.get("val_split_hash"):
         recorded += (f" The split_hash of its own validation split is `{framework['val_split_hash']}` and the unnamed_classes "
                      f"`{framework['val_unnamed_classes']}`: record these for it, not those of the Data Profile.")
-    return [f"Framework: {framework['label']}{source}{also}.{recorded}{note}", ""]
+    return [f"Framework: {framework['label']}{source}{also}.{recorded} {framework.get('task_note', '')}".rstrip(), ""]
 
 
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")

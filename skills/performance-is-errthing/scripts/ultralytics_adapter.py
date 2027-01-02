@@ -28,7 +28,7 @@ from evaluation_splits import UNRECORDED, CurrentSplit, EvaluationSplit, evaluat
 from metric_definitions import metric_config
 from profile_hardware import deployment_device, training_device
 from run_conditions import validated_split
-from run_records import run_key
+from run_records import UNRECORDED_EVALUATOR, recorded_evaluator, run_key, ultralytics_version
 from scaling_fit import ScalingAnalysis, ScalingFit, ScalingRun, ScalingUnavailable, canonical
 from scan_project import (
     BOX_TASK_RUN,
@@ -51,6 +51,11 @@ SATURATION_INPUTS = [
 ]
 
 
+def _is_merged(scan: ProjectScan) -> bool:
+    """Whether the analyzed run merged its classes into one. It then left no image out for its class."""
+    return scan.run is not None and scan.run.args.get("single_cls") is True
+
+
 def _differing_fields(conditions: dict[str, Any], reference: dict[str, Any], scored: Iterable[str]) -> str | None:
     """The training conditions that differ, with those of the scored labels that were found to."""
     differing = {*scored, *(k for k in set(conditions) | set(reference)
@@ -63,6 +68,7 @@ def _differing_fields(conditions: dict[str, Any], reference: dict[str, Any], sco
 
 
 CURVE_REASONS = {
+    "version_unknown": UNRECORDED_EVALUATOR,
     "split_hash_unknown": "no split hash is recorded for the analyzed run under training_runs in inspector.yaml",
     "split_hash_differs": "the analyzed run's recorded split hash differs from the scaling runs'",
     "unnamed_differs": ("the label files with unnamed classes (unnamed_classes) recorded for the analyzed run are not those of "
@@ -79,12 +85,9 @@ def _curve_reason(issue: Issue, scan: ProjectScan, run: ScalingRun | None, refer
     """Why the analyzed run is not placed on the curve."""
     if words := CURVE_REASONS.get(issue.code):
         return words
-    package, version = scan.evaluator["package"], scan.evaluator["version"]
-    if issue.code == "version_unknown":
-        return "the analyzed run's evaluator version is unknown" + (
-            f": {scan.evaluator_conflict}" if scan.evaluator_conflict else "")
     if issue.field.startswith("evaluator."):
-        return f"the evaluator differs ({package} {version} vs {' '.join(reference.evaluator or ())})"
+        evaluator = recorded_evaluator(scan.record)
+        return f"the evaluator differs ({evaluator['package']} {evaluator['version']} vs {' '.join(reference.evaluator or ())})"
     if issue.code == "unnamed_unrecorded":
         return f"the analyzed run's {UNRECORDED}" if issue.side is Side.LEFT else (
             "images may have been left out of evaluations on the analyzed run's split (unnamed_classes), and training_runs does not "
@@ -99,10 +102,10 @@ def _analyzed(scan: ProjectScan, source: str, metric_id: str) -> tuple[ScalingRu
     """The analyzed run read as a scaling run, or why it cannot be, and its evaluation as recorded for it: nothing is taken
     from the scaling runs."""
     record = scan.record or {}
-    package, version = scan.evaluator["package"], scan.evaluator["version"]
-    merged = scan.run is not None and scan.run.args.get("single_cls") is True
-    entry = {**record, "results": source, **({"evaluator": {"package": package, "version": version}} if version else {})}
-    own = Evaluation(evaluator=(package, version), split=evaluation_split(record, merged), conditions={})
+    evaluator = recorded_evaluator(record)
+    entry = {**record, "results": source}
+    own = Evaluation(evaluator=(evaluator["package"], evaluator["version"]), split=evaluation_split(record, _is_merged(scan)),
+                     conditions={})
     try:
         run = read_scaling_run(scan.root, entry, metric_id)
     except ScalingUnavailable as unavailable:
@@ -150,9 +153,9 @@ def observed_run(scan: ProjectScan, scaling: ScalingAnalysis,
 
 def _recorded_val_split(scan: ProjectScan) -> EvaluationSplit | None:
     """The split recorded for the analyzed run, when the run is known to have been validated on val."""
-    if scan.run is None or validated_split(scan.run.args, scan.evaluator["version"]) != "val":
+    if scan.run is None or validated_split(scan.run.args, ultralytics_version(recorded_evaluator(scan.record))) != "val":
         return None
-    return evaluation_split(scan.record, scan.run.args.get("single_cls") is True) if scan.record else None
+    return evaluation_split(scan.record, _is_merged(scan)) if scan.record else None
 
 
 def _dataset(scan: ProjectScan) -> DatasetAnalysis:
@@ -167,6 +170,11 @@ def _with_record(scan: ProjectScan, recorded: RecordedSplits) -> ProjectScan:
     if scan.run is None:
         return scan
     return replace(scan, record=recorded.records.runs.get(run_key(scan.root, relpath(scan.run.results_csv, scan.root))))
+
+
+def _current_evaluator(scan: ProjectScan) -> dict[str, Any]:
+    """The evaluator that the project's files name now, to be recorded for a run right after its training."""
+    return {"evaluator": scan.evaluator} if scan.run is not None and scan.evaluator["version"] else {}
 
 
 def _own_val_split(scan: ProjectScan) -> CurrentSplit | None:
@@ -296,8 +304,9 @@ class UltralyticsResult:
     observed: tuple[dict[str, Any] | None, str | None]
     saturation_inputs: list[str]
     task: str | None = None
-    framework: dict[str, str] = field(default_factory=dict)
+    framework: dict[str, Any] = field(default_factory=dict)
     data_linked: bool = False
+    current_split: CurrentSplit | None = None
     recorded_split: EvaluationSplit | None = None
     left_out: frozenset[str] = frozenset()
 
@@ -311,8 +320,9 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None, dataset: Da
     config = metric_config(scan.config, scan.config_path, scan.root)
     own = _own_val_split(scan) if dataset else None
     dataset = dataset or _dataset(scan)
-    val_split = dataset.val_split if scan.data_linked else None
-    left_out = recorded.left_out | left_out_hashes([own, dataset.val_split])
+    val_split = dataset.val_split if scan.data_linked else own
+    left_out = recorded.left_out | left_out_hashes([None if _is_merged(scan) else val_split,
+                                                    None if scan.data_linked else dataset.val_split])
     scaling = analyze_scaling(scan.root, convergence={**CONVERGENCE_DEFAULTS, **scan.config.get("convergence", {})},
                               recorded=replace(recorded, left_out=left_out))
     training_metrics, training_bar = _training(scan, config["primary_metric"], val_split, left_out)
@@ -329,9 +339,10 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None, dataset: Da
         observed=observed_run(scan, scaling, left_out),
         saturation_inputs=list(SATURATION_INPUTS),
         task=run_task(scan.run),
-        framework={**framework_task(scan),
+        framework={**framework_task(scan), **_current_evaluator(scan),
                    **({"val_split_hash": own.split_hash, "val_unnamed_classes": own.unnamed_classes} if own else {})},
         data_linked=scan.data_linked,
+        current_split=val_split,
         recorded_split=_recorded_val_split(scan),
         left_out=left_out,
     )

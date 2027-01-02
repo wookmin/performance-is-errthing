@@ -421,13 +421,15 @@ class TestWithoutRunFile:
         assert "not known to have trained on this dataset" in cause
 
     def test_a_yolo_run_recorded_hash_is_not_compared_with_the_coco_val_split(self, tmp_path: Path) -> None:
-        recorded = {"training_runs": [{"results": "other/runs/detect/train/results.csv",
-                                       "split_hash": "sha256:" + "0" * 64}]}
-        root = _project(tmp_path, config=recorded)
+        root = _project(tmp_path)
         shutil.rmtree(root / "output")
         build_project(root / "other", ProjectSpec())
+        own = _report(root)["framework"]["val_split_hash"]
+        config = yaml.safe_load((root / "inspector.yaml").read_text())
+        recorded = {"training_runs": [{"results": "other/runs/detect/train/results.csv", "split_hash": own}]}
+        (root / "inspector.yaml").write_text(yaml.safe_dump({**config, **recorded}))
         report = _report(root)
-        assert report["data_profile"]["val_split_hash"]
+        assert report["data_profile"]["val_split_hash"] not in (None, own)
         assert not any(o["id"] == "validation_split_changed" for o in report["observations"])
 
     def test_duplicates_between_val_and_test_do_not_blame_training(self, tmp_path: Path) -> None:

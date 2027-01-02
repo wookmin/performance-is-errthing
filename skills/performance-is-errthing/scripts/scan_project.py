@@ -31,7 +31,6 @@ from common import (
     status_denied,
     version_key,
 )
-from run_records import check_recorded_runs
 from seed_noise import ratio_sd_problem, stated_runs
 
 PRUNED_DIRS = {"node_modules", "__pycache__", "venv", "env", "site-packages", "images", "labels", "weights"}
@@ -256,7 +255,6 @@ def load_config(root: Path) -> tuple[dict[str, Any], Path | None]:
         raise ConfigError("inspector.yaml is invalid:\n  " + "\n  ".join(errors))
     _check_session_pattern(config.get("leakage", {}).get("session_pattern"))
     _check_seed_sds(config.get("baselines", []))
-    check_recorded_runs(root, config.get("training_runs", []))
     return config, path
 
 

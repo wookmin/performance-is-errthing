@@ -2,7 +2,7 @@
 
 Primary metric: `box_map50_95`; secondary: `box_map50`.
 
-Framework: Ultralytics YOLO (`runs/detect/train/results.csv`, the most recently modified run file). Its results_hash is `sha256:903074f1930cc1fe6900f09c506cc6a487ad7c89e78551cc17fb8050df9c122c`.
+Framework: Ultralytics YOLO (`runs/detect/train/results.csv`, the most recently modified run file). Its results_hash is `sha256:903074f1930cc1fe6900f09c506cc6a487ad7c89e78551cc17fb8050df9c122c`. The project now names `ultralytics 8.3.40`: record it only right after its training.
 
 ## System Profile
 
@@ -70,7 +70,7 @@ Convergence: **MET** — over the last 10 epochs: improvement on previous best 0
 ### [WARNING] validation_split_changed
 - Observed: The validation split recorded for the analyzed run differs from the current one; box_map50_95, box_map50 were computed on the recorded split, not the current split.
 - Possible causes: validation images or labels were added, removed, or edited after training
-- Verify by: train a new run on the current split and record that run's split_hash, unnamed_classes and results_hash under training_runs; keep what is recorded for this run, since a standalone validation does not update its results.csv
+- Verify by: train a new run on the current split and record that run's split_hash, unnamed_classes, evaluator and results_hash under training_runs; keep what is recorded for this run, since a standalone validation does not update its results.csv
 
 ### [INFO] empty_labels
 - Observed: 1 label file(s) are empty.

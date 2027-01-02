@@ -81,6 +81,11 @@
       "mmdetection": 0,
       "ultralytics": 1
     },
+    "evaluator": {
+      "package": "ultralytics",
+      "version": "8.3.40",
+      "version_source": "lockfile"
+    },
     "label": "Ultralytics YOLO",
     "name": "ultralytics",
     "results_hash": "sha256:61e9e4c88511c281cecc4229485a25cc042963081ba0cce6fcdcfb2cfb319e8a",
@@ -116,8 +121,8 @@
         },
         "evaluator": {
           "package": "ultralytics",
-          "version": "8.3.40",
-          "version_source": "lockfile"
+          "version": null,
+          "version_source": "UNKNOWN"
         },
         "method": "best_epoch",
         "source": "runs/detect/train/results.csv",
@@ -159,8 +164,8 @@
         },
         "evaluator": {
           "package": "ultralytics",
-          "version": "8.3.40",
-          "version_source": "lockfile"
+          "version": null,
+          "version_source": "UNKNOWN"
         },
         "method": "best_epoch",
         "source": "runs/detect/train/results.csv",

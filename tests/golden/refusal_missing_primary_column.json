@@ -81,6 +81,11 @@
       "mmdetection": 0,
       "ultralytics": 1
     },
+    "evaluator": {
+      "package": "ultralytics",
+      "version": "8.3.40",
+      "version_source": "lockfile"
+    },
     "label": "Ultralytics YOLO",
     "name": "ultralytics",
     "results_hash": "sha256:ffd6e23e6d59415eadcc0d99a5889e6308deb4d302e329957bc66f7bc226b6f8",

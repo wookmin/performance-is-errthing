@@ -550,7 +550,8 @@ class TestConflictingBoxType:
         (project.root / "requirements.txt").write_text("ultralytics==8.4.226\n")
         results = "runs/analyzed/results.csv"
         (project.root / "inspector.yaml").write_text(yaml.safe_dump({
-            "version": 1, "run": results, "training_runs": [{"results": results, "split_hash": SPLIT_HASH}]}))
+            "version": 1, "run": results,
+            "training_runs": [{"results": results, "split_hash": SPLIT_HASH, "evaluator": EVALUATOR}]}))
 
         def bar() -> dict:
             return inspect_project(project.root, runner=FakeRunner({}), reader=lambda _: None,

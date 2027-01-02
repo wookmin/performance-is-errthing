@@ -20,14 +20,17 @@ from run_inspection import inspect_project
 from scan_project import scan_project
 
 SPLIT_HASH = "sha256:" + "a" * 64
-EVALUATOR = {"package": "ultralytics", "version": "8.3.40", "version_source": "lockfile"}
+EVALUATOR = {"package": "ultralytics", "version": "8.3.40", "version_source": "USER_SPECIFIED"}
 
 
 def _accuracy(root: Path, primary: str = "box_map50_95", baselines: list | None = None, split_hash: str | None = SPLIT_HASH,
-              **record: str):
+              **record: object):
+    """The accuracy of a run recorded right after its training, when the project's files name the version it was trained with."""
     scan = scan_project(root)
     rows = read_results_csv(scan.run.results_csv)
-    recorded = {"split_hash": split_hash, **record} if split_hash else None
+    version = scan.evaluator["version"]
+    evaluator = {"evaluator": {"package": "ultralytics", "version": version}} if version else {}
+    recorded = {"split_hash": split_hash, **evaluator, **record} if split_hash else None
     val_split = analyze_dataset(root, root / "data.yaml").val_split
     val_split = val_split and val_split._replace(split_hash=SPLIT_HASH)
     return {m["metric_id"]: m for m in accuracy_metrics(scan, rows, primary, recorded, baselines or [], val_split)}
@@ -242,12 +245,13 @@ class TestBaselineComparison:
         baseline = _baseline(evaluator={"package": "ultralytics", "version": version})
         assert _accuracy(make_project(), baselines=[baseline])["box_map50_95"]["comparability"] == "SAME_CONDITIONS"
 
-    def test_files_that_name_several_versions_are_the_reason(self, make_project) -> None:
+    def test_files_that_name_several_versions_now_do_not_matter_to_a_recorded_run(self, make_project) -> None:
         root = make_project()
         (root / "requirements.txt").write_text("ultralytics==8.4.226\n")
+        recorded = {"evaluator": {"package": "ultralytics", "version": "8.3.40"}}
+        assert _accuracy(root, baselines=[_baseline()], **recorded)["box_map50_95"]["comparability"] == "SAME_CONDITIONS"
         metric = _accuracy(root, baselines=[_baseline()])["box_map50_95"]
-        assert metric["comparability"] == "PARTIAL"
-        assert "uv.lock: 8.3.40; requirements.txt: 8.4.226" in metric["reason"]
+        assert metric["comparability"] == "PARTIAL" and "evaluator version of the run is not recorded" in metric["reason"]
 
     @pytest.mark.parametrize("classes", [["person"], [], [-1], [0, -1], [0.5], [True], "0,1", {"0": 1}])
     def test_classes_that_are_not_ids_leave_the_comparison_open(self, make_project, classes: object) -> None:
@@ -274,7 +278,7 @@ class TestBaselineComparison:
         assert "split" not in metric["provenance"]["target"]
         assert "may have been validated on a split other than val" in metric["reason"]
 
-    def test_unknown_project_evaluator_is_partial(self, make_project) -> None:
+    def test_an_unrecorded_evaluator_is_partial(self, make_project) -> None:
         metric = _accuracy(make_project(lockfile=None), baselines=[_baseline()])["box_map50_95"]
         assert metric["comparability"] == "PARTIAL"
         assert metric["gap_pp"] is None
