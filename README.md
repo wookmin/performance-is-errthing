@@ -196,7 +196,7 @@ A Detectron2 or MMDetection project lists only the accuracy, convergence, and GP
 
 ### Checks and observations
 
-- **Leakage:** identical images across splits (`ERROR`) and capture-session overlap by filename pattern (`WARNING`).
+- **Leakage:** identical images across splits (`ERROR`), and Roboflow versions of one picture and capture-session overlap by filename (`WARNING`).
 - **Dataset profile:** images, labels, empty and malformed labels per split, instances per class, and files that cannot be read. COCO annotations are also checked for broken links, invalid boxes, and mismatched categories.
 - **Training:** non-convergence, suspected overfitting, and runs that end below their best epoch.
 - **Comparability:** baselines measured under different conditions, and validation splits that changed after training.

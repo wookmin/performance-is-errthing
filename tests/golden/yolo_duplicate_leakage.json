@@ -101,6 +101,14 @@
       "examples": [
         "train/s1_0001.jpg = val/copy.jpg"
       ],
+      "overlaps": [
+        {
+          "images": 1,
+          "of": 3,
+          "other": "train",
+          "split": "val"
+        }
+      ],
       "run_dataset": true,
       "severity": "ERROR",
       "split_sets": [
@@ -420,7 +428,7 @@
       "evidence": [
         "leakage_findings"
       ],
-      "fact": "1 identical image(s) appear in more than one split.",
+      "fact": "1 identical image(s) appear in more than one split: 1 of the 3 val images is also in train.",
       "id": "exact_duplicate",
       "possible_causes": [
         "the analyzed run trained on this dataset's train split, so its val scores may be inflated by these images"

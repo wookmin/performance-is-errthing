@@ -2,7 +2,7 @@
 
 Checks the tool on public projects whose authors never had it in mind. [real-cases.md](real-cases.md) covers model zoo logs and our own runs, and [install.md](install.md) the bundled examples; neither shows how the tool reads a stranger's directory, or whether its report leads that person to the right decision.
 
-Status: the rules below were fixed on 2027-01-02, before any project was searched for. The pilot is done ([results](#pilot-2027-01-02)). The held-out set was inspected once, at `0cfc045`, and **did not pass**: two P1 faults ([results](#held-out-set-2027-01-02)). They are fixed, and the check on 12 new projects **passed** at `ecdba4e` ([results](#new-projects-2027-01-02)). The one P2 found there is fixed too.
+Status: the rules below were fixed on 2027-01-02, before any project was searched for. The pilot is done ([results](#pilot-2027-01-02)). The held-out set was inspected once, at `0cfc045`, and **did not pass**: two P1 faults ([results](#held-out-set-2027-01-02)). They are fixed, and the check on 12 new projects **passed** at `ecdba4e` ([results](#new-projects-2027-01-02)). The one P2 found there is fixed too, and so are the P3 items of all three sets ([P3 fixes](#p3-fixes-2027-01-03)).
 
 ## Two sets
 
@@ -93,7 +93,7 @@ Faults found and fixed, each with a test in `tests/test_outside_projects.py`:
 
 After the first fix, 1,600 random variants of `results.csv` and `args.yaml` were inspected for other internal errors. Negative and fractional epochs still caused them and are now refused; 2,400 new variants of the final code gave none.
 
-Recorded, not fixed (P3):
+Recorded (P3), fixed later ([P3 fixes](#p3-fixes-2027-01-03)):
 
 - The duplicate finding gives one count over all splits. In project 3 a reader has to work out that 59 of 60 validation images of one dataset are also in train.
 - Roboflow versions of one picture in train and val (15 of 16 validation sources in one dataset of project 3) are not reported, only identical files.
@@ -146,7 +146,7 @@ What the tool reads is right. Naming each run in turn gave 565 inspections: 550 
 | P2 | A dataset `path` that counts from a subfolder, where training was started, is said not to exist. With that subfolder as the project the dataset is read | 13 |
 | P2 | A dataset YAML that names one folder for both train and val is not reported when the folder cannot be found from it. Found folders give `exact_duplicate` | 5 |
 
-Recorded (P3):
+Recorded (P3), fixed later ([P3 fixes](#p3-fixes-2027-01-03)):
 
 - A dataset that is in the project, while args.yaml names it by its place on another machine, is not profiled (projects 7 and 10). That is documented, but the report's advice, "set the run's data path", does not say what to do. In project 10 it leaves unsaid that 1 of 27 validation images is also in train.
 - Project 20 gets "no results.csv", not that YOLOv5's `results.txt` is unsupported.
@@ -208,7 +208,7 @@ In the projects where the files tell the newest run or the newest folder (1, 2, 
 |---|---|---|
 | P2 | Runs more than six folders below the project are not found, and the report says that there are none. The limit is not documented. It counts as P2 because the rules name a wrong reason for an `UNKNOWN` as one | 11 |
 
-Recorded (P3):
+Recorded (P3), fixed later ([P3 fixes](#p3-fixes-2027-01-03)):
 
 - Any number in a name counts as an order, also an image size (project 8) or the depth of a network (project 10), and the report says "highest-numbered" of names without a number (project 3).
 - A copied run without its args.yaml counts as a run of its own (project 5), and so does the log of other code that uses column names such as `train/loss` (project 8).
@@ -217,3 +217,26 @@ Recorded (P3):
 **Fix.** The P2 is fixed, with tests in `tests/test_outside_projects.py`: the search for runs has no limit on the depth. Which directories it leaves out (hidden ones, links, and those named `images`, `weights`, `env` and the like) is now documented; none of the run files of the 42 projects lies in one. On those 42 projects the fixed tool gives the same reports as before, but for project 11. There it finds both logs and shows the newer, with the warning: an mAP50 of 53.5%, as in the last evaluation of the log, and mAP50-95 `UNKNOWN`, since the project's changed code writes it under another key. As this project was known when the fault was fixed, that is no check on new ones.
 
 What this does not show: with no P1 in 12 projects, the share of projects that have one can still be up to 22% (one-sided 95% bound).
+
+## P3 fixes (2027-01-03)
+
+The items recorded as P3 above are fixed, each with tests that failed before.
+
+| Item | Projects | Now |
+|---|---|---|
+| One count of identical images over all splits | Pilot 3 | The observation says how many images of each split are also in another: "59 of the 60 val images are also in train" |
+| Roboflow versions of one picture in train and val | Pilot 3 | `shared_source_image`, by the file names |
+| Folds of one cross-validation | Pilot 8, held out 15, new 9 | `cross_validation_fold` gives the mean and the range. Project 8 of the pilot: 37.2%, from 33.6% to 41.0%, as in the answers |
+| `not_converged` together with `overfitting_suspected` | Pilot 4, held out 4 and 7 | `not_converged` says to settle the overfitting first |
+| MMDetection's test log | Pilot 7 | `test_log_found` names it with its values |
+| A dataset named by its place on another computer | Held out 7 and 10 | Profiled when it is the only one with the folder and file name given; otherwise the candidates are listed with what can be done |
+| YOLOv5's `results.txt` | Held out 20 | Named as a format that is not supported |
+| Any number read as an order, and "highest-numbered" of names without one | New 3, 8, and 10 | Only a count, a fold or a date is an order. The report no longer says so of other names |
+| A copied `results.csv`, and the log of other code | New 5 and 8 | Not counted: 7 runs in project 5, 14 in project 8 |
+| Only `images` shown of `test/images` | New 5 | `test/images` |
+
+The fixed tool was run on the kept run files of the 42 projects beside the one before. The JSON reports of 26 are the same, and the others differ only in the items above. In three of them another run is shown, each time with the `newest_run_unknown` warning as before: in new 8 and 10 an image size and a network's depth no longer decide, and in held out 11 `p_w50` takes the place of a run of the same kind, also a full training. All three are the longest log of several that nothing in the files orders.
+
+Not checked on the projects' own files, which were not kept: the test log, whose place and content were taken from MMEngine's source, the Roboflow versions, and the identical images. They are tested on made-up files. So is the dataset of project 10, whose images were replaced by made-up ones in its folders.
+
+What is still not seen: folds whose folders are not called `fold`, versions of a picture or frames of one video without such names, and logs of other code that use `metrics/` columns.

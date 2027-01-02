@@ -78,7 +78,9 @@ class TestTimesThatDoNotTell:
         report = _inspect(root)
         assert report["framework"]["source"] == f"{RUNS}/train/results.csv"
         assert report["framework"]["selected_by"] == "largest_log"
-        assert "the longest log among the highest-numbered runs, since the file times do not tell which is the newest" in render_markdown(report)
+        markdown = render_markdown(report)
+        assert "the longest log among the runs that no name shows to be older, since the file times do not tell which is the newest" in markdown
+        assert "highest-numbered" not in markdown
         assert _observation(report, "newest_run_unknown") is not None
 
     def test_a_run_trained_after_the_copy_is_the_newest(self, make_project) -> None:
@@ -151,6 +153,17 @@ class TestTimesThatDoNotTell:
         (("detect/train11", "obb/train3"), "detect/train11", "largest_log"),
         (("a/train2", "b/train1"), "a/train2", "largest_log"),
         (("train2", "nested/train3"), "train2", "largest_log"),
+        (("train", "train-2", "train-10"), "train-10", "highest_number"),
+        (("my_model", "my_model3"), "my_model3", "highest_number"),
+        (("results_v2", "results_v10"), "results_v10", "highest_number"),
+        (("2026-01-02/10-30-15", "2026-01-02/09-59-59"), "2026-01-02/10-30-15", "highest_number"),
+        (("1", "2", "10"), "10", "highest_number"),
+        (("seg_320", "seg_640", "seg_960"), "seg_640", "largest_log"),
+        (("320", "640", "960"), "640", "largest_log"),
+        (("maskrcnn-r50-dc5", "maskrcnn-r101-dc5"), "maskrcnn-r50-dc5", "largest_log"),
+        (("yolov8n", "yolov8s", "yolo11n"), "yolov8n", "largest_log"),
+        (("batch16", "batch32"), "batch16", "largest_log"),
+        (("n200_s0", "n200_s1"), "n200_s0", "largest_log"),
     ])
     def test_only_runs_named_alike_are_ordered_by_number(self, tmp_path: Path, names, chosen: str, how: str) -> None:
         for name in names:
@@ -176,6 +189,14 @@ class TestTimesThatDoNotTell:
         assert choice is not None and choice.selected_by == "largest_log"
         assert choice.path.parent.relative_to(tmp_path).as_posix() in chosen
         assert len(choice.undated) == len(names)
+
+    def test_logs_of_one_length_are_taken_by_their_names_read_as_numbers(self, tmp_path: Path) -> None:
+        for name in ("n80_s0", "n200_s0", "n9_s1"):
+            (tmp_path / name).mkdir()
+            (tmp_path / name / "results.csv").write_text("epoch,train/box_loss\n1,1\n", encoding="utf-8")
+        _clone(tmp_path)
+        choice = choose_run(tmp_path.glob("*/results.csv"))
+        assert choice is not None and (choice.path.parent.name, choice.selected_by) == ("n200_s0", "largest_log")
 
     def test_no_run_is_no_choice(self) -> None:
         assert choose_run([]) is None
@@ -219,7 +240,12 @@ class TestOtherTablesNamedResultsCsv:
         ("epoch,time,train/box_loss,metrics/mAP50-95(B)", True),
         ("               epoch,      train/box_loss,   metrics/mAP_0.5", True),
         ("\ufeffepoch;metrics/mAP50(B)", True),
-        ('"epoch","val/box_loss"', True),
+        ('"epoch","metrics/recall(B)"', True),
+        ("epoch,train/box_loss,x/lr0", True),
+        ("epoch,train/box_loss,lr/pg0", True),
+        ("epoch,train/loss,test/loss,lr/0", True),
+        ("epoch,minutes,lr,train/loss_classifier,val/box_mAP50_95", False),
+        ("step,train/loss,val/loss", False),
         ("", True),
         ("\n", True),
         ("epoch,lr,loss,map50,map50_95", False),
@@ -242,3 +268,45 @@ class TestOtherTablesNamedResultsCsv:
         root = make_project(include_args=False)
         deny(root / RUNS / "train/results.csv")
         assert is_ultralytics_log(root / RUNS / "train/results.csv")
+
+
+class TestCopiesOfALog:
+    """A results.csv that was copied on its own, for example into a folder for deployment, is no run of its own."""
+
+    @staticmethod
+    def _copy(root: Path, to: str, args: bool = False) -> None:
+        (root / to).mkdir(parents=True)
+        for name in ("results.csv", *(["args.yaml"] if args else [])):
+            shutil.copy2(root / RUNS / "train" / name, root / to / name)
+
+    def test_a_copy_without_settings_is_not_counted(self, make_project) -> None:
+        root = make_project()
+        self._copy(root, f"{RUNS}/train/deploy")
+        os.utime(root / RUNS / "train/deploy/results.csv", (CLONED + 9 ** 9, CLONED + 9 ** 9))
+        report = _inspect(root)
+        assert report["framework"]["source"] == f"{RUNS}/train/results.csv"
+        assert report["framework"]["detected"]["ultralytics"] == 1
+        assert not {"multiple_runs", "newest_run_unknown"} & {o["id"] for o in report["observations"]}
+
+    def test_a_run_with_the_same_values_and_its_settings_is_one(self, make_project) -> None:
+        root = make_project()
+        self._copy(root, f"{RUNS}/train2", args=True)
+        assert _inspect(root)["framework"]["detected"]["ultralytics"] == 2
+
+    def test_another_log_without_settings_is_one(self, make_project) -> None:
+        root = make_project()
+        self._copy(root, f"{RUNS}/train2")
+        log = root / RUNS / "train2/results.csv"
+        log.write_text("\n".join(log.read_text(encoding="utf-8").splitlines()[:-1]) + "\n", encoding="utf-8")
+        assert _inspect(root)["framework"]["detected"]["ultralytics"] == 2
+
+    def test_a_copy_whose_run_is_gone_is_read(self, make_project) -> None:
+        root = make_project(include_args=False)
+        self._copy(root, "deploy")
+        shutil.rmtree(root / RUNS / "train")
+        assert _inspect(root)["framework"]["source"] == "deploy/results.csv"
+
+    def test_it_can_still_be_named(self, make_project) -> None:
+        root = make_project()
+        self._copy(root, "deploy")
+        assert _inspect(root, run="deploy")["framework"]["source"] == "deploy/results.csv"

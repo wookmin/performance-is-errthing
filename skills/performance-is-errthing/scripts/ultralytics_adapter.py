@@ -165,7 +165,11 @@ def _dataset(scan: ProjectScan) -> DatasetAnalysis:
     if scan.data_yaml is None:
         return DatasetAnalysis(profile=None, reason=scan.data_yaml_reason)
     pattern = scan.config.get("leakage", {}).get("session_pattern")
-    return analyze_dataset(scan.root, scan.data_yaml, session_pattern=pattern)
+    dataset = analyze_dataset(scan.root, scan.data_yaml, session_pattern=pattern)
+    if dataset.profile is not None or not scan.data_alike:
+        return dataset
+    return replace(dataset, reason=(f"{dataset.reason}; {relpath(scan.data_yaml, scan.root)} was read as the only one of the dataset "
+                                    "YAML files found with the folder and file name that the run's args.yaml gives"))
 
 
 def _with_record(scan: ProjectScan, recorded: RecordedSplits) -> ProjectScan:
@@ -216,11 +220,15 @@ def _no_task_cause(run: TrainingRun, names_none: str) -> str:
     return run.args_problem or (names_none if run.args_yaml else "the project holds no args.yaml of the run")
 
 
+def _older_log(results_txt: Path, root: Path) -> str:
+    return f"{relpath(results_txt, root)} is the log of an older YOLOv5 or of YOLOv7, which is not supported"
+
+
 def framework_task(scan: ProjectScan) -> dict[str, str]:
     """The run's task for the report's framework section, where it was read, and what its box metrics are when the
     task is not detect or is not known."""
     if scan.run is None:
-        return {}
+        return {"label": f"none that is supported ({_older_log(scan.results_txt, scan.root)})"} if scan.results_txt else {}
     rows = _rows_or_none(scan.run)
     if rows and (reason := yolov5_reason(rows)):
         return {"task_note": f"The run's {reason}."}
@@ -260,6 +268,8 @@ def _training(scan: ProjectScan, primary: str,
     refusal = task_refusal(task)
     if scan.run is None:
         reason = "no results.csv from a training run found in the project"
+        if scan.results_txt:
+            reason += f"; {_older_log(scan.results_txt, scan.root)}"
     elif refusal:
         reason = f"{refusal}: box mAP, convergence on it, and the training bar need {BOX_TASK_RUN}"
         if refusal == CLASSIFY_REASON:
@@ -314,6 +324,7 @@ class UltralyticsResult:
     task: str | None = None
     framework: dict[str, Any] = field(default_factory=dict)
     data_linked: bool = False
+    data_alike: bool = False
     data_named: str | None = None  # the file name of the dataset YAML in the run's args.yaml
     current_split: CurrentSplit | None = None
     recorded_split: EvaluationSplit | None = None
@@ -351,6 +362,7 @@ def inspect_ultralytics(root: Path, results_csv: Path | None = None, dataset: Da
         framework={**framework_task(scan), **_current_evaluator(scan),
                    **({"val_split_hash": own.split_hash, "val_unnamed_classes": own.unnamed_classes} if own else {})},
         data_linked=scan.data_linked,
+        data_alike=scan.data_alike,
         data_named=scan.run.args.get("data") if scan.run else None,
         current_split=val_split,
         recorded_split=_recorded_val_split(scan),

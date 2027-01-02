@@ -24,6 +24,7 @@ from common import (
     is_readable,
     is_sensitive,
     is_within,
+    listed,
     load_yaml,
     read_text,
     release_version,
@@ -32,7 +33,7 @@ from common import (
     status_denied,
     version_key,
 )
-from run_choice import choose_run, is_ultralytics_log
+from run_choice import choose_run, is_results_txt, is_ultralytics_log, without_copies
 from run_records import args_file
 from seed_noise import ratio_sd_problem, stated_runs
 
@@ -60,6 +61,7 @@ class TrainingRun:
     data_path: Path | None
     data_denied: bool = False
     args_problem: str | None = None
+    data_place: tuple[str, ...] = ()  # the folder and the file name of the dataset YAML that args.yaml names
 
 
 @dataclass(frozen=True)
@@ -73,10 +75,12 @@ class ProjectScan:
     evaluator: dict[str, Any]
     torch_version: dict[str, Any]
     data_linked: bool = False
+    data_alike: bool = False  # the dataset YAML is not where args.yaml says, but has the folder and the file name given there
     version_files: tuple[Path, ...] = ()
     evaluator_conflict: str | None = None  # why the evaluator's version is unknown although files name some
     torch_conflict: str | None = None
     run_count: int = 0
+    results_txt: Path | None = None  # a log of an older YOLOv5 or of YOLOv7, which is not read
     record: dict[str, Any] | None = None  # what training_runs records for the run
 
 
@@ -164,6 +168,7 @@ def _load_run(root: Path, results_csv: Path) -> TrainingRun:
         data_path=data if data and contained_file(data, root) else None,
         data_denied=data is not None and status_denied(data),
         args_problem=problem,
+        data_place=PureWindowsPath(str(raw.get("data") or "")).parts[-2:],
     )
 
 
@@ -228,8 +233,13 @@ def _unread_data_yaml(run: TrainingRun | None, yaml_files: list[Path], denied: l
     return next((name for name in closed if name in names), None)
 
 
+def _is_alike(run: TrainingRun | None, data_yaml: Path) -> bool:
+    """Whether a dataset YAML has the folder and the file name of the one that the run's args.yaml names."""
+    return run is not None and data_yaml.parts[-2:] == run.data_place
+
+
 def _choose_data_yaml(
-    run: TrainingRun | None, yaml_files: list[Path], denied: list[str]
+    root: Path, run: TrainingRun | None, yaml_files: list[Path], denied: list[str]
 ) -> tuple[Path | None, str | None]:
     task = run_task(run)
     if task == "classify":
@@ -250,10 +260,16 @@ def _choose_data_yaml(
             candidates.append(path)
         elif verdict is None and path.name in DATASET_YAML_NAMES:
             corrupted.append(path)
-    if len(candidates) == 1:
-        return candidates[0], None
+    alike = [path for path in candidates if _is_alike(run, path)]
+    for found in (candidates, alike):
+        if len(found) == 1:
+            return found[0], None
     if candidates:
-        return None, f"{len(candidates)} candidate dataset YAML files found; set the run's data path to disambiguate"
+        what_to_do = ("the run's args.yaml leads to none of them; to profile the one that the run used, set data in that args.yaml to "
+                      "its path from the project" if run is not None and run.args_yaml else
+                      "which to profile is not known; to profile one, give the folder that its paths count from as --project")
+        return None, (f"{len(candidates)} candidate dataset YAML files found "
+                      f"({listed([relpath(path, root) for path in candidates])}), and {what_to_do}")
     if corrupted:
         return None, f"{corrupted[0].name} could not be parsed"
     return None, "no dataset YAML with train, val and names (or nc) keys found"
@@ -444,21 +460,25 @@ def scan_project(root: Path, results_csv: Path | None = None, read_data_yaml: bo
     root = Path(root).resolve()
     config, config_path = load_config(root)
 
-    results, yaml_files, all_denied = [], [], []
+    results, yaml_files, all_denied, older_logs = [], [], [], []
     for directory, files, denied in walk_project(root):
         all_denied += denied
         if "results.csv" in files and is_ultralytics_log(directory / "results.csv"):
             results.append(directory / "results.csv")
+        if "results.txt" in files and is_results_txt(directory / "results.txt"):
+            older_logs.append(directory / "results.txt")
         yaml_files += [directory / f for f in files if f.endswith((".yaml", ".yml")) and f != "args.yaml"]
     yaml_files = [p for p in yaml_files if p.name != "inspector.yaml"]
+    results = without_copies(results)
 
     choice = None if results_csv else choose_run(results)
     chosen = choice.path if choice else results_csv
     run = _load_run(root, chosen) if chosen else None
-    data_yaml, reason = _choose_data_yaml(run, yaml_files, all_denied) if read_data_yaml else (None, COCO_CHOSEN)
+    data_yaml, reason = _choose_data_yaml(root, run, yaml_files, all_denied) if read_data_yaml else (None, COCO_CHOSEN)
 
     evaluator, evaluator_file = find_package_version(root, "ultralytics")
     torch_version, torch_file = find_package_version(root, "torch", any_build=True)
+    linked = run is not None and run.data_path is not None and data_yaml == run.data_path
     return ProjectScan(
         root=root,
         data_yaml=data_yaml,
@@ -468,11 +488,13 @@ def scan_project(root: Path, results_csv: Path | None = None, read_data_yaml: bo
         config_path=config_path,
         evaluator=evaluator,
         torch_version=torch_version,
-        data_linked=run is not None and run.data_path is not None and data_yaml == run.data_path,
+        data_linked=linked,
+        data_alike=data_yaml is not None and not linked and _is_alike(run, data_yaml),
         evaluator_conflict=version_conflict(root, "ultralytics") if evaluator_file is None else None,
         torch_conflict=version_conflict(root, "torch") if torch_file is None else None,
         version_files=tuple(dict.fromkeys(p for p in (evaluator_file, torch_file) if p)),
         run_count=len(results),
+        results_txt=next(iter(older_logs), None),
     )
 
 

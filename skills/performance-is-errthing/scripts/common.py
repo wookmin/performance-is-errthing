@@ -195,6 +195,11 @@ def first_json_line(path: Path) -> Any:
         return None
 
 
+def listed(names: Sequence[str], most: int = 3) -> str:
+    """The first names, and how many more there are."""
+    return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
+
+
 def status_denied(path: Path) -> bool:
     """True if there is no permission to see what is at the path, which must not be taken for nothing being there."""
     try:

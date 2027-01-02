@@ -69,7 +69,7 @@ Convergence: **MET** — over the last 10 epochs: improvement on previous best 0
 ## Observations
 
 ### [ERROR] exact_duplicate
-- Observed: 1 identical image(s) appear in more than one split.
+- Observed: 1 identical image(s) appear in more than one split: 1 of the 3 val images is also in train.
 - Possible causes: the analyzed run trained on this dataset's train split, so its val scores may be inflated by these images
 - Verify by: remove the duplicates from val/test, re-run validation, and compare the primary metric
 

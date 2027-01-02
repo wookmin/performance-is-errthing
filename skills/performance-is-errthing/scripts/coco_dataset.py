@@ -25,6 +25,7 @@ from analyze_dataset import (
     distinct_class_names,
     duplicate_finding,
     session_finding,
+    source_finding,
 )
 from common import contained_file, is_within, sha256_file, sha256_lines, status_denied
 
@@ -279,6 +280,7 @@ def analyze_coco(root: Path, config: dict[str, dict[str, str]], session_pattern:
     try:
         leakage = [f for f in (
             duplicate_finding(images, cache),
+            source_finding(images),
             session_finding(images, session_pattern or DEFAULT_SESSION_PATTERN, explicit=session_pattern is not None),
         ) if f]
         val_hash = _val_hash(val, cache) if val else None

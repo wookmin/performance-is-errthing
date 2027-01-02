@@ -15,9 +15,9 @@ NOW = datetime(2026, 12, 1, 7, 0, tzinfo=timezone.utc)
 REPORT_FIXTURES = Path(__file__).parent / "fixtures" / "reports"
 
 
-def _inspect(root: Path) -> dict:
+def _inspect(root: Path, run: str | None = None) -> dict:
     return inspect_project(root, runner=FakeRunner({}), reader=lambda _: None, now=lambda: NOW,
-                           sleep=lambda _: None, system="Linux")
+                           sleep=lambda _: None, system="Linux", run=run)
 
 
 def _training(report: dict) -> dict:

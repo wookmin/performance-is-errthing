@@ -60,18 +60,28 @@ def _leakage_causes(finding: dict[str, Any], what: str, split_changed: bool) -> 
     return [first, *(f"{joined} also share {what}, so scores on those splits are not independent" for joined in apart)]
 
 
-def dataset_link_observations(profile: dict[str, Any] | None, linked: bool, named: str | None) -> list[dict[str, Any]]:
-    """Says so when the profiled dataset is the only one found and not the one that the run's args.yaml leads to."""
+def dataset_link_observations(profile: dict[str, Any] | None, linked: bool, named: str | None,
+                              alike: bool = False) -> list[dict[str, Any]]:
+    """Says so when the profiled dataset is not the one that the run's args.yaml leads to, but the only one found, or the only one
+    with the folder and file name given there (alike)."""
     if profile is None or linked or named is None:
         return []
+    found = ("the only one of the dataset YAML files found with the folder and file name that the analyzed run's args.yaml gives"
+             if alike else "the only dataset YAML found")
     return [observation(
         "dataset_not_named_by_run", "INFO",
-        (f"The Data Profile is of {profile['source']}, the only dataset YAML found. The analyzed run's args.yaml names {named} "
+        (f"The Data Profile is of {profile['source']}, {found}. The analyzed run's args.yaml names {named} "
          "by a path that does not lead there, so whether the run used this dataset is not known."),
         ["the run was trained on another computer or in another folder", "the run used another dataset, which is not in the project"],
         "compare data in the run's args.yaml with the profiled file",
         ["data_profile"],
     )]
+
+
+def _shared_images(finding: dict[str, Any], how: str = "") -> str:
+    """How many images of each split are also in another."""
+    return "; ".join(f"{o['images']} of the {o['of']} {o['split']} images {'is' if o['images'] == 1 else 'are'} also in {o['other']}{how}"
+                     for o in finding["overlaps"])
 
 
 def _leakage_observations(findings: list[dict[str, Any]], split_changed: bool) -> list[dict[str, Any]]:
@@ -80,7 +90,7 @@ def _leakage_observations(findings: list[dict[str, Any]], split_changed: bool) -
         if finding["check"] == "exact_duplicate":
             observations.append(observation(
                 "exact_duplicate", "ERROR",
-                f"{finding['count']} identical image(s) appear in more than one split.",
+                f"{finding['count']} identical image(s) appear in more than one split: {_shared_images(finding)}.",
                 _leakage_causes(finding, "these images", split_changed),
                 "remove the duplicates from val/test, re-run validation, and compare the primary metric",
                 ["leakage_findings"],
@@ -92,6 +102,17 @@ def _leakage_observations(findings: list[dict[str, Any]], split_changed: bool) -
                 f"The dataset YAML names the same path for train and {others}: {', '.join(finding['examples'])}.",
                 _leakage_causes(finding, "the same images", split_changed),
                 "set images aside that are not trained on, name their folder in the dataset YAML, and validate on them",
+                ["leakage_findings"],
+            ))
+        elif finding["check"] == "shared_source_image":
+            observations.append(observation(
+                "shared_source_image", "WARNING",
+                (f"{finding['count']} picture(s) have versions in more than one split, by the file names that Roboflow gives to what "
+                 f"it makes of one picture: {_shared_images(finding, ' as another version')}."),
+                [*_leakage_causes(finding, "other versions of the same pictures", split_changed),
+                 "different pictures had the same file name when they were uploaded"],
+                ("compare the versions of the listed pictures; if they show the same picture, split the pictures before augmenting "
+                 "them, re-train, and compare the primary metric"),
                 ["leakage_findings"],
             ))
         elif finding["check"] == "session_overlap":
@@ -134,6 +155,11 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
             causes.insert(0, f"the metric is rising again after falling below its best of "
                              f"{conditions['best_value'] * 100:.1f}% at epoch {conditions['best_epoch']}, "
                              f"which it has not come within {pp(conditions['delta'])} of since epoch {near}")
+        longer = "train the same setup with a longer schedule and compare the best values"
+        verification = f"NOT_MET does not say that more epochs help: {longer}"
+        if conditions.get("overfitting_suspected"):
+            verification = ("NOT_MET does not say that more epochs help, and the accuracy of the last epochs is still below that "
+                            f"around the best one: settle overfitting_suspected first, and only if the model does not overfit {longer}")
         improved, rose, threshold = pp_against(conditions["delta"], conditions["max_improvement"],
                                                conditions.get("window_rise", 0.0))
         observations.append(observation(
@@ -141,8 +167,7 @@ def _training_observations(metrics: dict[str, dict[str, Any]]) -> list[dict[str,
             f"{conditions['metric_id']} improved on its previous best by {improved} and rose by {rose} within the last "
             f"{conditions['window']} epochs (threshold {threshold}).",
             causes,
-            ("NOT_MET does not say that more epochs help: train the same setup with a longer schedule and compare the "
-             "best values"),
+            verification,
             ["training_convergence"],
         ))
     if below_best:

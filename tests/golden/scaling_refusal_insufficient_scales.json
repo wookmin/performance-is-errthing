@@ -130,7 +130,7 @@
     "label": "Ultralytics YOLO",
     "name": "ultralytics",
     "results_hash": "sha256:047ea40dd4171a2dfff39f35c3e7cae1c7fac4a0032b09ea536adf747452a8a0",
-    "selected_by": "highest_number",
+    "selected_by": "largest_log",
     "source": "runs/n120_o0_s0/results.csv",
     "task": "detect",
     "task_source": "args.yaml"

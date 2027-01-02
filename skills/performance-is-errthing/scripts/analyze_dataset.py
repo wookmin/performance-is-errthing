@@ -34,6 +34,9 @@ from evaluation_splits import NO_UNNAMED_CLASSES, CurrentSplit, LabelFile
 IMAGE_SUFFIXES = {".avif", ".bmp", ".dng", ".heic", ".heif", ".jp2", ".jpeg", ".jpg", ".mpo", ".pfm", ".png", ".tif",
                   ".tiff", ".webp"}
 SPLITS = ("train", "val", "test")
+SPLIT_FOLDERS = {*SPLITS, "valid", "validation", "training", "testing", "images", "labels"}
+OVERLAPS = (("val", "train"), ("test", "train"), ("test", "val"))
+ROBOFLOW_VERSION = re.compile(r"(.+)\.rf\.[0-9A-Za-z]{16,}")
 DEFAULT_SESSION_PATTERN = r"^(.+?)[_-]\d+$"
 MAX_EXAMPLES = 10
 MAX_IMAGES = 1_000_000
@@ -404,6 +407,13 @@ def _split_sets(groups: Iterable[set[str]]) -> list[list[str]]:
     return [list(names) for names in sorted({tuple(sorted(group)) for group in groups})]
 
 
+def _overlaps(splits: list[Split], shared: Counter[tuple[str, str]]) -> list[dict[str, Any]]:
+    """How many images of a split are also in another, from the counts by both names."""
+    sizes = {split.name: len(split.images) for split in splits}
+    return [{"split": name, "other": other, "images": shared[name, other], "of": sizes[name]}
+            for name, other in OVERLAPS if shared[name, other]]
+
+
 def duplicate_finding(splits: list[Split], cache: dict[Path, str]) -> dict[str, Any] | None:
     by_size: dict[int, list[tuple[Split, Path]]] = defaultdict(list)
     for split in splits:
@@ -417,10 +427,35 @@ def duplicate_finding(splits: list[Split], cache: dict[Path, str]) -> dict[str, 
     groups = [g for g in by_hash.values() if len({s.name for s, _ in g}) > 1]
     if not groups:
         return None
+    shared = Counter((split.name, other) for group in groups for split, _ in group
+                     for other in {s.name for s, _ in group} - {split.name})
     examples = sorted(" = ".join(sorted(_display(s, image) for s, image in group)) for group in groups)
     return {"check": "exact_duplicate", "severity": "ERROR", "count": len(groups), "examples": examples[:MAX_EXAMPLES],
             "splits": sorted({s.name for group in groups for s, _ in group}),
-            "split_sets": _split_sets({s.name for s, _ in group} for group in groups)}
+            "split_sets": _split_sets({s.name for s, _ in group} for group in groups),
+            "overlaps": _overlaps(splits, shared)}
+
+
+def source_finding(splits: list[Split]) -> dict[str, Any] | None:
+    """Pictures of which Roboflow's export put different versions into more than one split. It names a version after the picture:
+    street_jpg.rf.<hash>.jpg. Files of one name are left to duplicate_finding."""
+    versions: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for split in splits:
+        for image in split.images:
+            if version := ROBOFLOW_VERSION.fullmatch(image.stem):
+                versions[version.group(1)][split.name].append(image.name)
+    shared: Counter[tuple[str, str]] = Counter()
+    joined: dict[str, set[str]] = defaultdict(set)
+    for picture, found_in in versions.items():
+        for name, other in ((a, b) for a in found_in for b in found_in if a != b):
+            if count := sum(any(file != another for another in found_in[other]) for file in found_in[name]):
+                shared[name, other] += count
+                joined[picture] |= {name, other}
+    if not joined:
+        return None
+    return {"check": "shared_source_image", "severity": "WARNING", "count": len(joined), "examples": sorted(joined)[:MAX_EXAMPLES],
+            "splits": sorted(set().union(*joined.values())), "split_sets": _split_sets(joined.values()),
+            "overlaps": _overlaps(splits, shared)}
 
 
 def session_finding(splits: list[Split], pattern: str, explicit: bool) -> dict[str, Any] | None:
@@ -593,8 +628,14 @@ def _named_paths(entry: Any) -> set[str]:
 
 
 def _shown_path(path: str) -> str:
-    """A path as the report may show it: one of another computer by its last name only, since it can hold a user's name."""
-    return posixpath.basename(path) if path.startswith("/") or re.match(r"[A-Za-z]:", path) else path
+    """A path as the report may show it: one of another computer, which can hold a user's name, by its last name and the folders
+    just above it that are named after a split or its content."""
+    if not path.startswith("/") and not re.match(r"[A-Za-z]:", path):
+        return path
+    *folders, shown = path.split("/")
+    while folders and folders[-1].lower() in SPLIT_FOLDERS:
+        shown = f"{folders.pop()}/{shown}"
+    return shown
 
 
 def same_path_finding(data_yaml: Path) -> dict[str, Any] | None:
@@ -643,6 +684,7 @@ def analyze_dataset(root: Path, data_yaml: Path, session_pattern: str | None = N
     findings = [
         f for f in (
             duplicate_finding(splits, cache),
+            source_finding(splits),
             session_finding(splits, session_pattern or DEFAULT_SESSION_PATTERN, explicit=session_pattern is not None),
         ) if f
     ]

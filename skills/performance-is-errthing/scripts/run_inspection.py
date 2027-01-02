@@ -26,8 +26,10 @@ from typing import Any
 
 from analyze_dataset import DatasetAnalysis
 from analyze_scaling import SCALING_FILE, RecordedSplits, label_evidence, listed_runs, merged_its_classes
+from analyze_training import best_accuracy
 from coco_dataset import COCO_INPUT, analyze_coco
 from common import ConfigError, is_within, relpath, schema_errors, status_denied
+from cross_validation import fold_observations
 from detection_rules import (
     DATA_PROFILE_INPUTS,
     REQUIRED_INPUTS,
@@ -40,7 +42,15 @@ from environment_best import analyze_environment
 from evaluation_rules import apply_rules
 from evaluation_splits import CurrentSplit, EvaluationSplit, evaluation_split, left_out_hashes
 from evaluations import EVALUATIONS_FILE, add_records, evaluations_section, load_evaluations, recorded_splits
-from framework_logs import COMMAND_LINE, FRAMEWORK_LABELS, ULTRALYTICS, Selection, detect_framework, inspect_log
+from framework_logs import (
+    COMMAND_LINE,
+    FRAMEWORK_LABELS,
+    ULTRALYTICS,
+    Selection,
+    detect_framework,
+    final_accuracy,
+    inspect_log,
+)
 from generate_report import build_report, render_markdown
 from metric_definitions import REPORT_DEFINITIONS, metric_config
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
@@ -128,6 +138,15 @@ def _recorded(root: Path, config: dict[str, Any], content: dict[str, Any] | None
     return RecordedSplits(records, shown | label_evidence(root, scaling))
 
 
+def _folds(root: Path, selection: Selection, metric_id: str) -> list[dict[str, Any]]:
+    """Every fold read as the analyzed run is: an Ultralytics run at its best epoch, another log at its last evaluation."""
+    if selection.name == ULTRALYTICS:
+        return fold_observations(root, selection.folds, metric_id, "at its best epoch",
+                                 lambda path: best_accuracy(path, metric_id))
+    return fold_observations(root, selection.folds, metric_id, "at its last evaluation",
+                             lambda path: final_accuracy(path, selection.name, metric_id))
+
+
 def _ultralytics(root: Path, selection: Selection, coco: DatasetAnalysis | None, recorded: RecordedSplits) -> AdapterOutput:
     yolo = inspect_ultralytics(root, selection.path, coco, recorded)
     dataset = yolo.dataset
@@ -151,8 +170,10 @@ def _ultralytics(root: Path, selection: Selection, coco: DatasetAnalysis | None,
         data_scaling=yolo.scaling.details,
         records=[],
         required_inputs={**REQUIRED_INPUTS, **task_needs, **({"data_sufficiency": data_needs} if data_needs else {})},
-        run_observations=[*scaling_observations(yolo.scaling.details),
-                          *dataset_link_observations(None if coco else dataset.profile, yolo.data_linked, yolo.data_named)],
+        run_observations=[*_folds(yolo.root, selection, yolo.config["primary_metric"]),
+                          *scaling_observations(yolo.scaling.details),
+                          *dataset_link_observations(None if coco else dataset.profile, yolo.data_linked, yolo.data_named,
+                                                     yolo.data_alike)],
         current_split=yolo.current_split,
         recorded_split=yolo.recorded_split,
         beside_coco=coco is not None,
@@ -162,6 +183,7 @@ def _ultralytics(root: Path, selection: Selection, coco: DatasetAnalysis | None,
 
 def _framework_log(root: Path, selection: Selection, dataset: DatasetAnalysis | None, recorded: RecordedSplits) -> AdapterOutput:
     config, config_path = load_config(root)
+    metrics = metric_config(config, config_path, root)
     log = inspect_log(root, selection)
     label = log.framework["label"]
     training_reason = (f"the training bar is drawn per epoch; {label} records evaluations by {log.step_unit}"
@@ -172,7 +194,7 @@ def _framework_log(root: Path, selection: Selection, dataset: DatasetAnalysis | 
     return AdapterOutput(
         root=root,
         framework=log.framework,
-        config=metric_config(config, config_path, root),
+        config=metrics,
         leading_metrics=log.metrics,
         trailing_metrics=[],
         devices=[training_device({}, config), deployment_device(config)],
@@ -188,7 +210,7 @@ def _framework_log(root: Path, selection: Selection, dataset: DatasetAnalysis | 
         data_scaling=None,
         records=log.records,
         required_inputs={**REQUIRED_INPUTS, **log.required_inputs},
-        run_observations=log.observations,
+        run_observations=[*_folds(root, selection, metrics["primary_metric"]), *log.observations],
         left_out=recorded.left_out,
     )
 

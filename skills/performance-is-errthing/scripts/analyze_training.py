@@ -117,6 +117,17 @@ def _best_index(rows: list[Row], column: str) -> int | None:
     return min(i for v, i in present if v == best)
 
 
+def best_accuracy(results_csv: Path, metric_id: str) -> float | None:
+    """A metric at its best epoch, or None when it cannot be read."""
+    column = ACCURACY_COLUMNS[metric_id]
+    try:
+        rows = read_results_csv(results_csv)
+    except ValueError:
+        return None
+    best = None if accuracy_range_error(rows) else _best_index(rows, column)
+    return None if best is None else rows[best][column]
+
+
 def resolved_task(run: TrainingRun | None, rows: list[Row]) -> tuple[str | None, str | None]:
     """The run's task and where it was read: args.yaml, else the one results.csv column only that task logs."""
     task = run_task(run)

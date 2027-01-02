@@ -62,6 +62,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- `cross_validation_fold` (`INFO`): when the analyzed run is one of several whose paths differ only in the number after `fold`, the report gives the mean and the range of their accuracies. It had shown the value of one fold and no more.
+- `shared_source_image` (`WARNING`): versions of one picture, by the names that Roboflow's export gives them, in more than one split. Only identical files had been found.
+- `exact_duplicate` says how many images of each split are also in another, as in "59 of the 60 val images are also in train", and `leakage_findings` holds the numbers in `overlaps`.
+- `test_log_found` (`INFO`): the results of MMDetection's tests in the run's work directory are named with their box mAP.
+- A project whose only training log is the `results.txt` of an older YOLOv5 or of YOLOv7 is told that this format is not supported, instead of that it has no training run.
 - `results_hash`, optional in `training_runs` and in `scaling_runs.yaml`, ties an entry to the run that it was recorded for. A report gives it as `framework.results_hash`. An entry with it belongs to that run also when its path goes through a link, and no longer does once the `results.csv` at the path is another, as after another training into the folder: then the entry is the record of no run (`recorded_run_replaced`), or the scaling run is refused, and so is any entry for that path without the hash, in whichever file the hash stands. Where no entry has it, a later run in the folder is still given the old record.
 - `framework.val_split_hash` and `framework.val_unnamed_classes`, for an Ultralytics run in a project that names `coco`: those of the run's own validation split, which the data profile does not cover.
 - `evaluator` in an entry of `training_runs`, and `framework.evaluator` in the report, which gives the version to record right after training.
@@ -109,6 +114,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Where file times do not tell the newest run, a number in a name is read as an order only when it counts runs or is a date. An image size or the depth of a network had been taken for one (`seg_640` before `seg_960`), and the report called runs "highest-numbered" whose names hold no number.
+- A `results.csv` that was copied on its own, without its `args.yaml`, is not counted as another run, and neither is the log of other code with columns such as `train/loss`.
+- Of several dataset YAML files, the one with the folder and file name that the run's args.yaml gives is profiled when the path itself exists only on another computer; `dataset_not_named_by_run` says that it is not known to be the run's. When none can be chosen, the report lists them and says what to do. It had said only to "set the run's data path".
+- `not_converged` beside `overfitting_suspected` says to settle the overfitting first. One had asked for a longer schedule while the other warned of a falling accuracy.
+- `same_split_path` shows a path of another computer with the split folders above its last name, such as `test/images` instead of `images`.
 - Runs and dataset YAML files more than six directories below the project are found. They had been passed over without a word, and the report said that the project has no training run. The search has no limit on the depth now, and does not follow links to directories, nor Windows junctions, which Python before 3.12 follows.
 - In a cloned, copied or unpacked project the report called the run that is last in path order "the most recently modified", so `train5` was shown where `train26` was the newest, and a one-epoch trial where full trainings were. When the file times are those of a copy, no run is now called the newest: of runs named alike the highest-numbered is analyzed, of several such series the longest log among their last runs, and a `newest_run_unknown` warning asks to name the run. `framework.selected_by` has the new values `highest_number` and `largest_log`.
 - Any file named `results.csv` was counted as a training run, and the newest of them hid the real runs when it was another table. One without an `args.yaml` beside it and without a `train/`, `val/` or `metrics/` column is now passed over, and refused when named as the run.

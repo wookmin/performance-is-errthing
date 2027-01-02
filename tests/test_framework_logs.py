@@ -362,3 +362,55 @@ class TestEvaluationHistory:
         monkeypatch.setattr(evaluations, "MAX_RECORDS", 10)
         with pytest.raises(ConfigError, match="more than 10"):
             _report(_project(tmp_path, "detectron2"))
+
+
+class TestTestLogOfMmdetection:
+    """MMEngine writes the result of a test into a folder of its own, <timestamp>/<timestamp>.json, beside those of the trainings."""
+
+    WORK_DIR = "work_dirs/rtmdet_tiny_8xb32-300e_coco"
+
+    def _tested(self, tmp_path: Path, content: str, folder: str = "20220903_080000", name: str | None = None) -> dict:
+        root = _project(tmp_path, "mmdetection")
+        log = root / self.WORK_DIR / folder / f"{name or folder}.json"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(content, encoding="utf-8")
+        return _report(root)
+
+    @staticmethod
+    def _note(report: dict) -> dict | None:
+        return next((o for o in report["observations"] if o["id"] == "test_log_found"), None)
+
+    def test_it_is_named_with_its_values(self, tmp_path: Path) -> None:
+        report = self._tested(tmp_path, json.dumps({"coco/bbox_mAP": 0.632, "coco/bbox_mAP_50": 0.998, "time": 0.1}))
+        note = self._note(report)
+        assert note is not None and note["severity"] == "INFO"
+        assert f"{self.WORK_DIR}/20220903_080000/20220903_080000.json (box_map50_95 63.2%, box_map50 99.8%)" in note["fact"]
+        assert "checkpoint" in note["verification"]
+        assert _metrics(report)["box_map50_95"]["value"] == pytest.approx(0.409)
+
+    def test_several_are_listed_up_to_three(self, tmp_path: Path) -> None:
+        root = _project(tmp_path, "mmdetection")
+        for day in range(1, 6):
+            log = root / self.WORK_DIR / f"2022100{day}_000000" / f"2022100{day}_000000.json"
+            log.parent.mkdir()
+            log.write_text(json.dumps({"coco/bbox_mAP": day / 10}), encoding="utf-8")
+        fact = self._note(_report(root))["fact"]
+        assert "5 test log(s)" in fact and "20221003_000000.json (box_map50_95 30.0%)" in fact and "and 2 more" in fact
+        assert "20221004" not in fact
+
+    @pytest.mark.parametrize("content", ["", "{", "[1]", '{"time": 0.1}', '{"coco/bbox_mAP": "high"}', '{"coco/bbox_mAP": 63.2}'])
+    def test_a_file_without_a_box_map_is_passed_over(self, tmp_path: Path, content: str) -> None:
+        assert self._note(self._tested(tmp_path, content)) is None
+
+    def test_a_file_of_another_name_is_passed_over(self, tmp_path: Path) -> None:
+        assert self._note(self._tested(tmp_path, '{"coco/bbox_mAP": 0.5}', name="notes")) is None
+
+    def test_one_outside_the_project_is_not_read(self, tmp_path: Path) -> None:
+        root = _project(tmp_path, "mmdetection")
+        outside = tmp_path / "20220903_080000.json"
+        outside.write_text('{"coco/bbox_mAP": 0.5}', encoding="utf-8")
+        (root / self.WORK_DIR / "20220903_080000").mkdir()
+        os.symlink(outside, root / self.WORK_DIR / "20220903_080000/20220903_080000.json")
+        assert self._note(_report(root)) is None
+        run = root / self.WORK_DIR / "20220902_112414"
+        assert self._note(_report(run)) is None

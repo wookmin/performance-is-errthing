@@ -25,13 +25,15 @@ from common import (
     first_json_line,
     is_readable,
     is_within,
+    listed,
     metric,
     observation,
     relpath,
     status_denied,
     unknown,
 )
-from run_choice import choose_run, is_ultralytics_log
+from cross_validation import folds_of
+from run_choice import choose_run, is_ultralytics_log, without_copies
 from scan_project import find_package_version, walk_project
 
 ULTRALYTICS, DETECTRON2, MMDETECTION = "ultralytics", "detectron2", "mmdetection"
@@ -78,6 +80,7 @@ class Selection:
     selected_by: str
     unreadable: tuple[Path, ...] = ()
     undated: tuple[Path, ...] = ()
+    folds: tuple[Path, ...] = ()  # the run and those that are other folds of its cross-validation
 
 
 def _is_named_as_log(path: Path, log: LogFormat) -> bool:
@@ -153,17 +156,21 @@ def detect_framework(root: Path, run: str | None = None, selected_by: str = INSP
             for name_, log in FORMATS.items():
                 if _is_log(path, log):
                     candidates[name_].append(path)
+    candidates[ULTRALYTICS] = without_copies(candidates[ULTRALYTICS])
     detected = {name: len(paths) for name, paths in candidates.items()}
     if run is not None:
         label = "--run" if selected_by == COMMAND_LINE else "inspector.yaml: run"
         path = _chosen_file(root, run, label)
-        return Selection(_framework_of(path) or ULTRALYTICS, path, detected, selected_by)
+        name = _framework_of(path) or ULTRALYTICS
+        return Selection(name, path, detected, selected_by, folds=folds_of(path.resolve(), candidates[name]))
     frameworks = {path: name for name, paths in candidates.items() for path in paths}
     choice = choose_run(frameworks)
     closed = tuple(sorted(unreadable))
     if choice is None:
         return Selection(ULTRALYTICS, None, detected, "none", closed)
-    return Selection(frameworks[choice.path], choice.path, detected, choice.selected_by, closed, choice.undated)
+    name = frameworks[choice.path]
+    return Selection(name, choice.path, detected, choice.selected_by, closed, choice.undated,
+                     folds_of(choice.path, candidates[name]))
 
 
 @dataclass(frozen=True)
@@ -262,6 +269,16 @@ def _accuracy(metric_id: str, evaluation: Evaluation, log: LogFormat, source: st
                   raw_scale=log.raw_scale)
 
 
+def final_accuracy(path: Path, framework: str, metric_id: str) -> float | None:
+    """A metric at the last evaluation of a log, as inspect_log reports it, or None when it cannot be read."""
+    log = FORMATS[framework]
+    try:
+        evaluations, _ = read_evaluations(path, log)
+    except (OSError, ValueError):
+        return None
+    return _ratio(evaluations[-1].values[metric_id], log)[0] if evaluations else None
+
+
 def _run_name(path: Path, log: LogFormat) -> str:
     """The run's directory name: the output directory, or the MMDetection work_dir named after the config."""
     directory = path.parents[2] if log.parent is not None and len(path.parents) > 2 else path.parent
@@ -314,6 +331,29 @@ def _cut_off_observation(line: int, source: str) -> dict[str, Any]:
         "check whether training finished; if it did, evaluate the final checkpoint again", [source])
 
 
+def _test_log_observations(root: Path, path: Path, log: LogFormat) -> list[dict[str, Any]]:
+    """The results of MMDetection's tests in the run's work directory. MMEngine writes each to <timestamp>/<timestamp>.json."""
+    work_dir = path.parents[2]
+    if log.framework != MMDETECTION or not is_within(work_dir, root):
+        return []
+    found = []
+    for file in sorted(work_dir.glob("*/*.json")):
+        entry = first_json_line(file) if file.stem == file.parent.name and contained_file(file, root) else None
+        values = {m: _ratio(entry.get(key), log)[0] for m, key in log.keys.items()} if isinstance(entry, dict) else {}
+        if shown := ", ".join(f"{m} {100 * value:.1f}%" for m, value in values.items() if value is not None):
+            found.append(f"{relpath(file, root)} ({shown})")
+    if not found:
+        return []
+    return [observation(
+        "test_log_found", "INFO",
+        f"{len(found)} test log(s) lie beside the analyzed run, and the metrics above are not from them: {listed(found)}.",
+        ["a model of this work directory was tested after its training"],
+        ("find out which checkpoint was tested and on which images (test_dataloader in the config), which the log does not say, "
+         "before giving its values as those of this run"),
+        ["box_map50_95"],
+    )]
+
+
 def inspect_log(root: Path, selection: Selection) -> LogInspection:
     """Accuracy metrics from the last evaluation in the selected log, and a record for each evaluation."""
     root = Path(root).resolve()
@@ -332,7 +372,8 @@ def inspect_log(root: Path, selection: Selection) -> LogInspection:
     except ValueError as error:
         evaluations, reason = [], f"{source}: {error}"
     convergence = unknown("training_convergence", "state", log.convergence_reason)
-    observations = [] if cut_off is None else [_cut_off_observation(cut_off, source)]
+    observations = [*([] if cut_off is None else [_cut_off_observation(cut_off, source)]),
+                    *_test_log_observations(root, path, log)]
     if reason:
         metrics = [*(unknown(m, "ratio", reason) for m in log.keys), convergence]
         return LogInspection(framework, metrics, [], reason, log.step_unit, _required_inputs(log), observations)

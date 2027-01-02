@@ -287,6 +287,104 @@ class TestProjectInASubfolder:
         assert "2 candidate dataset YAML files" in render_markdown(report)
 
 
+class TestDatasetNamedByItsPlaceOnAnotherComputer:
+    """Several datasets are in the project, and args.yaml names one of them by a path that exists only where it was trained."""
+
+    def _project(self, make_project, data: str, *folders: str) -> Path:
+        root = make_project()
+        (root / "data.yaml").unlink()
+        for folder in folders:
+            TestDatasetPathFromTheWorkingDirectory()._fold(root, folder)
+            TestDatasetPathFromTheWorkingDirectory()._yaml(root, folder, where=folder)
+        self._name(root, data)
+        return root
+
+    @staticmethod
+    def _name(root: Path, data: str) -> None:
+        args = root / RUN / "args.yaml"
+        args.write_text(yaml.safe_dump(yaml.safe_load(args.read_text(encoding="utf-8")) | {"data": data}), encoding="utf-8")
+
+    @pytest.mark.parametrize("data", ["/home/someone/work/balls/data.yaml", "C:\\Users\\someone\\balls\\data.yaml",
+                                      "C:\\Users\\someone\\balls/data.yaml", "old/balls/data.yaml"])
+    def test_the_one_with_its_folder_and_name_is_profiled(self, make_project, data: str) -> None:
+        report = _inspect(self._project(make_project, data, "sets/balls", "sets/cups"))
+        assert schema_errors("report.schema.json", report) == []
+        assert report["data_profile"]["source"] == "sets/balls/data.yaml"
+        assert [(f["check"], f["run_dataset"]) for f in report["leakage_findings"]] == [("exact_duplicate", False)]
+        note = next(o for o in report["observations"] if o["id"] == "dataset_not_named_by_run")
+        assert "the only one of the dataset YAML files found with the folder and file name" in note["fact"]
+        assert "the only dataset YAML found" not in note["fact"] and "is not known" in note["fact"]
+        assert "someone" not in json.dumps(report) + render_markdown(report)
+
+    @pytest.mark.parametrize(("data", "folders"), [
+        ("/home/someone/balls/data.yaml", ("a/balls", "b/balls")),
+        ("/home/someone/boxes/data.yaml", ("sets/balls", "sets/cups")),
+        ("/data.yaml", ("sets/balls", "sets/cups")),
+        ("data.yaml", ("sets/balls", "sets/cups")),
+    ])
+    def test_otherwise_they_are_listed_with_what_can_be_done(self, make_project, data: str, folders: tuple[str, ...]) -> None:
+        root = self._project(make_project, data, *folders)
+        report = _inspect(root)
+        assert report["data_profile"] is None
+        reason = report["data_profile_unavailable"]["reason"]
+        assert "2 candidate dataset YAML files" in reason and all(f"{folder}/data.yaml" in reason for folder in folders)
+        assert "set data in that args.yaml to its path from the project" in reason
+        self._name(root, f"{folders[1]}/data.yaml")
+        report = _inspect(root)
+        assert report["data_profile"]["source"] == f"{folders[1]}/data.yaml"
+        assert [f["run_dataset"] for f in report["leakage_findings"]] == [True]
+
+    def test_a_matching_one_that_cannot_be_profiled_is_named(self, make_project) -> None:
+        root = self._project(make_project, "/home/someone/balls/data.yaml", "sets/balls", "sets/cups")
+        shutil.rmtree(root / "sets/balls/train")
+        assert _inspect(root)["data_profile_unavailable"]["reason"] == (
+            "train split path in data.yaml does not exist; sets/balls/data.yaml was read as the only one of the dataset YAML files "
+            "found with the folder and file name that the run's args.yaml gives")
+
+    def test_without_settings_of_a_run_the_folder_can_be_inspected(self, make_project) -> None:
+        root = self._project(make_project, "data.yaml", "sets/balls", "sets/cups")
+        (root / RUN / "args.yaml").unlink()
+        reason = _inspect(root)["data_profile_unavailable"]["reason"]
+        assert "give the folder that its paths count from as --project" in reason and "args.yaml" not in reason
+        TestDatasetPathFromTheWorkingDirectory()._yaml(root, None, where="sets/balls")
+        assert _inspect(root / "sets/balls")["data_profile"]["source"] == "data.yaml"
+
+    def test_only_some_of_many_are_listed(self, make_project) -> None:
+        report = _inspect(self._project(make_project, "data.yaml", *(f"sets/{name}" for name in "abcde")))
+        assert "5 candidate dataset YAML files found (sets/a/data.yaml, sets/b/data.yaml, sets/c/data.yaml and 2 more)" in (
+            report["data_profile_unavailable"]["reason"])
+
+
+class TestLogsOfOlderYolov5AndOfYolov7:
+    """They write results.txt, a table without a header, and no results.csv."""
+
+    LOG = ("      0/99     1.09G    0.1392    0.0546   0.08755    0.2813        34       640         0         0         0         0\n"
+           "      1/99     1.09G    0.1387   0.05365   0.08672     0.279        28       640         0         0         0         0\n")
+
+    def _project(self, tmp_path: Path, text: str) -> Path:
+        (tmp_path / "runs/train/exp22").mkdir(parents=True)
+        (tmp_path / "runs/train/exp22/results.txt").write_text(text, encoding="utf-8")
+        return tmp_path
+
+    def test_the_report_says_that_they_are_not_read(self, tmp_path: Path) -> None:
+        report = _inspect(self._project(tmp_path, self.LOG))
+        assert schema_errors("report.schema.json", report) == []
+        for metric in ("box_map50_95", "training_convergence"):
+            reason = _metric(report, metric)["reason"]
+            assert "runs/train/exp22/results.txt" in reason and "YOLOv7" in reason and "not supported" in reason
+        markdown = render_markdown(report)
+        assert "no training run file found" not in markdown and "Framework: none that is supported" in markdown
+
+    @pytest.mark.parametrize("text", ["", "accuracy 0.93\n", "1/2 cup of milk\n"])
+    def test_another_text_file_is_not_named(self, tmp_path: Path, text: str) -> None:
+        report = _inspect(self._project(tmp_path, text))
+        assert "results.txt" not in json.dumps(report)
+        assert "no training run file found" in render_markdown(report)
+
+    def test_nothing_is_said_beside_a_run_that_is_read(self, make_project) -> None:
+        assert "results.txt" not in json.dumps(_inspect(self._project(make_project(), self.LOG)))
+
+
 class TestOneFolderForTrainAndVal:
     """A dataset YAML can show that validation ran on the training images even when its folders are elsewhere."""
 
@@ -316,10 +414,14 @@ class TestOneFolderForTrainAndVal:
     def test_folders_that_differ_are_not(self, make_project, content) -> None:
         assert self._report(make_project, **content)["leakage_findings"] == []
 
-    @pytest.mark.parametrize("path", ["/home/someone/data/images/train", "C:\\Users\\someone\\data\\images\\train"])
-    def test_a_path_of_another_computer_is_shown_by_its_name_only(self, make_project, path: str) -> None:
+    @pytest.mark.parametrize("path, shown", [
+        ("/home/someone/data/images/train", "images/train"), ("C:\\Users\\someone\\data\\images\\train", "images/train"),
+        ("D:/someone/fruit/test/images", "test/images"), ("/home/someone/images", "images"), ("/home/someone/all", "all"),
+        ("/home/someone/valid/someone/images", "images"),
+    ])
+    def test_a_path_of_another_computer_is_shown_without_other_folders(self, make_project, path: str, shown: str) -> None:
         report = self._report(make_project, train=path, val=path)
-        assert [f["examples"] for f in report["leakage_findings"]] == [["train"]]
+        assert [f["examples"] for f in report["leakage_findings"]] == [[shown]]
         assert "someone" not in json.dumps(report["leakage_findings"]) + json.dumps(report["observations"])
 
     def test_every_split_that_trains_too_is_named(self, make_project) -> None:

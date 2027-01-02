@@ -99,7 +99,7 @@
         "val_unnamed_classes": { "type": "string", "pattern": "^(none|sha256:[0-9a-f]{64})$", "description": "The unnamed_classes of that split, as data_profile.val_unnamed_classes gives it for a profiled YOLO dataset." },
         "selected_by": {
           "enum": ["command_line", "inspector_yaml", "newest_modified", "highest_number", "largest_log", "none"],
-          "description": "How the analyzed run was chosen: --run, run in inspector.yaml, the most recently modified run file, or none found. When the file times are those of a copy, as after a clone, the newest is not known: highest_number is the last of runs named alike, largest_log the longest log among the last runs of several such series."
+          "description": "How the analyzed run was chosen: --run, run in inspector.yaml, the most recently modified run file, or none found. When the file times are those of a copy, as after a clone, the newest is not known: highest_number is the last of runs named alike, by a count or a date in their names, largest_log the longest log among the runs that no name shows to be older."
         },
         "unreadable_paths": {
           "type": "array",
@@ -1460,7 +1460,7 @@
       "required": ["check", "severity", "count", "examples"],
       "additionalProperties": false,
       "properties": {
-        "check": { "enum": ["exact_duplicate", "session_overlap", "same_split_path", "missing_image_file", "orphan_annotation", "unknown_category", "duplicate_id", "invalid_box", "category_mismatch", "box_out_of_bounds", "class_absent"] },
+        "check": { "enum": ["exact_duplicate", "shared_source_image", "session_overlap", "same_split_path", "missing_image_file", "orphan_annotation", "unknown_category", "duplicate_id", "invalid_box", "category_mismatch", "box_out_of_bounds", "class_absent"] },
         "severity": { "enum": ["ERROR", "WARNING"] },
         "count": { "type": "integer", "minimum": 0 },
         "examples": { "type": "array", "maxItems": 10, "items": { "type": "string" } },
@@ -1469,6 +1469,21 @@
           "type": "array",
           "description": "Each distinct set of splits that share an image or a session; a leak is tied only to the splits it joins.",
           "items": { "type": "array", "minItems": 2, "uniqueItems": true, "items": { "type": "string" } }
+        },
+        "overlaps": {
+          "type": "array",
+          "description": "How many images of a split are also in another (from 0.14.0): of an exact_duplicate the same file, of a shared_source_image another version of the picture.",
+          "items": {
+            "type": "object",
+            "required": ["split", "other", "images", "of"],
+            "additionalProperties": false,
+            "properties": {
+              "split": { "type": "string" },
+              "other": { "type": "string" },
+              "images": { "type": "integer", "minimum": 1 },
+              "of": { "type": "integer", "minimum": 1, "description": "The number of images in the split." }
+            }
+          }
         },
         "run_dataset": { "type": "boolean" }
       }

@@ -16,6 +16,7 @@ from analyze_training import (
     throughput_metric,
 )
 from conftest import FakeRunner, rising_curve
+from detection_rules import detection_observations
 from run_inspection import inspect_project
 from scan_project import scan_project
 
@@ -479,6 +480,24 @@ class TestConvergence:
         assert evidence["accuracy"] == {"peak": pytest.approx(0.5155), "recent": pytest.approx(0.47)}
         assert evidence["val_loss"]["recent"] > evidence["val_loss"]["peak"]
         assert evidence["train_loss"]["recent"] < evidence["train_loss"]["peak"]
+
+    def _verification(self, rows: list[dict]) -> str:
+        metric = convergence_metric(rows, "box_map50_95", self.PARAMS, "r.csv")
+        assert metric["value"] == "NOT_MET"
+        found = {o["id"]: o for o in detection_observations([metric], None, [])}
+        assert ("overfitting_suspected" in found) is metric["provenance"]["conditions"]["overfitting_suspected"]
+        return found["not_converged"]["verification"]
+
+    def test_with_a_late_rise_the_reader_is_told_what_to_settle_first(self) -> None:
+        rising = [{**r, "metrics/mAP50-95(B)": r["metrics/mAP50-95(B)"] + 0.002 * max(0, i - 33)}
+                  for i, r in enumerate(self._overfit_rows())]
+        verification = self._verification(rising)
+        assert verification.index("settle overfitting_suspected first") < verification.index("longer schedule")
+        assert "below" in verification
+
+    def test_a_late_rise_alone_keeps_its_advice(self) -> None:
+        assert self._verification(self._rows(rising_curve())) == (
+            "NOT_MET does not say that more epochs help: train the same setup with a longer schedule and compare the best values")
 
     def test_peak_within_the_first_window_is_not_flagged(self) -> None:
         conditions = self._conditions(self._overfit_rows(peak=10))
