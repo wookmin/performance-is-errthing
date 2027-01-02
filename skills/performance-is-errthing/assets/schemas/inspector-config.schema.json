@@ -135,7 +135,7 @@
           "results": {
             "type": "string",
             "minLength": 1,
-            "description": "Project-relative path of the run's results.csv."
+            "description": "Project-relative path of the run's results.csv, in the run's own folder. An entry whose path goes through a link is the record of no run."
           },
           "split_hash": {
             "type": "string",

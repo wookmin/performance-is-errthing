@@ -641,9 +641,9 @@ def _measured_ranking_rows(ranking: dict[str, Any], unit: str) -> list[str]:
             note += f", within the seed spread of the best (±{shown_limit}{suffix})"
         rows.append(f"{position}. `{entry['setting_id']}` {_measured(entry['value'], unit)} ({note})")
     if differing := ranking.get("differing_conditions"):
-        rows.append(f"- The accuracy records differ in, or do not all state, {', '.join(f'`{name}`' for name in differing)}, which "
-                    "the accuracy metric does not require. Where it says how accuracy is scored, and not what a setup is, the "
-                    "values are not comparable.")
+        rows.append(f"- The accuracy records, or the values held against one limit, differ in, or do not all state, "
+                    f"{', '.join(f'`{name}`' for name in differing)}, which their metrics do not require. Where it says how a value "
+                    "was measured, and not what a setup is, the values are not comparable.")
     if "order_established" not in ranking:
         return rows
     if ranking["order_established"] is False:

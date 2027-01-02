@@ -3,19 +3,20 @@ describe one configuration (PRD §9.9.2)."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 
 from .evaluation import condition_issues, stated
 from .model import model_issues
 from .types import Context, Evaluation, Issue, Kind, Side
 
+SCOPE = "includes_pre_post"
 # What a setup may be measured at beside the conditions of its accuracy record: they do not change accuracy, which may be
 # measured on another machine.
-SETUP_INDEPENDENT = frozenset({"device", "batch_size", "includes_pre_post"})
+SETUP_INDEPENDENT = frozenset({"device", "batch_size", SCOPE})
 # What a setup is configured with, which is what sets the setups apart.
 CONFIGURED = ("device", "input_size", "batch_size", "precision")
 # What the measurements of one configuration share, where they state it.
-CONFIGURATION = (*CONFIGURED, "includes_pre_post")
+CONFIGURATION = (*CONFIGURED, SCOPE)
 
 
 def link_issues(measured: Evaluation, accuracy: Evaluation, context: Context, both_ways: bool) -> Iterator[Issue]:
@@ -33,11 +34,19 @@ def link_issues(measured: Evaluation, accuracy: Evaluation, context: Context, bo
 
 def limit_issues(left: Evaluation, right: Evaluation, context: Context) -> Iterator[Issue]:
     """Whether one limit can judge the speed or memory of two setups: what the metric requires beside their configuration says
-    what was measured, and so does includes_pre_post where both state it."""
+    what was measured, and so does includes_pre_post once one of them states it."""
     names = {name for name in context.required if name not in CONFIGURED}
-    if "includes_pre_post" in left.conditions and "includes_pre_post" in right.conditions:
-        names.add("includes_pre_post")
+    if SCOPE in left.conditions or SCOPE in right.conditions:
+        names.add(SCOPE)
     yield from condition_issues(left, right, names, names)
+
+
+def one_scope_settles(outcomes: Iterable[tuple[Evaluation, bool]]) -> bool:
+    """Whether the setups would meet and miss a limit as they do, had each been measured with pre- and post-processing, or each
+    without. They only add time and memory, so a limit met with them is met without them, and one missed without them is missed
+    with them. Which of the two was measured is not known where it is not stated."""
+    found = [(evaluation.conditions.get(SCOPE), met) for evaluation, met in outcomes]
+    return all(scope is True or not met for scope, met in found) or all(scope is False or met for scope, met in found)
 
 
 def configuration_issues(first: Evaluation, second: Evaluation) -> Iterator[Issue]:

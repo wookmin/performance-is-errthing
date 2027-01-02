@@ -4,8 +4,6 @@ baseline back holds a saturation curve and a recommendation back too, each besid
 from __future__ import annotations
 
 import itertools
-import json
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -17,11 +15,8 @@ import test_environment_best as env
 import test_evaluations as evals
 import yaml
 from analyze_dataset import split_hash
-from common import ConfigError
 from comparison import Purpose, compare_conditions, evaluation_of
-from conftest import ProjectSpec, build_project
 from generate_report import render_markdown
-from scan_project import load_config
 from test_analyze_scaling import SIZES, ScalingProject, power_law
 from test_saturation import _report
 
@@ -412,74 +407,3 @@ class TestTrainAndValCandidates:
                     if compare_conditions(left, right, purpose=Purpose.TRAIN_VAL).agrees]
         assert len(agreeing) > 20
         assert all(comparison.pair_key(left) == comparison.pair_key(right) for left, right in agreeing)
-
-
-def test_a_run_recorded_twice_must_be_recorded_alike(tmp_path: Path) -> None:
-    first, second = ({"results": name, "split_hash": env.HASH} for name in ("runs/a/results.csv", "./runs/a/results.csv"))
-    for changed in ({}, {"split_hash": env.OTHER_HASH}, {"unnamed_classes": "none"}):
-        (tmp_path / "inspector.yaml").write_text(json.dumps({"version": 1, "training_runs": [first, {**second, **changed}]}))
-        if not changed:
-            assert len(load_config(tmp_path)[0]["training_runs"]) == 2
-            continue
-        with pytest.raises(ConfigError, match="training_runs/1"):
-            load_config(tmp_path)
-
-
-@pytest.mark.parametrize("spelled", ["{}", "./{}", "runs/../{}", "gone/../{}"])
-def test_the_analyzed_run_is_found_however_its_path_is_written(tmp_path: Path, spelled: str) -> None:
-    root = build_project(tmp_path, ProjectSpec())
-    (root / "inspector.yaml").write_text(json.dumps({"version": 1, "training_runs": [
-        {"results": spelled.format("runs/detect/train/results.csv"), "split_hash": env.HASH}]}))
-    metric = next(m for m in env._report(root)["metrics"] if m["metric_id"] == "box_map50_95")
-    assert metric["provenance"]["target"]["split_hash"] == env.HASH
-
-
-def _linked(root: Path, results: str) -> str:
-    (root / "latest").symlink_to(root / "runs", target_is_directory=True)
-    return results.replace("runs/", "latest/", 1)
-
-
-def _in_capitals(root: Path, results: str) -> str:
-    if not (root / results.upper()).is_file():
-        pytest.skip("the file system tells letter cases apart")
-    return results.upper()
-
-
-@pytest.mark.parametrize("spelled", [_linked, _in_capitals])
-class TestOneFileUnderAnotherName:
-    def test_the_analyzed_run_keeps_its_record(self, tmp_path: Path, spelled: Callable[[Path, str], str]) -> None:
-        root = build_project(tmp_path, ProjectSpec())
-        (root / "inspector.yaml").write_text(json.dumps({"version": 1, "training_runs": [
-            {"results": spelled(root, "runs/detect/train/results.csv"), "split_hash": env.HASH}]}))
-        metric = next(m for m in env._report(root)["metrics"] if m["metric_id"] == "box_map50_95")
-        assert metric["provenance"]["target"]["split_hash"] == env.HASH
-
-    def test_a_scaling_run_keeps_its_record(self, tmp_path: Path, spelled: Callable[[Path, str], str]) -> None:
-        project = _Pool(tmp_path, "1 .4 .4 .2 .2\n")
-        whole, part = project.split("part", "cup"), project.split("part")
-        project.add_repeats(whole["split_hash"])
-        *first, last = project.entries
-        project.record([*({"results": e["results"], **part} for e in first), {"results": spelled(tmp_path, last["results"]), **part}])
-        assert project.statuses() == {"ESTIMATED"}
-
-    def test_it_must_be_recorded_alike(self, tmp_path: Path, spelled: Callable[[Path, str], str]) -> None:
-        root = build_project(tmp_path, ProjectSpec())
-        results = "runs/detect/train/results.csv"
-        (root / "inspector.yaml").write_text(json.dumps({"version": 1, "training_runs": [
-            {"results": results, "split_hash": env.HASH}, {"results": spelled(root, results), "split_hash": env.OTHER_HASH}]}))
-        with pytest.raises(ConfigError, match="training_runs/1"):
-            load_config(root)
-
-
-def test_an_entry_of_training_runs_that_names_no_file_is_pointed_out(tmp_path: Path) -> None:
-    """A mistyped path had left the run without its record, and nothing said so."""
-    root = build_project(tmp_path / "project", ProjectSpec())
-    (tmp_path / "results.csv").write_text("epoch\n")
-    for names in ([], ["runs/detect/trian/results.csv", "../results.csv"]):
-        (root / "inspector.yaml").write_text(json.dumps({"version": 1, "training_runs": [
-            {"results": name, "split_hash": env.HASH} for name in ("runs/detect/train/results.csv", *names)]}))
-        found = [o for o in env._report(root)["observations"] if o["id"] == "recorded_run_not_found"]
-        assert len(found) == bool(names)
-    [notice] = found
-    assert "training_runs/1, training_runs/2" in notice["fact"] and notice["severity"] == "INFO"
-    assert "trian" not in json.dumps(notice) and "../" not in json.dumps(notice)

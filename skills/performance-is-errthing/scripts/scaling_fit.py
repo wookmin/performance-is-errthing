@@ -35,10 +35,13 @@ EARLY_PEAKS = "peaked in the first convergence window and never came back to it"
 
 
 class ScalingUnavailable(Exception):
-    def __init__(self, code: str, message: str, details: dict[str, Any] | None = None) -> None:
+    """Why there is no estimate. inputs are what would settle it, where that is not more or other scaling runs."""
+
+    def __init__(self, code: str, message: str, details: dict[str, Any] | None = None, inputs: tuple[str, ...] = ()) -> None:
         super().__init__(f"{code}: {message}")
         self.code = code
         self.details = details or {}
+        self.inputs = inputs
 
 
 @dataclass(frozen=True)
@@ -126,6 +129,7 @@ class ScalingAnalysis:
     details: dict[str, Any] | None
     curve: ScalingFit | None = None
     contradiction: str | None = None  # why the measured gains do not shrink, which reading A(D*) on the curve assumes
+    inputs: tuple[str, ...] = ()  # of the ScalingUnavailable behind it
 
 
 def _fit_fixed_b(points: Sequence[tuple[float, float]], b: float) -> PowerLaw | None:

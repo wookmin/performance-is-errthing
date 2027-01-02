@@ -436,21 +436,32 @@ def _incomplete_search(unreadable: list[str], selected: str | None) -> list[dict
     )]
 
 
-def recorded_run_observations(unfound: list[int]) -> list[dict[str, Any]]:
-    """The entries of training_runs, by index, that name no file. Their paths are not shown, as they may lie outside the project."""
-    if not unfound:
-        return []
-    listed = ", ".join(f"training_runs/{index}" for index in unfound[:LISTED_PATHS])
-    more = f" and {len(unfound) - LISTED_PATHS} more" if len(unfound) > LISTED_PATHS else ""
-    return [observation(
+def _entries(indexes: list[int]) -> str:
+    listed = ", ".join(f"training_runs/{index}" for index in indexes[:LISTED_PATHS])
+    return listed + (f" and {len(indexes) - LISTED_PATHS} more" if len(indexes) > LISTED_PATHS else "")
+
+
+def recorded_run_observations(unfound: list[int], linked: list[int]) -> list[dict[str, Any]]:
+    """The entries of training_runs, by index, that are the record of no run, as they name no file or name it through a link. Their
+    paths are not shown, as they may lie outside the project."""
+    affected = ["box_map50_95", "data_sufficiency"]
+    found = [observation(
         "recorded_run_not_found", "INFO",
         (f"{len(unfound)} item(s) listed under training_runs in inspector.yaml name no results.csv that can be read in the project: "
-         f"{listed}{more}. What they record is taken as the record of no run in this report."),
+         f"{_entries(unfound)}. What they record is taken as the record of no run in this report."),
         ["a mistyped path, or a run that was moved or deleted"],
-        ("correct the path of a run that is still there; the entry of a deleted run can stay, as its split_hash and "
-         "unnamed_classes still tell about that split"),
-        ["box_map50_95", "data_sufficiency"],
-    )]
+        ("correct the path of a run that is still there; remove the entry of a deleted run before another run is trained into a "
+         "folder of that name, as that run would be given what the entry records"),
+        affected,
+    )] if unfound else []
+    return found + ([observation(
+        "recorded_run_is_linked", "INFO",
+        (f"{len(linked)} item(s) listed under training_runs in inspector.yaml name a results.csv through a link: {_entries(linked)}. "
+         "What they record is taken as the record of no run in this report."),
+        ["a link such as latest, which is moved to each new run"],
+        ("write the path of the run that the entry was recorded for, without the link, which may lead to another run by now"),
+        affected,
+    )] if linked else [])
 
 
 def _run_observations(runs: dict[str, Any]) -> list[dict[str, Any]]:

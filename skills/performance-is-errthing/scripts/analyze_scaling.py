@@ -56,6 +56,10 @@ SCOPE_UNKNOWN = ("whether the runs kept the same classes is not known: some have
 LEFT_OUT_UNKNOWN = ("whether the runs left the same images out of their evaluation is not known: their split_hash covers label files "
                     "with class ids that a dataset YAML does not name, and training_runs in inspector.yaml records no "
                     "unnamed_classes for {} run(s)")
+LEFT_OUT_INPUTS = (
+    (f"for every run of {SCALING_FILE} without it: unnamed_classes, beside its split_hash under training_runs in inspector.yaml, "
+     "from the report made right after its training (data_profile.val_unnamed_classes); or else the run trained again"),
+)
 SAFE_FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 REQUIRED_FIELDS = ("task", "model", "epochs", "batch", "imgsz", "pretrained", "optimizer", "lr0", "seed")
 IDENTITY_FIELDS = frozenset({"seed", "data", "fraction", "name", "project", "save_dir", "exist_ok", "resume", "device"})
@@ -277,7 +281,7 @@ def _check_evaluations(runs: list[ScalingRun], left_out: frozenset[str]) -> None
                                  "training_runs in inspector.yaml)")
     if "unnamed_unrecorded" in codes:
         raise ScalingUnavailable("incomparable_runs", LEFT_OUT_UNKNOWN.format(
-            sum(r.unnamed_classes is None for r in runs)))
+            sum(r.unnamed_classes is None for r in runs)), inputs=LEFT_OUT_INPUTS)
     if "class_count_differs" in codes:
         counts = sorted({r.scored_classes for r in runs if r.scored_classes is not None})
         raise ScalingUnavailable("incomparable_runs", "the dataset YAMLs of the runs name different numbers of classes "
@@ -358,4 +362,4 @@ def analyze_scaling(root: Path, relative: str = SCALING_FILE,
         return _estimate(config, runs)
     except ScalingUnavailable as unavailable:
         details = {**_base_details(config, runs), **unavailable.details, "reason_code": unavailable.code}
-        return ScalingAnalysis(metric=unknown("data_sufficiency", "images", str(unavailable)), details=details)
+        return ScalingAnalysis(metric=unknown("data_sufficiency", "images", str(unavailable)), details=details, inputs=unavailable.inputs)

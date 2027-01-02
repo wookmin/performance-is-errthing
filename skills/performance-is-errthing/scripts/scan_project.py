@@ -265,17 +265,32 @@ def _results_file(root: Path, results: str) -> Path | None:
     return next((path for path in (written, Path(os.path.normpath(written))) if contained_file(path, root)), None)
 
 
+def _written_path(root: Path, results: str) -> str:
+    return os.path.normpath(Path(root).resolve() / results)
+
+
 def run_key(root: Path, results: str) -> Hashable:
-    """What tells the results.csv of a run from another, however its path is written: the file itself where there is one in the
-    project, which a symlink, or other letter cases on some systems, also name. Else the path."""
+    """What tells the results.csv of a run from another, however its path is written: the file with its folder where there is one
+    in the project, which a symlink, or other letter cases on some systems, also name. Else the path. The folder counts because
+    runs can share a file through hard links."""
     path = _results_file(root, results)
-    found = path.stat() if path else None
-    return (found.st_dev, found.st_ino) if found and found.st_ino else os.path.normcase(os.path.normpath(root / results))
+    if path is None:
+        return os.path.normcase(_written_path(root, results))
+    real = Path(os.path.realpath(path))
+    found, folder = real.stat(), real.parent.stat()
+    return (found.st_dev, folder.st_ino, found.st_ino) if found.st_ino else os.path.normcase(real)
+
+
+def _is_linked(root: Path, results: str) -> bool:
+    """Whether a recorded path reaches its file through a link, which may have been moved to another run since."""
+    path = _results_file(root, results)
+    return path is not None and os.path.normcase(os.path.realpath(path)) != os.path.normcase(_written_path(root, results))
 
 
 def recorded_runs(root: Path, config: dict[str, Any]) -> dict[Hashable, dict[str, Any]]:
-    """The entries of training_runs by the run_key of their run."""
-    return {run_key(root, entry["results"]): entry for entry in config.get("training_runs", [])}
+    """The entries of training_runs by the run_key of their run. One that names it through a link is the record of no run."""
+    return {run_key(root, entry["results"]): entry for entry in config.get("training_runs", [])
+            if not _is_linked(root, entry["results"])}
 
 
 def unfound_recorded_runs(root: Path, config: dict[str, Any]) -> list[int]:
@@ -284,9 +299,16 @@ def unfound_recorded_runs(root: Path, config: dict[str, Any]) -> list[int]:
             if _results_file(root, entry["results"]) is None]
 
 
+def linked_recorded_runs(root: Path, config: dict[str, Any]) -> list[int]:
+    """The entries of training_runs, by index, that name a file of the project through a link."""
+    return [index for index, entry in enumerate(config.get("training_runs", [])) if _is_linked(root, entry["results"])]
+
+
 def _check_recorded_runs(root: Path, entries: list[dict[str, Any]]) -> None:
     seen: dict[Hashable, tuple[int, dict[str, Any]]] = {}
     for index, entry in enumerate(entries):
+        if _is_linked(root, entry["results"]):
+            continue
         recorded = {name: value for name, value in entry.items() if name != "results"}
         first, other = seen.setdefault(run_key(root, entry["results"]), (index, recorded))
         if other != recorded:

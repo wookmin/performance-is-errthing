@@ -111,8 +111,9 @@ EARLY_PEAK_INPUTS = [
 
 
 def data_sufficiency_inputs(scaling: ScalingAnalysis) -> list[str] | None:
-    """What would settle a D* left open because repeated scales contradict each other or their runs peak early; None for
-    any other reason."""
+    """What would settle a D* left open for a reason that more data scales do not settle; None for any other."""
+    if scaling.inputs:
+        return list(scaling.inputs)
     reason = scaling.metric["reason"] or ""
     if scaling.contradiction is not None and scaling.contradiction in reason:
         return list(CONTRADICTION_INPUTS)
@@ -128,7 +129,7 @@ def saturation_progress(scaling: ScalingAnalysis, observed: dict[str, Any] | Non
         return {"reason": scaling.contradiction, "required_inputs": list(CONTRADICTION_INPUTS)}
     if curve is None:
         reason = (scaling.details or {}).get("fit_unavailable") or scaling.metric["reason"]
-        return {"reason": reason, "required_inputs": list(required_inputs)}
+        return {"reason": reason, "required_inputs": list(scaling.inputs or required_inputs)}
     fit, fits, config = curve.fit, curve.fits, curve.config
     epsilon = config["epsilon"]
     cap = config["max_extrapolation"] * max(r.images for r in curve.runs)

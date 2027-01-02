@@ -13,9 +13,14 @@ from comparison import evaluation_of, unheld_conditions
 from generate_report import render_markdown
 
 LATENCY, MEMORY = {"metric_id": "latency_p95", "limit": 50}, {"metric_id": "peak_memory", "limit": 2.0}
-RECALL = {"metric_id": "custom.recall", "limit": 0.6}
-DEFINITION = {"metric_id": "custom.recall", "kind": "quality", "unit": "ratio", "direction": "higher_is_better",
-              "aggregation": "mean", "required_conditions": ["iou_threshold"]}
+THROUGHPUT = {"metric_id": "throughput", "limit": 25}
+RECALL, STEADY = {"metric_id": "custom.recall", "limit": 0.6}, {"metric_id": "custom.steady", "limit": 50}
+DEFINITIONS = [
+    {"metric_id": "custom.recall", "kind": "quality", "unit": "ratio", "direction": "higher_is_better", "aggregation": "mean",
+     "required_conditions": ["iou_threshold"]},
+    {"metric_id": "custom.steady", "kind": "latency", "unit": "ms", "direction": "lower_is_better", "aggregation": "p95",
+     "required_conditions": ["includes_pre_post"]}]
+SCOPE = "includes_pre_post"
 
 
 def _setup(name: str, accuracy: float, extra: dict | None = None, **values: float) -> list[dict[str, Any]]:
@@ -25,10 +30,17 @@ def _setup(name: str, accuracy: float, extra: dict | None = None, **values: floa
 def _ranked(root: Path, setups: list[list[dict[str, Any]]], constraints: list[dict], turned: bool = False) -> dict[str, Any]:
     settings = [env._setting(own["evaluation_id"], own["evaluation_id"], *(r["evaluation_id"] for r in linked))
                 for own, *linked in setups]
-    root = evals._write(root, [record for setup in setups for record in setup], metric_definitions=[DEFINITION], deployment={
+    root = evals._write(root, [record for setup in setups for record in setup], metric_definitions=DEFINITIONS, deployment={
         "device": env.DEVICE, "accuracy_metric": "box_map50_95", "constraints": constraints,
         "settings": settings[::-1] if turned else settings})
     return env._report(root)
+
+
+def _scoped(setup: list[dict[str, Any]], scope: bool | None) -> list[dict[str, Any]]:
+    """The setup, its measurement stating this scope, or none."""
+    own, measured = setup
+    conditions = {name: value for name, value in measured["conditions"].items() if name != SCOPE}
+    return [own, {**measured, "conditions": conditions | ({} if scope is None else {SCOPE: scope})}]
 
 
 def _rankings(report: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -46,14 +58,27 @@ class TestOneLimit:
             assert measured["reason"] in render_markdown(report)
 
     @pytest.mark.parametrize(("ours", "theirs", "slower", "best"), [
-        (True, True, 55, "a"), (False, False, 55, "a"), (True, True, 40, "b"),
-        (False, True, 55, None), (True, False, 55, None), (False, True, 40, None)])
+        (True, True, 55, "a"), (False, False, 55, "a"), (True, True, 40, "b"), (False, True, 55, None),
+        (True, False, 55, "a"), (False, True, 40, "b"), (True, False, 40, "b")])
     def test_a_latency_of_another_scope(self, tmp_path: Path, turned: bool, ours: bool, theirs: bool, slower: float,
                                         best: str | None) -> None:
-        """A setup timed without pre- and post-processing had passed where one timed with them failed."""
-        setups = [_setup("a", 0.4, {"includes_pre_post": ours}, latency_p95=45),
-                  _setup("b", 0.5, {"includes_pre_post": theirs}, latency_p95=slower)]
-        self._check(_ranked(tmp_path, setups, [LATENCY], turned), best, "latency_p95", "includes_pre_post")
+        """A setup timed without pre- and post-processing had passed where one timed with them failed. They only add time, so a
+        limit met with them is met without them, and one missed without them is missed with them."""
+        setups = [_setup("a", 0.4, {SCOPE: ours}, latency_p95=45), _setup("b", 0.5, {SCOPE: theirs}, latency_p95=slower)]
+        self._check(_ranked(tmp_path, setups, [LATENCY], turned), best, "latency_p95", SCOPE)
+
+    @pytest.mark.parametrize(("ours", "theirs", "slower", "best"), [
+        (False, True, 20, None), (True, False, 20, "a"), (False, True, 28, "b")])
+    def test_a_throughput_of_another_scope(self, tmp_path: Path, turned: bool, ours: bool, theirs: bool, slower: float,
+                                           best: str | None) -> None:
+        setups = [_setup("a", 0.4, {SCOPE: ours}, throughput=30), _setup("b", 0.5, {SCOPE: theirs}, throughput=slower)]
+        self._check(_ranked(tmp_path, setups, [THROUGHPUT], turned), best, "throughput", SCOPE)
+
+    @pytest.mark.parametrize(("ours", "theirs", "best"), [(True, True, "a"), (True, False, None), (False, True, None)])
+    def test_what_the_scope_does_to_a_metric_of_the_project_is_not_known(self, tmp_path: Path, turned: bool, ours: bool,
+                                                                        theirs: bool, best: str | None) -> None:
+        setups = [_setup("a", 0.4, {SCOPE: ours}, **{"custom.steady": 45}), _setup("b", 0.5, {SCOPE: theirs}, **{"custom.steady": 55})]
+        self._check(_ranked(tmp_path, setups, [STEADY], turned), best, "custom.steady", SCOPE)
 
     @pytest.mark.parametrize("extra", [{"batch_size": 8}, {"runtime": "other"}])
     def test_what_a_setup_is_configured_with_is_not_held_against_it(self, tmp_path: Path, turned: bool, extra: dict) -> None:
@@ -62,14 +87,13 @@ class TestOneLimit:
             setups[1][0]["conditions"] |= {} if name == "batch_size" else {name: value}
         self._check(_ranked(tmp_path, setups, [LATENCY], turned), "b")
 
-    @pytest.mark.parametrize(("theirs", "best"), [(False, None), (True, "a"), (None, "a")])
-    def test_a_scope_that_the_metric_does_not_require_counts_where_both_state_it(self, tmp_path: Path, turned: bool,
-                                                                                theirs: bool | None, best: str | None) -> None:
-        setups = [_setup("a", 0.4, peak_memory=1), _setup("b", 0.5, peak_memory=3)]
-        conditions = setups[1][1]["conditions"]
-        setups[1][1]["conditions"] = {k: v for k, v in conditions.items() if k != "includes_pre_post"} | (
-            {} if theirs is None else {"includes_pre_post": theirs})
-        self._check(_ranked(tmp_path, setups, [MEMORY], turned), best, "peak_memory", "includes_pre_post")
+    @pytest.mark.parametrize(("ours", "theirs", "larger", "best"), [
+        (True, True, 3, "a"), (None, None, 3, "a"), (True, None, 3, "a"), (True, False, 3, "a"), (None, False, 3, "a"),
+        (False, True, 3, None), (False, None, 3, None), (None, True, 3, None), (False, None, 1.5, "b"), (False, True, 1.5, "b")])
+    def test_a_scope_that_the_metric_does_not_require_counts_once_one_states_it(
+            self, tmp_path: Path, turned: bool, ours: bool | None, theirs: bool | None, larger: float, best: str | None) -> None:
+        setups = [_scoped(_setup("a", 0.4, peak_memory=1), ours), _scoped(_setup("b", 0.5, peak_memory=larger), theirs)]
+        self._check(_ranked(tmp_path, setups, [MEMORY], turned), best, "peak_memory", SCOPE)
 
     @pytest.mark.parametrize(("change", "best", "word"), [
         ({}, "a", ""), ({"conditions": {"iou_threshold": 0.75}}, None, "iou_threshold"),
@@ -90,27 +114,29 @@ class TestOneLimit:
 
     def _quality(self, root: Path, records: list[dict[str, Any]], turned: bool) -> dict[str, Any]:
         settings = [env._setting(r["evaluation_id"], r["evaluation_id"], r["evaluation_id"]) for r in records]
-        return env._report(evals._write(root, records, metric_definitions=[DEFINITION], deployment={
+        return env._report(evals._write(root, records, metric_definitions=DEFINITIONS, deployment={
             "device": env.DEVICE, "accuracy_metric": "box_map50_95", "constraints": [RECALL],
             "settings": settings[::-1] if turned else settings}))
 
-    @pytest.mark.parametrize(("extra", "values", "best"), [
-        ({"includes_pre_post": False}, {"latency_p95": 30, "peak_memory": 3}, None),
-        ({"includes_pre_post": False, "device": "server"}, {"latency_p95": 30, "peak_memory": 3}, "b")])
-    def test_a_setup_that_is_out_whatever_the_scope_holds_nothing_back(self, tmp_path: Path, turned: bool, extra: dict,
-                                                                       values: dict, best: str | None) -> None:
+    @pytest.mark.parametrize(("others", "extra", "values", "best"), [
+        (False, {SCOPE: True}, {"latency_p95": 60, "peak_memory": 1}, None),
+        (False, {SCOPE: True}, {"latency_p95": 30, "peak_memory": 3}, None),
+        (True, {SCOPE: False}, {"latency_p95": 30, "peak_memory": 3}, "b"),
+        (False, {SCOPE: True, "device": "server"}, {"latency_p95": 60, "peak_memory": 3}, "b")])
+    def test_a_setup_that_is_out_whatever_the_scope_holds_nothing_back(
+            self, tmp_path: Path, turned: bool, others: bool, extra: dict, values: dict, best: str | None) -> None:
         """Unmeasured is never met. A failure of another scope may not be one."""
-        setups = [_setup("a", 0.4, latency_p95=45, peak_memory=1), _setup("b", 0.5, latency_p95=40, peak_memory=1),
-                  _setup("c", 0.6, extra, **values)]
-        self._check(_ranked(tmp_path, setups, [LATENCY, MEMORY], turned), best, "latency_p95", "peak_memory")
+        setups = [_setup("a", 0.4, {SCOPE: others}, latency_p95=45, peak_memory=1),
+                  _setup("b", 0.5, {SCOPE: others}, latency_p95=40, peak_memory=1), _setup("c", 0.6, extra, **values)]
+        failed = "latency_p95" if values["latency_p95"] > 50 else "peak_memory"
+        self._check(_ranked(tmp_path, setups, [LATENCY, MEMORY], turned), best, failed, SCOPE)
 
     def test_a_limit_failed_in_the_same_way_settles_it(self, tmp_path: Path, turned: bool) -> None:
-        third = [*_setup("c", 0.6, peak_memory=3), env._bench("c-fast", model="c", latency_p95=30)]
-        for record in third[1:]:
-            record["conditions"].pop("includes_pre_post")
-        third[2]["conditions"]["includes_pre_post"] = False
-        setups = [_setup("a", 0.4, latency_p95=45, peak_memory=1), _setup("b", 0.5, latency_p95=40, peak_memory=1), third]
-        self._check(_ranked(tmp_path, setups, [LATENCY, MEMORY], turned), "b")
+        third = [*_setup("c", 0.6, {SCOPE: False}, peak_memory=3), env._bench("c-slow", model="c", latency_p95=60)]
+        setups = [_setup("a", 0.4, {SCOPE: False}, latency_p95=45, peak_memory=1),
+                  _setup("b", 0.5, {SCOPE: False}, latency_p95=40, peak_memory=1), third]
+        self._check(_ranked(tmp_path / "both", setups, [LATENCY, MEMORY], turned), "b")
+        self._check(_ranked(tmp_path / "latency", setups, [LATENCY], turned), None, "latency_p95", SCOPE)
 
     def test_settings_that_share_a_record_were_measured_in_one_way(self, tmp_path: Path, turned: bool) -> None:
         """Even when the record leaves open which images were left out."""
@@ -120,7 +146,7 @@ class TestOneLimit:
         other = env._accuracy("z", 0.1) | {"evaluation_id": "z"}
         other["dataset"]["unnamed_classes"] = env.OTHER_HASH
         settings = [env._setting(name, "a", "a") for name in ("one", "two")]
-        report = env._report(evals._write(tmp_path, [record, other], metric_definitions=[DEFINITION], deployment={
+        report = env._report(evals._write(tmp_path, [record, other], metric_definitions=DEFINITIONS, deployment={
             "device": env.DEVICE, "accuracy_metric": "box_map50_95", "constraints": [RECALL],
             "settings": settings[::-1] if turned else settings}))
         assert _rankings(report)[0]["best"] == ["one", "two"]
@@ -133,7 +159,7 @@ class TestOneLimit:
         assert measured["reason"] == "the accuracy records do not share one evaluator package and exact version"
 
     def test_without_a_candidate_there_is_nothing_to_hold(self, tmp_path: Path, turned: bool) -> None:
-        setups = [_setup(name, 0.4, {"includes_pre_post": scope}, latency_p95=70) for name, scope in (("a", True), ("b", False))]
+        setups = [_setup(name, 0.4, {SCOPE: scope}, latency_p95=70) for name, scope in (("a", True), ("b", False))]
         measured, _ = _rankings(_ranked(tmp_path, setups, [LATENCY], turned))
         assert measured["reason"] == "no setting meets every constraint with a measured accuracy"
 
@@ -157,7 +183,7 @@ class TestConditionsARankingIsNotHeldTo:
     def test_they_are_named(self, tmp_path: Path, ours: dict, theirs: dict, named: list[str] | None) -> None:
         ranking, text = self._measured(tmp_path, ours, theirs)
         assert ranking["best"] == ["a"] and ranking.get("differing_conditions") == named
-        assert ("does not require" in text) is bool(named) and all(f"`{name}`" in text for name in named or ())
+        assert ("do not require" in text) is bool(named) and all(f"`{name}`" in text for name in named or ())
 
     def test_a_setup_put_out_by_a_quality_limit_counts(self, tmp_path: Path) -> None:
         records = []
@@ -170,6 +196,34 @@ class TestConditionsARankingIsNotHeldTo:
                                         constraints=[{"metric_id": "box_map50", "limit": 0.6}]))
         ranking, _ = _rankings(report)
         assert ranking["best"] == ["a"] and ranking["differing_conditions"] == ["confidence_threshold"]
+
+    def _throttled(self, name: str, accuracy: float, throttled: bool | None, **values: float) -> list[dict[str, Any]]:
+        """A setup whose records both state it, as a measurement may not state what the accuracy record leaves out."""
+        setup = _setup(name, accuracy, {} if throttled is None else {"throttled": throttled}, **values)
+        setup[0]["conditions"] |= {"throttled": bool(throttled)}
+        return setup
+
+    @pytest.mark.parametrize("turned", [False, True])
+    @pytest.mark.parametrize(("ours", "theirs", "slower", "best", "named"), [
+        (False, True, 55, "a", ["throttled"]), (False, True, 40, "b", ["throttled"]), (False, None, 55, "a", ["throttled"]),
+        (False, False, 55, "a", None)])
+    def test_those_of_the_values_held_against_a_limit_count(self, tmp_path: Path, turned: bool, ours: bool, theirs: bool | None,
+                                                            slower: float, best: str, named: list[str] | None) -> None:
+        setups = [self._throttled("a", 0.4, ours, latency_p95=45), self._throttled("b", 0.5, theirs, latency_p95=slower)]
+        report = _ranked(tmp_path, setups, [LATENCY], turned)
+        ranking, text = _rankings(report)[0], render_markdown(report)
+        assert ranking["best"] == [best] and ranking.get("differing_conditions") == named
+        assert ("do not require" in text) is bool(named) and ("`throttled`" in text) is bool(named)
+
+    def test_nothing_else_of_a_setup_that_a_limit_put_out_does(self, tmp_path: Path) -> None:
+        """Neither its accuracy nor what it was held to beside that limit decides anything."""
+        setups = []
+        for name, accuracy, throttled, memory in (("a", 0.4, False, 1), ("b", 0.5, True, 3)):
+            setups.append([*self._throttled(name, accuracy, throttled, latency_p95=40),
+                           env._bench(f"{name}-memory", model=name, peak_memory=memory)])
+        for constraints, best, named in (([LATENCY, MEMORY], "a", None), ([LATENCY], "b", ["throttled"])):
+            ranking, _ = _rankings(_ranked(tmp_path / best, setups, constraints))
+            assert ranking["best"] == [best] and ranking.get("differing_conditions") == named
 
     def test_one_evaluation_differs_from_nothing(self) -> None:
         record = evaluation_of(env._accuracy("a", 0.4) | {"conditions": {"nms": 0.7}})

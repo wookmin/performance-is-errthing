@@ -18,10 +18,11 @@ from .policy import (
     setup_key,
     unheld_conditions,
 )
+from .runtime import SCOPE, one_scope_settles
 from .types import Context, Decision, Evaluation, Issue, Kind, Model, Purpose, Side, Status, decide
 
 __all__ = [
-    "DEFAULT_BOX_TYPE", "Context", "Decision", "Evaluation", "Issue", "Kind", "Model", "Purpose", "Side", "Status",
-    "check_group", "check_series", "check_together", "compare_conditions", "decide", "evaluation_of", "pair_key",
-    "record_step", "series_key", "setup_key", "split_of", "unheld_conditions",
+    "DEFAULT_BOX_TYPE", "SCOPE", "Context", "Decision", "Evaluation", "Issue", "Kind", "Model", "Purpose", "Side", "Status",
+    "check_group", "check_series", "check_together", "compare_conditions", "decide", "evaluation_of", "one_scope_settles",
+    "pair_key", "record_step", "series_key", "setup_key", "split_of", "unheld_conditions",
 ]

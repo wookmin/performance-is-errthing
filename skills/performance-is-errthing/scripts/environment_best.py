@@ -10,6 +10,7 @@ from typing import Any
 from common import ConfigError, contained_file, exact_decimal, exact_difference, within
 from comparison import (
     DEFAULT_BOX_TYPE,
+    SCOPE,
     Context,
     Decision,
     Evaluation,
@@ -19,7 +20,9 @@ from comparison import (
     check_group,
     check_together,
     compare_conditions,
+    decide,
     evaluation_of,
+    one_scope_settles,
     unheld_conditions,
 )
 from evaluation_splits import UNNAMED_DIFFER, UNRECORDED, WHOLE_SPLIT
@@ -337,12 +340,17 @@ def _judged(settings: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _measured_alike(settings: list[dict[str, Any]], index: int, deployment: Deployment) -> Decision:
-    """Whether the values held against one limit were measured in one way. One that several settings share is a single one."""
+    """Whether the values held against one limit were measured in one way, or are known to meet and miss it as if they had been.
+    One that several settings share is a single one. What the scope adds to a metric that the project defines is not known."""
     definition = deployment.definitions[deployment.declared["constraints"][index]["metric_id"]]
-    purpose = Purpose.MEASURED_RANK if definition["kind"] == "quality" else Purpose.RUNTIME_LIMIT
-    records = dict.fromkeys(s["constraints"][index]["evaluation_id"] for s in settings)
-    return check_group([evaluation_of(deployment.raw[i]) for i in records] if len(records) > 1 else [], purpose,
-                       Context(left_out=deployment.left_out, required=tuple(definition["required_conditions"])))
+    runtime = definition["kind"] != "quality"
+    held = {c["evaluation_id"]: c["status"] == "pass" for c in (s["constraints"][index] for s in settings)}
+    evaluations = {i: evaluation_of(deployment.raw[i]) for i in held}
+    decision = check_group(evaluations.values() if len(held) > 1 else [], Purpose.RUNTIME_LIMIT if runtime else Purpose.MEASURED_RANK,
+                           Context(left_out=deployment.left_out, required=tuple(definition["required_conditions"])))
+    if runtime and definition["origin"] == "standard" and one_scope_settles((evaluations[i], met) for i, met in held.items()):
+        return decide(issue for issue in decision.issues if issue.field != f"conditions.{SCOPE}")
+    return decision
 
 
 def _limits_apart(settings: list[dict[str, Any]], deployment: Deployment) -> str | None:
@@ -366,12 +374,19 @@ def _limits_apart(settings: list[dict[str, Any]], deployment: Deployment) -> str
 
 
 def _unheld(settings: list[dict[str, Any]], deployment: Deployment) -> list[str]:
-    """The conditions that differ between the accuracy records, of the ranked setups and of those that a quality limit put out,
-    although the accuracy metric does not require them."""
-    scored = [s for s in _judged(settings) if s["eligible"] or any(
+    """The conditions that differ between the records behind the ranking although their metrics do not require them: the accuracy
+    records of the ranked setups and of those that a quality limit put out, and for each limit the values of the ranked setups
+    and of those that it put out."""
+    judged = _judged(settings)
+    scored = [s for s in judged if s["eligible"] or any(
         c["status"] == "fail" and deployment.definitions[c["metric_id"]]["kind"] == "quality" for c in s["constraints"])]
-    return unheld_conditions([evaluation_of(deployment.raw[s["accuracy"]["evaluation_id"]]) for s in scored],
-                             deployment.definitions[deployment.accuracy_metric]["required_conditions"])
+    behind = [(deployment.accuracy_metric, [s["accuracy"] for s in scored])]
+    for index, limit in enumerate(deployment.declared["constraints"]):
+        held = [s["constraints"][index] for s in judged if s["eligible"] or s["constraints"][index]["status"] == "fail"]
+        behind.append((limit["metric_id"], held))
+    return sorted({name for metric_id, values in behind for name in unheld_conditions(
+        [evaluation_of(deployment.raw[value["evaluation_id"]]) for value in values],
+        deployment.definitions[metric_id]["required_conditions"])})
 
 
 def _measured_ranking(eligible: list[dict[str, Any]], raw: dict[str, Any], definition: dict[str, Any],

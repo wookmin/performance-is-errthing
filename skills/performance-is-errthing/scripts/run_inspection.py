@@ -45,7 +45,7 @@ from metric_definitions import REPORT_DEFINITIONS, metric_config
 from profile_hardware import analysis_host, deployment_device, gpu_metrics, make_runner, read_allowed, training_device
 from saturation import data_sufficiency_inputs, saturation_progress
 from scaling_rules import left_out_observations, saturation_observations, scaling_observations
-from scan_project import load_config, recorded_runs, task_inputs, unfound_recorded_runs
+from scan_project import linked_recorded_runs, load_config, recorded_runs, task_inputs, unfound_recorded_runs
 from ultralytics_adapter import SATURATION_INPUTS, inspect_ultralytics, read_scaling_runs
 
 LOG_DATA_PROFILE_INPUTS = [COCO_INPUT]
@@ -134,8 +134,7 @@ def _ultralytics(root: Path, selection: Selection, left_out: frozenset[str]) -> 
         data_scaling=yolo.scaling.details,
         records=[],
         required_inputs={**REQUIRED_INPUTS, **task_needs, **({"data_sufficiency": data_needs} if data_needs else {})},
-        run_observations=[*recorded_run_observations(unfound_recorded_runs(yolo.root, load_config(yolo.root)[0])),
-                          *scaling_observations(yolo.scaling.details)],
+        run_observations=scaling_observations(yolo.scaling.details),
         profile_of_run=coco is None and yolo.data_linked,
         recorded_split=yolo.recorded_split,
         left_out=yolo.left_out,
@@ -219,6 +218,7 @@ def inspect_project(
     observations = (
         run_observations(runs)
         + left_out_observations(adapter.data_scaling, adapter.progress, environment)
+        + recorded_run_observations(unfound_recorded_runs(adapter.root, config), linked_recorded_runs(adapter.root, config))
         + adapter.run_observations
         + saturation_observations(adapter.progress)
         + detection_observations(metrics, adapter.data_profile, adapter.findings, adapter.profile_of_run,
