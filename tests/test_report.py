@@ -746,7 +746,7 @@ class TestTaskRuns:
         report = _inspect(make_project(include_args=False))
         assert schema_errors("report.schema.json", report) == []
         assert "task" not in report["framework"]
-        assert "args.yaml names no task" in report["framework"]["task_note"]
+        assert "the project holds no args.yaml of the run" in report["framework"]["task_note"]
 
     def test_a_detect_run_has_no_task_note(self, make_project) -> None:
         report = _inspect(make_project())

@@ -6,6 +6,7 @@ project root, or enters hidden directories (except a project-local virtualenv's 
 
 from __future__ import annotations
 
+import codecs
 import json
 import math
 import os
@@ -319,6 +320,17 @@ def _read_or_empty(path: Path) -> str:
         return ""
 
 
+def _requirements_text(path: Path) -> str:
+    """A requirements file as pip reads it: pip freeze > requirements.txt in Windows PowerShell 5 writes UTF-16."""
+    try:
+        content = path.read_bytes()
+    except OSError:
+        return ""
+    if content.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return content.decode("utf-16", errors="replace")
+    return _read_or_empty(path)
+
+
 def _build_key(version: str, any_build: bool) -> tuple[Any, ...]:
     """A version to compare with others; any_build takes the builds of one version (+cu118, +cpu) as that version."""
     return version_key(version)[:2] if any_build else version_key(version)
@@ -349,7 +361,7 @@ def _pinned_in_requirements(root: Path, package: str, locked: bool) -> list[tupl
     line without a version may be the one that applied where the run was trained: it is "" unless a lock file names the
     version it was resolved to."""
     lines = [(pin, marker, path) for path in sorted(root.glob("requirements*.txt")) if contained_file(path, root)
-             for pin, marker in _requirement_lines(_read_or_empty(path), package)]
+             for pin, marker in _requirement_lines(_requirements_text(path), package)]
     if not any(pin for pin, _, _ in lines):
         return []
     open_lines = not locked and any(marker for _, marker, _ in lines)

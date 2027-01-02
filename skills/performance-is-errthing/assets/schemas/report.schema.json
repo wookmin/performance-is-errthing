@@ -790,7 +790,11 @@
         "gain_pp": { "type": "number", "minimum": 0, "maximum": 100 },
         "epochs_logged": { "type": "integer", "minimum": 1 },
         "convergence": { "enum": ["MET", "NOT_MET", "UNKNOWN"] },
-        "best_is_last_epoch": { "type": "boolean" }
+        "best_is_last_epoch": { "type": "boolean" },
+        "epoch_note": {
+          "type": "string", "minLength": 1,
+          "description": "Given when the run file counts epochs from 0. Every epoch number in the report counts from 1."
+        }
       }
     },
     "ratio": { "type": "number", "minimum": 0, "maximum": 1 },

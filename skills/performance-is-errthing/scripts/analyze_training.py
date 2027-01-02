@@ -30,6 +30,10 @@ TORCH_MINIMUM = (1, 8)
 TRAINING_PROGRESS_INPUTS = ("an Ultralytics results.csv for the analyzed run with the primary metric column filled",)
 
 RESULTS_CSV_SCALE = "fraction"  # Ultralytics writes mAP to results.csv in [0, 1]
+LOGGED_EPOCH = "epoch as logged"  # beside "epoch" in the rows of a file that counts from 0
+YOLOV5_COLUMN = "metrics/mAP_0.5"
+YOLOV5_REASON = ("results.csv has the columns of YOLOv5 or of code derived from it (such as YOLOv9), which is not "
+                 "supported; its accuracy can be given in evaluations.json")
 Row = dict[str, float | None]
 
 
@@ -58,9 +62,24 @@ def _read_rows(path: Path) -> list[Row]:
             if len(values) != len(columns):
                 raise ValueError(f"{path.name} line {line_number} has {len(values)} fields, expected {len(columns)}")
             rows.append({c: _to_float(v, path, line_number) for c, v in zip(columns, values)})
+            epoch = rows[-1].get("epoch")
+            if epoch is not None and (epoch < 0 or epoch % 1):
+                raise ValueError(f"{path.name} line {line_number} has an epoch that is not a whole number from 0")
     if not rows:
         raise ValueError(f"{path.name} has no epochs")
-    return rows
+    return _counted_from_one(rows)
+
+
+def _counted_from_one(rows: list[Row]) -> list[Row]:
+    """Number the epochs from 1, as the rules and the report do. Early ultralytics 8.0 releases count from 0."""
+    if all(row.get("epoch") != 0 for row in rows):
+        return rows
+    return [row if (epoch := row["epoch"]) is None else {**row, "epoch": epoch + 1, LOGGED_EPOCH: epoch} for row in rows]
+
+
+def yolov5_reason(rows: list[Row]) -> str | None:
+    """Why a results.csv that YOLOv5 or code derived from it wrote is refused; None for any other."""
+    return YOLOV5_REASON if any(column.startswith(YOLOV5_COLUMN) for column in rows[0]) else None
 
 
 def accuracy_range_error(rows: list[Row]) -> str | None:
@@ -470,7 +489,16 @@ def training_progress(rows: list[Row], primary: str, source: str, convergence: s
         "epochs_logged": len(rows),
         "convergence": convergence,
         "best_is_last_epoch": best == len(rows) - 1,
+        **_epoch_note(rows, best),
     }
+
+
+def _epoch_note(rows: list[Row], index: int) -> dict[str, str]:
+    if LOGGED_EPOCH not in rows[index]:
+        return {}
+    epoch = _epoch(rows[index], index)
+    return {"epoch_note": f"results.csv counts epochs from 0 and this report from 1: its epoch {epoch} is epoch {epoch - 1} "
+                          "in the file."}
 
 
 def _version_tuple(version: str) -> tuple[int, ...]:

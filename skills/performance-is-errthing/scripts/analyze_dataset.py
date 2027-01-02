@@ -111,12 +111,27 @@ def _class_names(content: dict[str, Any]) -> list[str] | None:
 
 
 def _dataset_base(root: Path, data_yaml: Path, content: dict[str, Any]) -> Path:
-    path = content.get("path")
-    base = data_yaml.parent if not path else Path(str(path))
-    base = base if base.is_absolute() else data_yaml.parent / base
-    if not is_within(base, root):
+    """The dataset's folder. Ultralytics takes a relative path from the directory training was started in, which is not
+    recorded: the project's and the file's own are tried, and the one that has the splits is taken."""
+    path = Path(str(content.get("path") or "."))
+    beside = data_yaml.parent / path
+    bases = {base.resolve(): None for base in ((root / path, beside) if content.get("path") else (beside,))
+             if is_within(base, root)}
+    if not bases:
         raise DatasetRefused(f"dataset path in {data_yaml.name} is outside the project root")
-    return base.resolve()
+    held = {base: _splits_there(base, content) for base in bases}
+    found = [base for base in bases if held[base] and all(held[base])]
+    if len(found) > 1:
+        raise DatasetRefused(f"dataset path in {data_yaml.name} leads to two folders with its splits, one from the project "
+                             "directory and one from the file's own, and which of them a run reads is not known")
+    partly = [base for base in bases if any(held[base])]
+    return found[0] if found else partly[0] if len(partly) == 1 else list(bases)[-1]
+
+
+def _splits_there(base: Path, content: dict[str, Any]) -> list[bool]:
+    """Whether each path of the train and val splits leads to something, or to what may not be seen, from base."""
+    return [os.path.exists(path) or status_denied(path) for name in ("train", "val") if content.get(name)
+            for path in _split_paths(base, content[name])]
 
 
 def _is_image(path: Path) -> bool:
@@ -192,6 +207,10 @@ def _split_path(base: Path, entry: Any) -> Path:
     return path
 
 
+def _split_paths(base: Path, entry: Any) -> list[Path]:
+    return [base / str(item) for item in entry] if isinstance(entry, list) else [_split_path(base, entry)]
+
+
 def _unique_images(images: list[Path]) -> tuple[Path, ...]:
     """The paths in order, one for each image and label file: a file listed twice is one image, while two links to
     one file with a label each are two."""
@@ -203,8 +222,7 @@ def _unique_images(images: list[Path]) -> tuple[Path, ...]:
 def _resolve_split(root: Path, base: Path, name: str, entry: Any, source: str) -> Split:
     images: list[Path] = []
     unreadable = 0
-    paths = [base / str(item) for item in entry] if isinstance(entry, list) else [_split_path(base, entry)]
-    for path in paths:
+    for path in _split_paths(base, entry):
         if not is_within(path, root):
             raise DatasetRefused(f"{name} split path in {source} is outside the project root")
         path = path.resolve()

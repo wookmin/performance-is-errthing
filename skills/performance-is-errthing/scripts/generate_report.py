@@ -334,7 +334,7 @@ def _progress_rows(progress: dict[str, Any]) -> list[str]:
     ]
     if training["best_is_last_epoch"]:
         rows.append("- The best epoch is the last logged epoch; this alone does not say that more epochs would help.")
-    return rows
+    return rows + ([f"- {training['epoch_note']}"] if "epoch_note" in training else [])
 
 
 def _measured(value: float | None, unit: str) -> str:

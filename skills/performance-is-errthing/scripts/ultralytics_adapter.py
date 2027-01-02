@@ -13,6 +13,7 @@ from analyze_training import (
     ACCURACY_COLUMNS,
     CONVERGENCE_DEFAULTS,
     TRAINING_PROGRESS_INPUTS,
+    Row,
     accuracy_metrics,
     accuracy_range_error,
     convergence_metric,
@@ -21,6 +22,7 @@ from analyze_training import (
     runtime_compatibility_metric,
     throughput_metric,
     training_progress,
+    yolov5_reason,
 )
 from common import relpath, unknown
 from comparison import Context, Evaluation, Issue, Purpose, Side, compare_conditions, decide
@@ -35,6 +37,7 @@ from scan_project import (
     CLASSIFY_REASON,
     OTHER_TASK,
     ProjectScan,
+    TrainingRun,
     run_task,
     scan_project,
     schedule_end_effects,
@@ -202,14 +205,15 @@ NO_TASK_NOTE = ("{cause}, and results.csv has no column that only a segment, pos
                 "unknown.")
 
 
-def _resolved_task(scan: ProjectScan) -> tuple[str | None, str | None]:
-    if scan.run is None:
-        return None, None
+def _rows_or_none(run: TrainingRun) -> list[Row]:
     try:
-        rows = read_results_csv(scan.run.results_csv)
+        return read_results_csv(run.results_csv)
     except (OSError, ValueError):
-        rows = []
-    return resolved_task(scan.run, rows)
+        return []
+
+
+def _no_task_cause(run: TrainingRun, names_none: str) -> str:
+    return run.args_problem or (names_none if run.args_yaml else "the project holds no args.yaml of the run")
 
 
 def framework_task(scan: ProjectScan) -> dict[str, str]:
@@ -217,14 +221,16 @@ def framework_task(scan: ProjectScan) -> dict[str, str]:
     task is not detect or is not known."""
     if scan.run is None:
         return {}
-    task, source = _resolved_task(scan)
-    problem = scan.run.args_problem
+    rows = _rows_or_none(scan.run)
+    if rows and (reason := yolov5_reason(rows)):
+        return {"task_note": f"The run's {reason}."}
+    task, source = resolved_task(scan.run, rows)
     if task is None:
-        return {"task_note": NO_TASK_NOTE.format(cause=problem or "args.yaml names no task")}
+        return {"task_note": NO_TASK_NOTE.format(cause=_no_task_cause(scan.run, "args.yaml names no task"))}
     if task == OTHER_TASK or source is None:
         return {}
     note = TASK_NOTES.get(task)
-    read_from = source if source == "args.yaml" else f"its results.csv columns; {problem or 'args.yaml names none'}"
+    read_from = source if source == "args.yaml" else f"its results.csv columns; {_no_task_cause(scan.run, 'args.yaml names none')}"
     return {"task": task, "task_source": source,
             **({"task_note": note.format(source=read_from)} if note else {})}
 
@@ -261,7 +267,7 @@ def _training(scan: ProjectScan, primary: str,
     else:
         try:
             rows = read_results_csv(scan.run.results_csv)
-            reason = accuracy_range_error(rows) or ""
+            reason = yolov5_reason(rows) or accuracy_range_error(rows) or ""
         except ValueError as error:
             reason = str(error)
     if scan.run is None or reason:

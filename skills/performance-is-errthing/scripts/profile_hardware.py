@@ -326,13 +326,16 @@ def gpu_metrics(
 
 
 def _device_label(device: Any) -> str | None:
+    """The devices of args.yaml, which Ultralytics takes as 0, "0,1", [0, 1], "cuda" (the first) or "cuda:0,cuda:1"."""
     if device is None or device == "":
         return None
-    text = str(device).strip().lower().replace(" ", "")
+    text = re.sub(r"cuda:|[\s()\[\]'\"]", "", str(device).lower())
     if text in {"cpu", "mps"}:
         return text
-    if re.fullmatch(r"(cuda:)?\d+(,\d+)*", text):
-        return ",".join(f"cuda:{i}" for i in text.removeprefix("cuda:").split(","))
+    if text == "cuda":
+        return "cuda:0"
+    if re.fullmatch(r"\d+(,\d+)*", text):
+        return ",".join(f"cuda:{i}" for i in text.split(","))
     return "unrecognized device setting"
 
 
